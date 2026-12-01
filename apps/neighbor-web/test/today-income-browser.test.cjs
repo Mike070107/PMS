@@ -27,7 +27,7 @@ test('income amounts fit narrow cards and receipt details start with address and
     if(q.category==='berth' && q.source==='pms')return {
       amountCents:152000,total:22,rows:q.page?[{
         paidAt:q.page===2?'2026-11-20 17:57:53':'2026-11-20 21:08:07',
-        plate:'苏U935Z7',amountCents:75000,samePlateCount:2,
+        cashier:'测试收款员',plate:'苏U935Z7',amountCents:75000,samePlateCount:2,
       },{paidAt:q.date,plate:'沪B12345',amountCents:100,samePlateCount:1}]:[],
     };
     if(q.category==='garage' && q.source==='mis' && window.phaseError)throw Error('MIS读取失败');
@@ -75,6 +75,8 @@ test('income amounts fit narrow cards and receipt details start with address and
       await page.getByRole('button',{name:/泊位费/}).click();
       await page.getByRole('button',{name:'PMS 实收',exact:true}).click();
       await page.getByText('同日 2 笔，核对是否重复',{exact:true}).waitFor();
+      assert.equal(await page.getByRole('columnheader',{name:'收款人',exact:true}).count(),1);
+      assert.equal(await page.getByRole('cell',{name:'测试收款员',exact:true}).count(),1);
       assert.equal(await page.locator('.income-repeat').count(),1);
       assert.match(await page.getByRole('heading',{name:'清单汇总'}).innerText(), /22 笔.*1520\.00/);
       await page.getByRole('button',{name:'下一页'}).click();

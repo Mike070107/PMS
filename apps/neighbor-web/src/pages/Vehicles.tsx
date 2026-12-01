@@ -181,21 +181,21 @@ export default function Vehicles() {
   useEffect(() => {
     if (query?.status !== 'completed') return;
     const generation = searchGeneration.current;
-    for (const g of checkCloudOnly ? [{plate: exactPlate}] : localGroups) {
-      const key = normPlate(g.plate);
-      if (!key || cloud[key] !== undefined) continue;
-      setCloud((c) => ({ ...c, [key]: 'loading' }));
-      accessCardIssuance.deliyunVehiclesByPlate(g.plate)
-        .then((r) => {
-          if (generation !== searchGeneration.current) return;
-          const hits = (r.rows || []).filter((v) => normPlate(v.plate) === key);
-          if (hits.length > 1) throw new Error('人防同牌记录不唯一，请核对后再换牌');
-          setCloud((c) => ({ ...c, [key]: hits[0] || null }));
-        })
-        .catch((e) => { if (generation !== searchGeneration.current) return; setCloud((c) => ({ ...c, [key]: undefined })); setErr(e instanceof Error ? e.message : '人防查询失败，不能当成无授权，请重新查询'); });
-    }
+    const plate = checkCloudOnly ? exactPlate : expanded;
+    if (!plate) return;
+    const key = normPlate(plate);
+    if (cloud[key] !== undefined) return;
+    setCloud((c) => ({ ...c, [key]: 'loading' }));
+    accessCardIssuance.deliyunVehiclesByPlate(plate)
+      .then((r) => {
+        if (generation !== searchGeneration.current) return;
+        const hits = (r.rows || []).filter((v) => normPlate(v.plate) === key);
+        if (hits.length > 1) throw new Error('人防同牌记录不唯一，请核对后再换牌');
+        setCloud((c) => ({ ...c, [key]: hits[0] || null }));
+      })
+      .catch((e) => { if (generation !== searchGeneration.current) return; setCloud((c) => ({ ...c, [key]: undefined })); setErr(e instanceof Error ? e.message : '人防查询失败，不能当成无授权，请重新查询'); });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query?.status, localGroups, checkCloudOnly, exactPlate]);
+  }, [query?.status, expanded, checkCloudOnly, exactPlate]);
 
   return (
     <>

@@ -57,7 +57,12 @@ test('新车登记业主信息只读；正式收银/公寓/已存车牌/续费�
  await page.goto(origin+'/'+(entry==='vehicle-existing'?'vehicles':entry)+(entry==='cashier'?'?intakeId=1':''));
  if(entry==='apartment'){await page.locator('.ant-select').filter({has:page.getByText('选择房号',{exact:true})}).getByRole('combobox').click();await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({hasText:/^101室?$/}).click();}
  if(entry==='vehicles'){await page.getByRole('button',{name:'新车登记',exact:true}).click();const picker=page.locator('.hp').getByRole('combobox');await picker.fill('101');await picker.press('Enter');}
-  if(entry==='vehicle-existing'){await page.locator('.addr-search').getByRole('combobox').fill('沪A00001');await page.getByRole('button',{name:'查询',exact:true}).click();await page.locator('.veh-card .veh-head[aria-expanded="false"]').first().click();}
+  if(entry==='vehicle-existing'){await page.locator('.addr-search').getByRole('combobox').fill('沪A00001');await page.getByRole('button',{name:'查询',exact:true}).click();const card=page.locator('.veh-card .veh-head[aria-expanded="false"]').first();
+    await card.waitFor();
+    assert.equal(await page.evaluate(()=>window.__entryCalls.filter(call=>call.methodName==='deliyunVehiclesByPlate').length),0);
+    await card.click();
+    await page.waitForFunction(()=>window.__entryCalls.some(call=>call.methodName==='deliyunVehiclesByPlate'));
+  }
  if(entry==='vehicles'){
    await page.getByRole('dialog').getByText('业主：入口测试业主', { exact: true }).waitFor();
    assert.equal(await page.getByRole('region',{name:'业务联系人'}).count(),0,'new registration cannot edit owner master contacts');

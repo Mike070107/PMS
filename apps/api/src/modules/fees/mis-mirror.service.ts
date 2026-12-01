@@ -971,6 +971,7 @@ export class MisMirrorService {
     return this.incomeFromRows(`SELECT zj_id AS id, COALESCE(NULLIF(replace(receipt_paid_at,' 00:00:00',''),''),paid_date::text) AS "paidAt", NULL::text AS plate,
         COALESCE(NULLIF(BTRIM(address),''),NULLIF(BTRIM(room_no),'')) AS address, NULLIF(BTRIM(payment_method),'') AS "paymentMethod",
         period, amount_cents AS "amountCents", receipt_remark AS remark, false AS "countsTowardsRepeat"
+        ${code === '04' ? ", NULLIF(BTRIM(cashier),'') AS cashier" : ''}
       FROM mis_mirror_bill WHERE office_code = ANY($1::text[]) AND paid_date=$2::date
         AND fee_code=$3 AND refund_date IS NULL AND amount_cents>0`, [offices, day, code], offset, limit);
   }
@@ -997,6 +998,7 @@ export class MisMirrorService {
       : `business_transactions t LEFT JOIN houses h ON h.id=t.house_id AND h.tenant_id=t.tenant_id
          LEFT JOIN buildings b ON b.id=h.building_id AND b.tenant_id=t.tenant_id
          LEFT JOIN communities c ON c.id=b.community_id AND c.tenant_id=t.tenant_id
+         ${category === 'berth' && limit ? 'LEFT JOIN users cashier_user ON cashier_user.id=t.created_by AND cashier_user.tenant_id=t.tenant_id' : ''}
          WHERE (${collected}${parking ? ` OR (${reversed})` : ''}) AND ${filter}`;
     const countsTowardsRepeat = parking ? "(t.status='paid' AND NOT (t.snapshot ? 'reversedByTxnNo'))" : 'false';
     const fields = repair ? `NULL::text AS plate, NULL::text AS period, t.fee_cents AS "amountCents", t.action_note AS remark, false AS "countsTowardsRepeat",
@@ -1008,6 +1010,7 @@ export class MisMirrorService {
            NULLIF(CONCAT_WS('/',NULLIF(c.name,''),NULLIF(b.lane,''),NULLIF(b.building_no,''),NULLIF(h.room_no,'')),'')) AS address,
          NULLIF(BTRIM(t.payment_method),'') AS "paymentMethod", ${countsTowardsRepeat} AS "countsTowardsRepeat"`;
     return this.incomeFromRows(`SELECT t.id, ${paidAt} AS "paidAt", ${fields}
+      ${category === 'berth' && limit ? ", NULLIF(BTRIM(cashier_user.name),'') AS cashier" : ''}
       FROM ${source} AND t.tenant_id=$1 AND ($2::int[] IS NULL OR t.community_id=ANY($2::int[]))
       AND ${onDay}`, [user.tenantId, scope, day], offset, limit);
   }

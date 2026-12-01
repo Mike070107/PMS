@@ -17,7 +17,7 @@ const phaseKeys: Phase[] = ['parking1', 'parking2'];
 type Source = 'mis' | 'pms';
 const sourceLabels = {mis:'MIS 人工录入', pms:'PMS 实收'};
 const compare = (id: Category) => id === 'berth' || id === 'garage';
-type Row = { vehicleClass?: string; paidAt: string; address?: string | null; paymentMethod?: string | null; plate: string | null; period: string | null; amountCents: number; remark: string | null; samePlateCount?: number | null };
+type Row = { cashier?: string | null; vehicleClass?: string; paidAt: string; address?: string | null; paymentMethod?: string | null; plate: string | null; period: string | null; amountCents: number; remark: string | null; samePlateCount?: number | null };
 type Result = { total: number; amountCents: number; rows: Row[] };
 type Unavailable = { available: false; reason: string; retryable?: boolean };
 type Response = Result | Unavailable;
@@ -68,10 +68,11 @@ function Details({ date, category, firstPage, phase, source }: { source?:Source;
       : !data.total ? <p>当日暂无收费</p> : <>
         <div className={category[0] === 'temporary' ? 'intro-table-wrap income-exit-wrap' : 'intro-table-wrap'}>
           <table className="t usage-table income-details">
-          <thead><tr><th>房号地址</th><th>收款方式</th>{(category[0] === 'temporary' ? ['出场时间','车牌','车类','停车时段','应收金额','备注'] : ['收费时间','车牌','费用时段','收费金额','备注']).map(title => <th key={title}>{title}</th>)}</tr></thead>
+          <thead><tr><th>房号地址</th><th>收款方式</th>{category[0] === 'berth' && <th>收款人</th>}{(category[0] === 'temporary' ? ['出场时间','车牌','车类','停车时段','应收金额','备注'] : ['收费时间','车牌','费用时段','收费金额','备注']).map(title => <th key={title}>{title}</th>)}</tr></thead>
           <tbody>{data.rows.map((r,i) => <tr key={i}>
             <td>{r.address?.trim() || '未记录'}</td>
             <td>{r.paymentMethod?.trim() ? (mis ? r.paymentMethod.trim() : payLabel(r.paymentMethod)) : '未记录'}</td>
+            {category[0] === 'berth' && <td>{r.cashier?.trim() || '未记录'}</td>}
             <td>{r.paidAt}</td>
             <td>
               {r.plate || '—'}

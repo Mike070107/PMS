@@ -48,7 +48,7 @@ interface HouseHit {
 }
 interface Vehicle extends UniVehicle { ownerId: number | null; validUntil: string | null }
 interface AccessCard { id: number; cardNo: string; houseId: number; ownerId: number | null; status: string }
-interface SearchResult { registrationMatches?: RegistrationMatch[]; onsitePhones?: Record<number, string>; addressMatches?: number[]; matchedPhones?: Record<number, string>; plateMatches?: boolean; searchWarning?: string; houses: HouseHit[]; vehicles: Vehicle[]; accessCards: AccessCard[] }
+interface SearchResult { onsitePending?: boolean; registrationMatches?: RegistrationMatch[]; onsitePhones?: Record<number, string>; addressMatches?: number[]; matchedPhones?: Record<number, string>; plateMatches?: boolean; searchWarning?: string; houses: HouseHit[]; vehicles: Vehicle[]; accessCards: AccessCard[] }
 interface Estimate { unitPriceCents: number; quantity: number; startDate: string | null; endDate: string | null; amountCents: number; summary: string }
 /** 物业费/泊位费应收：实时读 MIS（/fees/mis/bills），id 是 MIS 侧单据号 */
 interface Bill { id: string; feeCode: string; feeName: string; period: string; amountCents: number; status: string; remark?: string | null }
@@ -226,7 +226,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
     return { registrationMatches: o.registrationMatches ?? [], houses: o.houses ?? [], vehicles: o.vehicles ?? [], accessCards: o.accessCards ?? [] };
   };
 
-  const searchByQ = useCallback(async (kw: string): Promise<SearchResult> => {
+  const searchByQ = useCallback(async (kw: string, preview?: (result: SearchResult) => void): Promise<SearchResult> => {
     const term = kw.trim().toUpperCase();
     const fullPlate = /^[\u4e00-\u9fff][A-Z][A-Z0-9]{5,6}$/.test(term);
     const plateFragment = /^[A-Z0-9]{4,7}$/.test(term);
@@ -276,6 +276,8 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
       }
     }
     if (queryOnsite) {
+      preview?.({ ...merged, houses: [...merged.houses], vehicles: [...merged.vehicles],
+        accessCards: [...merged.accessCards], matchedPhones, onsitePending: true });
       try {
         const q = await (earlyOnsite ?? readOnsite()).then(result => {
           if ('error' in result) throw result.error;
@@ -292,7 +294,8 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
           if (vehicle.houseId) ids.add(vehicle.houseId);
           plateHouses.set(key, ids);
         }
-        for (const row of rows) {
+        const roomRequests = new Map<string, Promise<HouseHit[]>>();
+        const mergeRow = async (row: typeof rows[number]) => {
           const f = row.fields || {};
           // SQL providers preserve different identifier casing. Prefer the dedicated
           // room snapshot; older gateways used owner_Name or the vehicle note.
@@ -310,7 +313,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
           const plateHit = !!plate && matches(plate);
           const phoneHit = /^\d+$/.test(term) && [...fields].find(([key, value]) =>
             /(?:tel|phone|mobile)/.test(key) && String(value ?? '').includes(term));
-          if (!plateHit && !phoneHit) continue;
+          if (!plateHit && !phoneHit) return;
           if (plateHit) {
             if (!plateHouses.has(plate)) plateHouses.set(plate, new Set());
             if (row.database === 'parking1' || row.database === 'parking2') {
@@ -344,12 +347,13 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
             const exactRoom = (h: HouseHit) => [h.lane, h.buildingNo, h.roomNo]
               .every((part, index) => String(part ?? '').replace(/^0+(?=\d)/, '') === parts[index]);
             const local = directory.filter(exactRoom);
-            const candidates = local.length ? local : await request<unknown>({ url: '/business/search', query: { q: room } })
+            if (!local.length && !roomRequests.has(room)) roomRequests.set(room, request<unknown>({ url: '/business/search', query: { q: room } })
               .then(value => normSearch(value).houses.filter(exactRoom))
               .catch(() => {
                 merged.searchWarning = '停车系统已返回车辆，部分 PMS 房号查询未完成';
                 return [];
-              });
+              }));
+            const candidates = local.length ? local : await roomRequests.get(room)!;
             if (candidates.length === 1) hit = candidates[0];
             else if (candidates.length > 1 && plateHit) multipleRooms.add(plate);
           }
@@ -358,6 +362,9 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
             if (!merged.houses.some(h => h.id === hit.id)) merged.houses.push(hit);
           }
           if (plateHit && hit) plateHouses.get(plate)?.add(hit.id);
+        };
+        for (let offset = 0; offset < rows.length; offset += 6) {
+          await Promise.all(rows.slice(offset, offset + 6).map(mergeRow));
         }
         merged.vehicles = Array.from(plateHouses, ([plateNo, ids], index) => {
           const existing = merged.vehicles.find(v => v.plateNo.toUpperCase() === plateNo);

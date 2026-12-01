@@ -265,14 +265,15 @@ export class MisFeesService implements OnModuleDestroy {
       CONVERT(varchar(19),w.ZJ_SKRQ,120) AS paidAt, w.ZJ_CNY AS period,
       COALESCE(NULLIF(LTRIM(RTRIM(${filter.address})),N''),NULLIF(LTRIM(RTRIM(s.室)),N'')) AS address,
       COALESCE(NULLIF(LTRIM(RTRIM(w.收款方式)),N''),NULLIF(LTRIM(RTRIM(m.收款方式)),N'')) AS paymentMethod,
-      CAST(ROUND(w.ZJ_JE*100,0) AS bigint) AS amountCents,w.备注 AS remark ${from}
-    ) SELECT paidAt,period,address,paymentMethod,amountCents,remark FROM receipts WHERE rn>@offset AND rn<=@last ORDER BY rn` : '';
+      CAST(ROUND(w.ZJ_JE*100,0) AS bigint) AS amountCents,w.备注 AS remark,w.收款人 AS cashier ${from}
+    ) SELECT paidAt,period,address,paymentMethod,amountCents,remark,cashier FROM receipts WHERE rn>@offset AND rn<=@last ORDER BY rn` : '';
   const result = await this.read(`SELECT COUNT(*) AS total,SUM(CAST(ROUND(w.ZJ_JE*100,0) AS bigint)) AS cents ${from}${details}`,
     {...filter.params, day, offset, last:offset+limit});
   const [summary, rows = []] = result.recordsets as any[][];
   return { total:Number(summary[0].total), amountCents:Number(summary[0].cents || 0),
     rows:rows.map(row => ({paidAt:String(row.paidAt).replace(/ 00:00:00$/,''), plate:null,
       address:row.address || null, paymentMethod:row.paymentMethod || null,
+      ...(code === '04' ? {cashier:row.cashier?.trim() || null} : {}),
       period:row.period ? String(row.period) : null, amountCents:Number(row.amountCents), remark:row.remark || null})) };
  }
 

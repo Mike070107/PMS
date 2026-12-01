@@ -9,7 +9,7 @@ function harness(lane=null,buildingNo='2',roomNo='201'){
  const same=(a,b)=>a&&b&&a.length===b.length&&a.every((v,i)=>Object.is(v,b[i]));
  const react={useState(init){const i=cursor++;if(!slots[i])slots[i]={v:typeof init==='function'?init():init};return[slots[i].v,v=>{const n=typeof v==='function'?v(slots[i].v):v;if(!Object.is(n,slots[i].v)){slots[i].v=n;dirty=true}}]},useRef(init){const i=cursor++;return(slots[i]??={v:{current:init}}).v},useMemo(fn,deps){const i=cursor++;if(!slots[i]||!same(slots[i].deps,deps))slots[i]={deps,v:fn()};return slots[i].v},useEffect(fn,deps){const i=cursor++;if(!slots[i]||!same(slots[i].deps,deps)){const prev=slots[i];slots[i]={deps,cleanup:prev?.cleanup};effects.push(()=>{slots[i].cleanup?.();slots[i].cleanup=fn()})}}};
  const hit={id:9,communityId:21,communityName:'示例公寓颛桥店',lane,buildingNo,roomNo,owner:null};
- const props={communities:[{id:21,name:hit.communityName,buildings:[{id:6,lane,buildingNo,houses:[{id:9,roomNo,ownerName:null}]}]}],onPick:p=>picked.push(p),search:term=>new Promise((resolve,reject)=>requests.push({term,resolve,reject}))};
+ const props={communities:[{id:21,name:hit.communityName,buildings:[{id:6,lane,buildingNo,houses:[{id:9,roomNo,ownerName:null}]}]}],onPick:p=>picked.push(p),search:(term,preview)=>new Promise((resolve,reject)=>requests.push({term,resolve,reject,preview}))};
  const document={activeElement:null,addEventListener(){},removeEventListener(){}};
  const dom={value:'',selectionStart:0,selectionEnd:0,focusCalls:0,selectCalls:0,
   focus(){this.focusCalls++;if(document.activeElement!==this){document.activeElement=this;input().props.onFocus({currentTarget:this})}},
@@ -40,7 +40,7 @@ function harness(lane=null,buildingNo='2',roomNo='201'){
  async function complete(rows=[hit]){requests.at(-1).resolve({houses:rows,vehicles:[],accessCards:[]});await new Promise(r=>setImmediate(r));render()}
  return{begin,render,input,click,complete,hit,requests,picked,dom,document,focus,type,enter,clear,flushTimers,props,unmount(){for(const slot of slots)slot?.cleanup?.()}};
 }
-function text(n){if(n==null||typeof n==='boolean')return'';if(typeof n==='string'||typeof n==='number')return String(n);if(Array.isArray(n))return n.map(text).join('');return text(n.props?.children)}
+function text(n){if(n==null||typeof n==='boolean')return'';if(typeof n==='string'||typeof n==='number')return String(n);if(Array.isArray(n))return n.map(text).join('');return text(n.props?.extraResults ?? n.props?.children)}
 test('只选楼栋即使查到唯一住户也不擅自选户，保留第三列供明确点室号',async()=>{const h=harness();h.render();h.focus();h.click(h.hit.communityName);h.click('2号楼');await h.complete();assert.equal(h.picked.length,0)});
 test('无弄号公寓选户后回填小区和完整房号，不出现空前缀斜杠',async()=>{const h=harness();h.begin();assert.equal(h.requests.at(-1).term,'2/201');await h.complete();assert.equal(h.input().props.value,'示例公寓颛桥店 / 2号楼 / 201室');assert.equal(h.picked[0].hit.id,9)});
 test('住宅回填保留真实弄号，查询词仍为原数字短写',async()=>{const h=harness('228','3','502');h.begin();assert.equal(h.requests.at(-1).term,'228/3/502');await h.complete();assert.equal(h.input().props.value,'示例公寓颛桥店 / 228弄3号楼 / 502室')});
@@ -114,4 +114,19 @@ test('清空后点选请求迟到，不回填展示地址或触发选户',async(
  const h=harness();h.render();h.focus();h.type('2/201');h.enter();
  h.clear();assert.equal(h.dom.value,'');await h.complete();
  assert.equal(h.dom.value,'');assert.equal(h.input().props.value,'');assert.equal(h.picked.length,0);
+});
+test('尾号输入防抖后回车复用同一次查询', () => {
+ const h=harness();h.render();h.focus();h.type('03212');h.flushTimers();h.enter();
+ assert.equal(h.requests.filter(r=>r.term==='03212').length,1);
+});
+
+test('现场补查期间展示进度，迟到的预览不覆盖新输入', () => {
+ const h=harness();h.render();h.focus();h.type('03212');h.flushTimers();h.enter();
+ const request=h.requests.at(-1);
+ request.preview({houses:[],vehicles:[],accessCards:[],onsitePending:true});
+ assert.ok(text(h.render()).includes('现场停车库查询中'));
+ assert.equal(h.picked.length,0);
+ h.type('李四');
+ request.preview({houses:[],vehicles:[],accessCards:[],onsitePending:true});
+ assert.ok(!text(h.render()).includes('现场停车库查询中'));
 });

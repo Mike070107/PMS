@@ -28,7 +28,7 @@ export interface UniVehicle {
 export interface UniCard { id: number; cardNo: string; houseId: number; status?: string }
 import { plateMatchScore } from '@/lib/parking-fields';
 
-export interface UniResult { onsitePhones?: Record<number,string>; addressMatches?: number[]; matchedPhones?: Record<number,string>; plateMatches?: boolean; searchWarning?: string; houses: UniHouse[]; vehicles: UniVehicle[]; accessCards: UniCard[] }
+export interface UniResult { onsitePending?: boolean; onsitePhones?: Record<number,string>; addressMatches?: number[]; matchedPhones?: Record<number,string>; plateMatches?: boolean; searchWarning?: string; houses: UniHouse[]; vehicles: UniVehicle[]; accessCards: UniCard[] }
 
 export type UniPick =
   | { kind: 'house'; hit: UniHouse; all: UniResult }
@@ -52,7 +52,7 @@ export default function UniSearch({ communities, onPick, onShopPick, onShopClear
   onPick: (p: UniPick) => void;
   onShopPick?: (p: PickedAddress) => void;
   onShopClear?: () => void;
-  search: (kw: string) => Promise<UniResult>;
+  search: (kw: string, preview?: (result: UniResult) => void) => Promise<UniResult>;
   placeholder?: string;
   initialSearch?: string;
   autoSelectInitialPlate?: boolean;
@@ -73,6 +73,30 @@ export default function UniSearch({ communities, onPick, onShopPick, onShopClear
   const input = useRef<HTMLInputElement>(null);
   const seq = useRef(0);
   const pickSeq = useRef(0);
+  const pending = useMemo(() => new Map<string, {
+    promise: Promise<UniResult>;
+    listeners: Set<(result: UniResult) => void>;
+    preview?: UniResult;
+  }>(), [search, communities]);
+  function lookup(term: string, show?: (result: UniResult) => void) {
+    const key = term.trim().toUpperCase();
+    const existing = pending.get(key);
+    if (existing) {
+      if (show) {
+        existing.listeners.add(show);
+        if (existing.preview) show(existing.preview);
+      }
+      return existing.promise;
+    }
+    const listeners = new Set(show ? [show] : []);
+    const promise = search(term, result => {
+      const entry = pending.get(key);
+      if (entry) entry.preview = result;
+      listeners.forEach(listener => listener(result));
+    }).finally(() => pending.delete(key));
+    pending.set(key, { promise, listeners });
+    return promise;
+  }
   const autoSelected = useRef(false);
   // 所有用户意图共用失效入口，避免只给某一条异步路径补保护。
   const invalidate = () => {
@@ -106,7 +130,8 @@ export default function UniSearch({ communities, onPick, onShopPick, onShopClear
     const my = ++seq.current;
     setBusy(true);
     const t = window.setTimeout(() => {
-      search(kw)
+      if (my !== seq.current) return;
+      lookup(kw, result => { if (my === seq.current) setRes(result); })
         .then((r) => { if (seq.current === my) { setRes(r); setErr(''); } })
         .catch((e) => { if (seq.current === my) { setRes(null); setErr(e instanceof Error ? e.message : '查询失败'); } })
         .finally(() => { if (seq.current === my) setBusy(false); });
@@ -166,7 +191,7 @@ export default function UniSearch({ communities, onPick, onShopPick, onShopClear
     setSelectionText(null);
     setText(term);
     setOpen(true);
-    void search(term).then((r) => {
+    void lookup(term).then((r) => {
       if(my !== pickSeq.current) return;
       setRes(r);
       const selected = roomNo ? b?.houses.find(h => h.roomNo === roomNo) : null;
@@ -199,7 +224,7 @@ export default function UniSearch({ communities, onPick, onShopPick, onShopClear
 
   useEffect(() => {
     if (!autoSelectInitialPlate || autoSelected.current || kw !== initialSearch ||
-      !/^[\u4e00-\u9fff][A-Z][A-Z0-9]{5,6}$/.test(kw) || !res) return;
+      !/^[\u4e00-\u9fff][A-Z][A-Z0-9]{5,6}$/.test(kw) || !res || res.onsitePending || res.searchWarning) return;
     const exact = res.vehicles.filter(vehicle => vehicle.plateNo === kw && !vehicle.openIntakeId &&
       (vehicle.onsiteDatabases?.length || vehicle.houseId != null));
     if (exact.length !== 1) return;
@@ -241,7 +266,7 @@ export default function UniSearch({ communities, onPick, onShopPick, onShopClear
     setErr('');
     let r: UniResult;
     try {
-      r = await search(term);
+      r = await lookup(term, result => { if (my === pickSeq.current) setRes(result); });
       if (my !== pickSeq.current) return;
       setRes(r);
     } catch (e) {
@@ -251,6 +276,7 @@ export default function UniSearch({ communities, onPick, onShopPick, onShopClear
       if (my === pickSeq.current) setBusy(false);
     }
     if (my !== pickSeq.current) return;
+    if (r.searchWarning) { setOpen(true); return; }
     if (r.plateMatches) {
       const ranked = r.vehicles.filter(v => plateMatchScore(v.plateNo, term) > 0)
         .sort((a,b) => plateMatchScore(b.plateNo, term) - plateMatchScore(a.plateNo, term));
@@ -309,7 +335,7 @@ export default function UniSearch({ communities, onPick, onShopPick, onShopClear
   const extraResults = showBottom ? (
           <div className="as-sugg">
             {err ? <div className="muted as-empty" style={{ color: 'var(--dang)' }}>{err}</div> : null}
-            {busy ? <SearchLoading /> : null}
+            {busy && res?.onsitePending ? <div role="status" className="muted">现场停车库查询中…</div> : busy ? <SearchLoading /> : null}
             {empty ? <div className="muted as-empty">没查到「{kw}」。房号可写 228/5/201 或 5/201；电话尾号、车牌尾号至少 4 位</div> : null}
             {res?.searchWarning ? <div className="muted">{res.searchWarning}</div> : null}
             {res && resultVehicles.length > 0 ? (

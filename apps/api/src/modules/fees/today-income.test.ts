@@ -69,8 +69,16 @@ test('income preserves bill-level amounts across sources, Beijing midnight, tena
         (33,1,20,'parking_monthly','paid',75000,NULL,NULL,NULL,'{"vehicle":{"plateNo":"SU99999"}}','2026-11-20 00:00Z'),
         (34,1,10,'parking_monthly','refunded',75000,NULL,NULL,NULL,'{"vehicle":{"plateNo":"SU99999"}}','2026-11-20 00:00Z');
     `);
+    await db.exec(`ALTER TABLE business_transactions ADD COLUMN created_by int;
+      CREATE TABLE users(id int,tenant_id int,name text);
+      INSERT INTO users VALUES (91,1,'泊位收款员');
+      UPDATE business_transactions SET created_by=91 WHERE id=30;
+      ALTER TABLE mis_mirror_bill ADD COLUMN cashier text;
+      UPDATE mis_mirror_bill SET fee_code='04',cashier='MIS收款员' WHERE zj_id=83;`);
+    assert.equal((await svc.incomeFromMis('04',day,['01'],0,20,1)).rows[0].cashier,'MIS收款员');
     const berth = (offset: number, limit: number) => svc.incomeFromPms('berth',day,user,access,undefined,offset,limit);
     const berthFirst = await incomePage(1, berth), berthLast = await incomePage(2, berth);
+    assert.equal(berthFirst.rows[0].cashier,'泊位收款员');
     assert.equal(berthFirst.total, 22);
     assert.equal(berthFirst.amountCents, 152000);
     assert.equal(berthLast.amountCents, 152000);
@@ -110,9 +118,10 @@ test('直接读取 MIS 时按原账单读完整地址及收款方式', async () 
     read: async (sql: string) => {
       assert.match(sql, /AS address/);
       assert.match(sql, /COALESCE\(NULLIF\(LTRIM\(RTRIM\(w\.收款方式\)\),N''\),NULLIF\(LTRIM\(RTRIM\(m\.收款方式\)\),N''\)\) AS paymentMethod/);
-      return { recordsets: [[{ total: 1, cents: 100 }], [{ paidAt: '2026-11-20 00:00:00', address: '某小区501室', paymentMethod: '银联扫码', amountCents: 100 }]] };
+      return { recordsets: [[{ total: 1, cents: 100 }], [{ paidAt: '2026-11-20 00:00:00', address: '某小区501室', cashier: '人工收款员', paymentMethod: '银联扫码', amountCents: 100 }]] };
     },
   }) as MisFeesService;
+  assert.equal((await service.exactIncome('04','2026-11-20',['01'],0,20)).rows[0].cashier,'人工收款员');
   assert.deepEqual((await service.exactIncome('01','2026-11-20',['01'],0,20)).rows[0], {
     paidAt:'2026-11-20',plate:null,address:'某小区501室',paymentMethod:'银联扫码',period:null,amountCents:100,remark:null,
   });
