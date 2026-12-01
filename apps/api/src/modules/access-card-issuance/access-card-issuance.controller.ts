@@ -124,6 +124,12 @@ export class AccessCardIssuanceController {
     return this.service.getParkingQuery(id, user);
   }
 
+  @Get('parking/deliyun/movements')
+  @RequirePermission('business', 'view')
+  findDeliyunMovements(@Query('plate') plate: string, @Query('startDate') start: string, @Query('endDate') end: string, @CurrentUser() user: AuthUser) {
+    return this.service.findDeliyunMovements(plate, start, end, user);
+  }
+
   @Get('parking/deliyun/vehicles')
   @RequirePermission('business', 'view')
   findDeliyunVehicles(@Query('plate') plate: string, @CurrentUser() user: AuthUser) {

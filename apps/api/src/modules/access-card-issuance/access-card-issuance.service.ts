@@ -1787,6 +1787,11 @@ export class AccessCardIssuanceService {
     return this.parkingQueryResponse(await this.parkingQueryRepo.save(query));
   }
 
+  async findDeliyunMovements(plate: string, start: string, end: string, user: AuthUser) {
+    this.requireTenant(user);
+    return this.deliyun.movements(plate, start, end);
+  }
+
   async findDeliyunVehicles(plate: string, user: AuthUser) {
     this.requireTenant(user);
     return this.deliyun.findVehiclesByPlate(plate);

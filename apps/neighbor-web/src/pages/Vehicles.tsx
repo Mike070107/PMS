@@ -13,7 +13,7 @@ import HousePicker, { type PickedHouse } from '@/components/HousePicker';
 import type { PickedAddress } from '@/components/HouseAddressPicker';
 import Icon from '@/components/Icon';
 
-import { field, vehicleIdentity, identityTone, deliyunVehicleIdentity, GARAGES, garageState, groupByPlate, normPlate } from '@/lib/parking-fields';
+import { field, vehicleIdentity, identityTone, deliyunVehicleIdentity, GARAGES, garageState, groupByPlate, plateMatchScore, normPlate } from '@/lib/parking-fields';
 import { RenewalCheckout } from '@/components/vehicle-ops/RenewSheet';
 import OwnerBusinessContact from '@/components/OwnerBusinessContact';
 import VehicleActions from '@/components/vehicle-ops/VehicleActions';
@@ -46,6 +46,7 @@ function daysLeft(dateStr: string): number | null {
 export default function Vehicles() {
   const [params] = useSearchParams();
   const requestedPlate = params.get('plate')?.trim() || '';
+  const [expanded, setExpanded] = useState<string | null>(null);
   const [term, setTerm] = useState(requestedPlate);
 
   const [newOpen, setNewOpen] = useState(false);
@@ -115,6 +116,7 @@ export default function Vehicles() {
     const generation = ++searchGeneration.current;
     if (timer.current) window.clearTimeout(timer.current);
     setErr('');
+    setExpanded(null);
     setQuery(null);
     setCloud({});
     setPolling(true);
@@ -140,7 +142,7 @@ export default function Vehicles() {
   }, [requestedPlate]);
 
   const rows = query?.rows ?? [];
-  const localGroups = useMemo(() => groupByPlate(query?.rows ?? []), [query]);
+  const localGroups = useMemo(() => groupByPlate(query?.rows ?? []).sort((a,b) => plateMatchScore(b.plate, query?.term || '') - plateMatchScore(a.plate, query?.term || '')), [query]);
   const exactPlate = normPlate(query?.term || '');
   const checkCloudOnly = !localGroups.length && /^[\u4e00-\u9fff][A-Z][A-Z0-9]{5,6}$/.test(exactPlate);
   const cloudOnly = checkCloudOnly ? cloud[exactPlate] : null;
@@ -233,7 +235,7 @@ export default function Vehicles() {
                 查询「{query?.term}」· {groups.length} 张车牌 · 完成于 {query?.completedAt ? new Date(query.completedAt).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }) : '—'}
               </div>
               {groups.map((g) => (
-                <VehicleCard key={normPlate(g.plate) || g.plate} plate={g.plate} rows={g.rows}
+                <VehicleCard key={normPlate(g.plate) || g.plate} plate={g.plate} rows={g.rows} expanded={expanded === g.plate} onToggle={() => setExpanded(value => value === g.plate ? null : g.plate)}
                   cloud={cloud[normPlate(g.plate)]} onChanged={(t) => void search(t || query?.term || term)} />
               ))}
             </div>
@@ -285,7 +287,7 @@ export default function Vehicles() {
 }
 
 /** 单张车牌的完整档案卡：车库授权清单 + 旧库 vs PMS 信息 + 写操作入口 */
-function VehicleCard({ plate, rows, cloud, onChanged }: { plate: string; rows: ParkingQueryRow[]; cloud: CloudState; onChanged: (requeryTerm?: string) => void }) {
+function VehicleCard({ plate, rows, cloud, onChanged, expanded, onToggle }: { expanded: boolean; onToggle: () => void; plate: string; rows: ParkingQueryRow[]; cloud: CloudState; onChanged: (requeryTerm?: string) => void }) {
   const [op, setOp] = useState<'renew' | 'download' | 'pmsOwner' | null>(null);  const first = rows[0];
   const identity = vehicleIdentity(field(first?.fields, 'identity'));
   const note = rows.map((r) => field(r.fields, 'note', true)).find(Boolean) || '';
@@ -299,8 +301,8 @@ function VehicleCard({ plate, rows, cloud, onChanged }: { plate: string; rows: P
 
   return (
     <Card className="veh-card">
-      <div className="veh-head">
-        <div className="veh-plate">{plate}</div>
+      <button type="button" className="veh-head" aria-expanded={expanded} onClick={onToggle} style={{ width: '100%', background: 'transparent', border: 0, cursor: 'pointer', textAlign: 'left' }}>
+        <span className="veh-plate">{plate}</span>
         <span className={`tag ${identityTone(identity)}`}>{identity}</span>
         {rows.map((r) => <span key={r.database} className="veh-db">{dbLabel(r.database)}</span>)}
         {expireDays !== null ? (
@@ -308,8 +310,9 @@ function VehicleCard({ plate, rows, cloud, onChanged }: { plate: string; rows: P
             {expireDays < 0 ? `已过期 ${-expireDays} 天` : `剩 ${expireDays} 天到期`}
           </span>
         ) : null}
-      </div>
-
+        <span>{expanded ? '收起' : '展开'}</span>
+      </button>
+      {expanded && <>
       <div className="veh-section-t">车库授权清单</div>
       <div className="veh-garages">
         {GARAGES.map((gdef) => {
@@ -402,6 +405,7 @@ function VehicleCard({ plate, rows, cloud, onChanged }: { plate: string; rows: P
         <DownloadSheet plate={plate} rows={rows} cloud={cloud}
           onClose={() => setOp(null)} onDone={() => { setOp(null); onChanged(); }} />
       ) : null}
+      </>}
     </Card>
   );
 }

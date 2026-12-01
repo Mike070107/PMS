@@ -86,6 +86,40 @@ export class DeliyunParkingService {
     return value;
   }
 
+  async movements(plate: string, start: string, end: string) {
+    const normalized = normalizePlate(plate || '');
+    const midnight = (date: string) => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return NaN;
+      const utc = Date.parse(date + 'T00:00:00Z');
+      return Number.isFinite(utc) && new Date(utc).toISOString().startsWith(date) ? utc / 1000 - 28800 : NaN;
+    };
+    const first = midnight(start), last = midnight(end);
+    if (!isFullPlate(normalized) || !Number.isFinite(first + last) || last < first || last - first > 30 * 86400)
+      throw new BadRequestException('请填写完整车牌和连续 31 天以内的日期');
+    const session = await this.ensureMiniappSession();
+    const kinds = ['entry', 'exit', 'charge'] as const;
+    const routes = { entry: '/pma/record/findCardInLog', exit: '/pma/record/findCardOutLog', charge: '/pma/record/findCardChargeLog' } as const;
+    try {
+      const groups = await Promise.all(kinds.map(async kind => {
+        const response = await this.h5Get<Record<string, unknown>[]>(routes[kind], {
+          unitKey: session.park.unitKey, plateNum: normalized, pageNum: '1', pageSize: '50',
+          [kind === 'exit' ? 'outBeginTime' : 'beginTime']: String(first),
+          [kind === 'exit' ? 'outEndTime' : 'endTime']: String(last + 86399),
+        }, session.token);
+        this.assertSuccess(response, '德立云记录查询失败');
+        if (response.data != null && !Array.isArray(response.data)) throw new Error('unexpected response');
+        return (response.data || []).filter(row => normalizePlate(stringValue(row.plateNum)) === normalized).map(row => ({
+          kind, inTime: nullableString(row.inTime), outTime: nullableString(row.outTime),
+          channel: nullableString(row.channelName), amount: kind === 'charge' && row.money != null && String(row.money).trim() !== '' && Number.isFinite(Number(row.money)) ? Number(row.money) : null,
+        }));
+      }));
+      return groups.flat().sort((a,b) => (b.outTime || b.inTime || '').localeCompare(a.outTime || a.inTime || ''));
+    } catch (error) {
+      this.invalidateSessionOnAuthFailure(error);
+      throw new ServiceUnavailableException('德立云进出或收费记录未能读取，请重试');
+    }
+  }
+
   async findVehiclesByPlate(plate: string, parkName?: string): Promise<{ project: string; rows: DeliyunVehicle[] }> {
     const normalized = normalizePlate(plate);
     if (!isFullPlate(normalized)) throw new BadRequestException('请输入完整车牌后再查询德立云');
@@ -503,7 +537,7 @@ export class DeliyunParkingService {
     return response.data;
   }
 
-  private async h5Get<T>(path: '/pma/card/findPeopleList' | '/pma/card/findParkCards' | '/pma/card/findCardPoolParks' | '/pma/base/findParkGarageList' | '/pma/base/findCardTypeList' | '/pma/base/findCarTypeList', params: Record<string, string>, token: string) {
+  private async h5Get<T>(path: '/pma/record/findCardInLog' | '/pma/record/findCardOutLog' | '/pma/record/findCardChargeLog' | '/pma/card/findPeopleList' | '/pma/card/findParkCards' | '/pma/card/findCardPoolParks' | '/pma/base/findParkGarageList' | '/pma/base/findCardTypeList' | '/pma/base/findCarTypeList', params: Record<string, string>, token: string) {
     const response = await axios.get<DeliyunResponse<T>>(`${PARKING_H5_API}${path}`, {
       params,
       headers: { Cookie: `pmatoken=${token}` },

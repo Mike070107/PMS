@@ -390,6 +390,16 @@ export const parkingQuery = (id: number) =>
     url: `/access-card-issuance/parking/queries/${id}`,
   });
 
+export interface DeliyunMovement {
+  kind: 'entry' | 'exit' | 'charge';
+  inTime: string | null;
+  outTime: string | null;
+  channel: string | null;
+  amount: number | null;
+}
+export const deliyunMovements = (plate: string, startDate: string, endDate: string) =>
+  request<DeliyunMovement[]>({ url: '/access-card-issuance/parking/deliyun/movements?' + new URLSearchParams({ plate, startDate, endDate }) });
+
 export const deliyunVehiclesByPlate = (plate: string) =>
   request<{ project: string; rows: DeliyunVehicle[] }>({
     url: `/access-card-issuance/parking/deliyun/vehicles?plate=${encodeURIComponent(plate)}`,

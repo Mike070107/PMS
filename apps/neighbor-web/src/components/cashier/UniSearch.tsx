@@ -26,6 +26,8 @@ export interface UniVehicle {
   parkingRooms?: string[]; multipleRooms?: boolean; onsiteDatabases?: string[];
 }
 export interface UniCard { id: number; cardNo: string; houseId: number; status?: string }
+import { plateMatchScore } from '@/lib/parking-fields';
+
 export interface UniResult { onsitePhones?: Record<number,string>; addressMatches?: number[]; matchedPhones?: Record<number,string>; plateMatches?: boolean; searchWarning?: string; houses: UniHouse[]; vehicles: UniVehicle[]; accessCards: UniCard[] }
 
 export type UniPick =
@@ -250,6 +252,11 @@ export default function UniSearch({ communities, onPick, onShopPick, onShopClear
     }
     if (my !== pickSeq.current) return;
     if (r.plateMatches) {
+      const ranked = r.vehicles.filter(v => plateMatchScore(v.plateNo, term) > 0)
+        .sort((a,b) => plateMatchScore(b.plateNo, term) - plateMatchScore(a.plateNo, term));
+      if (ranked.length && !ranked[0].openIntakeId && (!ranked[1] || plateMatchScore(ranked[0].plateNo, term) > plateMatchScore(ranked[1].plateNo, term)) &&
+        !Object.keys(r.matchedPhones ?? {}).length && !Object.keys(r.onsitePhones ?? {}).length && !r.addressMatches?.length && !r.accessCards.length)
+        return choose({ kind: 'vehicle', vehicle: ranked[0], all: r });
       if (r.vehicles.length === 1 && !Object.keys(r.matchedPhones ?? {}).length && !Object.keys(r.onsitePhones ?? {}).length && !r.addressMatches?.length && !r.accessCards.length) return choose({ kind: 'vehicle', vehicle: r.vehicles[0], all: r });
       setOpen(true);
       return;
@@ -266,7 +273,7 @@ export default function UniSearch({ communities, onPick, onShopPick, onShopClear
 
   const houseLabel = (h: UniHouse) => formatFullAddress(h.communityName, {lane:h.lane, buildingNo:h.buildingNo, roadName:null}, h.roomNo);
   const noCols = !comms.length || (typed && !filteredComms.length);
-  const resultVehicles = res?.vehicles.filter(v => v.contactPhone?.endsWith(kw) || v.plateNo.toUpperCase().includes(kw.toUpperCase())) ?? [];
+  const resultVehicles = res?.vehicles.filter(v => v.contactPhone?.endsWith(kw) || plateMatchScore(v.plateNo, kw) > 0).sort((a,b) => plateMatchScore(b.plateNo, kw) - plateMatchScore(a.plateNo, kw)) ?? [];
   const resultCards = res?.accessCards.filter(c => c.cardNo.includes(kw)) ?? [];
   const onsiteHouses = res?.houses.filter(h => res.onsitePhones?.[h.id]) ?? [];
   const hasPhoneMatches = !!Object.keys(res?.matchedPhones ?? {}).length || onsiteHouses.length > 0;

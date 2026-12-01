@@ -151,6 +151,16 @@ export function normPlate(p: string): string {
   return (p || '').toString().toUpperCase().replace(/[\s·\-]/g, '');
 }
 
+export function plateMatchScore(plate: string, query: string): number {
+  const value = normPlate(plate), term = normPlate(query);
+  if (!term) return 0;
+  if (value === term) return 5;
+  if (value.slice(1) === term) return 4;
+  if (value.startsWith(term) || value.slice(1).startsWith(term)) return 3;
+  if (value.endsWith(term)) return 2;
+  return value.includes(term) ? 1 : 0;
+}
+
 export interface PlateGroup {
   plate: string;
   rows: ParkingQueryRow[];

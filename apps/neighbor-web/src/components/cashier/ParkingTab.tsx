@@ -126,6 +126,7 @@ export default function ParkingTab({ house, rules, onCart, initialPlate, selecte
   const [hh, setHh] = useState<Household | null>(null);
   const [hhErr, setHhErr] = useState('');
   const [local, setLocal] = useState<{ state: 'idle' | 'loading' | 'done' | 'failed'; rows: ParkingQuery['rows']; error?: string }>({ state: 'idle', rows: [] });
+  const selectionMade = useRef(false);
   const [picked, setPicked] = useState<string[]>([]);
   // 按车牌查到的旧库记录：房号写错（如 198-36-401朋友）也能带出来，旧页就是这么查的
   const [plateRows, setPlateRows] = useState<ParkingQuery['rows']>([]);
@@ -179,6 +180,7 @@ export default function ParkingTab({ house, rules, onCart, initialPlate, selecte
   // 选中住户 → 查德立云（服务端）+ 发起本地旧库查询（现场助手）
   useEffect(() => {
     let alive = true;
+    selectionMade.current = false;
     setLookupDone(false);
     setHh(null); setHhErr(''); setLocal({ state: 'idle', rows: [] }); setPlateRows([]); setPicked([]); setCarts({}); onCart([], false);
     // 德立云（household-parking）可能十几秒；本地旧库查询不依赖它，先发出去，谁先回谁先显示
@@ -335,7 +337,15 @@ export default function ParkingTab({ house, rules, onCart, initialPlate, selecte
   }, [cars.map((c) => c.plate).join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const missPlate = initialPlate && lookupDone && !hhErr && !cars.some(c => normPlate(c.plate) === normPlate(initialPlate)) ? initialPlate : '';
-  const toggle = (pl: string) => setPicked((p) => (p.includes(pl) ? p.filter((x) => x !== pl) : [...p, pl]));
+  useEffect(() => {
+    if (selectionMade.current || !initialPlate || !lookupDone || focusedIntake) return;
+    const match = cars.find(car => car.lots.length && normPlate(car.plate) === normPlate(initialPlate));
+    if (match) { selectionMade.current = true; setPicked([match.plate]); }
+  }, [cars, initialPlate, lookupDone, focusedIntake]);
+  const toggle = (pl: string) => {
+    selectionMade.current = true;
+    setPicked(p => p.includes(pl) ? p.filter(x => x !== pl) : [...p, pl]);
+  };
   const setCart = useCallback((pl: string, c: ParkingCart | null) => setCarts((m) => (m[pl] === c ? m : { ...m, [pl]: c })), []);
   // 要一起收款的新办车牌（付费、还没收过款、没作废）
   const activeId = focusedIntake?.id ?? selectedEntry?.id;
@@ -383,7 +393,7 @@ export default function ParkingTab({ house, rules, onCart, initialPlate, selecte
 
       <div className="card parking-table-scroll" role="region" aria-label={plateOnly ? '本次车辆列表，可左右滚动查看' : '这一户的车辆列表，可左右滚动查看'} tabIndex={0}>
         <table className="tbl park-tbl">
-          <thead><tr><th style={{ width: 40 }}>{cars.length > 1 ? <input type="checkbox" className="ck-lg" checked={allOn} onChange={() => setPicked(allOn ? [] : selectableCars.map((c) => c.plate))} title="全选" /> : null}</th><th>车牌</th><th>车辆类别</th><th>停车场 / 车库</th><th>车位号</th><th>有效期至</th><th>状态</th></tr></thead>
+          <thead><tr><th style={{ width: 40 }}>{cars.length > 1 ? <input type="checkbox" className="ck-lg" checked={allOn} onChange={() => { selectionMade.current = true; setPicked(allOn ? [] : selectableCars.map((c) => c.plate)); }} title="全选" /> : null}</th><th>车牌</th><th>车辆类别</th><th>停车场 / 车库</th><th>车位号</th><th>有效期至</th><th>状态</th></tr></thead>
           <tbody>
             {cars.map((c) => {
               const on = picked.includes(c.plate);
