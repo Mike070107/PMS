@@ -517,10 +517,26 @@ test('最近30笔默认折叠在发卡历史之后、隐藏记录按普通行展
 });
 
 test('发卡历史：personCreatedAt 倒序、全量倒序序号 30..21/20..11、字段升级提示与列头 title', { timeout: 120000 }, async () => {
-  await withPage(async ({ js, click, clickText, waitFor, screenshot }) => {
+  await withPage(async ({ js, call, click, clickText, waitFor, screenshot }) => {
     await waitFor("!!document.querySelector('.findBar')", '门禁发卡页挂载');
     await pickHouse({ click, clickText, waitFor });
     await waitFor("document.querySelectorAll('[data-testid=history-block] tbody tr[data-card-id]').length === 10", '发卡历史第 1 页 10 行');
+    for (const [width,height] of [[1440,900],[390,540]]) {
+      await call('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
+      const layout = await js(`(() => {
+        const table=document.querySelector('[data-testid=history-block] .ac-history-table'), wrap=table.parentElement;
+        const cells=[...table.tHead.rows[0].cells,...table.tBodies[0].rows[0].cells];
+        const singleLine=[3,6,7,14,17,18].every(i=>getComputedStyle(cells[i]).whiteSpace==='nowrap');
+        wrap.scrollLeft=wrap.scrollWidth;
+        const end=table.tHead.rows[0].lastElementChild.getBoundingClientRect().right;
+        return {singleLine,left:wrap.scrollLeft,endVisible:end<=wrap.getBoundingClientRect().right+1,
+          pageFits:document.documentElement.scrollWidth<=innerWidth+1};
+      })()`);
+      assert.ok(layout.singleLine,'时间列标题和日期时间应单行展示');
+      if(width===390) assert.ok(layout.left>0,'窄屏清单可以横向滚动');
+      assert.ok(layout.endVisible && layout.pageFits,'可滚到最后一列且页面本身不溢出');
+    }
+    await call('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
     assert.deepEqual(
       await js("[...document.querySelectorAll('[data-testid=history-block] tbody tr[data-card-id]')].map((row) => row.children[0].textContent.trim().replace(/[▸▾]/g, ''))"),
       ['30', '29', '28', '27', '26', '25', '24', '23', '22', '21'],
