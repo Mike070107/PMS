@@ -12,7 +12,7 @@ test('real authorization entry and registration share mandatory isolated parking
  try{
  browser=await chromium.launch({executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});const page=await browser.newPage({viewport:{width:1440,height:1000}});page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));const origin=`http://127.0.0.1:${server.address().port}`;await page.route('**/*',r=>r.request().url().startsWith(origin)?r.continue():r.abort());
  const state=()=>page.evaluate(()=>structuredClone(window.__garage));const shot=async name=>{await page.waitForFunction(()=>[...document.querySelectorAll('.ant-modal')].filter(e=>e.offsetParent!==null).every(e=>!/zoom-(appear|enter)/.test(e.className)));return page.screenshot({path:path.join(out,`${name}.png`),fullPage:true,animations:'disabled'});};
- async function open(entry='adjust',scenario='success',width=1440){await page.setViewportSize({width,height:1000});await page.goto(`${origin}/?entry=${entry}&scenario=${scenario}`);if(entry==='adjust'){await page.locator('.hsearch input').first().fill('沪ATEST01');await page.getByRole('button',{name:'查询',exact:true}).click();await page.locator('.veh-card').first().getByRole('button',{name:'调整车库授权',exact:true}).click();await page.getByRole('button',{name:'保存车库授权',exact:true}).waitFor();}else await page.locator('.np-garage-option').first().waitFor();}
+ async function open(entry='adjust',scenario='success',width=1440){await page.setViewportSize({width,height:1000});await page.goto(`${origin}/?entry=${entry}&scenario=${scenario}`);if(entry==='adjust'){await page.locator('.hsearch input').first().fill('沪ATEST01');await page.getByRole('button',{name:'查询',exact:true}).click();await page.getByText('展开',{exact:true}).first().click();await page.locator('.veh-card').first().getByRole('button',{name:'调整车库授权',exact:true}).click();await page.getByRole('button',{name:'保存车库授权',exact:true}).waitFor();}else await page.locator('.np-garage-option').first().waitFor();}
 
  for (const [field,width] of [['Owner__owner_Name',1440],['Owner__owner_Add',375]]) {
    await page.setViewportSize({width,height:800}); await page.goto(origin);
@@ -45,6 +45,7 @@ test('real authorization entry and registration share mandatory isolated parking
    assert.deepEqual(done.tasks.map(t=>[t.kind,t.database]),[['delete_vehicle','parking1'],['delete_vehicle','parking2']]);
    assert.deepEqual(done.calls.filter(c=>c.name==='setDeliyunCivilDefenseAuthorization').map(c=>c.data.authorized), scenario==='removeAll'?[false]:[]);
    if (scenario === 'keepCivil') {
+     await page.getByText('展开',{exact:true}).first().click();
      await page.locator('.veh-card').getByRole('button',{name:'调整车库授权'}).click();
      await box('二期人防车库').uncheck();
      await page.getByRole('button',{name:'注销所有车库登记'}).click();

@@ -306,3 +306,8 @@ test('旧库姓名和地址均可精确识别独立商铺建行；不把近似�
   shops.push({...shops[0],id:642});
   for (const r of await service.matchParkingRowsToPms(1,rows)) assert.equal(r.matchedShop,null);
 });
+
+test('二期大车库原始 P_Spaces 车位号随查询回包完整保留', () => {
+  const [row] = sanitizeParkingRows([{ database: 'parking2', fields: { P_plate: '沪ECN325', P_Spaces: '示例-003' } }]);
+  assert.equal(row.fields.P_Spaces, '示例-003');
+});
