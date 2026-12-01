@@ -8380,3 +8380,11 @@
 - 自上次（89c848ce）以来上线的相关提交：
   - 1da82a0e Query Deliyun passage records and prioritize matching vehicle results
 
+## 2026-12-01 14:54 · web · 44e24cce
+
+- 包：`pms-web-20261201-145049.tar.gz`
+- 提交：44e24cce Exercise collapsed vehicle card before editing its contact
+- 自上次（2ddca534）以来上线的相关提交：
+  - 44e24cce Exercise collapsed vehicle card before editing its contact
+  - 1da82a0e Query Deliyun passage records and prioritize matching vehicle results
+
