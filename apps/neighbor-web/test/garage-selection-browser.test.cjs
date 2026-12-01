@@ -24,7 +24,8 @@ test('real authorization entry and registration share mandatory isolated parking
    },field);
    await page.locator('.hsearch input').first().fill('沪ATEST01');
    await page.getByRole('button',{name:'查询',exact:true}).click();
-   await page.getByText('永德路234商铺',{exact:true}).waitFor();
+   await page.getByText('展开',{exact:true}).first().click();
+   await page.getByText('永德路234商铺',{exact:true}).first().waitFor();
    await page.getByText('永德路234号商铺',{exact:true}).waitFor();
    await page.getByText('该商铺尚未关联业主档案').waitFor();
  }

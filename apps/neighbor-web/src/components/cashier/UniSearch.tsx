@@ -336,7 +336,7 @@ export default function UniSearch({ communities, onPick, onShopPick, onShopClear
           <div className="as-sugg">
             {err ? <div className="muted as-empty" style={{ color: 'var(--dang)' }}>{err}</div> : null}
             {busy && res?.onsitePending ? <div role="status" className="muted">现场停车库查询中…</div> : busy ? <SearchLoading /> : null}
-            {empty ? <div className="muted as-empty">没查到「{kw}」。房号可写 228/5/201 或 5/201；电话尾号、车牌尾号至少 4 位</div> : null}
+            {empty ? <div className="muted as-empty">没查到「{kw}」。房号可写 228/5/201 或 5/201；电话尾号或车牌任意连续 4 位及以上</div> : null}
             {res?.searchWarning ? <div className="muted">{res.searchWarning}</div> : null}
             {res && resultVehicles.length > 0 ? (
               <>
@@ -381,7 +381,7 @@ export default function UniSearch({ communities, onPick, onShopPick, onShopClear
     <div ref={box} className="addr-search uni-box" style={{ width, maxWidth: '100%', position: 'relative' }}>
       <HouseAddressPicker communities={communities} value={selectedPath} onChange={setSelectedPath}
         allowShops={!!onShopPick}
-        placeholder={placeholder ?? '房号 / 姓名 / 手机尾号 / 车牌尾号，回车查询'}
+        placeholder={placeholder ?? '房号 / 姓名 / 手机尾号 / 车牌连续四位及以上，回车查询'}
         searchText={browsing ? '' : selectionText ?? text} displayText={selectionText ?? text}
         selectionRevision={selectionRevision} inputRef={input} showCopy={false}
         open={open} onOpenChange={setOpen} extraResults={extraResults} showMatchDetails onlyExtraResults={(busy || !!res?.plateMatches || hasPhoneMatches || addressHouses.length > 0) && typed && !browsing} remoteSearchFeedback={!!extraResults}

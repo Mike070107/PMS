@@ -185,7 +185,7 @@ export interface AccessCardReadiness {
 }
 
 export interface ParkingQueryRow {
-  matchedShop?: { houseId: number; address: string } | null;
+  matchedShop?: { buildingId?: number; houseId: number | null; address: string } | null;
   database: string;
   fields: Record<string, string | number | boolean | null>;
   pmsMatch?: {
@@ -207,7 +207,7 @@ export interface ParkingQueryRow {
       communityId: number | null;
       communityName: string | null;
     } | null;
-    matchedBy: 'phone' | 'room';
+    matchedBy: 'phone' | 'room' | 'name';
   } | null;
   historyRef?: {
     database: string;

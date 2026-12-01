@@ -291,3 +291,18 @@ test('停车查询保留旧库车辆下载状态，允许零值和待下载值',
     assert.deepEqual(row.fields, { Car_Zt: state, P_Effective: '1', P_Download: '0' });
   }
 });
+test('旧库姓名和地址均可精确识别独立商铺建行；不把近似名称或同名歧义套给车辆', async () => {
+  const { AccessCardIssuanceService } = await import('./access-card-issuance.service');
+  const service = Object.create(AccessCardIssuanceService.prototype);
+  const shops = [{id:641, communityId:1, buildingType:'shop', buildingNo:'建行'}];
+  Object.assign(service, { buildingRepo:{find:async()=>shops},houseRepo:{find:async()=>[]},
+    communityRepo:{find:async()=>[{id:1,name:'枫桦景苑一期'}]},userRepo:{find:async()=>[]} });
+  const rows = ['Owner__owner_Name','Owner__owner_Add'].map(key=>({database:'parking1',fields:{[key]:'建行'}}));
+  for (const r of await service.matchParkingRowsToPms(1,rows)) {
+    assert.equal(r.matchedShop?.buildingId,641);
+    assert.equal(r.matchedShop?.houseId,null);
+    assert.equal(r.pmsMatch,null);
+  }
+  shops.push({...shops[0],id:642});
+  for (const r of await service.matchParkingRowsToPms(1,rows)) assert.equal(r.matchedShop,null);
+});

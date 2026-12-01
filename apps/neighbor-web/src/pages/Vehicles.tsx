@@ -359,7 +359,8 @@ function VehicleCard({ plate, rows, cloud, onChanged, expanded, onToggle }: { ex
           <div className="veh-panel-t">旧停车系统信息</div>
           {rows.map((r) => (
             <dl key={r.database} className="veh-dl">
-              <dt>{dbLabel(r.database)} 房号</dt><dd>{field(r.fields, 'room', true) || '—'}</dd>
+              <dt>{dbLabel(r.database)} 车主姓名</dt><dd>{field(r.fields, 'ownerName', true) || '—'}</dd>
+              <dt>房号</dt><dd>{field(r.fields, 'room', true) || '—'}</dd>
               <dt>电话</dt><dd>{field(r.fields, 'phone', true) || '缺电话'}</dd>
               <dt>旧库车型</dt><dd>{field(r.fields, 'vehicleModel') || '未读取'}</dd>
               <dt>车位</dt><dd>{field(r.fields, 'space') || '—'}</dd>
@@ -382,10 +383,10 @@ function VehicleCard({ plate, rows, cloud, onChanged, expanded, onToggle }: { ex
               <dt>业主</dt><dd>{pms.name || '—'}{pms.status === 'disabled' ? <span className="pill s-dang" style={{ marginLeft: 6 }}>已停用</span> : null}</dd>
               <dt>电话</dt><dd>{pms.phone || '—'}</dd>
               <dt>房号</dt><dd>{shop && shop.houseId === pms.houseId ? shop.address : pms.house ? `${pms.house.communityName || ''} ${pms.house.buildingNo}/${pms.house.roomNo}` : '—'}</dd>
-              <dt>匹配方式</dt><dd className="muted">按{pms.matchedBy === 'phone' ? '电话' : '房号'}匹配{pms.contactNote ? ` · ${pms.contactNote}` : ''}</dd>
+              <dt>匹配方式</dt><dd className="muted">按{pms.matchedBy === 'phone' ? '电话' : pms.matchedBy === 'name' ? '姓名' : '房号'}匹配{pms.contactNote ? ` · ${pms.contactNote}` : ''}</dd>
             </dl>
           ) : (
-            shop ? <dl className="veh-dl"><dt>房号</dt><dd>{shop.address}</dd><dt>业主</dt><dd>该商铺尚未关联业主档案</dd></dl> :
+            shop ? <dl className="veh-dl"><dt>匹配商铺</dt><dd>{shop.address}</dd><dt>业主</dt><dd>该商铺尚未关联业主档案</dd></dl> :
             <div className="empty" style={{ padding: '14px 0' }}>未匹配到 PMS 房号 / 业主</div>
           )}
         </div>

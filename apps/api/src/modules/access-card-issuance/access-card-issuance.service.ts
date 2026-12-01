@@ -3492,6 +3492,20 @@ export class AccessCardIssuanceService {
       .map((row) => parkingOwnerJoinedFieldValue(row.fields, ['phone', 'mobile', 'telephone', 'tel', 'ptel', 'ownertel', 'ownermobile', 'ownerphone', '手机', '电话']))
       .map((value) => normalizeParkingPhone(value))
       .filter((value): value is string => Boolean(value))));
+    const labelsByRow = rows.map(row => [
+      parkingOwnerJoinedFieldValue(row.fields, ['ownername', '车主姓名']),
+      parkingOwnerJoinedFieldValue(row.fields, ['owneradd', 'owneraddress', 'address', '地址']),
+    ].filter((value): value is string => !!value && !parkingRoomAddress(value, row.database) && !parkingShopDoor(value)));
+    const labels = [...new Set(labelsByRow.flat())];
+    const namedBuildings = labels.length ? await this.buildingRepo.find({ where: [
+      { tenantId, buildingType: 'shop', buildingNo: In(labels) },
+      { tenantId, buildingType: 'shop', shopName: In(labels) },
+    ] }) : [];
+    const namedShops = labelsByRow.map(values => {
+      const hits = namedBuildings.filter(b => b.buildingType === 'shop' &&
+        (values.includes(b.buildingNo.trim()) || (!!b.shopName && values.includes(b.shopName.trim()))));
+      return hits.length === 1 ? hits[0] : null;
+    });
     const rawRooms = rows.map(row => parkingSnapshotValues(row.fields, row.database).room);
     const rowRooms = rawRooms.map((room, i) => parkingRoomAddress(room, rows[i].database));
     const shopDoors = rawRooms.map(parkingShopDoor);
@@ -3509,6 +3523,9 @@ export class AccessCardIssuanceService {
       const key = parkingPmsBuildingKey(building.lane, building.buildingNo);
       return (key != null && buildingKeys.has(key)) || shopKeys.has(shopBuildingKey(building));
     });
+    for (const shop of namedShops) {
+      if (shop && !roomBuildings.some(b => b.id === shop.id)) roomBuildings.push(shop);
+    }
     const roomBuildingIds = roomBuildings.map((building) => building.id);
     const roomHouses = roomBuildingIds.length
       ? await this.houseRepo.find({ where: { tenantId, buildingId: In(roomBuildingIds) } })
@@ -3547,17 +3564,22 @@ export class AccessCardIssuanceService {
     for (const [key, candidates] of shopHouses) {
       if (candidates.length === 1) roomHouseByKey.set(key, candidates[0]);
     }
-    const roomHouseIds = Array.from(new Set(Array.from(roomHouseByKey.values()).map((house) => house.id)));
+    const namedShopHouses = namedShops.map(shop => {
+      const hits = shop ? roomHouses.filter(h => h.buildingId === shop.id && !h.archivedAt) : [];
+      return hits.length === 1 ? hits[0] : null;
+    });
+    const roomHouseIds = [...new Set([...roomHouseByKey.values(), ...namedShopHouses].flatMap(h => h ? [h.id] : []))];
 
-    const [phoneUsers, roomUsers] = await Promise.all([
+    const [phoneUsers, roomUsers, nameUsers] = await Promise.all([
       phones.length
         ? this.userRepo.find({ where: { tenantId, phone: In(phones), role: UserRole.OWNER } })
         : Promise.resolve([]),
       roomHouseIds.length
         ? this.userRepo.find({ where: { tenantId, houseId: In(roomHouseIds), role: UserRole.OWNER } })
         : Promise.resolve([]),
+      labels.length ? this.userRepo.find({ where: { tenantId, role: UserRole.OWNER, status: UserStatus.ACTIVE, name: In(labels) } }) : Promise.resolve([]),
     ]);
-    const users = Array.from(new Map([...phoneUsers, ...roomUsers].map((user) => [user.id, user])).values())
+    const users = Array.from(new Map([...phoneUsers, ...roomUsers, ...nameUsers].map((user) => [user.id, user])).values())
       .sort((left, right) => {
         const statusOrder = Number(right.status === UserStatus.ACTIVE) - Number(left.status === UserStatus.ACTIVE);
         return statusOrder || right.updatedAt.getTime() - left.updatedAt.getTime() || right.id - left.id;
@@ -3604,15 +3626,21 @@ export class AccessCardIssuanceService {
       const rawPhone = parkingOwnerJoinedFieldValue(row.fields, ['phone', 'mobile', 'telephone', 'tel', 'ptel', 'ownertel', 'ownermobile', 'ownerphone', '手机', '电话']);
       const door = shopDoors[index];
       const address = door ?? rowRooms[index];
-      const matchedHouse = address ? roomHouseByKey.get(address.key) : undefined;
+      const namedShop = address ? null : namedShops[index];
+      const matchedHouse = address ? roomHouseByKey.get(address.key) : namedShopHouses[index];
       const phoneUser = rawPhone ? byPhone.get(normalizeParkingPhone(rawPhone) ?? '') : undefined;
       const roomUser = matchedHouse ? byHouse.get(matchedHouse.id) : undefined;
       // 旧停车库电话可能多年未更新；完整房号或由数据库确定弄号的两段房号更能定位房产。
       // 房号和电话冲突时优先房号，防止把车辆资料挂到同号码的其他业主名下。
-      const user = roomUser ?? (door ? undefined : phoneUser);
+      const names = nameUsers.filter(u => u.name && labelsByRow[index].includes(u.name));
+      const nameUser = names.length === 1 ? names[0] : undefined;
+      const user = roomUser ?? (door || namedShop ? undefined : phoneUser ?? nameUser);
       return {
         ...row,
-        matchedShop: door && matchedHouse ? { houseId: matchedHouse.id, address: door.road + door.number + '号商铺' } : null,
+        matchedShop: door && matchedHouse ? { houseId: matchedHouse.id, address: door.road + door.number + '号商铺' } : namedShop ? {
+          houseId: matchedHouse?.id ?? null, buildingId: namedShop.id,
+          address: [communityById.get(namedShop.communityId)?.name, namedShop.shopName || namedShop.buildingNo].filter(Boolean).join(' · '),
+        } : null,
         pmsMatch: user ? (() => {
           const house = user.houseId ? houseById.get(user.houseId) : undefined;
           const building = house ? buildingById.get(house.buildingId) : undefined;
@@ -3636,7 +3664,7 @@ export class AccessCardIssuanceService {
             communityId: community?.id ?? null,
             communityName: community?.name ?? null,
           } : null,
-          matchedBy: roomUser ? 'room' as const : 'phone' as const,
+          matchedBy: roomUser ? 'room' as const : phoneUser ? 'phone' as const : 'name' as const,
           };
         })() : null,
         historyRef: {

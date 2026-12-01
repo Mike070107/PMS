@@ -255,7 +255,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
     const card = normSearch(cardRaw);
     const uniq = <T extends { id: number }>(a: T[], b: T[]) => [...a, ...b].filter((x, i, arr) => arr.findIndex((y) => y.id === x.id) === i);
     const merged: SearchResult = { houses: uniq(park.houses, card.houses), vehicles: uniq(park.vehicles, card.vehicles), accessCards: uniq(park.accessCards, card.accessCards) };
-    const matches = (plate: string) => fullPlate ? plate.toUpperCase() === term : plate.toUpperCase().endsWith(term);
+    const matches = (plate: string) => fullPlate ? plate.toUpperCase() === term : plate.toUpperCase().includes(term);
     const onsitePhones: Record<number, string> = {};
     const matchedPhones: Record<number, string> = {};
     if (/^\d{4,}$/.test(term)) {
@@ -731,7 +731,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
           }}
           onShopClear={() => { if (pickedShop) applyHouse(null, null); }}
           search={searchByQ as (kw: string) => Promise<UniPick['all']>}
-          placeholder="房号 / 商铺 / 姓名 / 手机尾号 / 车牌尾号，回车查询"
+          placeholder="房号 / 商铺 / 姓名 / 手机尾号 / 车牌连续四位及以上，回车查询"
         />
       </div> : null}
 

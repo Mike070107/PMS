@@ -15,6 +15,7 @@ type Fields = Record<string, string | number | boolean | null>;
 
 const ALIASES = {
   plate: ['carno', 'carcode', 'carnumber', 'plateno', 'plate', 'license', '车牌'],
+  ownerName: ['ownername', '车主姓名'],
   room: ['ownername', 'roomno', 'owneradd', 'address', 'room', '房号', '地址'],
   phone: ['mobile', 'ownertel', 'ownerphone', '手机', '电话'],
   space: ['parkno', 'parkingno', 'spaceno', 'berth', 'garage', 'pspaces', '车位', '地库'],
