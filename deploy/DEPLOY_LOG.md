@@ -8409,3 +8409,10 @@
 - 自上次（304a7594）以来上线的相关提交：
   - babe1beb Speed up vehicle searches and show berth receipt cashiers
 
+## 2026-12-01 23:04 · web · 82e9512e
+
+- 包：`pms-web-20261201-230016.tar.gz`
+- 提交：82e9512e Improve vehicle search, partial parking results and single-plate renewals
+- 自上次（babe1beb）以来上线的相关提交：
+  - 82e9512e Improve vehicle search, partial parking results and single-plate renewals
+
