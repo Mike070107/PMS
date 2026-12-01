@@ -88,23 +88,26 @@ export default function Vehicles() {
   const timer = useRef<number | null>(null);
 
   const searchGeneration = useRef(0);
+  const pendingTerm = useRef<string | null>(null);
   useEffect(() => () => { searchGeneration.current++; if (timer.current) window.clearTimeout(timer.current); }, []);
 
-  const poll = useCallback(async (id: number, left: number, generation: number) => {
+  const poll = useCallback(async (id: number, attempt: number, generation: number) => {
     if (generation !== searchGeneration.current) return;
-    if (left <= 0) { setPolling(false); setErr('停车库查询超时，现场网关可能不在线'); return; }
+    if (attempt >= 22) { pendingTerm.current = null; setPolling(false); setErr('停车库查询超时，现场网关可能不在线'); return; }
     try {
       const q = await accessCardIssuance.parkingQuery(id);
       if (generation !== searchGeneration.current) return;
       setQuery(q);
       if (q.status === 'completed' || q.status === 'failed') {
+        pendingTerm.current = null;
         setPolling(false);
         if (q.status === 'failed') setErr(q.error || '查询失败');
         return;
       }
-      timer.current = window.setTimeout(() => void poll(id, left - 1, generation), 1500);
+      timer.current = window.setTimeout(() => void poll(id, attempt + 1, generation), attempt === 0 ? 700 : attempt === 1 ? 1000 : 1500);
     } catch (e) {
       if (generation !== searchGeneration.current) return;
+      pendingTerm.current = null;
       setPolling(false);
       setErr(e instanceof Error ? e.message : '查询失败');
     }
@@ -112,7 +115,9 @@ export default function Vehicles() {
 
   const search = async (kwOverride?: string) => {
     const kw = (kwOverride ?? term).trim();
-    if (!kw) return;
+    const key = kw.toUpperCase();
+    if (!kw || pendingTerm.current === key) return;
+    pendingTerm.current = key;
     const generation = ++searchGeneration.current;
     if (timer.current) window.clearTimeout(timer.current);
     setErr('');
@@ -125,13 +130,15 @@ export default function Vehicles() {
       if (generation !== searchGeneration.current) return;
       setQuery(created);
       if (created.status === 'completed' || created.status === 'failed') {
+        pendingTerm.current = null;
         setPolling(false);
         if (created.status === 'failed') setErr(created.error || '查询失败');
         return;
       }
-      timer.current = window.setTimeout(() => void poll(created.id, 20, generation), 1200);
+      timer.current = window.setTimeout(() => void poll(created.id, 0, generation), 400);
     } catch (e) {
       if (generation !== searchGeneration.current) return;
+      pendingTerm.current = null;
       setPolling(false);
       setErr(e instanceof Error ? e.message : '提交查询失败');
     }

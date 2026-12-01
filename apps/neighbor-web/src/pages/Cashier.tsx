@@ -248,7 +248,8 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
     const earlyOnsite = plateFragment ? readOnsite() : null;
     const [parkRaw, cardRaw] = await Promise.all([
       request<unknown>({ url: '/business/search', query: { q: kw, serviceType: 'parking_monthly' } }),
-      request<unknown>({ url: '/business/search', query: { q: kw, serviceType: 'access_card' } }),
+      embeddedRenewalPlate && fullPlate && term === embeddedRenewalPlate.trim().toUpperCase() ? [] :
+        request<unknown>({ url: '/business/search', query: { q: kw, serviceType: 'access_card' } }),
     ]);
     const park = normSearch(parkRaw);
     const card = normSearch(cardRaw);
@@ -404,7 +405,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
       merged.plateMatches = true;
     }
     return merged;
-  }, [communities]);
+  }, [communities, embeddedRenewalPlate]);
 
   const loadBills = (h: HouseHit) => {
     const revision = navigationRevision.current;

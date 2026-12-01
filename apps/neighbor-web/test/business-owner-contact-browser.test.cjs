@@ -22,7 +22,7 @@ test('新车登记业主信息只读；正式收银/公寓/已存车牌/续费�
  window.__entryCalls=[];
  export const uploadBlobTo=async()=>{throw Error('禁止在联系人只读入口测试上传附件');};
  const plateMode=location.pathname==='/plate-only';export const address={tree:async()=>plateMode?[{...tree[0],id:2,name:'枫桦景苑二期'}]:tree};export const repairs=new Proxy({}, {get:(_,name)=>async()=>{throw Error('不应调用报修写入 '+String(name));}});
- export const accessCardIssuance=new Proxy({}, {get:(_,name)=>async(...args)=>{window.__entryCalls.push({methodName:String(name),args});if(plateMode&&name==='createParkingQuery')return {id:704,status:'completed',rows:[{database:'parking2',fields:{P_id:19,P_plate:'沪AAV7788',P_Effective:'0000000000100',Owner__owner_Name:'198/23/102测试姓名',End_Time:'2026-12-31'}}]};if(name==='deliyunVehiclesByPlate')return {rows:[]};if(name==='createParkingQuery'||name==='parkingQuery')return {id:1,status:'completed',term:'沪A00001',rows:[fixtureRow]};return {rows:[],status:'completed'};}});
+ export const accessCardIssuance=new Proxy({}, {get:(_,name)=>async(...args)=>{window.__entryCalls.push({methodName:String(name),args});if(plateMode&&name==='createParkingQuery')return {id:704,status:'completed',rows:[{database:'parking2',fields:{P_id:19,P_plate:'沪AAV7788',P_Effective:'0000000000100',Owner__owner_Name:'198/23/102测试姓名',End_Time:'2026-12-31'}}]};if(name==='deliyunVehiclesByPlate')return {rows:[]};if(location.pathname==='/vehicles' && name==='createParkingQuery')return {id:1,status:'pending',term:args[0],rows:[]};if(name==='createParkingQuery'||name==='parkingQuery')return {id:1,status:'completed',term:'沪A00001',rows:[fixtureRow]};return {rows:[],status:'completed'};}});
  export async function request({url,method='GET',query={},data={}}){window.__entryCalls.push({url,method,query,data});
  if(url==='/owners-mgmt/business-contacts')return [structuredClone(owner)];
  if(url==='/owners-mgmt/1/business-contact'&&method==='PATCH'){Object.assign(owner,data);owner.phoneActivity=data.confirmedPhones.map(phone=>({phone,last_confirmed_at:'2026-11-12T00:00:00Z',confirmation_source:data.source}));return structuredClone(owner);}
@@ -38,7 +38,7 @@ test('新车登记业主信息只读；正式收银/公寓/已存车牌/续费�
  if(url==='/access-card-issuance/cards/history')return {status:'completed',rows:[{id:17,sequence:1,icCardNo:'00007777',roomLabel:'3/101',source:'legacy',communityId:1}],refreshedAt:'2026-11-20T02:00:00Z'};
  if(plateMode&&url==='/business/search')return {houses:[],vehicles:[],accessCards:[]};if(url==='/business/search')return {houses:[house],vehicles:location.pathname==='/inline-renew'?[{id:7,plateNo:'沪A00001',houseId:1}]:[],accessCards:[]};
  if(url==='/business/parking-spaces'||/^\\/vehicle-intakes\\/\\d+\\/parking-spaces$/.test(url))return {rows:[]};
- if(plateMode&&url==='/business/rules')return [{id:4,serviceType:'parking_monthly',enabled:true,communityId:2,unitPriceCents:15000,name:'住户车1',config:{}}];if(url==='/business/rules')return location.pathname==='/inline-renew'?[{id:4,serviceType:'parking_monthly',enabled:true,communityId:1,unitPriceCents:15000,name:'住户车1',config:{vehicleClass:'住户车1'}}]:[];if(plateMode&&url==='/business/household-parking')throw Error('无房号不能按虚构房屋查询');if(url==='/business/household-parking')return {room:'3/101',roomTerm:'3/101',targets:[],localDatabases:location.pathname==='/inline-renew'?['parking2']:[],deliyun:[]};
+ if(plateMode&&url==='/business/rules')return [{id:4,serviceType:'parking_monthly',enabled:true,communityId:2,unitPriceCents:15000,name:'住户车1',config:{}}];if(url==='/business/rules')return location.pathname==='/inline-renew'?[{id:4,serviceType:'parking_monthly',enabled:true,communityId:1,unitPriceCents:15000,name:'住户车1',config:{vehicleClass:'住户车1'}}]:[];if(plateMode&&url==='/business/household-parking')throw Error('无房号不能按虚构房屋查询');if(url==='/business/household-parking')return {room:'3/101',roomTerm:'3/101',targets:[],localDatabases:location.pathname==='/inline-renew'?['parking2']:[],boundPlates:['沪T99999'],deliyun:[]};
  if(url==='/fees/cashier/payment-methods')return ['cash'];
  if(url==='/fees/houses/1')return {standards:[]};
  if(url.includes('/today')||url.includes('/history')||url.includes('/bills'))return {rows:[],total:0,totalCents:0};
@@ -57,8 +57,14 @@ test('新车登记业主信息只读；正式收银/公寓/已存车牌/续费�
  await page.goto(origin+'/'+(entry==='vehicle-existing'?'vehicles':entry)+(entry==='cashier'?'?intakeId=1':''));
  if(entry==='apartment'){await page.locator('.ant-select').filter({has:page.getByText('选择房号',{exact:true})}).getByRole('combobox').click();await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({hasText:/^101室?$/}).click();}
  if(entry==='vehicles'){await page.getByRole('button',{name:'新车登记',exact:true}).click();const picker=page.locator('.hp').getByRole('combobox');await picker.fill('101');await picker.press('Enter');}
-  if(entry==='vehicle-existing'){await page.locator('.addr-search').getByRole('combobox').fill('沪A00001');await page.getByRole('button',{name:'查询',exact:true}).click();const card=page.locator('.veh-card .veh-head[aria-expanded="false"]').first();
+  if(entry==='vehicle-existing'){const search=page.locator('.addr-search').getByRole('combobox');
+    await search.fill('0001');
+    await page.getByRole('button',{name:'查询',exact:true}).click();
+    await search.press('Enter');
+    await search.press('Enter');
+const card=page.locator('.veh-card .veh-head[aria-expanded="false"]').first();
     await card.waitFor();
+    assert.equal(await page.evaluate(()=>window.__entryCalls.filter(c=>c.methodName==='createParkingQuery').length),1,'尾号查询中重复提交只建一个任务');
     assert.equal(await page.evaluate(()=>window.__entryCalls.filter(call=>call.methodName==='deliyunVehiclesByPlate').length),0);
     await card.click();
     await page.waitForFunction(()=>window.__entryCalls.some(call=>call.methodName==='deliyunVehiclesByPlate'));
@@ -85,6 +91,9 @@ test('新车登记业主信息只读；正式收银/公寓/已存车牌/续费�
  await page.goto(origin+'/inline-renew');
  const renewal=page.getByRole('dialog',{name:'续期收费 · 沪A00001'});
  await renewal.getByRole('row',{name:/沪A00001/}).getByRole('checkbox').check();
+ const renewalCalls=await page.evaluate(()=>window.__entryCalls);
+ assert.deepEqual(renewalCalls.filter(c=>c.methodName==='createParkingQuery').map(c=>c.args[0]),['沪A00001']);
+ assert.equal(renewalCalls.filter(c=>c.url==='/business/search' && c.query?.serviceType==='access_card').length,0);
  const dateInput=renewal.getByLabel('收费日期',{exact:true});
  const shanghaiDay=await page.evaluate(()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()));
  assert.equal(await dateInput.inputValue(),shanghaiDay);

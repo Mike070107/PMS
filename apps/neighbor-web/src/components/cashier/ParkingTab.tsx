@@ -125,7 +125,7 @@ export default function ParkingTab({ house, rules, onCart, initialPlate, selecte
   const plateOnly = house.id == null && !house.shopBuildingId;
   const [hh, setHh] = useState<Household | null>(null);
   const [hhErr, setHhErr] = useState('');
-  const [local, setLocal] = useState<{ state: 'idle' | 'loading' | 'done' | 'failed'; rows: ParkingQuery['rows']; error?: string }>({ state: 'idle', rows: [] });
+  const [local, setLocal] = useState<{ state: 'idle' | 'loading' | 'done' | 'partial' | 'failed'; rows: ParkingQuery['rows']; error?: string }>({ state: 'idle', rows: [] });
   const selectionMade = useRef(false);
   const [picked, setPicked] = useState<string[]>([]);
   // 按车牌查到的旧库记录：房号写错（如 198-36-401朋友）也能带出来，旧页就是这么查的
@@ -202,38 +202,47 @@ export default function ParkingTab({ house, rules, onCart, initialPlate, selecte
             return q;
           };
           // 两路各回各显示：按车牌那条先回来就先出这辆车，房号那条回来再补本户其它车
+          let completed = 0;
+          const failures: string[] = [];
+          async function track(label: string, lookup: () => Promise<void>) {
+            try { await lookup(); completed++; }
+            catch (error) { failures.push(label + '：' + (error instanceof Error ? error.message : '查询失败')); }
+          }
           const queried = new Set<string>();
-          async function queryPlate(value: string) {
+          async function queryPlate(value: string, label: string) {
             const plate = normPlate(value);
             if (!plate || queried.has(plate) || !alive) return;
             queried.add(plate);
-            const result = await poll(plate);
-            if (!alive) return;
-            if (result.status !== 'completed') throw new Error(result.error || '车牌查询未完成，请重查');
-            const exact = result.rows.filter(row => normPlate(field(row.fields, /^p_plate$/i) || '') === plate);
-            setPlateRows(rows => [...rows, ...exact.map(row => ({ ...row, queryId: result.id }))]);
+            await track(label + ' ' + plate, async () => {
+              const result = await poll(plate);
+              if (!alive) return;
+              if (result.status !== 'completed') throw new Error(result.error || '车牌查询未完成，请重查');
+              const exact = result.rows.filter(row => normPlate(field(row.fields, /^p_plate$/i) || '') === plate);
+              setPlateRows(rows => [...rows, ...exact.map(row => ({ ...row, queryId: result.id }))]);
+            });
           }
           const room = roomTermOf(house);
-          const roomJob = /^\d+(?:\/\d+){1,2}$/.test(room) ? poll(room).then(result => {
+          const singlePlateRenewal = !!(renewalOnly && initialPlate);
+          const roomJob = !singlePlateRenewal && /^\d+(?:\/\d+){1,2}$/.test(room) ? track('房号 ' + room, async () => {
+            const result = await poll(room);
             if (!alive) return;
             if (result.status !== 'completed') throw new Error(result.error || '现场停车库查询未完成，请重查');
-            setLocal({ state: 'done', rows: result.rows.map(row => ({ ...row, queryId: result.id })) });
+            setLocal({ state: 'loading', rows: result.rows.map(row => ({ ...row, queryId: result.id })) });
           }) : Promise.resolve();
           const boundJob = household.then(async data => {
-            if (!data?.localDatabases.length) return;
-            for (const plate of data.boundPlates || []) await queryPlate(plate);
+            if (singlePlateRenewal || !data?.localDatabases.length) return;
+            for (const plate of data.boundPlates || []) await queryPlate(plate, '绑定车牌');
           });
-          const outcomes = await Promise.allSettled([roomJob, boundJob, initialPlate ? queryPlate(initialPlate) : Promise.resolve()]);
+          await Promise.all([roomJob, boundJob, initialPlate ? queryPlate(initialPlate, '所选车牌') : Promise.resolve()]);
           if (!alive) return;
-          const failed = outcomes.find(o => o.status === 'rejected');
-          if (failed?.status === 'rejected') setLocal(prev => ({ ...prev, state: 'failed', error: String(failed.reason?.message || '车牌查询失败') }));
+          if (failures.length) setLocal(prev => ({ ...prev, state: completed ? 'partial' : 'failed', error: failures.join('；') }));
           else { setLocal(prev => ({ ...prev, state: 'done' })); setLookupDone(true); }
         } catch (e) { if (alive) setLocal({ state: 'failed', rows: [], error: e instanceof Error ? e.message : '现场库查询失败' }); }
       }
     })();
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [house.id, initialPlate, reload]);
+  }, [house.id, initialPlate, renewalOnly, reload]);
 
   const lookupPlates = [...new Set([
     ...[...local.rows,...plateRows].map(row => normPlate(field(row.fields, /^p_plate$/i) || '')),
@@ -325,7 +334,9 @@ export default function ParkingTab({ house, rules, onCart, initialPlate, selecte
         });
       }
     }
-    return [...map.values()].filter(car => !renewalOnly || normPlate(car.plate) === normPlate(initialPlate || '')).sort((a, b) => a.plate.localeCompare(b.plate));
+    return [...map.values()].filter(car => !renewalOnly || normPlate(car.plate) === normPlate(initialPlate || '')).sort((a, b) =>
+      Number(normPlate(b.plate) === normPlate(initialPlate || '')) - Number(normPlate(a.plate) === normPlate(initialPlate || '')) ||
+      a.plate.localeCompare(b.plate));
   }, [hh, local.rows, plateRows, house, initialPlate, selectedVehicle, cardSpaces, spaceKey, renewalOnly, plateOnly, ambiguousDatabases]);
 
   useEffect(() => {
@@ -338,10 +349,10 @@ export default function ParkingTab({ house, rules, onCart, initialPlate, selecte
 
   const missPlate = initialPlate && lookupDone && !hhErr && !cars.some(c => normPlate(c.plate) === normPlate(initialPlate)) ? initialPlate : '';
   useEffect(() => {
-    if (selectionMade.current || !initialPlate || !lookupDone || focusedIntake) return;
+    if (selectionMade.current || !initialPlate || (!lookupDone && local.state !== 'partial') || focusedIntake) return;
     const match = cars.find(car => car.lots.length && normPlate(car.plate) === normPlate(initialPlate));
     if (match) { selectionMade.current = true; setPicked([match.plate]); }
-  }, [cars, initialPlate, lookupDone, focusedIntake]);
+  }, [cars, initialPlate, lookupDone, local.state, focusedIntake]);
   const toggle = (pl: string) => {
     selectionMade.current = true;
     setPicked(p => p.includes(pl) ? p.filter(x => x !== pl) : [...p, pl]);
@@ -382,13 +393,14 @@ export default function ParkingTab({ house, rules, onCart, initialPlate, selecte
         </div>
       ) : null}
         <span className="tag mute">{plateOnly
-          ? local.state === 'done' ? '现场查询完成' : local.state === 'failed' ? '现场查询失败' : '查询中'
+          ? local.state === 'done' ? '现场查询完成' : local.state === 'partial' ? '现场查询部分完成' : local.state === 'failed' ? '现场查询失败' : '查询中'
           : hh ? (hh.targets.length ? hh.targets.map((t) => t.label).join(' · ') : '本小区未接停车系统') : '查询中'}</span>
         <button className="btn g sm" style={{ marginLeft: 'auto' }} disabled={loadingAny} onClick={() => setReload((n) => n + 1)}><Icon name="refresh" size={14} />重查</button>
       </div>
 
       {hhErr ? <div className="note2" style={{ color: 'var(--dang)' }}><Icon name="alert" />车辆查询失败：{hhErr}</div> : null}
       {deliyunFails.map((d) => <div key={d.park} className="note2" style={{ color: 'var(--dang)', marginBottom: 6 }}><Icon name="alert" />{d.label}（德立云）没查成：{d.error}。不代表没有车，请点「重查」。</div>)}
+      {local.state === 'partial' && <div className="note2" role="status"><Icon name="alert" />本地停车库已返回部分结果。未完成的查询：{local.error}。可点「重查」补全清单。</div>}
       {local.state === 'failed' ? <div className="note2" style={{ color: 'var(--dang)', marginBottom: 6 }}><Icon name="alert" />本地停车库没查成：{local.error}。不代表没有车。</div> : null}
 
       <div className="card parking-table-scroll" role="region" aria-label={plateOnly ? '本次车辆列表，可左右滚动查看' : '这一户的车辆列表，可左右滚动查看'} tabIndex={0}>
