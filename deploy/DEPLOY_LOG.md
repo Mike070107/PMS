@@ -8402,3 +8402,10 @@
 - 自上次（1da82a0e）以来上线的相关提交：
   - babe1beb Speed up vehicle searches and show berth receipt cashiers
 
+## 2026-12-01 22:38 · web · babe1beb
+
+- 包：`pms-web-20261201-223256.tar.gz`
+- 提交：babe1beb Speed up vehicle searches and show berth receipt cashiers
+- 自上次（304a7594）以来上线的相关提交：
+  - babe1beb Speed up vehicle searches and show berth receipt cashiers
+
