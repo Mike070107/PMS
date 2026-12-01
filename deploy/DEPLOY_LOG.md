@@ -8366,3 +8366,10 @@
   - 89c848ce 换牌经经理审批后同步原车库授权和车位并纳入待处理
   - 426e79ae 修复待处理菜单漏算亲情车和待收款登记的角标
 
+## 2026-12-01 14:18 · web · 2ddca534
+
+- 包：`pms-web-20261201-141715.tar.gz`
+- 提交：2ddca534 Add vehicle movement query to parking actions
+- 自上次（89c848ce）以来上线的相关提交：
+  - 2ddca534 Add vehicle movement query to parking actions
+
