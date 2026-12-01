@@ -8416,3 +8416,10 @@
 - 自上次（babe1beb）以来上线的相关提交：
   - 82e9512e Improve vehicle search, partial parking results and single-plate renewals
 
+## 2026-12-01 23:15 · api · e99e9aeb
+
+- 包：`pms-api-fast-20261201-231252.tar.gz`
+- 提交：e99e9aeb 识别旧库车主和商铺名称，保留车牌中段搜索结果
+- 自上次（babe1beb）以来上线的相关提交：
+  - e99e9aeb 识别旧库车主和商铺名称，保留车牌中段搜索结果
+
