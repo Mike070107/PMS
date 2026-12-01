@@ -59,7 +59,7 @@ function record(file, data) {
   writeFileSync(file, JSON.stringify(data, null, 2) + '\n');
 }
 export function evidenceMatches(evidence, hash) { return evidence?.passed === true && evidence.inputHash === hash; }
-export function parkingChanges(files) { return files.some(file => /Parking|parking|access-card|shared-types|api-client/.test(file)); }
+export function parkingChanges(files) { return files.some(file => /Parking|parking|access-card|shared-types|api-client|neighbor-web\/src\/(?:pages\/(?:Cashier|Vehicles)\.tsx|components\/cashier\/)|modules\/business\/business\.service/.test(file)); }
 export function feeChanges(files) { return files.some(file => /FeeTemplate|FeesPage|ApartmentCashier|modules\/fees\/|FeeTemplates|apartment-cashier/.test(file)); }
 const sharedRecoveryInput = file => /^(pnpm-lock\.yaml|package\.json|packages\/(shared-types|api-client)\/|apps\/(api|neighbor-web)\/package\.json|deploy\/release-check\.)/.test(file);
 export function propertyArchiveChanges(files) {
@@ -166,12 +166,13 @@ async function check(target, commit) {
   if (parkingChanges(changes) || changes.includes('unmarked')) {
     // 本组是 Web/API 契约测试；助手自己的构建和 SelfTest 由助手发布脚本验收。
     const hash = sha(fingerprint('api') + fingerprint('web'));
-    const file = join(EVIDENCE, `parking-${hash}.json`);
+    const file = join(EVIDENCE, `parking-v2-${hash}.json`);
     if (existsSync(file) && evidenceMatches(JSON.parse(readFileSync(file, 'utf8')), hash)) {
       console.log('复用同源码停车回归证据');
     } else {
       run('pnpm --filter @pms/api test:access-card');
       run('pnpm --filter @pms/api test:parking-owner');
+      run('node --test apps/neighbor-web/test/cashier-plate-visibility-browser.test.cjs apps/neighbor-web/test/garage-selection-browser.test.cjs');
       record(file, { passed: true, inputHash: hash, commit, testedAt: new Date().toISOString(), scope: 'isolated API tests; not field SQL/hardware' });
     }
   }

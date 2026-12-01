@@ -23,6 +23,7 @@ test('按相关路径选择回归；纯文档不制造助手新版本', () => {
   assert.equal(feeChanges(['docs/fees.md']),false);
   assert.equal(parkingChanges(['apps/admin-web/src/pages/ParkingManagementPage.tsx']), true);
   assert.equal(parkingChanges(['apps/api/src/modules/access-card-issuance/dto.ts']), true);
+  for (const entry of ['pages/Cashier.tsx', 'pages/Vehicles.tsx', 'components/parking/RenewSheet.tsx', 'components/cashier/UniSearch.tsx']) assert.equal(parkingChanges(['apps/neighbor-web/src/' + entry]), true, entry);
   assert.equal(parkingChanges(['apps/admin-web/src/pages/OtherPage.tsx']), false);
   assert.equal(productionInput('docs/file.md'), false);
   assert.equal(assistantInput('tools/data-sync-assistant-v2/publish-update.ps1'), false);
