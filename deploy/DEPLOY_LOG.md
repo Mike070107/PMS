@@ -8395,3 +8395,10 @@
 - 自上次（44e24cce）以来上线的相关提交：
   - 304a7594 Keep access card timestamps on one line in a horizontally scrollable list
 
+## 2026-12-01 22:34 · api · babe1beb
+
+- 包：`pms-api-fast-20261201-223256.tar.gz`
+- 提交：babe1beb Speed up vehicle searches and show berth receipt cashiers
+- 自上次（1da82a0e）以来上线的相关提交：
+  - babe1beb Speed up vehicle searches and show berth receipt cashiers
+
