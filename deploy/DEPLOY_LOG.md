@@ -8388,3 +8388,10 @@
   - 44e24cce Exercise collapsed vehicle card before editing its contact
   - 1da82a0e Query Deliyun passage records and prioritize matching vehicle results
 
+## 2026-12-01 22:25 · web · 304a7594
+
+- 包：`pms-web-20261201-222433.tar.gz`
+- 提交：304a7594 Keep access card timestamps on one line in a horizontally scrollable list
+- 自上次（44e24cce）以来上线的相关提交：
+  - 304a7594 Keep access card timestamps on one line in a horizontally scrollable list
+
