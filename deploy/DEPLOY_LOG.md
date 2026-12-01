@@ -8373,3 +8373,10 @@
 - 自上次（89c848ce）以来上线的相关提交：
   - 2ddca534 Add vehicle movement query to parking actions
 
+## 2026-12-01 14:45 · api · 1da82a0e
+
+- 包：`pms-api-fast-20261201-144413.tar.gz`
+- 提交：1da82a0e Query Deliyun passage records and prioritize matching vehicle results
+- 自上次（89c848ce）以来上线的相关提交：
+  - 1da82a0e Query Deliyun passage records and prioritize matching vehicle results
+
