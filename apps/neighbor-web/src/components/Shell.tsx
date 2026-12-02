@@ -1,3 +1,4 @@
+import PersonalNotifications from './PersonalNotifications';
 import { useEffect, useMemo, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { auth, useSession } from '@/lib/auth';
@@ -99,6 +100,7 @@ export default function Shell() {
   const nav = useNavigate();
   const [cmdk, setCmdk] = useState(false);
   const [q, setQ] = useState('');
+  const [bellOpen,setBellOpen]=useState(false);
   const [unread, setUnread] = useState(0);
   // 当前页 key：优先按路由前缀匹配（/parking/main 要算到 garage-main，而不是首段 parking）
   const page = (NAV.find((n) => n.to && (loc.pathname === n.to || loc.pathname.startsWith(`${n.to}/`)))?.key) || PAGE_OF(loc.pathname);
@@ -290,10 +292,11 @@ export default function Shell() {
           </button> : null}
           <ThemePicker mobile/>
           <button className="btn" title="意见与建议" aria-label="意见与建议" onClick={() => setFeedbackOpen(true)}><Icon name="edit" size={17} /><span className="fb-entry-label">意见与建议</span></button>
-          <button className="ib" title="通知" onClick={() => { window.location.href = '/dashboard'; }}>
+          <button className="ib" title="通知" aria-label={`我的通知，${unread}条未读`} onClick={() => setBellOpen(true)}>
             <Icon name="bell" />
             {unread ? <span className="dot" /> : null}
           </button>
+          {bellOpen&&<PersonalNotifications key={session.generation} close={()=>setBellOpen(false)} onRead={()=>void notifications.unreadCount().then(r=>setUnread(r.count)).catch(()=>undefined)} />}
         </header>
         <div className="content">
           <div className={page === 'statistics' ? 'wrap wrap-fluid' : 'wrap'}>

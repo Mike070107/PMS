@@ -1,3 +1,4 @@
+import ReceivedAmount from '@/components/cashier/ReceivedAmount';
 import ParkingMonthInventory from '@/components/cashier/ParkingMonthInventory';
 import { flushSync } from 'react-dom';
 import { ChargeAttempted, focusChargeIssue } from '@/components/cashier/charge-validation';
@@ -113,6 +114,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
   const [searching, setSearching] = useState(false);
 
   const [tab, setTab] = useState<Tab>('wy');
+  const [parkingBillPlates,setParkingBillPlates]=useState<Record<string,string>>({});
   const [housePlates,setHousePlates] = useState<{houseId:number;plates:{plateNo:string;validUntil:string|null}[]}>();
   const receiveHousePlates = useCallback((houseId:number, plates:{plateNo:string;validUntil:string|null}[]) => {
     setHousePlates(current => current?.houseId === houseId && JSON.stringify(current.plates) === JSON.stringify(plates)
@@ -413,7 +415,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
     return merged;
   }, [communities, embeddedRenewalPlate]);
 
-  const loadBills = (h: HouseHit) => {
+  const loadBills = (h: HouseHit, selectedIds?:string[]) => {
     const revision = navigationRevision.current;
     setBills(null); setBillErr('');
     // 按具体房屋 id 实时查 MIS 未收账单（不再按房号模糊查本地导入表：那张表是一次性导入的历史数据，
@@ -424,7 +426,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
         const own: Bill[] = r.rows
           .map((m) => ({ id: m.id, feeCode: m.feeCode, feeName: m.feeName || m.feeCode, period: m.period, amountCents: m.amountCents, status: m.status, remark: m.remark }))
           .sort((a, b) => a.period.localeCompare(b.period));
-        setBills(own); setSelBills(own.map((b) => b.id));
+        setBills(own); setSelBills(own.filter(b=>!selectedIds||selectedIds.includes(b.id)).map((b) => b.id));
       })
       .catch((e) => { if (revision === navigationRevision.current) { setBills([]); setBillErr(e instanceof Error ? e.message : 'MIS 查询失败'); } });
   };
@@ -435,6 +437,30 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
     setParkPlate(null); setParkCarts([]); setParkReady(false); setCardEst(null); setCardQty(1); setCardFree(false); setTab('wy');
     if (h && !embeddedRenewalPlate) loadBills(h); else setBills(null);
   };
+
+  const parkingRequestId=params.get('parkingRequest');
+  useEffect(()=>{
+    if(!parkingRequestId||!/^\d+$/.test(parkingRequestId)||!tree||!session.access||embedded)return;
+    let active=true;
+    const revision=navigationRevision.current;
+    request<Array<{id:string;house_id:number;plate:string;state:string;fee_code:string;bills:{billId:string;action:string}[]}>>({
+      url:'/fees/mis/parking/requests',query:{id:parkingRequestId}
+    }).then(rows=>{
+      if(!active||revision!==navigationRevision.current)return;
+      const row=rows.find(r=>String(r.id)===parkingRequestId);
+      if(!row||row.state!=='ready')throw new Error('该申请当前无法收款，请查看办理记录');
+      for(const c of communities)for(const b of c.buildings){
+        const h=b.houses.find(item=>item.id===row.house_id);if(!h)continue;
+        const hit:HouseHit={id:h.id,roomNo:h.roomNo,lane:b.lane,buildingNo:b.buildingNo,communityId:c.id,communityName:c.name,
+          owner:h.ownerId?{id:h.ownerId,name:h.ownerName??null,phone:h.ownerPhone??null}:null};
+        setHouse(hit);setResult({houses:[hit],vehicles:[],accessCards:[]});setTab(row.fee_code==='14'?'garage':'bw');
+        setParkingBillPlates(Object.fromEntries(row.bills.map(b=>[b.billId,row.plate])));
+        loadBills(hit,row.bills.filter(bill=>bill.action==='reuse').map(bill=>bill.billId));return;
+      }
+      throw new Error('本申请房号不在当前授权地址范围');
+    }).catch(e=>{if(active)setErr(e.message)});
+    return ()=>{active=false;};
+  },[parkingRequestId,tree,session.generation,embedded]);
 
   const chooseHouse = async (p: PickedHouse) => {
     setPicked(p);
@@ -556,6 +582,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
   }, [tab, house, cardRule, cardQty, cardFree]);
 
   const cartTotal = isBillTab ? selBillTotal : tab === 'pk' ? parkCarts.reduce((t, x) => t + x.estimate.amountCents, 0) : (cardFree ? 0 : (cardEst?.amountCents ?? 0));
+  useEffect(()=>setConfirmed(false),[house?.id,tab,pay,cartTotal,collectionDate]);
   // MIS 写账协议未落地：物业费/泊位费在这里只核对应收，收款仍在物业系统办理，避免两边账对不上
   const canCharge = deepReady && !(tab === 'pk' && linkedBlocked) && (isBillTab ? false : tab === 'pk'
     ? parkReady && parkCarts.every(item => item.collectionDate === collectionDate) : (cardFree || !!cardEst));
@@ -789,9 +816,9 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
             {isBillTab && house ? (
               <div className="cashier-bill-list" style={{ marginTop: 16 }}>
                 <div className="panelHd"><b>未缴{billLabel}</b>{bills === null || billErr ? null : tabBills.length ? <span className="tag dang">待缴 {tabBills.length} 笔 · {money(tabArrears / 100)}</span> : <span className="tag ok"><Icon name="check" />无待缴</span>}
-                  <button className="btn g sm" style={{ marginLeft: 'auto' }} onClick={() => navigate(`/fees?q=${encodeURIComponent(`${house.buildingNo}/${house.roomNo}`)}`)}><Icon name="plus" size={16} />预缴未来月份</button>
+                  {tab==='wy'&&<button className="btn g sm" style={{ marginLeft: 'auto' }} onClick={() => navigate(`/fees?q=${encodeURIComponent(`${house.buildingNo}/${house.roomNo}`)}`)}><Icon name="plus" size={16} />预缴未来月份</button>}
                 </div>
-                {(tab === 'bw' || tab === 'garage') && <ParkingMonthInventory key={house.id+'-'+tab} houseId={house.id} feeCode={tab === 'bw' ? '04' : '14'} vehicles={housePlates?.houseId === house.id ? housePlates.plates : []} />}
+                {(tab === 'bw' || tab === 'garage') && <ParkingMonthInventory onGenerated={(ids,plate)=>{setParkingBillPlates(Object.fromEntries(ids.map(id=>[id,plate])));loadBills(house,ids)}} key={house.id+'-'+tab} houseId={house.id} feeCode={tab === 'bw' ? '04' : '14'} vehicles={housePlates?.houseId === house.id ? housePlates.plates : []} />}
                 {bills === null ? <div className="empty">正在实时查询 MIS 应收…</div>
                   : billErr ? <div className="card" style={{ padding: 28, textAlign: 'center' }}><span style={{ color: 'var(--dang)' }}>MIS 查询未完成：{billErr}</span><div className="muted" style={{ marginTop: 6, fontSize: 13 }}><button type="button" className="btn sm" onClick={() => loadBills(house)}>重新查询</button></div></div>
                   : tabBills.length === 0 ? <div className="card" style={{ padding: 36, textAlign: 'center' }}><span className="muted">MIS 里这一户没有未缴{billLabel}，缴费明细见下方「历史缴费记录」</span></div>
@@ -802,7 +829,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
                           <div className="ck"><Icon name="check" /></div>
                           <b className="cashier-fee-name">{tab === 'garage' ? billLabel : b.feeName}</b>
                           <span className="cashier-period">{b.period?.replace(/^(\d{4})(\d{2})$/, '$1年$2月') || '账期未记录'}</span>
-                          <span className="cashier-bill-note" aria-label="备注">{b.remark?.trim() ? b.remark : null}</span>
+                          <span className="cashier-bill-note" aria-label="备注">{parkingBillPlates[b.id]?parkingBillPlates[b.id]+' · 当前截止 '+(housePlates?.plates.find(v=>v.plateNo===parkingBillPlates[b.id])?.validUntil||'待核对'):b.remark?.trim()||null}</span>
                           <div className="ba money">{money(b.amountCents / 100)}</div>
                         </button>
                       );
@@ -825,9 +852,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
                     <b style={{ fontSize: 20, minWidth: 28, textAlign: 'center' }}>{cardQty}</b>
                     <button className="btn" onClick={() => setCardQty((n) => Math.min(20, n + 1))}>＋</button>
                     <span className="muted">张{cardRule && !cardFree ? ` × ${money(cardRule.unitPriceCents / 100)}` : ''}</span>
-                    <button className={`confirmLine ${cardFree ? 'on' : ''}`} style={{ width: 'auto', marginLeft: 'auto', marginBottom: 0 }} onClick={() => setCardFree((v) => !v)}>
-                      <div className="ck2"><Icon name="check" /></div>赠卡（0 元，需留理由）
-                    </button>
+                    <ReceivedAmount key={JSON.stringify([house?.id,tab,pay,cartTotal,collectionDate])} due={cartTotal} onValid={setConfirmed}/>
                   </div>
                 </div>
                 {historyHouse ? <HouseholdCardHistory house={historyHouse} /> : <p role="status">缺少小区信息，无法查询捷顺卡清单</p>}
@@ -891,13 +916,13 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
                 </div>
               ) : null}
               <div className="payPick">
-                <PayMethods value={pay} onChange={(v) => { setPay(v); setConfirmed(true); }} options={PAYMENTS.map((p) => ({ value: p.k, label: p.k }))} />
+                <PayMethods value={pay} onChange={(v) => { setPay(v); setConfirmed(false); }} options={PAYMENTS.map((p) => ({ value: p.k, label: p.k }))} />
               </div>
               {cartTotal > 0 ? (
                 <button className={`confirmLine ${confirmed ? 'on' : ''}`} onClick={() => setConfirmed((v) => !v)}><div className="ck2"><Icon name="check" /></div>已收到 <b style={{ margin: '0 4px' }}>{pay} {money(cartTotal / 100)}</b>，确认到账</button>
               ) : null}
-              <button className="btn p lg" style={{ width: '100%', justifyContent: 'center' }} disabled={busy || !canCharge || (cartTotal > 0 && !confirmed)} onClick={() => void charge()}>
-                <Icon name="check" size={20} />{busy ? '处理中…' : isBillTab ? `应收 ${money(cartTotal / 100)} · 请在物业系统收款` : `${tab === 'pk' && parkCarts.some(c => c.intakeId) ? '收费并办理' : '确认收款'} · ${money(cartTotal / 100)}`}
+              <button className="btn p lg" style={{ width: '100%', minHeight:64, fontSize:23, justifyContent: 'center' }} disabled={busy || !canCharge || (cartTotal > 0 && !confirmed)} onClick={() => void charge()}>
+                <Icon name="check" size={20} />{busy ? '处理中…' : isBillTab ? `应收 ${money(cartTotal / 100)} · 请在物业系统收款` : `${tab === 'pk' && parkCarts.some(c => c.intakeId) ? '收费并办理' : '确认实收'} · ${money(cartTotal / 100)}`}
               </button>
               <div className="muted" style={{ fontSize: 12.5, textAlign: 'center', marginTop: 10 }}>系统只登记收款，后续 MIS / 停车 / 写卡自动执行并核验</div>
             </div>

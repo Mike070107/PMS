@@ -1,0 +1,199 @@
+import { AccessCardIssuanceService } from '../access-card-issuance/access-card-issuance.service';
+import { parkingExactFieldValue } from '../access-card-issuance/parking-query-history';
+import { parkingPlateFromFields } from '../access-card-issuance/parking-query.util';
+import { misParkingPeriod } from './mis-parking-period';
+import { parkingDatabase } from './mis-parking-target';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
+import { DataSource, EntityManager } from 'typeorm';
+import { AuthUser } from '../../common/current-user.decorator';
+import { AccessService, ResolvedAccess } from '../access/access.service';
+import { scopeCommunityIds } from '../access/scope.util';
+import { resolveMisCollector } from './mis-collector.util';
+import { MisFeesService } from './mis-fees.service';
+import { MisPostingConnector } from './mis-posting.connector';
+import { ParkingGeneration } from './mis-parking-generation';
+
+export interface ParkingRequestInput {houseId:number;feeCode:'04'|'14';registrationId:string;plate:string;first:string;months:number;paidMonths?:number;requestKey:string;amountCents:number}
+
+@Injectable()
+export class ParkingRequestService {
+  constructor(private db:DataSource, private source:MisFeesService, private writer:MisPostingConnector, private access:AccessService,private parking:AccessCardIssuanceService){}
+  private enabled(){return process.env.MIS_PARKING_GENERATION_MODE==='on'&&process.env.MIS_POSTING_MODE==='on';}
+  private async notify(m:EntityManager,tenant:number,users:number[],id:string,title:string,event:string){
+    for(const receiver of users) await m.query(`INSERT INTO notifications(tenant_id,receiver_id,channel,event_key,title,payload,status)
+      VALUES($1,$2,'in_app',$3,$4,$5::jsonb,'sent')`,[tenant,receiver,'parking.'+event,title,JSON.stringify({parkingRequestId:id})]);
+  }
+  private async reviewers(tenant:number,community:number){
+    const [office]=await this.db.query('SELECT office_id FROM communities WHERE id=$1 AND tenant_id=$2',[community,tenant]);
+    if(!office?.office_id)return [];
+    const groups=await Promise.all(['app:approve-business-manager','app:approve-manager'].map(key=>this.access.userIdsWithPermission(tenant,key,'edit')));
+    const ids=[...new Set(groups.flat())];
+    return [...(await this.access.filterUsersCoveringOffice(tenant,ids,office.office_id)).keys()];
+  }
+  async visible(user:AuthUser,access:ResolvedAccess,id?:string,pending=false){
+    if(!user.tenantId||!access)throw new ForbiddenException();
+    const scope=scopeCommunityIds(access);
+    if(id && !/^[1-9]\d{0,17}$/.test(id))throw new BadRequestException('无效办理单号');
+    const rows=await this.db.query(`SELECT posting_id,operation_id,created_by,id,house_id,community_id,registration_id,fee_code,plate,first_month,last_month,state,
+      command->'decision' AS pricing,command->>'spaceNo' AS space_no,command->>'garageCode' AS garage_code,command->>'amountCents' AS amount_cents,decision_note,decision_at,created_at,updated_at,bills,last_error FROM mis_parking_requests
+      WHERE tenant_id=$1 AND ($2::integer[] IS NULL OR community_id=ANY($2)) AND ($3::bigint IS NULL OR id=$3)
+      AND ($4=false OR state='review') ORDER BY created_at DESC LIMIT 150`,[user.tenantId,scope,id??null,pending&&!id]);
+    const managed=new Set<number>();
+    for(const community of new Set<number>(rows.map((r:any)=>r.community_id))){
+      if((pending||!access.pages?.fees?.view)&& (await this.reviewers(user.tenantId,community)).includes(user.id))managed.add(community);
+    }
+    return rows.filter((r:any)=>pending?managed.has(r.community_id):access.pages?.fees?.view||r.created_by===user.id||managed.has(r.community_id));
+  }
+  async submit(dto:ParkingRequestInput,user:AuthUser,access:ResolvedAccess) {
+    if(!this.enabled())throw new ServiceUnavailableException('停车应收生成尚未启用');
+    if(!dto||!/^([a-f0-9]{8})-([a-f0-9]{4})-([a-f0-9]{4})-([a-f0-9]{4})-([a-f0-9]{12})$/i.test(dto.requestKey)||
+      !Number.isSafeInteger(dto.amountCents)||dto.amountCents<0||
+      (dto.paidMonths!==undefined&&(!Number.isInteger(dto.paidMonths)||dto.paidMonths<1||dto.paidMonths>dto.months)))
+      throw new BadRequestException('停车收费参数有误');
+    const source=await this.source.parkingRegistrations(dto.houseId,dto.feeCode,user,access);
+    const registration=source.registrations.find((r:any)=>r.registrationId===dto.registrationId);
+    if(!registration||!dto.plate||registration.boundPlate!==dto.plate)throw new ConflictException('车位绑定已变更');
+    let database;
+    try{database=parkingDatabase(registration.officeCode,registration.garageCode,dto.feeCode);}
+    catch{throw new BadRequestException('所选车库尚未配置该费项的车牌续期目标');}
+    const special=dto.paidMonths!==undefined;
+    const quote=await this.source.previewParkingMonths(dto.houseId,dto.registrationId,dto.feeCode,dto.first,dto.months,user,access,dto.paidMonths);
+    const amount=quote.inventory.reduce((sum,r)=>sum+r.collectCents,0);
+    if(!quote.inventory.some(r=>r.action!=='paid')||amount!==dto.amountCents)throw new ConflictException('应收金额或缴费状态已变化，请刷新');
+    const config=process.env.MIS_POSTING_MAPPING;
+    const maps=['cash','wechat','alipay','bank','card','other'].flatMap(method=>{
+      try{return [resolveMisCollector(config,user.tenantId!,user.id,method)];}catch{return [];}
+    });
+    if(!maps.length)throw new ConflictException('当前收银员没有可用的一通 MIS 收款映射');
+    const command:ParkingGeneration={registrationId:dto.registrationId,ownerId:registration.ownerId,office:registration.officeCode,
+      feeCode:dto.feeCode,first:dto.first,months:dto.months,decision:special?{kind:'approved',paidMonths:dto.paidMonths!}:{kind:'ordinary',firstCar:source.firstPlate===dto.plate},
+      operatorId:maps[0].collectorId,operatorName:maps[0].collectorName,
+      quotedCents:Object.fromEntries(quote.inventory.filter(b=>b.action!=='paid').map(b=>[b.period,b.collectCents]))};
+    const recipients=special?await this.reviewers(user.tenantId!,source.communityId):[];
+    if(special&&!recipients.length)throw new ConflictException('本管理处没有待办审批人');
+    const id=await this.db.transaction(async m=>{
+      await m.query('SELECT pg_advisory_xact_lock(hashtext($1))',[user.tenantId+':parking:'+dto.registrationId]);
+      const [prior]=await m.query('SELECT * FROM mis_parking_requests WHERE tenant_id=$1 AND request_key=$2',[user.tenantId,dto.requestKey]);
+      if(prior){
+        if(prior.created_by!==user.id||prior.house_id!==dto.houseId||prior.plate!==dto.plate||
+          prior.registration_id!==dto.registrationId||prior.fee_code!==dto.feeCode||prior.first_month!==dto.first||prior.last_month!==quote.end||
+          prior.command.decision.kind!==command.decision.kind||prior.command.decision.paidMonths!==dto.paidMonths)
+          throw new ConflictException('申请标识已用于其他办理');
+        return prior.id;
+      }
+      const active=await m.query(`SELECT id FROM mis_parking_requests WHERE tenant_id=$1 AND registration_id=$2 AND fee_code=$3
+        AND first_month <= $4 AND last_month >= $5 AND state <> 'rejected'`,[user.tenantId,dto.registrationId,dto.feeCode,quote.end,dto.first]);
+      if(active.length)throw new ConflictException('所选月份已有办理记录，请查看原申请');
+      const [binding]=await m.query('SELECT plate FROM mis_parking_bindings WHERE tenant_id=$1 AND house_id=$2 AND registration_id=$3 FOR UPDATE',[user.tenantId,dto.houseId,dto.registrationId]);
+      if(binding?.plate!==dto.plate)throw new ConflictException('请刷新车位绑定');
+      const [row]=await m.query(`INSERT INTO mis_parking_requests(tenant_id,house_id,community_id,registration_id,fee_code,plate,first_month,last_month,request_key,created_by,state,command)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,[user.tenantId,dto.houseId,source.communityId,dto.registrationId,dto.feeCode,dto.plate,dto.first,quote.end,dto.requestKey,user.id,special?'review':'queued',{...command,database,amountCents:amount,garageCode:registration.garageCode,spaceNo:registration.spaceNo}]);
+      if(special)await this.notify(m,user.tenantId!,recipients,row.id,'停车续费特批待审批 · '+dto.plate,'review');
+      return row.id;
+    });
+    if(!special)await this.generate(id);
+    return (await this.visible(user,access,id))[0];
+  }
+  async decide(id:string,approve:boolean,note:string,user:AuthUser,access:ResolvedAccess){
+    const [row]=await this.visible(user,access,id);
+    if(!row||!(await this.reviewers(user.tenantId!,row.community_id)).includes(user.id))throw new ForbiddenException('需要本管理处停车特批审批权限');
+    if(typeof approve!=='boolean'||(note!=null&&typeof note!=='string'))throw new BadRequestException('审批内容无效');
+    await this.db.transaction(async m=>{
+      const [updated]=await m.query(`WITH changed AS (UPDATE mis_parking_requests SET state=$1,decision_by=$2,decision_at=now(),
+        updated_at=now(),decision_note=$3 WHERE id=$4 AND tenant_id=$5 AND state='review' RETURNING created_by) SELECT * FROM changed`,
+        [approve?'queued':'rejected',user.id,note?.trim().slice(0,300)||null,id,user.tenantId]);
+      if(!updated)throw new ConflictException('申请已处理，请刷新');
+      if(!approve)await this.notify(m,user.tenantId!,[updated.created_by],id,'停车特批已驳回并撤销 · '+row.plate,'rejected');
+    });
+    if(approve)await this.generate(id);
+    return (await this.visible(user,access,id))[0];
+  }
+  async retry(id:string,user:AuthUser,access:ResolvedAccess){
+    if(!this.enabled())throw new ServiceUnavailableException('停车写入尚未开启');
+    const [row]=await this.visible(user,access,id);
+    if(!row)throw new ForbiddenException('超出管理处范围');
+    if(row.state==='generation_failed'){
+      await this.db.query("UPDATE mis_parking_requests SET state='queued',last_error=NULL WHERE tenant_id=$1 AND id=$2 AND state='generation_failed'",[user.tenantId,id]);
+      await this.generate(id);
+    }else if(row.state==='payment_review'){
+      await this.db.query("UPDATE mis_parking_requests SET state='paid',parking_query_id=CASE WHEN operation_id IS NULL THEN NULL ELSE parking_query_id END WHERE tenant_id=$1 AND id=$2 AND state='payment_review'",[user.tenantId,id]);
+      await this.finishPayment(id);
+    }
+    return (await this.visible(user,access,id))[0];
+  }
+  @Cron('*/30 * * * * *')
+  async sweep(){
+    if(!this.enabled())return;
+    const rows=await this.db.query("SELECT id FROM mis_parking_requests WHERE tenant_id=$1 AND state='queued' ORDER BY id LIMIT 10",[Number(process.env.MIS_FEES_TENANT_ID)]);
+    for(const row of rows)await this.generate(row.id);
+    const paid=await this.db.query("SELECT id FROM mis_parking_requests WHERE tenant_id=$1 AND state='paid' ORDER BY updated_at LIMIT 20",[Number(process.env.MIS_FEES_TENANT_ID)]);
+    for(const row of paid)await this.finishPayment(row.id);
+  }
+  private async finishPayment(id:string){
+    await this.db.transaction(async m=>{
+      const [row]=await m.query(`SELECT r.*,t.amount_cents,t.snapshot,t.txn_no,t.created_by AS cashier,t.external_sync_status
+        FROM mis_parking_requests r JOIN business_transactions t ON t.id=r.posting_id AND t.tenant_id=r.tenant_id
+        WHERE r.id=$1 AND r.state='paid' AND t.status='paid' FOR UPDATE OF r SKIP LOCKED`,[id]);
+      if(!row)return;
+      await m.query('UPDATE mis_parking_requests SET updated_at=now() WHERE id=$1',[id]);
+      if(['mis_queued','mis_checking','mis_unknown','mis_running'].includes(row.external_sync_status))return;
+      const user={id:row.cashier,tenantId:row.tenant_id} as AuthUser;
+      try {
+        if(row.external_sync_status!=='synced')throw new Error('MIS 收款待核对');
+        const expected=row.bills.filter((b:any)=>b.action==='reuse');
+        const posted=row.snapshot?.mis?.command;
+        if(!posted||posted.bills.length!==expected.length||expected.some((b:any)=>!posted.bills.some((p:any)=>
+          p.id===b.billId&&p.period===b.period&&p.feeCode===row.fee_code&&p.amountCents===b.collectCents))||
+          expected.reduce((sum:number,b:any)=>sum+b.collectCents,0)!==row.amount_cents)
+          throw new Error('PMS 实收与 MIS 原凭证账单不一致');
+        const target=misParkingPeriod(row.first_month,row.command.months,row.command.decision).endDate;
+        if(row.operation_id){
+          const op=await this.parking.getParkingOperation(row.operation_id,user);
+          if(op.status==='pending'||op.status==='running')return;
+          if(op.status!=='completed'||op.result?.endDate!==target||op.result?.plate&&op.result.plate!==row.plate)throw new Error('旧停车系统到期日回读未确认');
+          await m.query("UPDATE mis_parking_requests SET state='synced',last_error=NULL WHERE id=$1",[id]);
+          await this.notify(m,row.tenant_id,[row.cashier],id,'停车收款已核对，车牌已续至 '+target+' · '+row.plate,'synced');
+          return;
+        }
+        if(!row.parking_query_id){
+          if((await this.writer.inspect(posted)).state!=='synced')throw new Error('一通 MIS 原收款凭证回读不一致');
+          const query=await this.parking.createParkingQuery({term:row.plate,database:row.command.database},user);
+          await m.query('UPDATE mis_parking_requests SET parking_query_id=$1 WHERE id=$2',[query.id,id]);
+          return;
+        }
+        const query=await this.parking.getParkingQuery(row.parking_query_id,user);
+        if(query.status==='pending'||query.status==='running')return;
+        const vehicles=query.rows.filter(v=>v.database===row.command.database&&parkingPlateFromFields(v.fields)===row.plate);
+        if(query.status!=='completed'||vehicles.length!==1)throw new Error('未查到唯一的现场车牌档案');
+        const sourceId=parkingExactFieldValue(vehicles[0].fields,['P_id']);
+        if(!sourceId||!/^\d+$/.test(sourceId))throw new Error('旧停车系统车辆档案编号无效');
+        const previous=parkingExactFieldValue(vehicles[0].fields,['End_Time','EndDate','ExpireDate']);
+        const operation=await this.parking.createParkingOperation({database:row.command.database,kind:'renew_vehicle',sourceRecordId:sourceId,
+          idempotencyKey:'mis-parking:'+row.tenant_id+':'+id,payload:{plate:row.plate,endDate:target,previousEndDate:previous?.slice(0,10)||'',
+          amount:row.amount_cents/100,businessTxnNo:row.txn_no}},user,undefined,false,m);
+        await m.query('UPDATE mis_parking_requests SET operation_id=$1 WHERE id=$2',[operation.id,id]);
+      }catch(error){
+        const message=error instanceof Error?error.message.slice(0,200):'执行结果待核对';
+        await m.query("UPDATE mis_parking_requests SET state='payment_review',last_error=$1 WHERE id=$2",[message,id]);
+        await this.notify(m,row.tenant_id,[row.cashier],id,'停车实收已登记，后续执行待核对 · '+row.plate,'payment_review');
+      }
+    });
+  }
+  private async generate(id:string) {
+    if(!this.enabled())return;
+    await this.db.transaction(async m=>{
+      const [row]=await m.query("SELECT * FROM mis_parking_requests WHERE id=$1 AND tenant_id=$2 AND state='queued' FOR UPDATE SKIP LOCKED",[id,Number(process.env.MIS_FEES_TENANT_ID)]);
+      if(!row)return;
+      let bills,state,title;
+      try{
+        const [bound]=await m.query('SELECT plate FROM mis_parking_bindings WHERE tenant_id=$1 AND house_id=$2 AND registration_id=$3 FOR UPDATE',[row.tenant_id,row.house_id,row.registration_id]);
+        if(bound?.plate!==row.plate)throw new ConflictException('车位绑定已变更');
+        bills=await this.writer.generateParking(row.command);state='ready';title='停车应收已生成，可收款';}
+      catch{state='generation_failed';title='停车应收生成未确认，请核对原申请';}
+      await m.query('UPDATE mis_parking_requests SET state=$1,bills=$2,last_error=$3,updated_at=now() WHERE id=$4',
+        [state,JSON.stringify(bills??null),state==='ready'?null:title,id]);
+      await this.notify(m,row.tenant_id,[row.created_by],id,title+' · '+row.plate,state);
+    });
+  }
+}

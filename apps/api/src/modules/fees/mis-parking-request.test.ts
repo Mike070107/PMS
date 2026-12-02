@@ -1,0 +1,75 @@
+import {DataSource} from 'typeorm';
+import {BusinessTransaction} from '../../entities/business-transaction.entity';
+import {MisPostingService} from './mis-posting.service';
+import 'reflect-metadata';
+import {test} from 'node:test';
+import {strict as assert} from 'node:assert';
+import {PGlite} from '@electric-sql/pglite';
+import {ParkingBindings1797300000000} from '../../migrations/1797300000000-ParkingBindings';
+import {ParkingRequests1797300100000} from '../../migrations/1797300100000-ParkingRequests';
+import {ParkingRequestService} from './mis-parking-request.service';
+import {misParkingPeriod} from './mis-parking-period';
+
+test('04普通与14特批，隔离数据库验证审批、通知和实收后回读流程',async()=>{
+ const db=new PGlite();
+ const manager=(conn:any)=>({query:async(sql:string,args:any[]=[])=> (await conn.query(sql,args)).rows});
+ const m=manager(db);
+ const old={...process.env};
+ const ds=new DataSource({type:'postgres',entities:[BusinessTransaction]});await(ds as any).buildMetadatas();
+ // Single isolated PGlite session, leased per QueryRunner. No network/PostgreSQL connection is opened.
+ let tail=Promise.resolve();const queries:string[]=[];
+ const client={on(){},removeListener(){},query:async(sql:string,params:any[])=>{queries.push(sql);const r=await db.query(sql,params);return{...r,rowCount:r.affectedRows??r.rows.length}}};
+ (ds.driver as any).master={connect(cb:any){const prior=tail;let release:()=>void;tail=new Promise<void>(r=>release=r);void prior.then(()=>cb(null,client,()=>release()))}};(ds as any).isInitialized=true;
+
+ try{
+  await new ParkingBindings1797300000000().up(m as any);await new ParkingRequests1797300100000().up(m as any);
+  await db.exec(`CREATE TABLE communities(id int,tenant_id int,office_id int); INSERT INTO communities VALUES(5,1,11);
+    CREATE TABLE notifications(tenant_id int,receiver_id int,channel text,event_key text,title text,payload jsonb,status text);
+    CREATE TABLE business_transactions(id serial PRIMARY KEY,tenant_id int NOT NULL,created_at timestamptz DEFAULT now(),updated_at timestamptz DEFAULT now(),created_by int,updated_by int,txn_no varchar(40) NOT NULL,service_type varchar(40) NOT NULL,status varchar(20) NOT NULL,rule_id int,community_id int,house_id int,owner_id int,target_type varchar(30),target_id int,quantity int,start_date date,end_date date,amount_cents int,payment_method varchar(30),external_sync_status varchar(20),invoice_status varchar(20),remark varchar(500),snapshot jsonb NOT NULL DEFAULT '{}',UNIQUE(tenant_id,txn_no));
+    INSERT INTO mis_parking_bindings(tenant_id,house_id,registration_id,plate,operator_id) VALUES(1,2,'10','沪A12345',7),(1,2,'11','沪A12345',7);`);
+  process.env.MIS_POSTING_MODE='on';process.env.MIS_PARKING_GENERATION_MODE='on';process.env.MIS_FEES_TENANT_ID='1';
+  process.env.MIS_POSTING_MAPPING=JSON.stringify({tenants:{1:{collectors:{7:{id:'TEST',name:'测试'}},methods:{cash:{id:1,name:'现金'}}}}});
+  const user:any={id:7,tenantId:1},access:any={scopeAll:true,pages:{fees:{view:true}}};
+  for(const feeCode of ['04','14'] as const){
+    const special=feeCode==='14',reg=special?'11':'10',rate=special?6750:15000,office=special?'02':'01',garage=special?'002':'001';
+    const decision=special?{kind:'approved' as const,paidMonths:7}:{kind:'ordinary' as const,firstCar:true};
+    const period=misParkingPeriod('202701',12,decision);
+    const inventory=period.chargeMonths.map((period,index)=>({period,action:'reuse',billId:String((special?200:100)+index),collectCents:rate}));
+    let generated=0,renewed=0,verified=0;
+    const service=new ParkingRequestService({...m,transaction:(fn:any)=>db.transaction(t=>fn(manager(t)))} as any,
+      {parkingRegistrations:async()=>({communityId:5,firstPlate:'沪A12345',registrations:[{registrationId:reg,ownerId:'3',boundPlate:'沪A12345',officeCode:office,garageCode:garage}]}),
+       previewParkingMonths:async()=>({inventory,end:'202712'})} as any,
+      {generateParking:async(c:any)=>{assert.deepEqual(c.decision,decision);generated++;return inventory;},inspect:async()=>{verified++;return {state:'synced'}}} as any,
+      {userIdsWithPermission:async()=>[8],filterUsersCoveringOffice:async()=>new Map([[8,'office']])} as any,
+      {createParkingQuery:async()=>({id:55}),getParkingQuery:async()=>({status:'completed',rows:[{database:special?'parking2':'parking1',fields:{P_Plate:'沪A12345',P_id:'42',End_Time:'2028-01-31'}}]}),
+       createParkingOperation:async(op:any)=>{assert.equal(op.payload.endDate,'2027-12-31');assert.equal(op.payload.startDate,undefined);assert.equal(op.payload.amount,inventory.length*rate/100);renewed++;return {id:77};},
+       getParkingOperation:async()=>({status:'completed',result:{endDate:'2027-12-31',plate:'沪A12345'}})} as any);
+    const dto={houseId:2,feeCode,registrationId:reg,plate:'沪A12345',first:'202701',months:12,...(special?{paidMonths:7}:{}),amountCents:inventory.length*rate,requestKey:crypto.randomUUID()};
+    const created=await service.submit(dto,user,access);
+    if(special){
+      assert.equal(created.state,'review');assert.equal(generated,0);
+      await assert.rejects(service.decide(created.id,true,'',user,access));
+      const rejected=await service.decide(created.id,false,'重报',{...user,id:8},access);
+      assert.equal(rejected.state,'rejected');assert.equal(generated,0);
+    }
+    const ready=special?await service.submit({...dto,requestKey:crypto.randomUUID()},user,access):created;
+    if(special)await service.decide(ready.id,true,'',{...user,id:8},access);
+    assert.equal(generated,1);assert.equal(renewed,0);
+    const bills=inventory.map(b=>({id:b.billId,period:b.period,feeCode,amountCents:rate}));
+    const posting=new MisPostingService(ds.getRepository(BusinessTransaction),{postingContext:async()=>({houseId:2,communityId:5,address:'隔离地址',ownerId:'3',officeCodes:[office],bills})},{inspect:async()=>({state:'unpaid'}),post:async()=>({state:'synced'})});
+    const payment={houseId:2,billIds:bills.map(b=>b.id),amountCents:dto.amountCents,paymentMethod:'cash',confirmed:true,idempotencyKey:crypto.randomUUID()};
+    const receipt=await posting.create(payment,user,access);
+    assert.equal((await posting.create(payment,user,access)).id,receipt.id);
+    await posting.runOne(receipt.id);
+    for(let i=0;i<4;i++)await service.sweep();
+    assert.equal(verified,1);assert.equal(renewed,1);
+    assert.equal((await service.visible(user,access,ready.id))[0].state,'synced');
+  }
+  const alerts=await m.query('SELECT event_key FROM notifications');
+  for(const name of ['parking.review','parking.rejected','parking.ready','parking.synced'])assert.ok(alerts.some((r:any)=>r.event_key===name));
+ } finally{
+  for(const key of ['MIS_POSTING_MODE','MIS_PARKING_GENERATION_MODE','MIS_FEES_TENANT_ID','MIS_POSTING_MAPPING'])
+    if(old[key]===undefined)delete process.env[key];else process.env[key]=old[key];
+  await db.close();
+ }
+});

@@ -1,3 +1,4 @@
+import ParkingRequestRows from '@/components/cashier/ParkingRequestRows';
 import { registrationTitle } from '@/components/cashier/RegistrationPermit';
 import { formatBeijingDateTime } from '@pms/shared-types';
 import { useEffect, useMemo, useState } from 'react';
@@ -312,6 +313,7 @@ export default function Pending() {
 
   return (
     <>
+      <ParkingRequestRows pending />
       <div className="ph" style={{ marginBottom: 14 }}>
         <div><h1 style={{ fontSize: 22 }}>待处理</h1><p>查看未完成事项、当前进度及下一步操作</p></div>
       </div>

@@ -1,3 +1,4 @@
+import ParkingRequestRows from '@/components/cashier/ParkingRequestRows';
 import { formatBeijingDateTime } from '@pms/shared-types';
 import {useEffect,useRef,useState} from 'react';
 import {request} from '@pms/api-client';import {useNavigate,useSearchParams} from 'react-router-dom';import {useSession} from '@/lib/auth';
@@ -213,6 +214,7 @@ export default function Records(){
   );
  };
  return <>
+   <ParkingRequestRows pending={false} />
   <div className="ph"><div><h1>办理记录</h1><p>收款流水与车辆操作 · 数据范围：{session.access?.scopeAll?'全部管理处':`${session.access?.communityIds?.length||0}个授权小区`}</p></div><button className="btn" onClick={()=>nav('/pending')}>查看待处理</button><button className="btn" onClick={()=>nav('/fees')}><Icon name="receipt"/>收费流水</button></div>
   <div className="chips" style={{display:'flex',flexWrap:'nowrap',overflowX:'auto',marginBottom:12}}>{filters.map(([k,label])=><button className={`chip ${filter===k?'on':''}`} key={k} onClick={()=>{setFilter(k);setPage(1)}}>{label}</button>)}</div>
   <div className="card" style={{padding:14,marginBottom:12}}><div style={{display:'flex',gap:10,alignItems:'center',flexWrap:'wrap'}}>

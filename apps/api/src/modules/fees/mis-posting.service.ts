@@ -60,7 +60,10 @@ export class MisPostingService{
  readiness(user:AuthUser,access?:ResolvedAccess){
   const scope=this.scope(user,access);const configured=process.env.MIS_POSTING_MODE==='on'&&Number(process.env.MIS_FEES_TENANT_ID)===user.tenantId&&!!process.env.MIS_FEES_USER&&!!process.env.MIS_FEES_PASSWORD&&(!scope||scope.length>0);
   const methods=['cash','wechat','alipay','bank','card','other'].filter(method=>{try{resolveMisCollector(process.env.MIS_POSTING_MAPPING,user.tenantId!,user.id,method);return true}catch{return false}});
-  return {enabled:configured&&methods.length>0,methods:configured?methods:[],sourceLabel:'一通MIS',reason:!configured?'MIS正式收款尚未启用，本页仅核对应收，请在物业系统收款':!methods.length?'当前员工的MIS收款人/收款方式映射尚未核实，不可收款':'本次仍会核对源账单、本人收款映射与封帐，确认前不会登记收款'};
+  return {enabled:configured&&methods.length>0,methods:configured?methods:[],sourceLabel:'一通MIS',reason:!configured?'MIS正式收款尚未启用，本页仅核对应收，请在物业系统收款':!methods.length?(this.hasCollector(user)?'当前收款员尚未配置可用的一通 MIS 收款方式，请联系管理员':'当前收款员尚未关联一通 MIS 操作员账号，请联系管理员核对账号'):'本次仍会核对源账单、本人收款映射与封帐，确认前不会登记收款'};
+ }
+ private hasCollector(user:AuthUser){
+  try{const c=JSON.parse(process.env.MIS_POSTING_MAPPING||'{}')?.tenants?.[String(user.tenantId)]?.collectors?.[String(user.id)];return !!c?.id&&!!c?.name;}catch{return false;}
  }
  private scope(user:AuthUser,access?:ResolvedAccess){if(!user.tenantId||!access)throw new ForbiddenException('缺少公司或数据范围授权');return scopeCommunityIds(access);}
  async create(dto:CreateMisPosting,user:AuthUser,access?:ResolvedAccess):Promise<BusinessTransaction>{
@@ -91,7 +94,24 @@ export class MisPostingService{
    const concurrent=await durable.findOne({where:{tenantId:user.tenantId!,txnNo}});if(concurrent)return match(concurrent);
    const overlap=await durable.createQueryBuilder('t').where('t.tenant_id=:tenant',{tenant:user.tenantId}).andWhere("t.status='paid'").andWhere("EXISTS(SELECT 1 FROM jsonb_array_elements(COALESCE(t.snapshot->'mis'->'command'->'bills','[]'::jsonb)) b WHERE b->>'id' = ANY(:billIds))",{billIds:dto.billIds}).getOne();
    if(overlap)throw new ConflictException('所选账单已经登记PMS收款，请查原办理单，不要再次收款');
-   return durable.save(row);
+   const saved=await durable.save(row);
+   if(process.env.MIS_PARKING_GENERATION_MODE==='on' && ['04','14'].includes(command.bills[0].feeCode)){
+     const requests=await manager.query(`SELECT * FROM mis_parking_requests r WHERE tenant_id=$1 AND house_id=$2 AND state='ready'
+       AND EXISTS (SELECT 1 FROM jsonb_array_elements(r.bills) b WHERE b->>'action'='reuse' AND b->>'billId'=ANY($3::text[])) FOR UPDATE`,
+       [user.tenantId,dto.houseId,dto.billIds]);
+     if(requests.length){
+       const request=requests[0];
+       const expected=request.bills.filter((b:{action:string})=>b.action==='reuse');
+       if(requests.length!==1||expected.length!==dto.billIds.length||expected.some((b:{billId:string;collectCents:number})=>
+           !command.bills.some(row=>row.id===b.billId && row.amountCents===b.collectCents && row.feeCode===request.fee_code)))
+         throw new ConflictException('请按同一停车续费申请核对并收齐对应的月账单');
+       const [binding]=await manager.query('SELECT plate FROM mis_parking_bindings WHERE tenant_id=$1 AND house_id=$2 AND registration_id=$3 FOR UPDATE',
+         [user.tenantId,dto.houseId,request.registration_id]);
+       if(binding?.plate!==request.plate)throw new ConflictException('车牌绑定已变化，请核对原申请');
+       await manager.query("UPDATE mis_parking_requests SET posting_id=$1,state='paid',updated_at=now() WHERE id=$2",[saved.id,request.id]);
+     }
+   }
+   return saved;
   });}catch(e){if((e as any)?.code!=='23505')throw e;const race=await this.repo.findOne({where:{tenantId:user.tenantId!,txnNo}});if(!race)throw new ConflictException('原收款正在保存，请按原单核对，勿重新收款');return match(race);}
  }
 }

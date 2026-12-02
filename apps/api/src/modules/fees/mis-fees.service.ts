@@ -1,3 +1,6 @@
+import { parkingSnapshotValues } from '../access-card-issuance/parking-query-history';
+import {parkingRoomAddress,parkingPlateFromFields} from '../access-card-issuance/parking-query.util';
+import {parkingDatabase} from './mis-parking-target';
 import { saveParkingBinding } from './mis-parking-binding';
 import { misParkingPeriod } from './mis-parking-period';
 import { parkingAmountCents, planParkingBills } from './mis-parking-bill-plan';
@@ -636,16 +639,17 @@ export class MisFeesService implements OnModuleDestroy {
   const house:MisHouseFilter={road:h.road||h.buildingRoad,lane:h.lane||'',buildingNo:h.buildingNo,roomNo:h.roomNo,shop:h.roomNo==='商铺'};if(!house.road)throw new BadRequestException('房号缺少路名，无法安全匹配MIS住户');
   return {community,house};
  }
- async previewParkingMonths(houseId:number, registrationId:string, feeCode:string, first:string, months:number, user:AuthUser, access?:ResolvedAccess){
+ async previewParkingMonths(houseId:number, registrationId:string, feeCode:string, first:string, months:number, user:AuthUser, access?:ResolvedAccess, specialPaidMonths?:number){
   if(!/^[1-9]\d{0,17}$/.test(registrationId))throw new BadRequestException('请选择有效车位登记');
-  // This read-only inventory includes every month. Eligibility and an approved concession
-  // must be resolved on the server before a chargeable period can be committed.
   let period;
   try { period=misParkingPeriod(first,months,{kind:'ordinary',firstCar:false}); }
   catch { throw new BadRequestException('请输入六位开始年月和有效月数'); }
   const registrations=await this.parkingRegistrations(houseId,feeCode,user,access);
   const rates=registrations.registrations.filter((r:any)=>r.registrationId===registrationId);
   if(!rates.length)throw new ForbiddenException('该房号没有所选费项及车位登记');
+  const firstPlate=registrations.firstPlate;
+  const firstCar=!!firstPlate && rates[0].boundPlate===firstPlate;
+  period=misParkingPeriod(first,months,specialPaidMonths===undefined?{kind:'ordinary',firstCar}:{kind:'approved',paidMonths:specialPaidMonths});
   const end=period.chargeMonths[period.chargeMonths.length-1];
   const result=await this.read(`SELECT CONVERT(varchar(30),w.ZJ_ID) AS id,w.ZJ_CNY AS period,
     CONVERT(varchar(50),w.ZJ_JE,2) AS amount,w.ZJ_SKRQ AS paidAt,w.ZJ_TKRQ AS refundedAt
@@ -657,13 +661,13 @@ export class MisFeesService implements OnModuleDestroy {
   try {
     const bills=result.recordset.map((r:any)=>({period:String(r.period).trim(),id:r.id,
       paid:r.paidAt!=null,refunded:r.refundedAt!=null,cents:parkingAmountCents(r.amount)}));
-    const inventory=planParkingBills(period.chargeMonths,[],bills,month=>{
+    const inventory=planParkingBills(period.chargeMonths,period.coveredMonths,bills,month=>{
       const selected=rates.filter((r:any)=>(!r.rateFrom||r.rateFrom.slice(0,7).replace('-','')<=month)
         &&(!r.rateTo||r.rateTo.slice(0,7).replace('-','')>=month));
       if(selected.length!==1)throw new Error(month+' 月份缺少唯一有效的MIS收费标准');
       return parkingAmountCents(selected[0].monthlyAmount);
     });
-    return {houseId,registrationId,feeCode,first,end,endDate:period.endDate,inventory};
+    return {houseId,registrationId,feeCode,first,end,endDate:period.endDate,inventory,firstPlate,coveredMonths:period.coveredMonths};
   } catch(error){throw new ConflictException(error instanceof Error?error.message:'停车账单核对失败');}
  }
  async parkingRegistrations(houseId:number,feeCode:string,user:AuthUser,access?:ResolvedAccess){
@@ -676,7 +680,7 @@ export class MisFeesService implements OnModuleDestroy {
     ? "((ISNULL(l.地址2,N'')=N'' AND l.地址3=@building AND s.室=@building) OR (l.地址3=N'非居住' AND s.室=@building))"
     : "ISNULL(l.地址2,N'')=@lane AND l.地址3=@building AND s.室=@room";
   const result=await this.read(`SELECT CONVERT(varchar(30),d.登记ID) AS registrationId,
-    d.牌照号 AS registeredPlate,d.管理处 AS officeCode,d.车库编号 AS garageCode,d.车位编号 AS spaceNo,
+    CONVERT(varchar(30),d.zh_id) AS ownerId,d.牌照号 AS registeredPlate,d.管理处 AS officeCode,d.车库编号 AS garageCode,d.车位编号 AS spaceNo,
     f.项目代号 AS feeCode,CONVERT(varchar(50),f.实收金额,2) AS monthlyAmount,
     CONVERT(varchar(10),f.开始日期,23) AS rateFrom,CONVERT(varchar(10),f.终止日期,23) AS rateTo
     FROM dbo.车位申请登记表 d
@@ -690,18 +694,39 @@ export class MisFeesService implements OnModuleDestroy {
     ORDER BY d.管理处,d.车库编号,d.车位编号,d.登记ID,f.开始日期`,params);
   const bindings=await this.houses.manager.query('SELECT registration_id,plate FROM mis_parking_bindings WHERE tenant_id=$1 AND house_id=$2',[user.tenantId,houseId]);
   const byRegistration=new Map(bindings.map((b:{registration_id:string;plate:string})=>[b.registration_id,b.plate]));
-  return {houseId,communityId:community.id,registrations:result.recordset.map((r:any)=>({...r,boundPlate:byRegistration.get(r.registrationId)??null}))};
+  const [firstCar]=await this.houses.manager.query('SELECT plate FROM mis_parking_first_cars WHERE tenant_id=$1 AND house_id=$2',[user.tenantId,houseId]);
+  return {houseId,communityId:community.id,roomTerm:[house.lane,house.buildingNo,house.roomNo].filter(Boolean).join('/'),firstPlate:firstCar?.plate as string|undefined,registrations:result.recordset.map((r:any)=>({...r,boundPlate:byRegistration.get(r.registrationId)??null}))};
+ }
+ async designateFirstCar(houseId:number,registrationId:string,feeCode:string,plate:string,user:AuthUser,access?:ResolvedAccess){
+  const {registrations}=await this.parkingRegistrations(houseId,feeCode,user,access);
+  if(!plate||!registrations.some((r:any)=>r.registrationId===registrationId&&r.boundPlate===plate))
+    throw new ConflictException('请选择已绑定到本户车位的车牌');
+  const rows=await this.houses.manager.query(`INSERT INTO mis_parking_first_cars AS c(tenant_id,house_id,plate,operator_id)
+    SELECT tenant_id,house_id,plate,$5 FROM mis_parking_bindings WHERE tenant_id=$1 AND house_id=$2 AND plate=$3 AND registration_id=$4
+    ON CONFLICT(tenant_id,house_id) DO UPDATE SET plate=c.plate WHERE c.plate=excluded.plate RETURNING plate`,
+    [user.tenantId,houseId,plate,registrationId,user.id]);
+  if(!rows.length)throw new ConflictException('本户首车或车位绑定已变化，请刷新核对');
+  return {plate};
  }
  async bindParkingPlate(houseId:number,dto:{registrationId:string;plate:string;previous:string|null;feeCode:string},user:AuthUser,access?:ResolvedAccess){
   if(!dto || !/^[1-9]\d{0,17}$/.test(dto.registrationId) || typeof dto.plate!=='string' ||
     !dto.plate.trim() || dto.plate.length>20 || !(dto.previous===null || typeof dto.previous==='string'))
     throw new BadRequestException('请核对车位及车牌');
   const plate=dto.plate.trim().toUpperCase();
-  const {registrations}=await this.parkingRegistrations(houseId,dto.feeCode,user,access);
+  const {registrations,roomTerm}=await this.parkingRegistrations(houseId,dto.feeCode,user,access);
   if(!registrations.some((r:any)=>r.registrationId===dto.registrationId))throw new ForbiddenException('此车位不在本户有效登记内');
   const vehicles=await this.houses.manager.query("SELECT 1 FROM parking_vehicles WHERE tenant_id=$1 AND house_id=$2 AND status='active' AND upper(trim(plate_no))=$3 LIMIT 1",[user.tenantId,houseId,plate]);
-  if(!vehicles.length && !registrations.some((r:any)=>r.registeredPlate?.trim().toUpperCase()===plate))
-    throw new ConflictException('未查到该车牌在本户的车辆档案或 MIS 登记，请核对归属');
+  if(!vehicles.length && !registrations.some((r:any)=>r.registeredPlate?.trim().toUpperCase()===plate)){
+    const registration=registrations.find((r:any)=>r.registrationId===dto.registrationId);
+    const database=parkingDatabase(registration.officeCode,registration.garageCode,dto.feeCode);
+    const expected=parkingRoomAddress(roomTerm,database)?.key;
+    const recent=await this.houses.manager.query(`SELECT rows FROM parking_queries WHERE tenant_id=$1 AND created_by=$2
+      AND query_kind='vehicle' AND status='completed' AND completed_at>now()-interval '15 minutes'
+      ORDER BY completed_at DESC LIMIT 30`,[user.tenantId,user.id]);
+    const matched=expected && recent.some((q:any)=>q.rows.some((v:any)=>v.database===database &&
+      parkingPlateFromFields(v.fields)===plate && parkingRoomAddress(parkingSnapshotValues(v.fields,database).room,database)?.key===expected));
+    if(!matched)throw new ConflictException('未查到该车牌在本户的有效记录，请重新查询现场车辆');
+  }
   return saveParkingBinding((sql,args)=>this.houses.manager.query(sql,args),{tenant:user.tenantId!,house:houseId,registration:dto.registrationId,plate,previous:dto.previous,operator:user.id});
  }
  /** Additive read-only preflight for collection; existing bill queries and their filters stay unchanged. */

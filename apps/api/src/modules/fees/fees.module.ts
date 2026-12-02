@@ -1,3 +1,7 @@
+import { AccessCardIssuanceModule } from '../access-card-issuance/access-card-issuance.module';
+import { AccessModule } from '../access/access.module';
+import { ParkingRequestService } from './mis-parking-request.service';
+import { ParkingRequestController } from './mis-parking-request.controller';
 import { ReceiptPrintersController, ReceiptPrintAgentController } from './receipt-printers.controller';
 import { MisCollectionPromise, MisCollectionHold, MisCollectionEvent, MisCollectionPrint } from '../../entities/mis-collection-followup.entity';
 import { Module } from '@nestjs/common';
@@ -21,11 +25,11 @@ import { BusinessTransaction } from '../../entities/business-transaction.entity'
 import { MisCollectionBatch } from '../../entities/mis-collection-batch.entity';
 
 @Module({
-  imports: [SettingsModule,
+  imports: [AccessCardIssuanceModule, AccessModule, SettingsModule,
     TypeOrmModule.forFeature([MisCollectionPromise, MisCollectionHold, MisCollectionEvent, MisCollectionPrint, BusinessTransaction, MisCollectionBatch, FeeBill, FeeStandard, House, Building, Community, User, TenantConfig]),
   ],
-  controllers: [ReceiptPrintersController, ReceiptPrintAgentController, ScreenSettingsController, FeesController, FeeTemplatesController, MisPostingController],
-  providers: [FeesService, FeeTemplatesService, MisFeesService, MisCollectionSmsService, MisPostingService, MisPostingConnector, MisMirrorService, CollectionTargetsService, ScreenSettingsService, { provide: 'MIS_POSTING_CONNECTOR', useExisting: MisPostingConnector }],
+  controllers: [ParkingRequestController, ReceiptPrintersController, ReceiptPrintAgentController, ScreenSettingsController, FeesController, FeeTemplatesController, MisPostingController],
+  providers: [ParkingRequestService, FeesService, FeeTemplatesService, MisFeesService, MisCollectionSmsService, MisPostingService, MisPostingConnector, MisMirrorService, CollectionTargetsService, ScreenSettingsService, { provide: 'MIS_POSTING_CONNECTOR', useExisting: MisPostingConnector }],
   exports: [MisMirrorService],
 })
 export class FeesModule {}

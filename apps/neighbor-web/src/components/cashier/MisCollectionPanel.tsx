@@ -1,3 +1,4 @@
+import ReceivedAmount from './ReceivedAmount';
 import {useEffect,useRef,useState} from 'react';import {request} from '@pms/api-client';import {useSession} from '@/lib/auth';import {can} from '@/lib/perm';import {money,payLabel} from '@/lib/format';import PayMethods from '@/components/PayMethods';import FeeIcon from '@/components/FeeIcon';import MisPostingStatus from './MisPostingStatus';
 interface Props{houseId:number;label:string;bills:Array<{id:string;amountCents:number;feeName:string;period:string}>;loading?:boolean;onSaved:()=>void}
 interface Readiness{enabled:boolean;methods:string[];reason:string}
@@ -27,8 +28,8 @@ export default function MisCollectionPanel(props:Props){
    {props.bills.length?<div className="mis-collection-bills" role="region" aria-label="本次选中账单" tabIndex={0}>{props.bills.map(b=><div className="cartItem" key={b.id}><FeeIcon name={b.feeName} size={26}/><div className="cx"><b>{b.feeName}</b><small>{b.period}</small></div><span className="money">{money(b.amountCents/100)}</span></div>)}</div>:null}
    <div className="cartTot"><span>本次应收</span><b>{money(total/100)}</b></div>
    {readiness?.enabled&&canEdit?<div className="payPick"><PayMethods value={pay} options={readiness.methods.map(value=>({value,label:payLabel(value)}))} onChange={v=>setPay(v)}/></div>:null}
-   {enabled?<label style={{display:'flex',gap:10,alignItems:'center',margin:'14px 0'}}><input type="checkbox" checked={confirmed} onChange={e=>setConfirmedStamp(e.target.checked?stamp:'')}/>已实际收到 {payLabel(pay)} {money(total/100)}，确认到账</label>:null}
-   <button className="btn p lg" style={{width:'100%',justifyContent:'center'}} disabled={!enabled||!confirmed||busy} onClick={()=>void submit()}>{busy?'保存本次收款…':`确认收款 · ${money(total/100)}`}</button>
+   {enabled?<ReceivedAmount key={stamp} due={total} onValid={ok=>setConfirmedStamp(ok?stamp:'')}/>:null}
+   <button className="btn p lg" style={{width:'100%',minHeight:64,fontSize:23,justifyContent:'center'}} disabled={!enabled||!confirmed||busy} onClick={()=>void submit()}>{busy?'保存本次收款…':`确认实收 · ${money(total/100)}`}</button>
    {!readiness?<button className="btn" onClick={()=>setRetry(n=>n+1)}>重新核对收款条件</button>:null}
    {props.bills.length&&!validBills?<p>账单含负数、重复或无法确认的金额/标识，请先在MIS核对，不会猜金额或登记收款。</p>:null}
   </>}

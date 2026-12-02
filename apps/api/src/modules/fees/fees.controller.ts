@@ -88,6 +88,11 @@ export class FeesController {
   @RequirePermission('fees','view')
   misLedger(@Query() query:MisLedgerQueryDto,@CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess){return this.misFeesService.ledger(query,user,access);}
 
+  @Post('mis/parking/first-car/:houseId')
+  @RequirePermission('fees','edit')
+  designateFirstCar(@Param('houseId',ParseIntPipe) houseId:number,@Body() body:{feeCode:string;registrationId:string;plate:string},@CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess){
+    return this.misFeesService.designateFirstCar(houseId,body.registrationId,body.feeCode,body.plate,user,access);
+  }
   @Post('mis/parking/bindings/:houseId')
   @RequirePermission('fees','edit')
   bindParkingPlate(@Param('houseId',ParseIntPipe) houseId:number,@Body() body:{feeCode:string;registrationId:string;plate:string;previous:string|null},@CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess){
@@ -97,9 +102,9 @@ export class FeesController {
   @Get('mis/parking/months/:houseId')
   @RequirePermission('fees','view')
   parkingMonths(@Param('houseId',ParseIntPipe) houseId:number,@Query('registrationId') registrationId:string,
-    @Query('feeCode') feeCode:string,@Query('first') first:string,@Query('months',ParseIntPipe) months:number,
+    @Query('feeCode') feeCode:string,@Query('first') first:string,@Query('months',ParseIntPipe) months:number,@Query('paidMonths') paidMonths:string|undefined,
     @CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess){
-    return this.misFeesService.previewParkingMonths(houseId,registrationId,feeCode,first,months,user,access);
+    return this.misFeesService.previewParkingMonths(houseId,registrationId,feeCode,first,months,user,access,paidMonths===undefined?undefined:Number(paidMonths));
   }
 
   @Get('mis/parking/registrations/:houseId')

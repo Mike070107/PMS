@@ -13,6 +13,7 @@ test('车位及车牌选择后按跨年月份核账，两个费项独立', async
       feeCode={window.fee} vehicles={[{plateNo:'示例A',validUntil:'2026-12-31'}]}/>);`;
   const mock = `export async function request({url,query,data}) {
     if (url.endsWith('/bindings/1') && data.feeCode===window.fee && data.registrationId==='1') return {plate:data.plate};
+    if(url==='/fees/mis/parking/requests'){window.submitted=data;return {id:'1',state:data.paidMonths?'review':'ready',bills:[{action:'reuse',billId:'35'}]};}
     if (query.feeCode!==window.fee) throw Error('费项错误');
     if (url.endsWith('/registrations/1')) return {registrations:[{registrationId:'1',spaceNo:'018',garageCode:'001',officeCode:'01'}]};
     if (url.endsWith('/months/1') && query.registrationId==='1') return {inventory:[{period:query.first,action:'reuse',collectCents:window.fee==='04'?15000:6750}]};
@@ -26,15 +27,27 @@ test('车位及车牌选择后按跨年月份核账，两个费项独立', async
   try {
     for (const fee of ['04','14']) {
       const page=await browser.newPage({viewport:{width:390,height:680}});
+      await page.route('http://localhost/',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><body></body>'}));
+      await page.goto('http://localhost/');
       await page.evaluate(f=>window.fee=f,fee);
       await page.addScriptTag({content:build.outputFiles[0].text});
-      await page.getByRole('button',{name:'查询车位及续费月份'}).click();
+      await page.getByRole('button',{name:'生成应收并收款'}).click();
       await page.getByLabel('本户车牌').selectOption('示例A');
       await page.getByLabel('开始月份').fill('202612');
       await page.getByLabel('增加一个月').click();
       assert.equal(await page.getByLabel('结束月份').inputValue(),'202701');
       await page.getByText('已有应收',{exact:true}).waitFor();
       assert.match(await page.locator('tbody').innerText(),fee==='04'?/150.00/:/67.50/);
+      if(fee==='14'){
+        await page.getByLabel('经理特批').check();
+        await page.getByRole('button',{name:'提交特批审批'}).click();
+        await page.getByText(/已提交管理处审批/).waitFor();
+      }else{
+        await page.getByRole('button',{name:'生成应收',exact:true}).click();
+        await page.getByText(/应收已生成，请核对清单后收款/).waitFor();
+      }
+      const submitted=await page.evaluate(()=>window.submitted);
+      assert.equal(submitted.feeCode,fee);assert.equal(submitted.plate,'示例A');assert.equal(submitted.registrationId,'1');
       await page.close();
     }
   } finally { await browser.close(); }
