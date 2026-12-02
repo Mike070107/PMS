@@ -88,6 +88,12 @@ export class FeesController {
   @RequirePermission('fees','view')
   misLedger(@Query() query:MisLedgerQueryDto,@CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess){return this.misFeesService.ledger(query,user,access);}
 
+  @Get('mis/parking/registrations/:houseId')
+  @RequirePermission('fees','view')
+  parkingRegistrations(@Param('houseId',ParseIntPipe) houseId:number,@Query('feeCode') feeCode:string,@CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess){
+    return this.misFeesService.parkingRegistrations(houseId,feeCode,user,access);
+  }
+
   @Get('mis/bills')
   @RequirePermission('fees','view')
   misBills(@Query() query:MisFeesQueryDto,@CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess){return this.misFeesService.list(query,user,access);}

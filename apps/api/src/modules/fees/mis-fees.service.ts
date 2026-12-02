@@ -627,13 +627,41 @@ export class MisFeesService implements OnModuleDestroy {
   const timeline=keys.length?await this.collectionRepo(MisCollectionEvent).find({where:{tenantId:user.tenantId!,houseKey:In(keys)},order:{id:'DESC'},take:201}):[];
   return {...batch,prints,timeline:timeline.slice(0,200),timelineHasMore:timeline.length>200,timelineScope:'批次内责任对象的跟进记录（跨批次）'};
  }
+ private async resolveParkingHouse(houseId:number,user:AuthUser,communities:Awaited<ReturnType<MisFeesService['scope']>>){
+  const h=await this.houses.createQueryBuilder('h').innerJoin(Building,'b','b.id=h.building_id AND b.tenant_id=h.tenant_id').where('h.id=:id AND h.tenant_id=:tenantId AND h.archived_at IS NULL',{id:houseId,tenantId:user.tenantId}).select(['h.room_no AS "roomNo"','h.road_name AS road','b.road_name AS "buildingRoad"','b.community_id AS "communityId"','b.lane AS lane','b.building_no AS "buildingNo"']).getRawOne<any>();
+  const community=communities.find(c=>c.id===Number(h?.communityId));if(!h||!community)throw new ForbiddenException('该住户不在MIS收款授权范围');
+  const house:MisHouseFilter={road:h.road||h.buildingRoad,lane:h.lane||'',buildingNo:h.buildingNo,roomNo:h.roomNo,shop:h.roomNo==='商铺'};if(!house.road)throw new BadRequestException('房号缺少路名，无法安全匹配MIS住户');
+  return {community,house};
+ }
+ async parkingRegistrations(houseId:number,feeCode:string,user:AuthUser,access?:ResolvedAccess){
+  if(!Number.isSafeInteger(houseId)||houseId<1||!['04','14'].includes(feeCode))throw new BadRequestException('请选择房号和停车收费项目');
+  const {community,house}=await this.resolveParkingHouse(houseId,user,await this.scope(user,access));
+  const params:Record<string,string|number>={road:house.road,lane:house.lane,building:house.buildingNo,room:house.roomNo,feeCode};
+  const offices=community.offices.map((office,i)=>{params['office'+i]=office;return '@office'+i;});
+  if(!offices.length)throw new ForbiddenException('该管理处没有对应的MIS项目');
+  const address=house.shop
+    ? "((ISNULL(l.地址2,N'')=N'' AND l.地址3=@building AND s.室=@building) OR (l.地址3=N'非居住' AND s.室=@building))"
+    : "ISNULL(l.地址2,N'')=@lane AND l.地址3=@building AND s.室=@room";
+  const result=await this.read(`SELECT CONVERT(varchar(30),d.登记ID) AS registrationId,
+    d.管理处 AS officeCode,d.车库编号 AS garageCode,d.车位编号 AS spaceNo,
+    f.项目代号 AS feeCode,CONVERT(varchar(50),f.实收金额,2) AS monthlyAmount,
+    CONVERT(varchar(10),f.开始日期,23) AS rateFrom,CONVERT(varchar(10),f.终止日期,23) AS rateTo
+    FROM dbo.车位申请登记表 d
+    JOIN dbo.车位收费项目表 f ON f.登记id=d.登记ID
+    JOIN dbo.业主表 z ON z.ZH_ID=d.zh_id
+    JOIN dbo.室表 s ON s.S_ID=z.S_ID
+    JOIN dbo.楼表 l ON l.L_ID=s.L_ID AND l.管理处=d.管理处
+    WHERE d.管理处 IN (${offices.join(',')}) AND l.地址1=@road AND ${address}
+    AND ISNULL(d.sc,0)=0 AND d.注销日期 IS NULL AND f.项目代号=@feeCode
+    AND ISNULL(z.sc,0)=0 AND ISNULL(s.sc,0)=0 AND ISNULL(l.sc,0)=0
+    ORDER BY d.管理处,d.车库编号,d.车位编号,d.登记ID,f.开始日期`,params);
+  return {houseId,communityId:community.id,registrations:result.recordset};
+ }
  /** Additive read-only preflight for collection; existing bill queries and their filters stay unchanged. */
  async postingContext(houseId:number,billIds:string[],user:AuthUser,access?:ResolvedAccess):Promise<import('./mis-posting.service').MisPostingContext>{
   const communities=await this.scope(user,access);if(!communities.length)throw new ForbiddenException('当前范围没有MIS收款授权');
   if(!Number.isSafeInteger(houseId)||houseId<1||!Array.isArray(billIds)||!billIds.length||billIds.length>120||new Set(billIds).size!==billIds.length||billIds.some(id=>typeof id!=='string'||!/^[1-9]\d{0,17}$/.test(id)))throw new BadRequestException('MIS房号或账单标识非法');
-  const h=await this.houses.createQueryBuilder('h').innerJoin(Building,'b','b.id=h.building_id AND b.tenant_id=h.tenant_id').where('h.id=:id AND h.tenant_id=:tenantId AND h.archived_at IS NULL',{id:houseId,tenantId:user.tenantId}).select(['h.room_no AS "roomNo"','h.road_name AS road','b.road_name AS "buildingRoad"','b.community_id AS "communityId"','b.lane AS lane','b.building_no AS "buildingNo"']).getRawOne<any>();
-  const community=communities.find(c=>c.id===Number(h?.communityId));if(!h||!community)throw new ForbiddenException('该住户不在MIS收款授权范围');
-  const house:MisHouseFilter={road:h.road||h.buildingRoad,lane:h.lane||'',buildingNo:h.buildingNo,roomNo:h.roomNo,shop:h.roomNo==='商铺'};if(!house.road)throw new BadRequestException('房号缺少路名，无法安全匹配MIS住户');
+  const {community,house}=await this.resolveParkingHouse(houseId,user,communities);
   const built=buildMisFeeFilter({status:'unpaid'},community.offices,house);
   const ids=billIds.map((id,i)=>{built.params['postingBill'+i]=id;return '@postingBill'+i}).join(',');
   const result=await this.read(`SELECT CONVERT(varchar(30),w.ZJ_ID) AS id,CONVERT(varchar(30),w.ZH_ID) AS ownerId,l.管理处 AS officeCode,w.ZJ_LX AS feeCode,w.ZJ_CNY AS period,CONVERT(varchar(50),w.ZJ_JE,2) AS amount ${built.from} AND w.ZJ_ID IN (${ids}) AND s.房屋性质 IN (N'01',N'04') AND w.ZL_ID IS NULL ORDER BY w.ZJ_ID`,built.params);

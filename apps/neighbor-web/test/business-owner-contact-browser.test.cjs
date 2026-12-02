@@ -147,7 +147,7 @@ const card=page.locator('.veh-card .veh-head[aria-expanded="false"]').first();
  await page.setViewportSize({width:1440,height:1080});
  await page.goto(origin+'/cashier?intakeId=1');
  const tabs=page.locator('.cashier-projects');
- for (const [label,amount] of [['物业费','99.00'],['泊位费','80.00'],['车位管理费','67.50']]) {
+ for (const [label,amount] of [['物业费','99.00'],['泊位费','80.00'],['停车管理费','67.50']]) {
    await tabs.getByRole('button',{name:new RegExp(label)}).click();
    const row=page.locator('button.cashier-bill');
    await row.filter({hasText:amount}).waitFor();

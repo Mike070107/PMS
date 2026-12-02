@@ -28,7 +28,7 @@ import ToneIcon from '@/components/ToneIcon';
 import '@/components/cashier/mis-remarks.css';
 
 type ServiceType = 'parking_monthly' | 'access_card';
-const billLabels = { wy: '物业费', bw: '泊位费', garage: '车位管理费' } as const;
+const billLabels = { wy: '物业费', bw: '泊位费', garage: '停车管理费' } as const;
 type BillTab = keyof typeof billLabels;
 type Tab = BillTab | 'pk' | 'ac';
 function billTab(feeName: string, feeCode?: string): BillTab {
