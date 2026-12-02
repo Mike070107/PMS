@@ -1,0 +1,19 @@
+.stats-composite-scroll { max-width: 100%; overflow: auto; }
+.stats-composite-table { min-width: 2500px; border-collapse: separate; border-spacing: 0; }
+.stats-composite-table th, .stats-composite-table td { white-space: nowrap; }
+.stats-composite-table thead th { text-align: center; position: static; }
+.stats-composite-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+/* Keep the MIS sequence and dimension aligned with their column numbers while scrolling. */
+.stats-composite-table { --sequence-width: 3.5rem; }
+.stats-composite-table :is(tbody tr, thead tr:first-child, thead tr:last-child) > :nth-child(-n+2) {
+  position: sticky; z-index: 1; background: var(--surface, #fff);
+}
+.stats-composite-table :is(tbody tr, thead tr:first-child, thead tr:last-child) > :first-child {
+  left: 0; box-sizing: border-box; width: var(--sequence-width); min-width: var(--sequence-width); max-width: var(--sequence-width);
+}
+.stats-composite-table :is(tbody tr, thead tr:first-child, thead tr:last-child) > :nth-child(2) {
+  left: var(--sequence-width); box-shadow: 1px 0 var(--line);
+}
+.stats-composite-table :is(thead tr:first-child, thead tr:last-child, .stats-total-row) > :nth-child(-n+2) {
+  background: var(--sunken, #f4f7fb);
+}

@@ -32,7 +32,7 @@ test('all 30 legacy statistics menus retain an implemented or honestly pending i
   const legacy = [
     ['房产汇总', 'property-summary'], ['住户台帐', 'owner-ledger'], ['楼室台帐', 'building-ledger'],
     ['应收帐销账情况'], ['收款分析', 'collection-analysis'], ['收款日报表', 'daily'],
-    ['收款汇总表', 'ticket-summary'], ['综合月报表B', null, '综合月报表 B/C'],
+    ['收款汇总表', 'ticket-summary'], ['综合月报表B', 'composite-monthly'],
     ['欠收与溢收汇总', 'arrears-prepaid'], ['收费汇总', 'fee-nature'], ['物业收款汇总'],
     ['收退款明细统计'], ['空房情况统计'], ['日常收费项目收款日报表', 'daily-fees'],
     ['分等综合月报表'], ['项目实收年度汇总', 'received'], ['项目欠费年度汇总', 'arrears'],

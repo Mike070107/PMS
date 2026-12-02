@@ -1,3 +1,4 @@
+import { addCompositeHistory, compositeMetrics, emptyCompositeAmounts, type CompositeHistory } from './composite-monthly';
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
@@ -10,6 +11,7 @@ import {
   CollectionAnalysisDetailQueryDto,
   CollectionAnalysisQueryDto,
   MonthlyReportQueryDto,
+  CompositeMonthlyQueryDto,
 } from './dto';
 import { nextCollectionDate, validateCollectionDateRange } from './collection.util';
 import { roundRatePct } from './arrears.util';
@@ -17,6 +19,7 @@ import {
   filterRequestedOffices,
   resolveStatisticsOffices,
   STATISTICS_OFFICE_NAMES,
+  STATISTICS_NATURE_OPTIONS,
   type StatisticsOffice,
 } from './statistics.util';
 
@@ -381,6 +384,44 @@ export class AnalysisStatisticsService {
       available: true,
       message: null,
     };
+  }
+
+  async compositeMonthly(query: CompositeMonthlyQueryDto, user: AuthUser, access?: ResolvedAccess) {
+    const tenantId = this.requireTenant(user);
+    const offices = await this.selectedOffices(tenantId, access, query.officeCodes);
+    const state = await this.mirrorState(tenantId);
+    const groupBy = query.groupBy ?? 'office';
+    const base = { groupBy, asOfPeriod: query.asOfPeriod, dataAsOf: state.dataAsOf };
+    if (!state.billCount) return { ...base, available: false, message: MIRROR_UNAVAILABLE_MESSAGE, rows: [], totals: null };
+    const total = emptyCompositeAmounts();
+    if (!offices.length) return { ...base, available: true, rows: [], totals: compositeMetrics(total) };
+
+    const groups = groupBy === 'office' ? offices.map(o => ({ code: o.officeCode, name: o.officeName }))
+      : groupBy === 'nature' ? STATISTICS_NATURE_OPTIONS.filter(n => !query.natures?.length || query.natures.includes(n.code))
+      : await this.dataSource.query<Array<{ code: string; name: string }>>(
+        `SELECT fee_code AS code, fee_name AS name FROM mis_mirror_fee_item
+         WHERE ($1::text[] IS NULL OR fee_code = ANY($1)) ORDER BY fee_code`, [query.feeCodes?.length ? query.feeCodes : null]);
+    const byCode = new Map(groups.map(group => [group.code, emptyCompositeAmounts()]));
+    const keyColumn = { office: 'office_code', nature: 'TRIM(nature_code)', fee: 'fee_code' }[groupBy];
+    const rows: CompositeHistory[] = await this.dataSource.query(
+      `SELECT ${keyColumn} AS key, period, to_char(paid_date,'YYYYMM') AS paid, to_char(refund_date,'YYYYMM') AS refund,
+         to_char(change_date,'YYYYMM') AS changed, to_char(book_date,'YYYYMM') AS booked, to_char(adjust_date,'YYYYMM') AS adjusted,
+         SUM(amount_cents)::bigint AS cents
+       FROM mis_mirror_bill
+       WHERE office_code = ANY($1::text[]) AND ($2::text[] IS NULL OR fee_code = ANY($2))
+         AND ($3::text[] IS NULL OR TRIM(nature_code) = ANY($3))
+       GROUP BY 1,2,3,4,5,6,7`,
+      [offices.map(o => o.officeCode), query.feeCodes?.length ? query.feeCodes : null, query.natures?.length ? query.natures : null]);
+    for (const history of rows) {
+      const group = byCode.get(history.key);
+      if (group) addCompositeHistory(group, history, query.asOfPeriod);
+    }
+    const result = groups.map(({ code, name }) => {
+      const amounts = byCode.get(code)!;
+      for (const key of Object.keys(total) as (keyof typeof total)[]) total[key] += amounts[key];
+      return { key: code, label: `[${code}] ${name}`, ...compositeMetrics(amounts) };
+    });
+    return { ...base, available: true, rows: result, totals: compositeMetrics(total) };
   }
 
   private emptyAnalysisTotals() {
