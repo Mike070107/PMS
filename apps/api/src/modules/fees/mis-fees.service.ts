@@ -1,3 +1,4 @@
+import { saveParkingBinding } from './mis-parking-binding';
 import { misParkingPeriod } from './mis-parking-period';
 import { parkingAmountCents, planParkingBills } from './mis-parking-bill-plan';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleDestroy, ServiceUnavailableException } from '@nestjs/common';
@@ -675,7 +676,7 @@ export class MisFeesService implements OnModuleDestroy {
     ? "((ISNULL(l.地址2,N'')=N'' AND l.地址3=@building AND s.室=@building) OR (l.地址3=N'非居住' AND s.室=@building))"
     : "ISNULL(l.地址2,N'')=@lane AND l.地址3=@building AND s.室=@room";
   const result=await this.read(`SELECT CONVERT(varchar(30),d.登记ID) AS registrationId,
-    d.管理处 AS officeCode,d.车库编号 AS garageCode,d.车位编号 AS spaceNo,
+    d.牌照号 AS registeredPlate,d.管理处 AS officeCode,d.车库编号 AS garageCode,d.车位编号 AS spaceNo,
     f.项目代号 AS feeCode,CONVERT(varchar(50),f.实收金额,2) AS monthlyAmount,
     CONVERT(varchar(10),f.开始日期,23) AS rateFrom,CONVERT(varchar(10),f.终止日期,23) AS rateTo
     FROM dbo.车位申请登记表 d
@@ -687,7 +688,21 @@ export class MisFeesService implements OnModuleDestroy {
     AND ISNULL(d.sc,0)=0 AND d.注销日期 IS NULL AND f.项目代号=@feeCode
     AND ISNULL(z.sc,0)=0 AND ISNULL(s.sc,0)=0 AND ISNULL(l.sc,0)=0
     ORDER BY d.管理处,d.车库编号,d.车位编号,d.登记ID,f.开始日期`,params);
-  return {houseId,communityId:community.id,registrations:result.recordset};
+  const bindings=await this.houses.manager.query('SELECT registration_id,plate FROM mis_parking_bindings WHERE tenant_id=$1 AND house_id=$2',[user.tenantId,houseId]);
+  const byRegistration=new Map(bindings.map((b:{registration_id:string;plate:string})=>[b.registration_id,b.plate]));
+  return {houseId,communityId:community.id,registrations:result.recordset.map((r:any)=>({...r,boundPlate:byRegistration.get(r.registrationId)??null}))};
+ }
+ async bindParkingPlate(houseId:number,dto:{registrationId:string;plate:string;previous:string|null;feeCode:string},user:AuthUser,access?:ResolvedAccess){
+  if(!dto || !/^[1-9]\d{0,17}$/.test(dto.registrationId) || typeof dto.plate!=='string' ||
+    !dto.plate.trim() || dto.plate.length>20 || !(dto.previous===null || typeof dto.previous==='string'))
+    throw new BadRequestException('请核对车位及车牌');
+  const plate=dto.plate.trim().toUpperCase();
+  const {registrations}=await this.parkingRegistrations(houseId,dto.feeCode,user,access);
+  if(!registrations.some((r:any)=>r.registrationId===dto.registrationId))throw new ForbiddenException('此车位不在本户有效登记内');
+  const vehicles=await this.houses.manager.query("SELECT 1 FROM parking_vehicles WHERE tenant_id=$1 AND house_id=$2 AND status='active' AND upper(trim(plate_no))=$3 LIMIT 1",[user.tenantId,houseId,plate]);
+  if(!vehicles.length && !registrations.some((r:any)=>r.registeredPlate?.trim().toUpperCase()===plate))
+    throw new ConflictException('未查到该车牌在本户的车辆档案或 MIS 登记，请核对归属');
+  return saveParkingBinding((sql,args)=>this.houses.manager.query(sql,args),{tenant:user.tenantId!,house:houseId,registration:dto.registrationId,plate,previous:dto.previous,operator:user.id});
  }
  /** Additive read-only preflight for collection; existing bill queries and their filters stay unchanged. */
  async postingContext(houseId:number,billIds:string[],user:AuthUser,access?:ResolvedAccess):Promise<import('./mis-posting.service').MisPostingContext>{
