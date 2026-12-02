@@ -1,0 +1,36 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const {createRequire} = require('node:module');
+const {chromium} = require('playwright-core');
+const esbuild = createRequire(require.resolve('vite/package.json'))('esbuild');
+const app = path.resolve(__dirname,'..');
+test('每日泊位购卡逐页核对、换日、跨页导出，与分项收入来源一致', async () => {
+ const built=await esbuild.build({absWorkingDir:app,stdin:{contents:"import React from 'react';import {createRoot} from 'react-dom/client';import Page from './src/pages/IncomeStatement';createRoot(document.getElementById('app')).render(<Page purchases={window.daily}/>);",resolveDir:app,loader:'tsx'},bundle:true,write:false,jsx:'automatic',alias:{'@':path.join(app,'src')},plugins:[{name:'fixture',setup(b){
+ b.onResolve({filter:/^(@pms\/api-client|@\/lib\/auth)$/},a=>({path:a.path,namespace:'fixtures'}));
+ b.onLoad({filter:/.*/,namespace:'fixtures'},a=>({contents:a.path.includes('auth')?'export const useSession=()=>({user:{id:1}})':'export const request=async input=>window.fixture(input)'}));
+ }}],define:{'process.env.NODE_ENV':'"production"','import.meta.env.BASE_URL':'"/"'},logLevel:'silent'});
+ const browser=await chromium.launch({executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:true});
+ try {
+  for(const daily of [true,false]){
+   const page=await browser.newPage({viewport:{width:960,height:800}});
+   await page.setContent('<div id="app"></div>');
+   await page.evaluate(d=>{window.daily=d;window.fixture=({url,query,data})=>{
+    if(url.includes('details/queries'))return {status:'completed',rows:[{database:data.database,fields:{kind:'summary',count:0,amountCents:0}}]};
+    const n=query.category==='berth'&&query.source==='pms'?21:0;
+    return {total:n,amountCents:n*15000,rows:!query.page?[]:Array.from({length:Math.min(20,Math.max(0,n-(query.page-1)*20))},(_,i)=>({paidAt:query.date,amountCents:15000,period:'2026-12-01 至 2026-12-31',plate:'车牌'+((query.page-1)*20+i+1),address:'2/301'}))};
+   }},daily);
+   await page.addScriptTag({content:built.outputFiles[0].text});
+   if(!daily)await page.getByRole('button',{name:'21 笔'}).click();
+   await page.getByText('车牌1',{exact:true}).waitFor();
+   await page.getByRole('button',{name:'下一页'}).click();
+   await page.getByText('车牌21',{exact:true}).waitFor();
+   const event=page.waitForEvent('download');await page.getByRole('button',{name:'导出 Excel'}).click();
+   const dl=await event;const {Workbook}=require('exceljs');const wb=new Workbook();await wb.xlsx.readFile(await dl.path());
+   assert.equal(wb.worksheets[0].rowCount,24);
+   assert.equal(wb.worksheets[0].getRow(24).getCell(daily?4:7).value,3150);
+   if(daily){await page.locator('input').click();await page.locator('.ant-picker-cell-in-view:not(.ant-picker-cell-selected) .ant-picker-cell-inner').first().click();await page.getByText('车牌1',{exact:true}).waitFor();}
+   await page.close();
+  }
+ }finally{await browser.close()}
+});

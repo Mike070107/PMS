@@ -133,8 +133,8 @@ export class FeesController {
     const communities = await this.misFeesService.collectionCommunities(undefined, user, access, q.communityIds);
     const offices = [...new Set(communities.flatMap(c => c.offices))];
     return incomePage(q.page, (offset, limit) => this.misRead(user,
-      () => this.misFeesService.exactIncome(code, day, offices, offset, limit),
-      () => this.misMirrorService.incomeFromMis(code, day, offices, offset, limit, Number(user.tenantId))));
+      () => this.misFeesService.exactIncome(code, day, offices, offset, limit, q.report === 'statement'),
+      () => this.misMirrorService.incomeFromMis(code, day, offices, offset, limit, Number(user.tenantId), q.report === 'statement')));
   }
 
   @Get('mis/today')

@@ -144,3 +144,23 @@ test('泊位费与车辆管理费各自按来源汇总；旧客户端默认只�
     }
   }
 });
+
+test('对账单包含收款日负数调整，今日收入仍沿用正数口径', async () => {
+  const {MisFeesService} = await import('./mis-fees.service');
+  const {MisMirrorService} = await import('./mis-mirror.service');
+  let directSql = '', mirrorSql = '';
+  const direct = Object.assign(Object.create(MisFeesService.prototype), {
+    read: async (sql:string) => { directSql=sql; return {recordsets:[[{total:0,cents:0}],[]]}; }
+  });
+  const mirror = Object.assign(Object.create(MisMirrorService.prototype), {
+    assertReady:async()=>true, incomeFromRows:async(sql:string)=>{mirrorSql=sql;}
+  });
+  for(const signed of [false,true]){
+    await direct.exactIncome('04','2026-12-02',['02'],0,20,signed);
+    await mirror.incomeFromMis('04','2026-12-02',['02'],0,20,1,signed);
+    assert.match(directSql,/w\.ZJ_TKRQ IS NULL/);
+    assert.match(mirrorSql,/refund_date IS NULL/);
+    if(signed){assert.match(directSql,/w\.ZJ_JE<>0/);assert.doesNotMatch(directSql,/w\.ZJ_JE>=0/);assert.match(mirrorSql,/amount_cents <> 0/);}
+    else {assert.match(directSql,/w\.ZJ_JE>0/);assert.match(mirrorSql,/amount_cents > 0/);}
+  }
+});

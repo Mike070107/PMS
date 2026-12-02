@@ -36,6 +36,8 @@ export interface NavItem {
 
 export const NAV: NavItem[] = [
   { key: 'today', name: '今日工作', rail: '今日', icon: 'today', to: '/today', group: '总览' },
+  { key: 'reconciliation', name: '对账单', icon: 'scale', to: '/reconciliation', permissionKey: 'fees', group: '总览' },
+  { key: 'berth-purchases', name: '泊位费购卡清单', icon: 'receipt', to: '/berth-purchases', permissionKey: 'fees', group: '总览' },
   { key: 'meters', name: '抄表管理', rail: '抄表', icon: 'flow', to: '/meters', permissionKey: 'meters', group: '收费' },
   { key: 'apartment', name: '公寓收费台', rail: '公寓', icon: 'building', to: '/apartment', permissionKey: 'apartment-cashier', group: '收费' },
   { key: 'cashier', name: '收银台', rail: '收银台', icon: 'cash', to: '/cashier', group: '收费' },
@@ -79,7 +81,7 @@ export const NAV: NavItem[] = [
  *  分组标题/顺序与权限界面共用 @pms/shared-types 的 PAGE_GROUPS，一致性由 page-access 回归测试锁住；
  *  例外：用户要求把「分析」「统计」合并成「统计分析」菜单分组（纯前端菜单展示，权限分组仍为「分析」）。 */
 export const GROUPS: Array<{ title: string; keys: string[]; icon: IconName; tone: string }> = [
-  { title: '总览', keys: ['today'], icon: 'today', tone: 'green' },
+  { title: '总览', keys: ['today','reconciliation','berth-purchases'], icon: 'today', tone: 'green' },
   { title: '收费办理', keys: ['cashier', 'meters', 'apartment', 'bills', 'standards', 'apartment-standards', 'pending', 'records'], icon: 'wallet', tone: 'blue' },
   { title: '车辆管理', keys: ['vehicles', 'plates', 'family-cars', 'garage-main', 'garage-civil'], icon: 'car', tone: 'slate' },
   { title: '门禁管理', keys: ['access-cards', 'access-devices', 'access-staff', 'access-orbit'], icon: 'key', tone: 'blue' },

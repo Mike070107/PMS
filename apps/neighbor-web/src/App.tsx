@@ -18,6 +18,7 @@ import Shell from '@/components/Shell';
 import Login from '@/pages/Login';
 import { Loading, Toaster } from '@/components/ui';
 
+const IncomeStatement = lazy(() => import('@/pages/IncomeStatement'));
 const Today = lazy(() => import('@/pages/Today'));
 const WorkOrders = lazy(() => import('@/pages/WorkOrders'));
 const Cashier = lazy(() => import('@/pages/Cashier'));
@@ -213,6 +214,8 @@ export default function App() {
           <Route element={<Shell />}>
             <Route path="/screen-settings" element={<ScreenSettings />} />
             <Route path="/" element={<Navigate to={landing} replace />} />
+            <Route path="/reconciliation" element={<IncomeStatement />} />
+            <Route path="/berth-purchases" element={<IncomeStatement key="daily" purchases />} />
             <Route path="/today" element={<Today />} />
             <Route path="/work-orders" element={<WorkOrders />} />
             <Route path="/cashier" element={<Cashier />} />

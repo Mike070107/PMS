@@ -25,8 +25,8 @@ type PhaseResults = Partial<Record<Phase, Response>>;
 type ExitQuery = { id:number; status:string; error?:string; rows:Array<{database:Phase;fields:{
   kind:string; count:number; amountCents:number; occurredAt:string; plate:string; enteredAt?:string; vehicleClass:string; remark?:string;
 }}> };
-async function fetchIncome(date:string, category:Category, active:()=>boolean, page?:number, phase?:Phase, source?:Source):Promise<Response> {
-  if (category !== 'temporary') return request<Response>({url:'/fees/today/income',query:{date,category,page,source}});
+export async function fetchIncome(date:string, category:Category, active:()=>boolean, page?:number, phase?:Phase, source?:Source, report?:'statement'):Promise<Response> {
+  if (category !== 'temporary') return request<Response>({url:'/fees/today/income',query:{date,category,page,source,report}});
   const url = '/access-card-issuance/parking/fees/details/queries';
   let result = await request<ExitQuery>({url,method:'POST',data:{category:'exit_due',startDate:date,endDate:date,page:page ?? 1,database:phase}});
   for (let attempt=0; attempt<45 && (result.status==='pending' || result.status==='running'); attempt++) {

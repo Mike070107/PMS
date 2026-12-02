@@ -8,6 +8,7 @@ export type IncomeCategory = typeof incomeCategories[number];
 export const incomeMisCodes = { property: '01', berth: '04', garage: '14' } as const;
 
 export class IncomeQueryDto extends MisTodayQueryDto {
+  @IsOptional() @IsIn(['statement']) report?: 'statement';
   @IsIn(incomeCategories.slice()) category!: IncomeCategory;
   @IsOptional() @IsIn(['mis', 'pms']) source?: 'mis' | 'pms';
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(1000000) page?: number;

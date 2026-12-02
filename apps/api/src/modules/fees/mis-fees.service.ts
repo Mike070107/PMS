@@ -262,10 +262,10 @@ export class MisFeesService implements OnModuleDestroy {
   * 另给 recordedAt（updatedate，真实到分钟，仅作 MIS 记录更新时间，非收款时间）。
   */
  /** 今日分项收入明细：保留原账单粒度。 */
- async exactIncome(code: string, day: string, offices: string[], offset: number, limit: number) {
+ async exactIncome(code: string, day: string, offices: string[], offset: number, limit: number, signed = false) {
   if (!offices.length) return { total: 0, amountCents: 0, rows: [] };
-  const filter = buildMisFeeFilter({status: 'paid', feeCode: code}, offices);
-  const from = filter.from + ' AND w.ZJ_SKRQ>=CONVERT(datetime,@day,120) AND w.ZJ_SKRQ<DATEADD(day,1,CONVERT(datetime,@day,120)) AND w.ZJ_JE>0';
+  const filter = buildMisFeeFilter({status: signed ? undefined : 'paid', feeCode: code}, offices);
+  const from = filter.from + ' AND w.ZJ_TKRQ IS NULL AND w.ZJ_SKRQ>=CONVERT(datetime,@day,120) AND w.ZJ_SKRQ<DATEADD(day,1,CONVERT(datetime,@day,120)) AND w.ZJ_JE' + (signed ? '<>0' : '>0');
   const details = limit ? `;WITH receipts AS (
     SELECT ROW_NUMBER() OVER(ORDER BY w.ZJ_SKRQ DESC,w.ZJ_ID DESC) AS rn,
       CONVERT(varchar(19),w.ZJ_SKRQ,120) AS paidAt, w.ZJ_CNY AS period,

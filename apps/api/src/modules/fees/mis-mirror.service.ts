@@ -965,7 +965,7 @@ export class MisMirrorService {
     return { source: 'mirror', dataAsOf: asOf, paidCents: Number(summary.paidCents || 0), paidCount: Number(summary.paidCount || 0), refundedCents: Number(refund.refundedCents || 0), paidHouses: Number(summary.paidHouses || 0), byFee: byFee.map((row) => ({ feeCode: String(row.feeCode || 'other'), feeName: misFeeCategoryLabel(row.feeCode), paidCents: Number(row.paidCents || 0), billCount: Number(row.billCount || 0), houseCount: Number(row.houseCount || 0) })), byChannel: byChannel.map((row) => ({ channel: row.channel, paidCents: Number(row.paidCents || 0), billCount: Number(row.billCount || 0), houseCount: Number(row.houseCount || 0) })) };
   }
 
-  async incomeFromMis(code: string, day: string, offices: string[], offset: number, limit: number, tenantId: number) {
+  async incomeFromMis(code: string, day: string, offices: string[], offset: number, limit: number, tenantId: number, signed = false) {
     if (!offices.length) return emptyIncome();
     await this.assertReady(tenantId);
     return this.incomeFromRows(`SELECT zj_id AS id, COALESCE(NULLIF(replace(receipt_paid_at,' 00:00:00',''),''),paid_date::text) AS "paidAt", NULL::text AS plate,
@@ -973,7 +973,7 @@ export class MisMirrorService {
         period, amount_cents AS "amountCents", receipt_remark AS remark, false AS "countsTowardsRepeat"
         ${code === '04' ? ", NULLIF(BTRIM(cashier),'') AS cashier" : ''}
       FROM mis_mirror_bill WHERE office_code = ANY($1::text[]) AND paid_date=$2::date
-        AND fee_code=$3 AND refund_date IS NULL AND amount_cents>0`, [offices, day, code], offset, limit);
+        AND fee_code=$3 AND refund_date IS NULL AND amount_cents ${signed ? '<>' : '>'} 0`, [offices, day, code], offset, limit);
   }
 
   async incomeFromPms(category: IncomeCategory, day: string, user: AuthUser, access: ResolvedAccess, communityIds: number[] | undefined, offset: number, limit: number) {
