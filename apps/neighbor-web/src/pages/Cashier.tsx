@@ -852,7 +852,9 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
                     <b style={{ fontSize: 20, minWidth: 28, textAlign: 'center' }}>{cardQty}</b>
                     <button className="btn" onClick={() => setCardQty((n) => Math.min(20, n + 1))}>＋</button>
                     <span className="muted">张{cardRule && !cardFree ? ` × ${money(cardRule.unitPriceCents / 100)}` : ''}</span>
-                    <ReceivedAmount key={JSON.stringify([house?.id,tab,pay,cartTotal,collectionDate])} due={cartTotal} onValid={setConfirmed}/>
+                    <button className={`confirmLine ${cardFree ? 'on' : ''}`} style={{ width: 'auto', marginLeft: 'auto', marginBottom: 0 }} onClick={() => setCardFree((v) => !v)}>
+                      <div className="ck2"><Icon name="check" /></div>赠卡（0 元，需留理由）
+                    </button>
                   </div>
                 </div>
                 {historyHouse ? <HouseholdCardHistory house={historyHouse} /> : <p role="status">缺少小区信息，无法查询捷顺卡清单</p>}
@@ -919,7 +921,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
                 <PayMethods value={pay} onChange={(v) => { setPay(v); setConfirmed(false); }} options={PAYMENTS.map((p) => ({ value: p.k, label: p.k }))} />
               </div>
               {cartTotal > 0 ? (
-                <button className={`confirmLine ${confirmed ? 'on' : ''}`} onClick={() => setConfirmed((v) => !v)}><div className="ck2"><Icon name="check" /></div>已收到 <b style={{ margin: '0 4px' }}>{pay} {money(cartTotal / 100)}</b>，确认到账</button>
+                <ReceivedAmount key={JSON.stringify([house?.id,tab,pay,cartTotal,collectionDate])} due={cartTotal} onValid={setConfirmed}/>
               ) : null}
               <button className="btn p lg" style={{ width: '100%', minHeight:64, fontSize:23, justifyContent: 'center' }} disabled={busy || !canCharge || (cartTotal > 0 && !confirmed)} onClick={() => void charge()}>
                 <Icon name="check" size={20} />{busy ? '处理中…' : isBillTab ? `应收 ${money(cartTotal / 100)} · 请在物业系统收款` : `${tab === 'pk' && parkCarts.some(c => c.intakeId) ? '收费并办理' : '确认实收'} · ${money(cartTotal / 100)}`}

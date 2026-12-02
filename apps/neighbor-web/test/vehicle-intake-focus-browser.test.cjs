@@ -39,7 +39,7 @@ for (const width of [1440, 390]) test(`cashier original intake excludes other ho
     assert.equal(await page.locator('.np-review').count(), 1, 'only the requested registration may participate in this deep-link checkout');
     assert.equal(await page.getByRole('button', { name: /^新办车牌（(?:付费|按月收费)）$/ }).count(), 0, 'a focused checkout must not create a second intake');
     assert.equal(await page.getByRole('region', { name: '这一户的车辆列表，可左右滚动查看', exact: true }).count(), 0, 'existing household renewals are outside this focused checkout');
-    const pay = page.getByRole('button', { name: /确认收款 ·/ });
+    const pay = page.getByRole('button', { name: /确认实收 ·/ });
     assert.equal(await pay.isDisabled(), true);
     await page.getByRole('button', { name: '点选车牌', exact: true }).click();
     for (const key of '沪A12345') await page.locator('.intake-plate-keys').getByRole('button', { name: key, exact: true }).click();
@@ -47,7 +47,8 @@ for (const width of [1440, 390]) test(`cashier original intake excludes other ho
     await page.getByRole('button', { name: '保存登记，继续授权', exact: true }).click();
     await page.getByRole('button', { name: '资料无误，通过', exact: true }).click();
     await page.getByRole('button', { name: '现金', exact: true }).click();
-    await page.waitForFunction(() => Array.from(document.querySelectorAll('button')).some(b => b.textContent.includes('确认收款 ·') && !b.disabled));
+    if(await page.getByLabel('收款（元）').count())await page.getByLabel('收款（元）').fill('1800.00');
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('button')).some(b => b.textContent.includes('确认实收 ·') && !b.disabled));
     const before = await page.evaluate(() => window.__calls);
     assert.equal(before.filter(c => c.url === '/business/complete').length, 0);
     assert.equal(before.filter(c => c.url === '/vehicle-intakes').length, 0, 'focused intake loads by ID, not a filtered household list');

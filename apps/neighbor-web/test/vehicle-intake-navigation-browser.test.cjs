@@ -96,7 +96,8 @@ for (const width of [1440, 390]) test(`商铺在车辆管理和收银台直达�
     await page.getByRole('button', { name: '保存资料，进入预览', exact: true }).click();
     await page.getByRole('button', { name: '资料无误，通过', exact: true }).click();
     await page.getByRole('button', { name: '现金', exact: true }).click();
-    await page.getByRole('button', { name: /收费并办理 ·|确认收款 ·/ }).click();
+    if(await page.getByLabel('收款（元）').count())await page.getByLabel('收款（元）').fill('1800.00');
+    await page.getByRole('button', { name: /收费并办理 ·|确认实收 ·/ }).click();
     await page.getByText('收款已登记', { exact: true }).waitFor();
     const actions = await calls(page);
     for (const endpoint of ['/vehicle-intakes', '/business/complete']) {
@@ -233,25 +234,27 @@ test('payment preflight rejects a registration changed to paid or family after n
     await page.evaluate(() => { Object.assign(window.__intakes[61], { status: 'approved', plate: '沪A12345', submittedAt: '2026-11-17T09:00:00Z', reviewedAt: '2026-11-17T09:01:00Z' }); });
     await navigate(page, '/cashier?intakeId=61');
     await page.getByRole('button', { name: '现金', exact: true }).click();
-    await page.waitForFunction(() => Array.from(document.querySelectorAll('button')).some(b => /收费并办理 ·|确认收款 ·/.test(b.textContent) && !b.disabled));
+    if(await page.getByLabel('收款（元）').count())await page.getByLabel('收款（元）').fill('1800.00');
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('button')).some(b => /收费并办理 ·|确认实收 ·/.test(b.textContent) && !b.disabled));
     await page.evaluate(() => { window.__failures['POST /business/complete'] = '合成网络失败，保留原登记和收费选择'; });
-    await page.getByRole('button', { name: /收费并办理 ·|确认收款 ·/ }).click();
+    await page.getByRole('button', { name: /收费并办理 ·|确认实收 ·/ }).click();
     await page.getByText('合成网络失败，保留原登记和收费选择', { exact: false }).waitFor();
-    assert.equal(await page.getByRole('button', { name: /收费并办理 ·|确认收款 ·/ }).isDisabled(), false);
+    assert.equal(await page.getByRole('button', { name: /收费并办理 ·|确认实收 ·/ }).isDisabled(), false);
     assert.ok((await page.locator('.cartFoot').innerText()).includes('现金'));
     await page.evaluate(() => { delete window.__failures['POST /business/complete']; window.__intakes[61].transaction = { ...window.__intakes[65].transaction }; });
-    await page.getByRole('button', { name: /收费并办理 ·|确认收款 ·/ }).click();
+    await page.getByRole('button', { name: /收费并办理 ·|确认实收 ·/ }).click();
     await page.getByRole('region', { name: '本次登记 #61' }).getByText('已收款 ·', { exact: false }).waitFor();
-    assert.equal(await page.getByRole('button', { name: /收费并办理 ·|确认收款 ·/ }).isDisabled(), true);
+    assert.equal(await page.getByRole('button', { name: /收费并办理 ·|确认实收 ·/ }).isDisabled(), true);
     assert.equal((await calls(page)).filter(c => c.url === '/business/complete').length, 1, 'preflight must stop a second payment attempt');
     await navigate(page, '/cashier');
     await page.evaluate(() => { window.__intakes[61].transaction = null; });
     await page.evaluate(() => { Object.assign(window.__intakes[61], { status: 'approved', plate: '沪A12345', submittedAt: '2026-11-17T09:00:00Z', reviewedAt: '2026-11-17T09:01:00Z' }); });
     await navigate(page, '/cashier?intakeId=61');
     await page.getByRole('button', { name: '现金', exact: true }).click();
-    await page.waitForFunction(() => Array.from(document.querySelectorAll('button')).some(b => /收费并办理 ·|确认收款 ·/.test(b.textContent) && !b.disabled));
+    if(await page.getByLabel('收款（元）').count())await page.getByLabel('收款（元）').fill('1800.00');
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('button')).some(b => /收费并办理 ·|确认实收 ·/.test(b.textContent) && !b.disabled));
     await page.evaluate(() => { window.__intakes[61].kind = 'family'; });
-    await page.getByRole('button', { name: /收费并办理 ·|确认收款 ·/ }).click();
+    await page.getByRole('button', { name: /收费并办理 ·|确认实收 ·/ }).click();
     await page.getByText('本次为免费亲情车，无需收费', { exact: false }).waitFor();
     assert.equal((await calls(page)).filter(c => c.url === '/business/complete').length, 1, 'converted family is never submitted to payment');
     assert.equal(f.errors.length, 0, f.errors.join('\n'));
@@ -277,9 +280,10 @@ for (const width of [1440, 390]) {
       await page.getByRole('button', { name: '保存资料，进入预览', exact: true }).click();
       await page.getByRole('button', { name: '资料无误，通过', exact: true }).click();
       await page.waitForFunction(() => window.__calls.some(c => c.url === '/business/estimate'));
-      const payButton = page.getByRole('button', { name: /收费并办理 ·|确认收款 ·/ });
+      const payButton = page.getByRole('button', { name: /收费并办理 ·|确认实收 ·/ });
       await page.getByRole('button', { name: '现金', exact: true }).click();
-      await page.waitForFunction(() => Array.from(document.querySelectorAll('button')).some(b => /收费并办理 ·|确认收款 ·/.test(b.textContent) && !b.disabled));
+    if(await page.getByLabel('收款（元）').count())await page.getByLabel('收款（元）').fill('1800.00');
+      await page.waitForFunction(() => Array.from(document.querySelectorAll('button')).some(b => /收费并办理 ·|确认实收 ·/.test(b.textContent) && !b.disabled));
       await shot(page, `cashier-ready-${width}`); await noOverflow(page);
       assert.equal((await calls(page)).filter(c => c.url === '/business/complete').length, 0, 'never auto-pay');
       await page.evaluate(() => { window.__waitFor = ['POST /business/complete']; });
@@ -367,7 +371,7 @@ for (const width of [1440, 390]) {
       await dialog.getByText('合成服务端拒绝：原状态已变化', { exact: true }).waitFor();
       assert.equal(await dialog.getByLabel('作废原因', { exact: true }).inputValue(), '合成撤销原因：登记重复，保留审计');
       assert.equal(await dialog.getByRole('img', { name: '扫码填写' }).count(), 1);
-      assert.equal(await dialog.getByRole('button', { name: /确认收款 ·/ }).count(), 0, 'family intake cannot charge');
+      assert.equal(await dialog.getByRole('button', { name: /确认实收 ·/ }).count(), 0, 'family intake cannot charge');
       await shot(page, `vehicles-void-error-${width}`); await noOverflow(page);
       await page.evaluate(() => { delete window.__failures['POST /vehicle-intakes/71/review']; });
       await cancel.click();
@@ -423,7 +427,7 @@ for (const width of [1440, 390]) {
         await navigate(page, '/cashier?intakeId=' + id + '&houseId=999');
         await page.getByRole('region', { name: '本次登记 #' + id, exact: true }).getByText(text, { exact: false }).first().waitFor();
         if (['63','64','65','68'].includes(id)) {
-          assert.equal(await page.getByRole('button', { name: /确认收款 ·/ }).isDisabled(), true);
+          assert.equal(await page.getByRole('button', { name: /确认实收 ·/ }).isDisabled(), true);
           assert.equal(await page.getByRole('button', { name: '新办车牌（按月收费）', exact: true }).count(), 0);
         }
         await noOverflow(page);

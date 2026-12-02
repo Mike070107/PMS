@@ -14,10 +14,10 @@ test('parking cart: bold two-line summary and contained payment controls in Chro
   const cart = source.slice(start, end).trim().replace(/}$/, '');
   const built = await esbuild.build({ stdin: { loader: 'tsx', resolveDir: app, contents: `
 import React,{useState} from 'react';import {createRoot} from 'react-dom/client';
-import Icon,{IconSprite} from '@/components/Icon';import PayMethods from '@/components/PayMethods';import DateInput from '@/components/DateInput';import {money} from '@/lib/format';
+import ReceivedAmount from '@/components/cashier/ReceivedAmount';import Icon,{IconSprite} from '@/components/Icon';import PayMethods from '@/components/PayMethods';import DateInput from '@/components/DateInput';import {money} from '@/lib/format';
 import '@/styles/design.css';import '@/styles/app.css';import '@/styles/erp-reference.css';
 function Fixture(){const [confirmed,setConfirmed]=useState(false),[pay,setPay]=useState('现金');
-const isBillTab=false,tab='pk',billLabel='',parkReady=true,busy=false,canCharge=true,cartTotal=150000;
+const house={id:1};const isBillTab=false,tab='pk',billLabel='',parkReady=true,busy=false,canCharge=true,cartTotal=150000;
 const [collectionDate,setSelectedCollectionDate]=useState('2026-11-24');const today='2026-11-24',collectionDateInputId='collection-day',linkedIntake={id:37};
 const PAYMENTS=[{k:'现金'},{k:'微信'},{k:'支付宝'},{k:'转账'}];
 const parkCarts=[{intakeId:37,plate:'沪M03212',months:12,systemsLabel:'一期地面车库',estimate:{startDate:'2027-01-01',endDate:'2027-12-31',amountCents:150000,
@@ -62,7 +62,7 @@ createRoot(document.getElementById('root')).render(<Fixture/>);` }, bundle: true
       assert.match(await paymentNote.innerText(),/17:57:53.*750\.00[\s\S]*2026-12-01 至 2027-04-30.*PK-TEST-1/);
       assert.match(await paymentNote.innerText(),/21:08:07.*120\.00[\s\S]*2027-05-01 至 2027-05-31.*PK-TEST-2/);
       const submit=page.getByRole('button',{name:'收费并办理 · ¥ 1500.00',exact:true});
-      assert.equal(await submit.isDisabled(),true);await page.locator('.confirmLine').click();assert.equal(await submit.isDisabled(),false);await submit.click();
+      assert.equal(await submit.isDisabled(),true);await page.getByLabel('收款（元）').fill('1500.00');assert.equal(await submit.isDisabled(),false);await submit.click();
       assert.equal(await page.evaluate(()=>window.__submitted),1);
       evidence.push(geometry);await page.close();
     }
