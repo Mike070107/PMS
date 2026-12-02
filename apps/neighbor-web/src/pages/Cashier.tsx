@@ -1,3 +1,4 @@
+import ParkingMonthInventory from '@/components/cashier/ParkingMonthInventory';
 import { flushSync } from 'react-dom';
 import { ChargeAttempted, focusChargeIssue } from '@/components/cashier/charge-validation';
 import RegistrationPermit from '@/components/cashier/RegistrationPermit';
@@ -112,6 +113,11 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
   const [searching, setSearching] = useState(false);
 
   const [tab, setTab] = useState<Tab>('wy');
+  const [housePlates,setHousePlates] = useState<{houseId:number;plates:{plateNo:string;validUntil:string|null}[]}>();
+  const receiveHousePlates = useCallback((houseId:number, plates:{plateNo:string;validUntil:string|null}[]) => {
+    setHousePlates(current => current?.houseId === houseId && JSON.stringify(current.plates) === JSON.stringify(plates)
+      ? current : {houseId,plates});
+  },[]);
   const [parkPlate, setParkPlate] = useState<string | null>(null);
   const [repairOpen, setRepairOpen] = useState(false);
   const [selBills, setSelBills] = useState<string[]>([]);
@@ -785,6 +791,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
                 <div className="panelHd"><b>未缴{billLabel}</b>{bills === null || billErr ? null : tabBills.length ? <span className="tag dang">待缴 {tabBills.length} 笔 · {money(tabArrears / 100)}</span> : <span className="tag ok"><Icon name="check" />无待缴</span>}
                   <button className="btn g sm" style={{ marginLeft: 'auto' }} onClick={() => navigate(`/fees?q=${encodeURIComponent(`${house.buildingNo}/${house.roomNo}`)}`)}><Icon name="plus" size={16} />预缴未来月份</button>
                 </div>
+                {(tab === 'bw' || tab === 'garage') && <ParkingMonthInventory key={house.id+'-'+tab} houseId={house.id} feeCode={tab === 'bw' ? '04' : '14'} vehicles={housePlates?.houseId === house.id ? housePlates.plates : []} />}
                 {bills === null ? <div className="empty">正在实时查询 MIS 应收…</div>
                   : billErr ? <div className="card" style={{ padding: 28, textAlign: 'center' }}><span style={{ color: 'var(--dang)' }}>MIS 查询未完成：{billErr}</span><div className="muted" style={{ marginTop: 6, fontSize: 13 }}><button type="button" className="btn sm" onClick={() => loadBills(house)}>重新查询</button></div></div>
                   : tabBills.length === 0 ? <div className="card" style={{ padding: 36, textAlign: 'center' }}><span className="muted">MIS 里这一户没有未缴{billLabel}，缴费明细见下方「历史缴费记录」</span></div>
@@ -805,7 +812,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
             ) : null}
 
             {linkedBlocked && !embedded ? (tab === 'pk' ? <div className="note2" role="status">本次登记不可收费，真实状态见上方。需要转类 / 撤销请进入本次登记详情。</div> : null) : <div ref={parkingForm} style={{ display: tab === 'pk' ? undefined : 'none' }}>
-              <ChargeAttempted.Provider value={embedded && chargeAttempted}><ParkingTab key={`${house?.id ?? (businessShop ? 'shop:' + businessShop.shopBuildingId : parkPlate)}-${intakeParam ?? ''}`} house={parkingSubject} rules={rules as never} onCart={onParkCart} initialPlate={parkPlate} selectedVehicle={selectedVehicle} renewalOnly={!!embeddedRenewalPlate || plateOnly} focusedIntake={linkedIntake} staffRegistration={embedded} onIntakeChange={embedded ? updateLinkedIntake : undefined} collectionDate={collectionDate} /></ChargeAttempted.Provider>
+              <ChargeAttempted.Provider value={embedded && chargeAttempted}><ParkingTab onHousePlates={receiveHousePlates} key={`${house?.id ?? (businessShop ? 'shop:' + businessShop.shopBuildingId : parkPlate)}-${intakeParam ?? ''}`} house={parkingSubject} rules={rules as never} onCart={onParkCart} initialPlate={parkPlate} selectedVehicle={selectedVehicle} renewalOnly={!!embeddedRenewalPlate || plateOnly} focusedIntake={linkedIntake} staffRegistration={embedded} onIntakeChange={embedded ? updateLinkedIntake : undefined} collectionDate={collectionDate} /></ChargeAttempted.Provider>
             </div>}
 
             {tab === 'ac' ? (

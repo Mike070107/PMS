@@ -121,7 +121,7 @@ export const payCode = (label: string) => PAY_EN[label] || (/微信|wechat/i.tes
  * 前台点一辆车、选月数，按收费标准算钱；收款后执行层把同一辆车在各系统的有效期一起续上。
  */
 /** Deep-link integration: Cashier passes focusedIntake={linkedIntake}; keep ordinary household checkout unchanged. */
-export default function ParkingTab({ house, rules, onCart, initialPlate, selectedVehicle, focusedIntake, staffRegistration = false, renewalOnly = false, onIntakeChange, collectionDate }: { house: ParkHouse; rules: ParkRule[]; onCart: (items: ParkingCart[], ready: boolean) => void; initialPlate?: string | null; selectedVehicle?: { plateNo: string; houseId: number | null }; focusedIntake?: Intake; staffRegistration?: boolean; renewalOnly?: boolean; onIntakeChange?: (intake: Intake) => void; collectionDate?: string }) {
+export default function ParkingTab({ house, rules, onCart, initialPlate, selectedVehicle, focusedIntake, staffRegistration = false, renewalOnly = false, onIntakeChange, collectionDate, onHousePlates }: { onHousePlates?: (houseId:number, plates:{plateNo:string;validUntil:string|null}[])=>void; house: ParkHouse; rules: ParkRule[]; onCart: (items: ParkingCart[], ready: boolean) => void; initialPlate?: string | null; selectedVehicle?: { plateNo: string; houseId: number | null }; focusedIntake?: Intake; staffRegistration?: boolean; renewalOnly?: boolean; onIntakeChange?: (intake: Intake) => void; collectionDate?: string }) {
   const plateOnly = house.id == null && !house.shopBuildingId;
   const [hh, setHh] = useState<Household | null>(null);
   const [hhErr, setHhErr] = useState('');
@@ -338,6 +338,14 @@ export default function ParkingTab({ house, rules, onCart, initialPlate, selecte
       Number(normPlate(b.plate) === normPlate(initialPlate || '')) - Number(normPlate(a.plate) === normPlate(initialPlate || '')) ||
       a.plate.localeCompare(b.plate));
   }, [hh, local.rows, plateRows, house, initialPlate, selectedVehicle, cardSpaces, spaceKey, renewalOnly, plateOnly, ambiguousDatabases]);
+
+  useEffect(() => {
+    if (house.id == null || !onHousePlates) return;
+    onHousePlates(house.id, cars.map(car => ({
+      plateNo:car.plate,
+      validUntil:Array.from(new Set(car.lots.map(lot => lot.endDate).filter(Boolean))).join(' / ') || null,
+    })));
+  }, [house.id, cars, onHousePlates]);
 
   useEffect(() => {
     if (!cars.length) return;
