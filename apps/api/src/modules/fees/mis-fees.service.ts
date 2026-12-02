@@ -1,3 +1,5 @@
+import { misParkingPeriod } from './mis-parking-period';
+import { parkingAmountCents, planParkingBills } from './mis-parking-bill-plan';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleDestroy, ServiceUnavailableException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
@@ -632,6 +634,36 @@ export class MisFeesService implements OnModuleDestroy {
   const community=communities.find(c=>c.id===Number(h?.communityId));if(!h||!community)throw new ForbiddenException('该住户不在MIS收款授权范围');
   const house:MisHouseFilter={road:h.road||h.buildingRoad,lane:h.lane||'',buildingNo:h.buildingNo,roomNo:h.roomNo,shop:h.roomNo==='商铺'};if(!house.road)throw new BadRequestException('房号缺少路名，无法安全匹配MIS住户');
   return {community,house};
+ }
+ async previewParkingMonths(houseId:number, registrationId:string, feeCode:string, first:string, months:number, user:AuthUser, access?:ResolvedAccess){
+  if(!/^[1-9]\d{0,17}$/.test(registrationId))throw new BadRequestException('请选择有效车位登记');
+  // This read-only inventory includes every month. Eligibility and an approved concession
+  // must be resolved on the server before a chargeable period can be committed.
+  let period;
+  try { period=misParkingPeriod(first,months,{kind:'ordinary',firstCar:false}); }
+  catch { throw new BadRequestException('请输入六位开始年月和有效月数'); }
+  const registrations=await this.parkingRegistrations(houseId,feeCode,user,access);
+  const rates=registrations.registrations.filter((r:any)=>r.registrationId===registrationId);
+  if(!rates.length)throw new ForbiddenException('该房号没有所选费项及车位登记');
+  const end=period.chargeMonths[period.chargeMonths.length-1];
+  const result=await this.read(`SELECT CONVERT(varchar(30),w.ZJ_ID) AS id,w.ZJ_CNY AS period,
+    CONVERT(varchar(50),w.ZJ_JE,2) AS amount,w.ZJ_SKRQ AS paidAt,w.ZJ_TKRQ AS refundedAt
+    FROM dbo.WYZJ w JOIN dbo.车位申请登记表 d ON d.登记ID=w.DJ_ID AND d.zh_id=w.ZH_ID
+    WHERE d.登记ID=CONVERT(numeric(18,0),@registrationId) AND d.管理处=@office
+    AND ISNULL(d.sc,0)=0 AND d.注销日期 IS NULL AND ISNULL(w.sc,0)=0
+    AND w.ZJ_LX=@feeCode AND w.ZJ_CNY BETWEEN @first AND @end`,
+    {registrationId,office:rates[0].officeCode,feeCode,first,end});
+  try {
+    const bills=result.recordset.map((r:any)=>({period:String(r.period).trim(),id:r.id,
+      paid:r.paidAt!=null,refunded:r.refundedAt!=null,cents:parkingAmountCents(r.amount)}));
+    const inventory=planParkingBills(period.chargeMonths,[],bills,month=>{
+      const selected=rates.filter((r:any)=>(!r.rateFrom||r.rateFrom.slice(0,7).replace('-','')<=month)
+        &&(!r.rateTo||r.rateTo.slice(0,7).replace('-','')>=month));
+      if(selected.length!==1)throw new Error(month+' 月份缺少唯一有效的MIS收费标准');
+      return parkingAmountCents(selected[0].monthlyAmount);
+    });
+    return {houseId,registrationId,feeCode,first,end,endDate:period.endDate,inventory};
+  } catch(error){throw new ConflictException(error instanceof Error?error.message:'停车账单核对失败');}
  }
  async parkingRegistrations(houseId:number,feeCode:string,user:AuthUser,access?:ResolvedAccess){
   if(!Number.isSafeInteger(houseId)||houseId<1||!['04','14'].includes(feeCode))throw new BadRequestException('请选择房号和停车收费项目');
