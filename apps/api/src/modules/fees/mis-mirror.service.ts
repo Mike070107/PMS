@@ -988,9 +988,17 @@ export class MisMirrorService {
     const onDay = repair ? `t.completed_at >= ($3::date::timestamp AT TIME ZONE 'Asia/Shanghai')
       AND t.completed_at < (($3::date+1)::timestamp AT TIME ZONE 'Asia/Shanghai')` : `${collectionDaySql('t')} = $3`;
     const garage = "COALESCE(t.snapshot#>>'{estimate,vehicleClass}',t.snapshot->>'ruleName','') IN ('产权车','产权车位')";
-    const filter = category === 'card' ? "t.service_type='access_card'" :
-      `t.service_type='parking_monthly' AND ${category === 'garage' ? garage : 'NOT (' + garage + ')'}`;
     const parking = category === 'berth' || category === 'garage';
+    const code = category === 'garage' ? '14' : '04';
+    const filter = category === 'card' ? "t.service_type='access_card'" :
+      `((t.service_type='parking_monthly' AND ${category === 'garage' ? garage : 'NOT (' + garage + ')'})
+        OR (t.service_type='mis_berth' AND posted.amount IS NOT NULL))`;
+    const parkingJoins = parking ? `LEFT JOIN LATERAL (
+        SELECT SUM((bill->>'amountCents')::bigint)::integer AS amount
+        FROM jsonb_array_elements(t.snapshot#>'{mis,command,bills}') bill WHERE bill->>'feeCode'='${code}'
+      ) posted ON t.service_type='mis_berth'
+      LEFT JOIN LATERAL (SELECT plate,first_month,last_month FROM mis_parking_requests
+        WHERE tenant_id=t.tenant_id AND posting_id=t.id AND fee_code='${code}' ORDER BY id LIMIT 1) req ON t.service_type='mis_berth'` : '';
     const reversed = "t.status='refunded' AND t.amount_cents<0 AND t.snapshot#>>'{reversal,originalTxnNo}' IS NOT NULL";
     const collected = "t.status='paid' AND t.amount_cents>0";
     const source = repair
@@ -998,13 +1006,14 @@ export class MisMirrorService {
       : `business_transactions t LEFT JOIN houses h ON h.id=t.house_id AND h.tenant_id=t.tenant_id
          LEFT JOIN buildings b ON b.id=h.building_id AND b.tenant_id=t.tenant_id
          LEFT JOIN communities c ON c.id=b.community_id AND c.tenant_id=t.tenant_id
+         ${parkingJoins}
          ${category === 'berth' && limit ? 'LEFT JOIN users cashier_user ON cashier_user.id=t.created_by AND cashier_user.tenant_id=t.tenant_id' : ''}
          WHERE (${collected}${parking ? ` OR (${reversed})` : ''}) AND ${filter}`;
     const countsTowardsRepeat = parking ? "(t.status='paid' AND NOT (t.snapshot ? 'reversedByTxnNo'))" : 'false';
     const fields = repair ? `NULL::text AS plate, NULL::text AS period, t.fee_cents AS "amountCents", t.action_note AS remark, false AS "countsTowardsRepeat",
         NULLIF(BTRIM(r.address_text),'') AS address, NULL::text AS "paymentMethod"`
-      : `COALESCE(NULLIF(t.snapshot#>>'{parking,plate}',''),NULLIF(t.snapshot#>>'{vehicle,plateNo}','')) AS plate,
-         NULLIF(concat_ws(' 至 ',t.start_date::text,t.end_date::text),'') AS period, t.amount_cents AS "amountCents",
+      : `COALESCE(${parking ? 'req.plate,' : ''}NULLIF(t.snapshot#>>'{parking,plate}',''),NULLIF(t.snapshot#>>'{vehicle,plateNo}','')) AS plate,
+         COALESCE(${parking ? "NULLIF(concat_ws(' 至 ',req.first_month,req.last_month),'')," : ''}NULLIF(concat_ws(' 至 ',t.start_date::text,t.end_date::text),'')) AS period, ${parking ? 'COALESCE(posted.amount,t.amount_cents)' : 't.amount_cents'} AS "amountCents",
          CASE WHEN t.snapshot ? 'reversedByTxnNo' THEN concat_ws(' · ',NULLIF(t.remark,''),'已红冲 ' || (t.snapshot->>'reversedByTxnNo')) ELSE t.remark END AS remark,
          COALESCE(NULLIF(BTRIM(t.snapshot#>>'{intake,propertyLabel}'),''),NULLIF(BTRIM(t.snapshot#>>'{house,address}'),''),
            NULLIF(CONCAT_WS('/',NULLIF(c.name,''),NULLIF(b.lane,''),NULLIF(b.building_no,''),NULLIF(h.room_no,'')),'')) AS address,

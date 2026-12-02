@@ -22,6 +22,7 @@ test('income preserves bill-level amounts across sources, Beijing midnight, tena
         (5,2,10,'access_card','paid',300,NULL,NULL,NULL,'{}','2026-11-20 01:00Z'),
         (6,1,20,'access_card','paid',300,NULL,NULL,NULL,'{}','2026-11-20 01:00Z'),
         (7,1,10,'access_card','refunded',500,NULL,NULL,NULL,'{}','2026-11-20 01:00Z');
+      CREATE TABLE mis_parking_requests(id int,tenant_id int,posting_id int,fee_code text,plate text,first_month text,last_month text);
       CREATE TABLE work_orders(id int,tenant_id int,community_id int,fee_cents int,completed_at timestamptz,status text,action_note text,deleted_at timestamptz,request_id int);
       INSERT INTO work_orders VALUES(1,1,10,1200,'2026-11-20 01:00Z','completed','换灯',NULL,8),(2,1,10,500,'2026-11-20 01:00Z','voided',NULL,NULL,NULL);
       CREATE TABLE repair_requests(id int,tenant_id int,address_text text);
@@ -110,6 +111,12 @@ test('income preserves bill-level amounts across sources, Beijing midnight, tena
     assert.equal(priorDay.rows[0].paidAt,'2026-11-19');
     assert.equal((await incomePage(1,berth)).amountCents,77000);
     await assert.rejects(svc.incomeFromPms('card',day,user,access,[20],0,20));
+    await db.exec(`INSERT INTO business_transactions(id,tenant_id,community_id,service_type,status,amount_cents,snapshot,created_at)
+      VALUES (91,1,10,'mis_berth','paid',15000,'{"mis":{"command":{"bills":[{"feeCode":"04","amountCents":15000}]}}}','2026-12-02 04:00Z');
+      INSERT INTO mis_parking_requests VALUES(1,1,91,'04','TEST','202612','202701')`);
+    const posted = await svc.incomeFromPms('berth','2026-12-02',{tenantId:1} as any,{scopeAll:true} as any,undefined,0,20);
+    assert.equal(posted.total,1); assert.equal(posted.amountCents,15000);
+    assert.equal(posted.rows[0].plate,'TEST'); assert.equal(posted.rows[0].period,'202612 至 202701');
   } finally { await db.close(); }
 });
 
@@ -164,3 +171,4 @@ test('对账单包含收款日负数调整，今日收入仍沿用正数口径',
     else {assert.match(directSql,/w\.ZJ_JE>0/);assert.match(mirrorSql,/amount_cents > 0/);}
   }
 });
+
