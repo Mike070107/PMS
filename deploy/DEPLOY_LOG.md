@@ -8468,3 +8468,14 @@
   - d042b5e3 按登记和费项核对停车月账单并识别收费冲突
   - 6e0636c4 保留一通停车规则并接入按户查询登记和费率
 
+## 2026-12-03 00:47 · web · d8fecaa5
+
+- 包：`pms-web-20261203-004215.tar.gz`
+- 提交：d8fecaa5 Correct cashier tender entry and preserve free card selection
+- 自上次（525613a7）以来上线的相关提交：
+  - d8fecaa5 Correct cashier tender entry and preserve free card selection
+  - edcaed5a 接通车位特批、MIS月应收与实收后停车续期核验
+  - e0f5dfb5 收银台选车后按户持久化MIS车位绑定并防止过期覆盖
+  - 1c373fc5 在两个停车收费页签接入本户车位车牌与逐月应收核对
+  - 6e0636c4 保留一通停车规则并接入按户查询登记和费率
+
