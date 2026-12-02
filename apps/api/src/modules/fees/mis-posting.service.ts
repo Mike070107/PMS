@@ -20,6 +20,9 @@ export class MisPostingService{
    for(const row of due)await this.runOne(Number(row.id));
   }catch{new Logger(MisPostingService.name).error('MIS队列本轮处理未完成，持久办理单已保留；请核查服务状态');}finally{this.sweeping=false;}
  }
+ dispatchQueued(id:number):void{
+  void this.runOne(id).catch(()=>new Logger(MisPostingService.name).error('即时核销未完成，原单由定时任务继续处理'));
+ }
  async runOne(id:number):Promise<void>{
   if(process.env.MIS_POSTING_MODE!=='on')return;
   const row=await this.repo.findOne({where:{id}});if(!row||!['mis_property','mis_berth'].includes(row.serviceType)||row.status!=='paid'||!['mis_queued','mis_unknown'].includes(row.externalSyncStatus))return;
@@ -73,7 +76,10 @@ export class MisPostingService{
   let collector:ReturnType<typeof resolveMisCollector>;try{collector=resolveMisCollector(process.env.MIS_POSTING_MAPPING,user.tenantId!,user.id,dto.paymentMethod);}catch{throw new BadRequestException('MIS实际收款人或收款方式映射未核实，请先完成本人映射；未登记收款');}
   const context=await this.reader.postingContext(dto.houseId,dto.billIds,user,access);
   if(context.houseId!==dto.houseId||scope&&!scope.includes(context.communityId))throw new ForbiddenException('该住户不在收款授权范围');
-  const command:MisPostingCommand={ownerId:context.ownerId,officeCodes:context.officeCodes,receiptNo:'PMS:'+dto.idempotencyKey.toLowerCase(),paidDate:new Date(Date.now()+8*3600000).toISOString().slice(0,10).replace(/-/g,''),...collector,bills:context.bills};
+  const [reserved]=await this.repo.query("SELECT nextval(pg_get_serial_sequence('business_transactions','id')) AS id");
+  const receiptSequence=Number(reserved.id);
+  if(!Number.isSafeInteger(receiptSequence)||receiptSequence<1)throw new Error('无法分配办理单号');
+  const command:MisPostingCommand={ownerId:context.ownerId,officeCodes:context.officeCodes,receiptNo:'PMS:'+receiptSequence.toString(36).toUpperCase(),paidDate:new Date(Date.now()+8*3600000).toISOString().slice(0,10).replace(/-/g,''),...collector,bills:context.bills};
   const amount=validateMisPosting(command);if(amount!==dto.amountCents||context.bills.length!==dto.billIds.length||context.bills.some(b=>!dto.billIds.includes(b.id)))throw new ConflictException('MIS金额或账单已变化，请重新核对，未登记收款');
   let preflight:any;try{preflight=await this.connector.inspect(command);}catch{throw new ConflictException('MIS账单、本人映射或财务封帐核验未通过，请核实后再收款；未登记收款');}
   if(preflight?.state!=='unpaid')throw new ConflictException('原MIS凭证已有销账结果或核验未完成，请核实原办理单；未登记新收款');

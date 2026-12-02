@@ -8,3 +8,9 @@ test('分类与子菜单均显式使用22px官方图标，折叠箭头保留14px
  }ts.forEachChild(n,visit);}visit(tree);
  assert.equal(icons.get('g.icon'),22,'主分类图标仍小于子菜单');assert.equal(icons.get('item.icon'),22,'子菜单未使用统一尺寸');assert.match(source,/<Icon name="chev" size=\{14\} className="navGroupChev"/);
 });
+
+test('收费办理最后两项依次为待处理和办理记录', () => {
+ const source=fs.readFileSync(path.resolve(__dirname,'../src/components/Shell.tsx'),'utf8');
+ const keys=source.match(/title: '收费办理', keys: \[([^\]]+)\]/)[1].match(/'[^']+'/g);
+ assert.deepEqual(keys.slice(-2), ["'pending'", "'records'"]);
+});

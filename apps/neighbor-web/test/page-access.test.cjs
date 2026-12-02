@@ -7,7 +7,7 @@ function load(file,access,pathname='/houses',options={}){
  const react={useState:v=>{const i=stateIndex++;return[options.states&&i in options.states?options.states[i]:options.verified&&v===null?identity:typeof v==='function'?v():v,value=>options.writes?.push({index:i,value})]},useCallback:f=>f,useMemo:f=>f(),useEffect:(f,deps)=>{options.effects?.push(f);options.dependencies?.push(deps)},lazy:()=>()=>null,Suspense:'Suspense'};
  const module={exports:{}};const jsx=(type,props)=>({type,props});
  const source=fs.readFileSync(path.join(root,file),'utf8').replaceAll('import.meta.env.BASE_URL',JSON.stringify('/'));
- vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText,{module,exports:module.exports,sessionStorage:{getItem:()=>null},window:{location:{pathname}},require(id){
+ vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText,{module,exports:module.exports,document:{hidden:false,documentElement:{dataset:{appVersion:"test"}}},sessionStorage:{getItem:()=>null},window:{location:{pathname}},require(id){
   if(id==='react')return react;if(id==='react/jsx-runtime')return{jsx,jsxs:jsx};
   if(id==='react-router-dom')return{Navigate:'Navigate',Route:'Route',Routes:'Routes',Outlet:'Outlet',useLocation:()=>({pathname}),useNavigate:()=>()=>{},useSearchParams:()=>[{get:()=>null},()=>{}]};
   if(id==='@/lib/auth')return{useSession:()=>session,auth:{getAccess:()=>access,captureIdentity:()=>identity,isCurrent:()=>false,...options.auth}};
@@ -51,6 +51,11 @@ test('all actual menu routes have explicit canonical page permissions',()=>{
  for(const item of nav){assert.ok(map.pageForPath(item.to),'unmapped '+item.key);assert.equal(map.canViewPath(item.to,{pages:{}}),false,item.key)}
  assert.equal(map.canViewPath('/intranet',{pages:{settings:{view:true}}}),false,'settings 不再放行内网应用');
  assert.equal(map.canViewPath('/intranet',{pages:{intranet:{view:true}}}),true,'intranet 独立权限放行内网应用');
+ for(const path of ['/access-staff','/access-orbit','/access-orbit/']){
+  for(const access of [{pages:{business:{view:true}}},{isPlatformAdmin:true,scopeAll:true},{isTenantAdmin:true,scopeAll:false}])assert.equal(map.canViewPath(path,access),false);
+  assert.equal(map.canViewPath(path,{isTenantAdmin:true,scopeAll:true}),true);
+ }
+ assert.equal(map.firstAllowedPath({isTenantAdmin:true,scopeAll:true}),'/today');
  assert.equal(map.canViewPath('/unknown',{isTenantAdmin:true}),false);
  assert.equal(map.canViewPath('/houses-other',{pages:{properties:{view:true}}}),false);
 });

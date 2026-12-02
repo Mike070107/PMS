@@ -10,7 +10,7 @@ const ts = require('typescript');
 
 const app = path.resolve(__dirname, '..');
 const esbuild = createRequire(require.resolve('vite/package.json'))('esbuild');
-const chrome = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const chrome = process.env.STATISTICS_BROWSER_EXE || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const evidenceDir = path.resolve(app, '../..', '.tmp/gpt-stats-layout');
 // 应收截止默认「当前年份 12 月」，与旧系统截图口径一致（镜像同步月份不能当截止月）。
 const expectedAsOfPeriod = `${new Date().getFullYear()}12`;
@@ -39,9 +39,17 @@ async function openFilters(js, waitFor) {
   assert.ok(await js("!document.querySelector('.stats-filter-float').inert && document.querySelector('.stats-filter-float').getAttribute('aria-hidden')==='false'"), 'open filters are explicitly interactive');
 }
 
+async function selectFixtureFilters(js) {
+  for (const group of ['offices','fees','natures']) {
+    await js(`document.querySelector('[data-action="${group}-select-all"]')?.click()`);
+  }
+  await js("document.querySelectorAll('[data-payment-method]:not(:checked)').forEach(el=>el.click())");
+}
+
 /** 显式生成；等到本次请求真正发出且中央忙碌态结束，不能误读旧表。 */
 async function generateStatistics(js, waitFor) {
   await openFilters(js, waitFor);
+  if (await js("document.querySelector('[data-testid=stats-submit]')?.disabled")) await selectFixtureFilters(js);
   await waitFor("!!document.querySelector('[data-testid=stats-submit]') && !document.querySelector('[data-testid=stats-submit]').disabled", '字典及必填筛选就绪', 25000);
   const before = await js("window.__calls.filter(c => c.url !== '/statistics/options').length");
   await js("document.querySelector('[data-testid=stats-submit]').click()");
@@ -651,6 +659,31 @@ async function withPage(run, query = '') {
   }
 }
 
+test('统计筛选初始和重置为空，日期可编辑，房屋性质全部展开', { timeout: 600000 }, async () => {
+  await withPage(async ({ js, call, waitFor }) => {
+    await waitFor("document.querySelectorAll('[data-nature-code]').length === 13", '房屋性质字典');
+    await openFilters(js, waitFor);
+    const checked = "document.querySelectorAll('.stats-filters input[type=checkbox]:checked').length";
+    assert.equal(await js(checked), 0);
+    for (const width of [1440, 390]) {
+      await call('Emulation.setDeviceMetricsOverride', {width, height: 660, deviceScaleFactor: 1.5, mobile: false});
+      assert.ok(await js("(() => {const n=document.querySelector('.stats-natures-list');return n.clientHeight >= n.scrollHeight-1})()"));
+      for (const [index, day] of ['2026-12-02', '2026-12-12'].entries()) {
+        const actual = await js(`(() => {const e=document.querySelectorAll('.stats-date-range input')[${index}];e.scrollIntoView({block:'center'});e.focus();Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'${day}');e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));return e.type})()`);
+        assert.equal(actual, 'date');
+        for (const [key, code, modifiers] of [['ArrowDown',40,1],['ArrowRight',39,0],['Enter',13,0]]) {
+          for (const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent', {type, key, code:key, windowsVirtualKeyCode:code, modifiers});
+        }
+      }
+      await waitFor("document.querySelector('.stats-date-range').dataset.dateTo==='2026-12-13' && document.querySelector('.stats-date-range').dataset.dateFrom==='2026-12-03'", '日期回显');
+    }
+    await js("document.querySelector('[data-action=natures-select-all]').click()");
+    assert.equal(await js(checked), 13);
+    await js("document.querySelector('[data-action=filters-reset]').click()");
+    assert.equal(await js(checked), 0);
+  });
+});
+
 test('统计汇总：仅生成按钮触发统计，浏览类别零计算，防重复提交与居中等待', { timeout: 90000 }, async () => {
   await withPage(async ({ js, call, waitFor, screenshot }) => {
     await waitFor("!!document.querySelector('[data-report-type=received]')", '统计目录加载');
@@ -663,6 +696,7 @@ test('统计汇总：仅生成按钮触发统计，浏览类别零计算，防�
       assert.equal(await js(`${reportCalls}.length`), 0, `${type} 仅浏览，不计算`);
       assert.ok(await js(`document.querySelector('[data-report-type="${type}"]').classList.contains('on')`));
     }
+    await selectFixtureFilters(js);
     await js("window.__requestPlans.push({id:'manual-pending',url:'/statistics/annual',hold:true});document.querySelector('[data-testid=stats-submit]').click();document.querySelector('[data-testid=stats-submit]').click()");
     await waitFor("!!document.querySelector('[data-testid=stats-generating]')", '页面中央等待状态');
     assert.equal(await js(`${reportCalls}.length`), 1, '同步重复点击只触发一次统计');
@@ -949,6 +983,8 @@ test('统计汇总：默认年度表、筛选参数、三级下钻、错误重�
     assert.equal(await js("getComputedStyle(document.querySelector('.stats-annual-table tbody td.stats-office-col')).left"), '56px', '管理处列应紧贴编号列左侧固定');
 
     // 切到项目欠费年度汇总：02×2014=¥477.90，02 合计 ¥745,182.10（生产验收基准）。
+    await openFilters(js, waitFor);
+    await js("document.querySelector('[data-nature-code=\"06\"]').click()");
     await selectReportAndGenerate(js, waitFor, 'arrears');
     await waitFor("document.querySelector('[data-office-code=\"02\"][data-year=\"2014\"]')?.textContent.includes('¥477.90')", '欠费 02×2014 单元格');
     assert.ok(await js("!!document.querySelector('[data-testid=asof-period-field]')"), '欠费报表展示应收截止年月');
@@ -969,6 +1005,7 @@ test('统计汇总：默认年度表、筛选参数、三级下钻、错误重�
     await pause(200);
     await screenshot('statistics-arrears-natures-1440.png');
     await js("document.querySelector('.stats-filter-body').scrollTop = 0");
+    await js("document.querySelector('[data-nature-code=\"06\"]').click()");
     // 再切回实收：默认值自动恢复 13 项（含 06）。
     await selectReportAndGenerate(js, waitFor, 'received');
     await waitFor("(() => { const list = window.__calls.filter((c) => c.url === '/statistics/annual'); const last = list[list.length - 1]; return last && last.query.type === 'received' && last.query.natures === '" + receivedDefaultNatures + "'; })()", '实收默认房屋性质自动包含 06');
@@ -983,11 +1020,10 @@ test('统计汇总：默认年度表、筛选参数、三级下钻、错误重�
     await waitFor("(() => { const list = window.__calls.filter((c) => c.url === '/statistics/annual'); const last = list[list.length - 1]; return last && last.query.type === 'arrears' && last.query.natures === '01'; })()", '手动房屋性质在切换报表后保留');
     assert.equal(await js("document.querySelector('[data-nature-code=\"01\"]').checked"), true, '手动选择 01 保留');
     assert.equal(await js("[...document.querySelectorAll('[data-nature-code]')].filter((el) => el.checked).length"), 1);
-    // 重置按当前报表类型（欠费）恢复默认：12 项、06 不勾。
     await js("document.querySelector('[data-action=filters-reset]').click()");
-    await pause(250);
-    assert.equal(await js("document.querySelector('[data-nature-code=\"06\"]').checked"), false, '欠费重置后 06 不勾');
-    assert.equal(await js("[...document.querySelectorAll('[data-nature-code]')].filter((el) => el.checked).length"), 12, '欠费重置恢复 12 项');
+    assert.equal(await js("document.querySelectorAll('.stats-filters input:checked').length"), 0);
+    await selectFixtureFilters(js);
+    await js("document.querySelector('[data-nature-code=\"06\"]').click()");
     await js("document.querySelector('[data-testid=stats-submit]').click()");
     await waitFor("(() => { const list = window.__calls.filter((c) => c.url === '/statistics/annual'); const last = list[list.length - 1]; return last && last.query.natures === '" + expectedDefaultNatures + "'; })()", '欠费重置后请求恢复默认房屋性质');
     await openFilters(js, waitFor);
@@ -1150,11 +1186,8 @@ test('统计汇总：默认年度表、筛选参数、三级下钻、错误重�
     await js("document.querySelector('[data-action=filters-reset]').click()");
     await pause(250);
     assert.equal(await js("window.__calls.filter((c) => c.url === '/statistics/annual').length"), callsBeforeReset, '重置不自动请求');
-    assert.equal(await js("document.querySelector('[data-nature-code=\"06\"]').checked"), true, '实收重置后 06 空房勾选（13 项）');
-    assert.equal(await js("document.querySelector('[data-nature-code=\"05\"]').checked"), true);
-    assert.equal(await js("[...document.querySelectorAll('[data-nature-code]')].filter((el) => el.checked).length"), 13);
-    assert.equal(await js("document.querySelector('[data-fee-code=\"01\"]').checked"), true);
-    assert.equal(await js("document.querySelector('[data-office-code=\"02\"]').checked"), true, '重置后管理处恢复全选');
+    assert.equal(await js("document.querySelectorAll('.stats-filters input:checked').length"), 0);
+    await selectFixtureFilters(js);
     await js("document.querySelector('[data-testid=stats-submit]').click()");
     const resetQueryExpr = `(() => {
       const list = window.__calls.filter((c) => c.url === '/statistics/annual');

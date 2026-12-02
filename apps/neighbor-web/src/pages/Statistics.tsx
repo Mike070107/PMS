@@ -48,32 +48,6 @@ import {
 } from '@/lib/statistics';
 import '@/styles/statistics.css';
 
-/**
- * 各报表默认房屋性质（旧系统截图口径）：
- * - 实收年度汇总：包含 06 空房（13 项全选）；
- * - 欠费年度汇总：排除 06 空房（12 项），与旧系统截图 01=662,269.00 一致；
- * - P2 收费汇总/日报表：13 项全选（列模板需要全部房屋性质）。
- */
-const DEFAULT_EXCLUDED_NATURE_BY_REPORT: Record<StatisticsReportType, Set<string>> = {
-  received: new Set(),
-  arrears: new Set(['06']),
-  'fee-nature': new Set(),
-  daily: new Set(),
-  'daily-fees': new Set(),
-  'arrears-prepaid': new Set(),
-  assessment: new Set(),
-  'collection-analysis': new Set(),
-  'monthly-report': new Set(),
-  'property-summary': new Set(),
-  'owner-ledger': new Set(),
-  'building-ledger': new Set(),
-  relief: new Set(),
-  signoffs: new Set(),
-  'ticket-summary': new Set(),
-  tickets: new Set(),
-  'ticket-items': new Set(),
-};
-
 /** P2 报表日期区间必填，默认本月 1 日~今天；P1 报表保留原行为（日期可选）。 */
 function isDateRequired(type: StatisticsReportType): boolean {
   return type === 'fee-nature' || (type === 'daily' || type === 'daily-fees') || type === 'collection-analysis' || type === 'relief' || type === 'signoffs'
@@ -107,33 +81,19 @@ function rememberFiltersCollapsed(collapsed: boolean) {
   try { window.localStorage.setItem(FILTERS_COLLAPSED_KEY, collapsed ? '1' : '0'); } catch { /* 忽略存储失败 */ }
 }
 
-/** 指定报表类型的默认房屋性质（实收含 06；欠费排除 06；P2 全选）。 */
-function defaultNatures(options: StatisticsOptions, reportType: StatisticsReportType): string[] {
-  const excluded = DEFAULT_EXCLUDED_NATURE_BY_REPORT[reportType];
-  return options.natures.map((nature) => nature.code).filter((code) => !excluded.has(code));
-}
-
-/** 两个房屋性质勾选集合是否相同（用于判断用户是否手动改过）。 */
-function sameNatureSelection(left: string[], right: string[]): boolean {
-  if (left.length !== right.length) return false;
-  const expected = new Set(right);
-  return left.every((code) => expected.has(code));
-}
-
-/** 筛选草稿的默认值：管理处/收费项目全选；房屋性质按报表类型默认；P2 日期默认本月。 */
-function defaultDraft(options: StatisticsOptions, reportType: StatisticsReportType): FilterDraft {
+function defaultDraft(reportType: StatisticsReportType): FilterDraft {
   const range = defaultDateRange(reportType);
   const today = dayjs();
   return {
-    officeCodes: options.offices.map((office) => office.officeCode),
-    feeCodes: options.feeItems.map((fee) => fee.code),
-    natures: defaultNatures(options, reportType),
+    officeCodes: [],
+    feeCodes: [],
+    natures: [],
     paidDateFrom: reportType === 'ticket-items' ? '' : range.from,
     paidDateTo: reportType === 'ticket-items' ? '' : reportType === 'arrears-prepaid' || reportType === 'assessment' ? today.format('YYYY-MM-DD') : range.to,
     asOfPeriod: reportType === 'arrears-prepaid' || reportType === 'collection-analysis' || reportType === 'monthly-report'
       ? `${today.year()}${String(today.month() + 1).padStart(2, '0')}`
       : `${dayjs().year()}12`,
-    paymentMethods: (options.paymentMethods ?? []).map((method) => method.id),
+    paymentMethods: [],
     cashier: '',
     subjectYearFrom: '',
     subjectYearTo: '',
@@ -465,7 +425,7 @@ export default function Statistics() {
       .then((response) => {
         if (cancelled) return;
         setOptions(response);
-        const nextDraft = defaultDraft(response, reportTypeRef.current);
+        const nextDraft = defaultDraft(reportTypeRef.current);
         setDraft(nextDraft);
 
       })
@@ -604,7 +564,7 @@ export default function Statistics() {
 
   const resetDraft = () => {
     if (!options) return;
-    setDraft(defaultDraft(options, reportType));
+    setDraft(defaultDraft(reportType));
   };
 
   const submit = () => {
@@ -653,10 +613,7 @@ export default function Statistics() {
       setReportType(type);
       return;
     }
-    // 只有当前房屋性质仍等于「切换前报表的默认值」时才自动换成新报表默认；
-    // 用户手动改过就保留（实收/欠费默认差在 06 空房，P2 为 13 项全选）。
-    const followsPreviousDefault = sameNatureSelection(draft.natures, defaultNatures(options, reportType));
-    const nextDraft: FilterDraft = { ...draft, natures: followsPreviousDefault ? defaultNatures(options, type) : draft.natures };
+    const nextDraft: FilterDraft = { ...draft };
     if (type === 'ticket-items') { nextDraft.paidDateFrom = ''; nextDraft.paidDateTo = ''; }
     // P2 报表日期必填：从其它报表切过来时用新报表默认范围（避免沿用旧报表的月份/年份区间）。
     if (isDateRequired(type)) {
@@ -673,7 +630,7 @@ export default function Statistics() {
     }
     if (type === 'arrears-prepaid') {
       const today = dayjs();
-      const previousDefaultPeriod = defaultDraft(options, reportType).asOfPeriod;
+      const previousDefaultPeriod = defaultDraft(reportType).asOfPeriod;
       if (!nextDraft.asOfPeriod || nextDraft.asOfPeriod === previousDefaultPeriod) {
         nextDraft.asOfPeriod = `${today.year()}${String(today.month() + 1).padStart(2, '0')}`;
       }
@@ -685,7 +642,7 @@ export default function Statistics() {
     }
     if (type === 'collection-analysis' || type === 'monthly-report') {
       const today = dayjs();
-      const previousDefaultPeriod = defaultDraft(options, reportType).asOfPeriod;
+      const previousDefaultPeriod = defaultDraft(reportType).asOfPeriod;
       if (!nextDraft.asOfPeriod || nextDraft.asOfPeriod === previousDefaultPeriod) {
         nextDraft.asOfPeriod = `${today.year()}${String(today.month() + 1).padStart(2, '0')}`;
       }

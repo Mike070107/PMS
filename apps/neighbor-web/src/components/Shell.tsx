@@ -79,7 +79,7 @@ export const NAV: NavItem[] = [
  *  例外：用户要求把「分析」「统计」合并成「统计分析」菜单分组（纯前端菜单展示，权限分组仍为「分析」）。 */
 export const GROUPS: Array<{ title: string; keys: string[]; icon: IconName; tone: string }> = [
   { title: '总览', keys: ['today'], icon: 'today', tone: 'green' },
-  { title: '收费办理', keys: ['cashier', 'meters', 'apartment', 'bills', 'records', 'pending', 'standards', 'apartment-standards'], icon: 'wallet', tone: 'blue' },
+  { title: '收费办理', keys: ['cashier', 'meters', 'apartment', 'bills', 'standards', 'apartment-standards', 'pending', 'records'], icon: 'wallet', tone: 'blue' },
   { title: '车辆管理', keys: ['vehicles', 'plates', 'family-cars', 'garage-main', 'garage-civil'], icon: 'car', tone: 'slate' },
   { title: '门禁管理', keys: ['access-cards', 'access-devices', 'access-staff', 'access-orbit'], icon: 'key', tone: 'blue' },
   { title: '报修养护', keys: ['work-orders', 'maint', 'notes'], icon: 'wrench', tone: 'orange' },

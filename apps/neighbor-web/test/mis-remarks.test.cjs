@@ -13,6 +13,7 @@ function harness(file, props = {}) {
   const slots = [], effects = [], requests = [];
   const react = {
     useState(initial) { const i = cursor++; if (!(i in slots)) slots[i] = typeof initial === 'function' ? initial() : initial; return [slots[i], value => { const next = typeof value === 'function' ? value(slots[i]) : value; if (!Object.is(next, slots[i])) { slots[i] = next; dirty = true; } }]; },
+    useId() { const i=cursor++; return slots[i] ??= 'test-id-'+i; },
     useRef(value) { const i=cursor++; return slots[i] ??= {current:value}; },
     useEffect(fn, deps) { const i = cursor++; if (!slots[i] || deps.some((x, k) => !Object.is(x, slots[i][k]))) { slots[i] = deps; effects.push(fn); } },
     useMemo(fn,deps) { const i=cursor++; if (!slots[i] || deps.some((v,k)=>!Object.is(v,slots[i].deps[k]))) slots[i]={deps,value:fn()}; return slots[i].value; }, useCallback(fn,deps) { return react.useMemo(()=>fn,deps); },
@@ -27,8 +28,9 @@ function harness(file, props = {}) {
       if (id === 'react') return react;
       if (id === 'react/jsx-runtime') return require(id);
       if (id === '@pms/api-client') return { address: { tree: () => Promise.resolve([]) }, request: o => { assert.ok(!o.method || o.method === 'GET', 'remarks must not write'); return new Promise((resolve, reject) => requests.push({ o, resolve, reject })); } };
+      if (id === '@/components/cashier/charge-validation') return { ChargeAttempted: { Provider: 'ChargeAttempted.Provider' } };
       if (id === '@/lib/auth') return { useSession: () => session };
-      if (id === '@/lib/format') return { money: n => n.toFixed(2), payLabel: n => n || '—' };
+      if (id === '@/lib/format') return { formatBeijingDateTime: () => '2026-12-02', money: n => n.toFixed(2), payLabel: n => n || '—' };
       if (id === '@/components/ui') return { ErrorNote: 'ErrorNote', toast() {} };
       if (id.endsWith('.css')) return {};
       return stub(id.split('/').at(-1));

@@ -32,6 +32,7 @@ export const PAGE_ACCESS = [
   { paths: ['/intranet'], keys: ['intranet'] },
   // 收费大屏是独立全屏页，复用 fees 查看权限，不新增页面 key。
   { paths: ['/screen', '/screen-settings'], keys: ['fees'] },
+  { paths: ['/access-staff', '/access-orbit'], keys: [], fullTenantAdminOnly: true },
 ] as const;
 
 export function pageForPath(pathname: string) {
@@ -40,7 +41,7 @@ export function pageForPath(pathname: string) {
 
 export function canViewPath(pathname: string, access: AdminAccess | null | undefined): boolean {
   const page = pageForPath(pathname);
-  if (pathname === '/access-staff' || pathname === '/access-orbit') return access?.isTenantAdmin === true && access.scopeAll === true;
+  if (page && 'fullTenantAdminOnly' in page) return access?.isTenantAdmin === true && access.scopeAll === true;
   if (!page || !access) return false;
   if (access.isPlatformAdmin || access.isTenantAdmin) return true;
   return page.keys.some(key => access.pages?.[key]?.view === true);

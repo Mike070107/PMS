@@ -73,11 +73,11 @@ test('办理记录中文系统操作：真实React与ledger SQL，桌面/窄屏�
    await page.goto(`http://127.0.0.1:${server.address().port}`);
    if(hold){await page.getByRole('status').waitFor();assert.match(await page.getByRole('status').textContent(),/正在读取/);hold=false;release();}
    const cancelled=page.getByRole('row').filter({hasText:'注销车辆 沪TEST05'});
-   await cancelled.getByRole('button',{name:'明细'}).click();
+   await cancelled.getByRole('button',{name:'详情'}).click();
    await page.getByText('当时未记录',{exact:true}).waitFor();
    await page.getByText('已核实，旧库剩余 0 条',{exact:true}).waitFor();
    await cancelled.getByRole('button',{name:'收起'}).click();
-   const row=page.getByRole('row').filter({hasText:'沪TEST01'});await row.getByRole('button',{name:'明细',exact:true}).click();
+   const row=page.getByRole('row').filter({hasText:'沪TEST01'});await row.getByRole('button',{name:'详情',exact:true}).click();
    const section=page.getByRole('region',{name:'车辆系统操作'}),detail=page.locator('.rec-detail');await section.waitFor();
    assert.equal(await section.locator('.rec-operation').count(),2);const body=await detail.textContent();
    assert.match(body,/调整停车有效期/);assert.match(body,/关联任务#71/);assert.match(body,/等待执行回执/);assert.match(body,/日期不一致/);assert.match(body,/2027-10-30/);assert.match(body,/2027-10-31/);assert.match(body,/现场通行：未验证/);
@@ -91,20 +91,20 @@ test('办理记录中文系统操作：真实React与ledger SQL，桌面/窄屏�
    const geometry=await detail.boundingBox(),viewport=await page.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth}));
    assert.ok(geometry.width<=width-30,JSON.stringify({geometry,width}));assert.ok(viewport.scroll<=width+1,JSON.stringify(viewport));
    await detail.scrollIntoViewIfNeeded();await page.screenshot({path:path.join(evidence,`records-operations-${width}.png`),fullPage:true,animations:'disabled'});
-   await page.getByRole('row').filter({hasText:'沪TEST02'}).getByRole('button',{name:'明细',exact:true}).click();
+   await page.getByRole('row').filter({hasText:'沪TEST02'}).getByRole('button',{name:'详情',exact:true}).click();
    const manual=page.locator('.rec-detail').filter({hasText:'沪TEST02'});assert.match(await manual.textContent(),/人工登记办结/);assert.match(await manual.textContent(),/未记录分步结果/);assert.match(await manual.textContent(),/2026-11-15 08:00/,'纽约浏览器仍显示北京时间');assert.ok(!(await manual.textContent()).includes('已写入并回读'));
-   await page.getByRole('row').filter({hasText:'沪TEST03'}).getByRole('button',{name:'明细',exact:true}).click();
+   await page.getByRole('row').filter({hasText:'沪TEST03'}).getByRole('button',{name:'详情',exact:true}).click();
    const registration=page.locator('.rec-detail').filter({hasText:'沪TEST03'});assert.match(await registration.textContent(),/车牌查重/);assert.match(await registration.textContent(),/新增车辆登记/);assert.match(await registration.textContent(),/执行失败/);assert.match(await registration.textContent(),/本轮处理结束/);assert.match(await registration.textContent(),/2026-11-15 08:10/);assert.equal(await registration.locator('.rec-operation').count(),4,'同库两个车库保持两项目标且无重复渲染key');
    await page.getByRole('textbox',{name:'办理记录搜索'}).fill('沪TEST01');fail=true;await page.getByRole('button',{name:'查询',exact:true}).click();
    await page.getByRole('alert').waitFor();assert.equal(await page.getByRole('textbox',{name:'办理记录搜索'}).inputValue(),'沪TEST01');
    assert.equal(await page.locator('.rec-detail').count(),0,'失败不残留旧单明细');fail=false;await page.getByRole('button',{name:'重试',exact:true}).click();
-   await row.waitFor();assert.equal(await page.getByRole('button',{name:'明细',exact:true}).count(),1);await row.getByRole('button',{name:'明细',exact:true}).click();await page.getByRole('region',{name:'车辆系统操作'}).waitFor();
+   await row.waitFor();assert.equal(await page.getByRole('button',{name:'详情',exact:true}).count(),1);await row.getByRole('button',{name:'详情',exact:true}).click();await page.getByRole('region',{name:'车辆系统操作'}).waitFor();
    await page.getByRole('textbox',{name:'办理记录搜索'}).fill('沪TEST04');
    await page.getByRole('button',{name:'查询',exact:true}).click();
    const reversibleRow=page.getByRole('row').filter({hasText:'沪TEST04'});
    const reverse=reversibleRow.getByRole('button',{name:'红冲',exact:true});
    await reverse.waitFor();
-   const reversibleDetails=reversibleRow.getByRole('button',{name:'明细',exact:true});
+   const reversibleDetails=reversibleRow.getByRole('button',{name:'详情',exact:true});
    assert.equal(await reversibleRow.getByRole('cell',{name:'2026-11-14',exact:true}).count(),1);
    await reverse.scrollIntoViewIfNeeded();
    assert.equal(await reversibleRow.locator('.rec-actions').evaluate(node=>getComputedStyle(node).flexWrap),'nowrap');
@@ -126,7 +126,7 @@ test('办理记录中文系统操作：真实React与ledger SQL，桌面/窄屏�
    await page.getByText('停车红冲 沪TEST04',{exact:true}).waitFor();
    const reversalRow=page.getByRole('row').filter({hasText:'停车红冲 沪TEST04'});
    await reversalRow.getByText('有效期待回退核对',{exact:true}).waitFor();
-   await reversalRow.getByRole('button',{name:'明细',exact:true}).click();
+   await reversalRow.getByRole('button',{name:'详情',exact:true}).click();
    await page.getByRole('region',{name:'车辆系统操作'}).getByText('有效期待回退核对',{exact:true}).waitFor();
    assert.equal(await reverse.count(),0);
    assert.equal(await page.getByTestId('ledger-net').innerText(),'¥ 0.00');

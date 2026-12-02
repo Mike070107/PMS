@@ -229,7 +229,7 @@ export default function Records(){
     if(t.operation){const op=t.operation; return [<tr key={t.id} className="rec-row" onClick={()=>toggle(t.id)}>
      <td><b>{actions[op.kind]||'车辆操作'} {t.plateNo}</b><div className="muted">{op.taskId?'任务 #'+op.taskId:'历史 #'+op.historyId}</div></td>
      <td>—</td><td>—</td><td>{formatBeijingDateTime(t.createdAt,'YYYY-MM-DD HH:mm:ss')}</td><td>{blank(t.cashier)}</td><td>车辆操作</td>
-     <td>{taskStates[op.status]||'未记录'}</td><td><button className="btn sm" aria-expanded={open} onClick={e=>{e.stopPropagation();toggle(t.id)}}>{open?'收起':'明细'}</button></td></tr>,
+     <td>{taskStates[op.status]||'未记录'}</td><td><button className="btn sm" aria-expanded={open} onClick={e=>{e.stopPropagation();toggle(t.id)}}>{open?'收起':'详情'}</button></td></tr>,
      open?<tr key={t.id+'-detail'}><td colSpan={8}>{renderDetail(t)}</td></tr>:null];}
     return [
      <tr key={t.id} className={`rec-row${open?' open':''}`} onClick={()=>toggle(t.id)}>
@@ -241,7 +241,7 @@ export default function Records(){
       <td className="nw">{t.reversal?'红冲单':t.reversedByTxnNo?'已红冲':t.status==='paid'?'已登记收款':t.status==='refunded'?'已退款':t.status==='cancelled'?'已取消':'待核实'}</td>
       <td><span className={`tag ${t.externalSyncStatus==='synced'?'ok':/unknown|failed|manual/.test(t.externalSyncStatus)?'warn':'mute'}`}>{t.reversal?reversalSyncLabel(t):txnSyncLabel(t)}</span></td>
       <td className="nw"><div className="rec-actions">
-       <button type="button" className="btn sm rec-detail-btn" aria-expanded={open} onClick={(e)=>{e.stopPropagation();toggle(t.id)}}>{open?'收起':'明细'}</button>
+       <button type="button" className="btn sm rec-detail-btn" aria-expanded={open} onClick={(e)=>{e.stopPropagation();toggle(t.id)}}>{open?'收起':'详情'}</button>
        {canEditFees&&t.canReverse&&<button type="button" className="btn sm rec-reverse-btn" onClick={e=>{e.stopPropagation();setReverseNotice('');setReverseTarget(t);}}>红冲</button>}
       </div></td>
      </tr>,

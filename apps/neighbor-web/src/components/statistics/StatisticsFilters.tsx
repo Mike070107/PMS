@@ -257,10 +257,10 @@ export default function StatisticsFilters({
         {reportType !== 'property-summary' && reportType !== 'building-ledger' && reportType !== 'relief' && reportType !== 'signoffs' && reportType !== 'ticket-summary' && reportType !== 'tickets' && reportType !== 'ticket-items' ? (
         <CheckGroup
           title="房屋性质"
-          hint="按收费发生时点性质统计；空房（06）默认不勾选，可手动勾选"
+          hint="按收费发生时点性质统计"
           actions={groupActions('natures', natures.map((nature) => nature.code))}
         >
-          <div className="stats-check-list" role="group" aria-label="房屋性质">
+          <div className="stats-check-list stats-natures-list" role="group" aria-label="房屋性质">
             {natures.map((nature) => (
               <label key={nature.code} className="stats-check">
                 <input
@@ -307,7 +307,7 @@ export default function StatisticsFilters({
             </span>
           </div>
           <div className="stats-date-range" data-date-from={draft.paidDateFrom} data-date-to={draft.paidDateTo}>
-            <DateInput
+            <input className="in"
               type="date"
               value={draft.paidDateFrom}
               aria-label={reportType === 'ticket-items' ? '开票日期从' : '收款日期从'}
@@ -315,7 +315,7 @@ export default function StatisticsFilters({
               onChange={(event) => onChange({ paidDateFrom: event.target.value })}
             />
             <span className="stats-date-sep">至</span>
-            <DateInput
+            <input className="in"
               type="date"
               value={draft.paidDateTo}
               aria-label={reportType === 'ticket-items' ? '开票日期至' : '收款日期至'}

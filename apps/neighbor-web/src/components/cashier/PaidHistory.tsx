@@ -69,7 +69,7 @@ export default function PaidHistory({ houseId, label, match }: { houseId: number
                           <td>{r.feeName || r.feeCode}</td>
                           <td style={{ textAlign: 'right' }} className="money">{money(r.amountCents / 100)}</td>
                           <td>{r.paidAt ? r.paidAt.slice(0, 10) : '—'}</td>
-                          <td>{r.receiptNo || r.invoiceNo || '—'}</td>
+                          <td><span title={r.receiptNo || r.invoiceNo || undefined} style={{ display: 'block', maxWidth: '14ch', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{r.receiptNo || r.invoiceNo || '—'}</span></td>
                           <td className="muted">{[payLabel(r.paymentMethod), r.cashier].filter((x) => x && x !== '—').join(' · ') || '—'}</td>
                           <td><span className="mis-remark-value">{r.remark?.trim() ? r.remark : '—'}</span></td>
                         </tr>
