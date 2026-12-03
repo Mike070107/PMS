@@ -41,7 +41,7 @@ test('办理记录按单查看原票；重试保留同一作业，成功回执�
         const row={id:81,txnNo:'TEST-81',serviceType:'mis_property',status:'paid',amountCents:3000,createdAt:'2026-12-01',invoiceState:'issued',invoiceNumber:'10000000000000000001',externalSyncStatus:'synced',invoiceSubmitAt:'2026-12-01T00:01:00Z',invoiceResultAt:'2026-12-01T00:01:02Z',invoiceOutcome:'accepted',invoiceVerifiedAt:'2026-12-01T00:01:05Z',detail:{mis:{bills:Array.from({length:12},(_,i)=>({period:'2026'+String(i+1).padStart(2,'0'),amountCents:250})),action:'post',writeStartedAt:'2026-12-01T00:00:01Z',writeFinishedAt:'2026-12-01T00:00:04Z',writeStatus:'synced',attempts:1}}};
         const card={...row,id:83,txnNo:'TEST-CARD',serviceType:'access_card',invoiceState:null,invoiceNumber:null,detail:{cardIssue:{batchId:9,quantity:1,phase:'phase2',targets:['18','19'],events:[{step:'access_grant',status:'waiting',at:'2026-12-01T00:04:00Z',buildings:[{name:'18',status:'controller_uploaded'},{name:'19',status:'controller_failed',databaseWritten:true}]},{step:'access_db',status:'succeeded',at:'2026-12-01T00:03:00Z'},{step:'legacy_sync',status:'succeeded',at:'2026-12-01T00:02:00Z'},{step:'card_write',status:'succeeded',station:'一号收银电脑',at:'2026-12-01T00:01:00Z'}]}}};
         const berth={...row,id:84,txnNo:'TEST-BERTH',serviceType:'mis_berth',invoiceNumber:null,invoiceState:null,detail:{mis:{...row.detail.mis,project:'泊位费'}}};
-        const rows=url.searchParams.get('invoice')==='issued'?[row]:[row,{...row,id:82,txnNo:'TEST-82',invoiceState:null,invoiceNumber:null},card,berth];
+        const rows=url.searchParams.get('invoice')==='issued'?[row]:[row,{...row,id:82,txnNo:'TEST-82',invoiceState:null,invoiceNumber:null},card,berth,{...card,id:85,txnNo:'OLD-IC',detail:{}}];
         return route.fulfill({json:{rows,total:rows.length,page:1,pageSize:10,summary:{paidCents:3000,refundedCents:0,netCents:3000,freeCount:0,syncedCount:0}}});
       }
       if(url.pathname.endsWith('/fees/baiwang/cashier/81/original.pdf')&&request.method()==='GET'){
@@ -62,6 +62,8 @@ test('办理记录按单查看原票；重试保留同一作业，成功回执�
     await page.getByRole('row').filter({hasText:'TEST-CARD'}).getByRole('button',{name:'详情'}).click();
     const timeline=page.getByTestId('record-card-timeline');
     for(const label of ['一号收银电脑','捷顺门禁系统写入','二期门禁系统写入','楼栋 18 · 权限下发成功','楼栋 19 · 权限下发失败'])assert.ok((await timeline.innerText()).includes(label),label);
+    await page.getByRole('row').filter({hasText:'OLD-IC'}).getByRole('button',{name:'详情'}).click();
+    await page.getByText(/本笔收费未记录关联发卡批次/).waitFor();
     await page.getByLabel('仅看已开票').check();
     const open=page.getByRole('button',{name:'查看发票',exact:true});
     const row=page.getByRole('row').filter({hasText:'TEST-81'});

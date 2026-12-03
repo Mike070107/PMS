@@ -255,6 +255,7 @@ export default function Records(){
         ['申请人',review.requestedBy],['申请时间',auditDate(review.requestedAt)],['审批人',review.decidedBy],['审批时间',auditDate(review.decidedAt)],['审批意见',review.decisionReason]].map(([k,v])=><div className="rec-detail-item" key={k}><span>{k}</span><b>{v||missing}</b></div>)}</div>
     </section>}
     {renderParkingOperations(t)}
+    {t.serviceType==='access_card'&&!t.detail?.cardIssue&&<section className="rec-detail-extra" aria-label="门禁发卡进度"><b>门禁发卡</b><p>本笔收费未记录关联发卡批次，无法核对写卡电脑、时间或逐楼下发结果。</p></section>}
     {t.detail?.cardIssue ? <section className="rec-detail-extra" aria-label="门禁发卡进度">
       <b>门禁发卡</b>
       {t.detail.cardIssue.batchId ? <span className="muted"> · 任务 #{t.detail.cardIssue.batchId}{t.detail.cardIssue.quantity ? ` · ${t.detail.cardIssue.quantity} 张` : ''}</span> : null}
