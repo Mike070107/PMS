@@ -7,6 +7,16 @@ namespace Pms.AccessCardAgent
 {
     internal sealed class AgentConfig
     {
+        [System.Web.Script.Serialization.ScriptIgnore]
+        public string ProtectedCardProfilePath { get; set; }
+
+        internal string CardProfileFile()
+        {
+            return String.IsNullOrEmpty(ProtectedCardProfilePath)
+                ? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, CardProfiles.ProtectedFileName)
+                : ProtectedCardProfilePath;
+        }
+
         public string BaseUrl { get; set; }
         public string AgentId { get; set; }
         public string Kind { get; set; }

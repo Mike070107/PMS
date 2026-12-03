@@ -245,7 +245,7 @@ namespace Pms.AccessCardAgent
             {
                 try
                 {
-                    CardProfiles.Load(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, CardProfiles.ProtectedFileName));
+                    CardProfiles.Load(config.CardProfileFile());
                     cardProfilesReady = true;
                 }
                 catch { cardProfilesReady = false; }
@@ -648,7 +648,7 @@ namespace Pms.AccessCardAgent
                         return;
                     }
                     var allocatedIcNo = Convert.ToInt32(preflight["allocatedIcNo"]);
-                    var profiles = CardProfiles.Load(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, CardProfiles.ProtectedFileName));
+                    var profiles = CardProfiles.Load(_config.CardProfileFile());
                     var inspection = CardReader.Inspect(profiles);
                     if (inspection.State == PropertyCardState.ForeignOrDamaged)
                         throw new InvalidOperationException("非枫桦景苑卡或卡片损坏，已停止写入");

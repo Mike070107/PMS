@@ -171,6 +171,12 @@ namespace Pms.DataSyncAssistant
             var kind = KindFor(connection.Type);
             if (kind == null) throw new InvalidOperationException("不支持的连接类型");
             var config = AgentConfig.CreateDefaults(kind);
+            if (kind == "issuer")
+            {
+                var profile = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                    "PMS", "DataSyncAssistant", CardProfiles.ProtectedFileName);
+                if (System.IO.File.Exists(profile)) config.ProtectedCardProfilePath = profile;
+            }
             config.BaseUrl = String.IsNullOrWhiteSpace(host.BaseUrl) ? "https://prsznh.cn/api/v1" : host.BaseUrl.TrimEnd('/');
             config.AgentId = Get(connection, "agentId");
             config.Name = connection.Name;
