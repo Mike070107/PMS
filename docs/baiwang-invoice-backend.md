@@ -24,4 +24,14 @@
 
 ## 验证
 
+### Windows 本机开票工作台
+
+在隔离工作树运行 `python tools/baiwang-workbench/workbench.py`，打开 `http://127.0.0.1:18756/`。需要当前 API 的 Node 依赖、Chrome 或 Edge，以及 Python 的 requests、PyMuPDF、Pillow、pywin32。默认启动独立 Nest 进程，按 PMS JWT、收费权限与收据范围访问开票接口，隔离 PostgreSQL 保存收费明细、开票订单和模拟百旺回执。每张测试收据含两次 18.80 元的维修费。两种抬头共用一套预览与确认流程。默认模式把 A4 黑白作业送进本机默认打印机驱动，输出到临时打印文件；驱动完成后临时文件由工作台清理。
+
+确认前的修改会使旧预览失效。后台接受确认后，即使页面关闭，也按同一张收据和预览摘要回查，核验原票后再送印。工作台将默认打印机名称、原票摘要、Windows 作业号与结果存入本机 SQLite。回查可重试，驱动送印结果未知时需核对设备队列；刷新页面只恢复办理状态。
+
+连接另一个本机 PMS 实例时，用 `--local-pms --port 18757` 启动独立工作台，并通过进程环境提供 `PMS_TEST_API`（回环地址，含 API 前缀）、`PMS_TEST_TOKEN`（该 PMS 操作员的有效凭据）、`PMS_TEST_RECEIPT`（本次获准办理的实收收据）。本模式使用该 PMS 的百旺与收费配置，用户确认后向 Windows 默认打印机实际送印。凭据留在本机进程。真实开具必须先在对应租户完成百旺认证。
+
+在 `tools/baiwang-workbench` 目录运行 `python -m unittest test_workflow` 验证断线、回执不匹配和不明确的打印结果；运行 `node browser-test.cjs` 验证已启动的隔离测试页。浏览器用个人与公司收据覆盖宽屏与窄屏，逐笔核对返回 PDF 与送印摘要。模拟回执仅用于隔离联调。
+
 `npm run test:baiwang-invoice` 在 `apps/api` 下运行，使用本机 Nest HTTP、隔离 PostgreSQL 和模拟百旺传输。覆盖个人与企业、收费金额、权限、受理后断线、并发确认、原订单回查及原票服务异常。当前浏览器打印版和原票内容核对另以已开发票验证。生产放行前仍需验收一次授权的真实后台开具，并核对收费页面至指定打印机的完整流程。

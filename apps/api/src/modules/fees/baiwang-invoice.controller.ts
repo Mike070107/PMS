@@ -12,6 +12,11 @@ import { invoicePrintHtml } from './baiwang-original';
 import { BaiwangInvoiceService, invoiceTenant } from './baiwang-invoice.service';
 
 class BuyerDto implements InvoiceBuyer {
+  @IsOptional() @IsString() @MaxLength(100) address?: string;
+  @IsOptional() @IsString() @MaxLength(30) telephone?: string;
+  @IsOptional() @IsString() @MaxLength(100) bank?: string;
+  @IsOptional() @IsString() @MaxLength(50) account?: string;
+  @IsOptional() @IsString() @MaxLength(200) note?: string;
   @IsIn(['person','company']) kind: 'person' | 'company';
   @IsString() @MaxLength(100) name: string;
   @IsOptional() @IsString() @MaxLength(20) taxId?: string;

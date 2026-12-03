@@ -1,0 +1,140 @@
+/** 仅供本机测试台运行。进程内的税务传输全部由隔离数据响应。 */
+import 'reflect-metadata';
+import { Body, Controller, Module, Post, UseGuards, ValidationPipe } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import { ConfigService } from '@nestjs/config';
+import { JwtService } from '@nestjs/jwt';
+import { PassportModule } from '@nestjs/passport';
+import { getRepositoryToken } from '@nestjs/typeorm';
+import { DataSource, QueryResult } from 'typeorm';
+import { Broadcaster } from 'typeorm/subscriber/Broadcaster';
+import { PGlite } from '@electric-sql/pglite';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { chromium } from 'playwright-core';
+import { FeeBill, Tenant, User } from '../src/entities';
+import { JwtStrategy } from '../src/modules/auth/jwt.strategy';
+import { JwtAuthGuard } from '../src/modules/auth/jwt-auth.guard';
+import { PermissionsGuard } from '../src/modules/access/permissions.guard';
+import { AccessService } from '../src/modules/access/access.service';
+import { FeesService } from '../src/modules/fees/fees.service';
+import { BaiwangClient } from '../src/modules/fees/baiwang-client';
+import { BaiwangInvoiceController } from '../src/modules/fees/baiwang-invoice.controller';
+import { BaiwangInvoiceService } from '../src/modules/fees/baiwang-invoice.service';
+import { BaiwangInvoiceOrders1797500000000 } from '../src/migrations/1797500000000-BaiwangInvoiceOrders';
+
+const seller = {xsfMc:'本机联调销方',xsfNsrsbh:'SANDBOX-SELLER',qyId:'sandbox',sksbh:'sandbox'};
+const escape = (s:string) => String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
+async function makeOriginal(number:string, doc:any) {
+  const executablePath = ['C:/Program Files/Google/Chrome/Application/chrome.exe','C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(existsSync);
+  if (!executablePath) throw Error('需要本机 Chrome 或 Edge 生成隔离测试件');
+  const browser = await chromium.launch({executablePath,headless:true});
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<meta charset="utf-8"><style>@page{size:190mm 115mm;margin:8mm}body{font:16px sans-serif}.row{margin:12px 0;display:grid;grid-template-columns:1fr 1fr}</style>'+
+      '<h2>开票联调测试件</h2><p>模拟百旺回执 · 无税务效力</p><div class="row"><span>'+number+'</span><span>SANDBOX-SELLER</span></div>'+
+      '<div class="row"><span>'+escape(doc.gmfMc)+'</span><span>'+escape(doc.gmfNsrsbh)+'</span></div>'+
+      '<div class="row"><span>维修费</span><span>'+escape(doc.jshj)+'</span></div><div class="row"><span>价税合计（大写）</span><span>（小写）</span></div>'+
+      '<div class="row"><span>叁拾柒圆陆角整</span><span>¥37.60</span></div>');
+    return await page.pdf({preferCSSPageSize:true});
+  } finally { await browser.close(); }
+}
+async function main() {
+  const dir = process.env.BAIWANG_SANDBOX_DATA;
+  if (!dir) throw Error('缺少隔离数据目录');
+  const db = new PGlite(join(dir,'pg'));
+  const query = async (sql:string, p?:any[]) => (await db.query(sql,p)).rows as any[];
+  if (!(await query("SELECT to_regclass('baiwang_invoice_orders') AS t"))[0].t)
+    await new BaiwangInvoiceOrders1797500000000().up({query} as any);
+  await db.exec('CREATE TABLE IF NOT EXISTS sandbox_vendor (id text PRIMARY KEY, n bigint GENERATED ALWAYS AS IDENTITY UNIQUE, doc jsonb NOT NULL, day date NOT NULL DEFAULT CURRENT_DATE)');
+  await db.exec('ALTER TABLE sandbox_vendor ADD COLUMN IF NOT EXISTS original bytea');
+  const source = new DataSource({type:'postgres',entities:[FeeBill],synchronize:false});
+  await (source as any).buildMetadatas();
+  const runner=(connection:any,active=false):any=>{
+    const qr:any={connection:source,isReleased:false,isTransactionActive:active,data:{},release:async()=>{},
+      query:async(sql:string,params:any[]=[],structured=false)=>{
+        const out=await connection.query(sql,params);
+        if(!structured)return out.rows;
+        const result=new QueryResult();result.records=out.rows;result.raw=out.rows;result.affected=out.affectedRows;return result;
+      }};
+    qr.broadcaster=new Broadcaster(qr);qr.manager=source.createEntityManager(qr);return qr;
+  };
+  (source as any).isInitialized=true;
+  source.createQueryRunner=()=>runner(db);
+  source.transaction=((fn:Function)=>db.transaction(tx=>fn(runner(tx,true).manager))) as any;
+  const columns=source.getMetadata(FeeBill).columns.map(c=>{
+    const type=c.type===Number?'integer':c.type===String?'varchar':c.type;
+    return '"'+c.databaseName+'" '+(c.isPrimary?'serial PRIMARY KEY':type)+(c.isNullable||c.isPrimary?'':' NOT NULL')+
+      (['created_at','updated_at'].includes(c.databaseName)?' DEFAULT now()':'');
+  });
+  await db.exec('CREATE TABLE IF NOT EXISTS fee_bills('+columns.join(',')+', UNIQUE(tenant_id,receipt_no))');
+  const seed=async(r:string)=>query("INSERT INTO fee_bills (tenant_id,community_id,house_id,fee_code,fee_name,period,amount_cents,quantity,unit_price_cents,unit,status,paid_at,receipt_no,source,created_by,updated_by) VALUES(1,1,1,'repair','维修费',to_char(current_date,'YYYYMM'),3760,2,1880,'次','paid',now(),$1,'manual',1,1) ON CONFLICT (tenant_id,receipt_no) DO NOTHING",[r]);
+  for(const row of await query('SELECT receipt_no FROM baiwang_invoice_orders WHERE tenant_id=1')){
+    if(/^DEMO-[A-F0-9]{16}$/.test(row.receipt_no))await seed(row.receipt_no);
+  }
+  const fees=Object.assign(Object.create(FeesService.prototype),{billRepo:source.getRepository(FeeBill)});
+  @Controller('fees/baiwang/sandbox') @UseGuards(JwtAuthGuard)
+  class SandboxReceipts{
+    @Post('receipt') async create(@Body() body:{receipt?:string}){
+      const r=body.receipt&&/^DEMO-[A-F0-9]{16}$/.test(body.receipt)?body.receipt:'DEMO-'+randomBytes(8).toString('hex').toUpperCase();
+      await seed(r);return {receipt:r};
+    }
+  }
+  const secret = randomBytes(48).toString('hex');
+  process.env.BAIWANG_TENANTS=JSON.stringify({1:{loginPhone:'13000000000',sellerTaxId:seller.xsfNsrsbh,issuingEnabled:true,
+    catalog:{repair:{spmc:'维修费',spmcJc:'*测试服务*维修费',spbm:'1000000000000000000',rateBps:100}}}});
+  const json = (data:any) => Response.json(data);
+  global.fetch = async (url,options) => {
+    const u=new URL(String(url));
+    const nOf=(row:any)=>'99000000'+String(row.n).padStart(12,'0');
+    if (u.origin==='https://xz.bwfapiao.com' && /^\/test\/[0-9]{20}$/.test(u.pathname)) {
+      const [row]=await query('SELECT * FROM sandbox_vendor WHERE n=$1',[Number(u.pathname.slice(-12))]);
+      if (!row || nOf(row)!==u.pathname.slice(6)) return new Response(null,{status:404});
+      if (row.original) return new Response(new Uint8Array(row.original));
+      const bytes=await makeOriginal(nOf(row),row.doc);
+      const [stored]=await query('UPDATE sandbox_vendor SET original=coalesce(original,$2) WHERE id=$1 RETURNING original',[row.id,bytes]);
+      return new Response(new Uint8Array(stored.original));
+    }
+    if (u.origin!=='https://yun.baiwangjs.com') throw Error('仅接受隔离百旺传输');
+    if (u.pathname.endsWith('/loginYp.html')) return new Response('test');
+    if (u.pathname.endsWith('/sendSmsCode.do')) return json({code:1});
+    if (u.pathname.endsWith('/login.do')) return json({code:1,data:{USERID:'sandbox'}});
+    const body=options?.body ? JSON.parse(String(options.body)) : {};
+    switch(u.pathname) {
+      case '/ykp/elec/queryElecQyxx.do': return json({code:0,data:seller});
+      case '/ykp/elec/getFpkjid.do': return json({code:0,data:randomUUID()});
+      case '/ykp/elec/applyElecInvoice.do':
+        if (body.jshj!=='37.60') return json({code:2});
+        await query('INSERT INTO sandbox_vendor(id,doc) VALUES ($1,$2)',[body.id,JSON.stringify(body)]);
+        return json({code:0});
+      case '/ykp/elec/queryInvRes.do': {
+        const [r]=await query('SELECT n, day::text FROM sandbox_vendor WHERE id=$1',[u.searchParams.get('id')]);
+        return r?json({code:0,data:{qdfphm:nOf(r),kprq:r.day}}):json({code:1});
+      }
+      case '/ykp/stats/invoiceComputeList.do': {
+        const [r]=await query('SELECT n,doc,day::text FROM sandbox_vendor WHERE n=$1',[Number(String(body.qdfphm).slice(-12))]);
+        return json({code:0,data:{data:r?[{...r.doc,kprq:r.day,qdfphm:nOf(r),pdf:'https://xz.bwfapiao.com/test/'+nOf(r)}]:[]}});
+      }
+      default: throw Error('隔离百旺不支持此操作');
+    }
+  };
+  @Module({imports:[PassportModule],controllers:[BaiwangInvoiceController,SandboxReceipts],providers:[BaiwangInvoiceService,BaiwangClient,JwtStrategy,JwtAuthGuard,PermissionsGuard,
+    {provide:ConfigService,useValue:new ConfigService({JWT_SECRET:secret})},
+    {provide:getRepositoryToken(User),useValue:{findOne:async({where}:any)=>where.id===1?{id:1,tenantId:1,role:'staff',status:'active'}:null}},
+    {provide:getRepositoryToken(Tenant),useValue:{findOne:async()=>({enabled:true})}},
+    {provide:AccessService,useValue:{getAccess:async()=>({scopeAll:false,communityIds:[1],pages:{fees:{view:true,edit:true}}}),
+      hasPermission:AccessService.prototype.hasPermission,hasAnyPermission:AccessService.prototype.hasAnyPermission}},
+    {provide:FeesService,useValue:fees},{provide:DataSource,useValue:source}]})
+  class Sandbox {}
+  const app=await NestFactory.create(Sandbox,{logger:false});
+  app.useGlobalPipes(new ValidationPipe({transform:true,whitelist:true}));
+  const client=app.get(BaiwangClient);
+  await client.sendCode(1,1); await client.login(1,1,'000000');
+  await app.listen(0,'127.0.0.1');
+  // 仅写入父进程的专用管道。测试台持有临时 PMS 身份，浏览器只收票面数据。
+  process.stdout.write(JSON.stringify({api:await app.getUrl(),token:new JwtService({secret}).sign({sub:1})})+'\n');
+  process.stdin.on('end',()=>void app.close().then(()=>db.close()).then(()=>process.exit(0)));
+  process.stdin.resume();
+}
+main().catch(()=>{process.stderr.write('隔离 PMS 启动失败\n');process.exit(1);});

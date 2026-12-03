@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PMS 收费开票工作台</title><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script></head><body>
+<header><div class="bar"><b>百旺发票工作台</b><span>PMS 收费开票</span></div></header>
+<main><div class="lead"><div><h1>开票编辑</h1><p id="mode">正在连接本机 PMS…</p></div><button id="new" hidden>新建测试收据</button></div>
+<form id="editor" novalidate><div class="meta"><span>收费收据 <b id="receipt">—</b></span><span>默认打印机 <b id="device">—</b></span></div>
+<article><h2>电子发票（普通发票）</h2><fieldset id="formfields"><legend class="sr">购买方与推送信息</legend>
+<div class="type"><span>购买方类型</span><label><input type="radio" name="kind" value="person" checked>自然人</label><label><input type="radio" name="kind" value="company">公司</label></div>
+<div class="parties"><section><h3>购买单位</h3><div id="buyerFields"></div></section><section><h3>销货单位</h3><dl><dt>名称</dt><dd id="seller">预览后读取</dd><dt>纳税人识别号</dt><dd id="sellerTax">—</dd></dl></section></div>
+<div class="delivery"><section><h3>备注</h3><label class="sr" for="note">发票备注</label><textarea id="note" maxlength="200" rows="3"></textarea></section><section><h3>发票推送</h3><div id="deliveryFields"></div></section></div>
+</fieldset>
+<section id="preview" hidden aria-label="PMS 开票预览"><h3>收费明细</h3><div id="items"></div><div class="sum"><span>不含税金额 <b id="net"></b></span><span>税额 <b id="tax"></b></span><strong>价税合计 <b id="gross"></b></strong></div><div id="review"></div></section></article>
+<div class="actions"><button id="check" type="submit">预览开票资料</button><button id="confirm" class="primary" type="button" disabled>确认开票并打印</button></div></form>
+<section class="result" aria-live="polite"><h3>办理结果</h3><p id="status" role="status">正在连接…</p><p id="details"></p><button id="retry" hidden>继续回查并送印</button> <button id="pdf" hidden>查看原票 PDF</button></section>
+<details id="loginPanel" hidden><summary>百旺短信认证</summary><button id="sms">获取登录验证码</button><label for="code">登录验证码</label><input id="code" autocomplete="one-time-code" inputmode="numeric"><button id="login">连接后台</button><p id="loginState"></p></details>
+</main></body></html>

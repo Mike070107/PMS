@@ -17,7 +17,7 @@ interface Order {
   issue_day: string | null; amount_cents: string; buyer: string; buyer_tax_id: string; seller_tax_id: string;
 }
 function status(row: Order) {
-  return {receiptNo:row.receipt_no,state:row.state,number:row.invoice_no,day:row.issue_day,amountCents:Number(row.amount_cents)};
+  return {receiptNo:row.receipt_no,hash:row.draft_hash,state:row.state,number:row.invoice_no,day:row.issue_day,amountCents:Number(row.amount_cents)};
 }
 @Injectable()
 export class BaiwangInvoiceService {

@@ -1,6 +1,11 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 
 export interface InvoiceBuyer {
+  address?: string;
+  telephone?: string;
+  bank?: string;
+  account?: string;
+  note?: string;
   kind: 'person' | 'company';
   name: string;
   taxId?: string;
@@ -68,6 +73,11 @@ export function buildOrdinaryInvoice(items: InvoiceItem[], buyer: InvoiceBuyer, 
   return { xsfMc:seller.xsfMc, xsfNsrsbh:seller.xsfNsrsbh, qyId:seller.qyId, sksbh:seller.sksbh,
     fplxdm:'02', sfwzzfp:'N', zsfs:0, gmfzrrbs:buyer.kind === 'person' ? 'Y' : 'N',
     gmfMc:name, gmfNsrsbh:taxId, gmfEmail:email, gmfMobile:phone, hjje:money(net), hjse:money(gross-net),
+    ...(buyer.address?.trim() ? {gmfDz:buyer.address.trim()} : {}),
+    ...(buyer.telephone?.trim() ? {gmfDh:buyer.telephone.trim()} : {}),
+    ...(buyer.bank?.trim() ? {gmfYh:buyer.bank.trim()} : {}),
+    ...(buyer.account?.trim() ? {gmfZh:buyer.account.trim()} : {}),
+    ...(buyer.note?.trim() ? {bz:buyer.note.trim()} : {}),
     jshj:money(gross), detailParam };
 }
 export function verifyInvoiceRecord(rows: Record<string, any>[], expected: ExpectedInvoice) {
