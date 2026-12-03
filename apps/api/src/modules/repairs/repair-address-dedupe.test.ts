@@ -71,6 +71,31 @@ test('详情地址展示不能绕过报修人权限', async () => {
   await assert.rejects(f.service.getWorkOrder(134, { id: 99, tenantId: 1, role: UserRole.OWNER }), /work order not found/);
 });
 
+test('报修登记人取自当前租户的提交账号，独立于联系人和维修工', async () => {
+  const f = fixture();
+  const user = { id: 2, tenantId: 1, role: UserRole.STAFF };
+  const access = { scopeAll: true, isTenantAdmin: true, pages: {} };
+  for (const [source, label, submittedBy, name, nickname, expected] of [
+    ['office_web', '物业办公室登记', 7, '前台小陈', '小陈', '前台小陈'],
+    ['staff_miniapp', '员工小程序提交', 7, '巡查小周', null, '巡查小周'],
+    ['owner_miniapp', '业主小程序提交', 7, null, '业主小吴', '业主小吴'],
+    ['office_web', '物业办公室登记', 9, null, null, '未记录姓名'],
+    ['office_web', '物业办公室登记', null, null, null, null],
+  ] as const) {
+    f.service.repairRequestRepo.findOne = async () => ({ ...f.request, submittedBy, source });
+    f.service.userRepo.findOne = async ({ where }: any) => {
+      assert.equal(where.tenantId, 1);
+      if (where.id === 2) return { id: 2, name: '测试维修工' };
+      return where.id === 7 ? { id: 7, name, wxNickname: nickname } : null;
+    };
+    const detail = await f.service.getWorkOrder(134, user, access);
+    assert.equal(detail.workOrder.submittedByName, expected);
+    assert.equal(detail.workOrder.sourceLabel, label);
+    assert.equal(detail.request.contactName, '测试住户');
+    assert.equal(detail.workOrder.assigneeName, '测试维修工');
+  }
+});
+
 test('列表自由文本回退去重，但不丢位置、不改原始地址', () => {
   const f = fixture();
   assert.equal(f.service.buildRequestAddressSummary(f.request, new Map(), new Map()), '永南140弄6号 大门');
