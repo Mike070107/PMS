@@ -1,3 +1,4 @@
+import {cardWorkstations, workstationKey} from '@/components/access/card-workstations';
 import { formatBeijingDateTime } from '@pms/shared-types';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { accessCardIssuance, address, request } from '@pms/api-client';
@@ -649,12 +650,9 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
         if (cancelled) return;
         setReadiness(r ?? null);
         setReadinessError('');
-        const routes = [
-          ...(r?.agents ?? []).filter(a => a.kind === 'issuer' && a.status === 'online').map(a => ({ id: a.id, name: a.name || '发卡工作站', resourceId: undefined as string | undefined })),
-          ...(r?.standardWorkstations ?? []).map(a => ({ id: a.id, name: `${a.name} · ${a.resourceName}`, resourceId: a.resourceId })),
-        ];
+        const routes = cardWorkstations(r);
         // Never silently switch a user-selected physical workstation; multiple routes require a choice.
-        setIssuer(previous => routes.find(a => a.id === previous?.id && a.resourceId === previous?.resourceId) ?? (routes.length === 1 ? routes[0] : null));
+        setIssuer(previous => routes.find(a => a.id === previous?.id && a.resourceId === previous?.resourceId) ?? null);
       })
       .catch((e) => {
         if (cancelled) return;
@@ -937,14 +935,10 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
     return () => { if (timer.current) window.clearTimeout(timer.current); };
   }, [batch]);
 
-  const workstationOptions = [
-    ...(readiness?.agents ?? []).filter(a => a.kind === 'issuer' && a.status === 'online').map(a => ({ id: a.id, name: a.name || '发卡工作站', resourceId: undefined as string | undefined })),
-    ...(readiness?.standardWorkstations ?? []).map(a => ({ id: a.id, name: `${a.name} · ${a.resourceName}`, resourceId: a.resourceId })),
-  ];
-  const workstationKey = (a: { id: string; resourceId?: string }) => `${a.id}|${a.resourceId ?? ''}`;
+  const workstationOptions = cardWorkstations(readiness);
   const startBatch = async () => {
     if (!can('business', 'edit')) return;
-    if (workstationOptions.length > 1 && !issuer) { toast('请选择实际写卡工作站'); return; }
+    if (!issuer) { toast('请选择实际写卡工作站'); return; }
     if (!picked?.houseId) { toast('先选一户'); return; }
     const signature = JSON.stringify([picked.houseId, qty, issuer?.id ?? null, issuer?.resourceId ?? null]);
     if (createIntent.current && createIntent.current.signature !== signature) { setErr('原建卡请求结果尚未核对，请恢复原房号、数量和工作站后重试核对；不要另开写卡任务。'); return; }
@@ -1087,12 +1081,12 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
                     <option value="">请选择实际写卡工作站</option>
                     {workstationOptions.map(a => <option key={workstationKey(a)} value={workstationKey(a)}>{a.name}</option>)}
                   </select>
-                </label> : null}
+                </label> : <p role="status">暂无已连接发卡器的在线电脑</p>}
                 <button className="btn" onClick={() => setQty((n) => Math.max(1, n - 1))}>−</button>
                 <b style={{ fontSize: 20, minWidth: 28, textAlign: 'center' }}>{qty}</b>
-                <button className="btn" onClick={() => setQty((n) => Math.min(20, n + 1))}>＋</button>
+                <button className="btn" onClick={() => setQty((n) => Math.min(6, n + 1))}>＋</button>
                 <span className="muted">张</span>
-                <button className="btn p" style={{ marginLeft: 'auto' }} disabled={!canEdit || busy === 'create' || (workstationOptions.length > 1 && !issuer)} onClick={() => void startBatch()}>
+                <button className="btn p" style={{ marginLeft: 'auto' }} disabled={!canEdit || busy === 'create' || (!issuer)} onClick={() => void startBatch()}>
                   <Icon name="key" size={16} />{busy === 'create' ? '建立中…' : '开始发卡'}
                 </button>
               </div>

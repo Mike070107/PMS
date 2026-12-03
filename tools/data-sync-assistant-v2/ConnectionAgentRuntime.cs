@@ -192,6 +192,26 @@ namespace Pms.DataSyncAssistant
             return config;
         }
 
+        internal static string PairReader(ConnectionConfiguration connection, HostConfiguration host, ConfigurationStore store, string bootstrap)
+        {
+            if (connection.Type != ConnectionTypes.CardReader || !bootstrap.StartsWith("pair1_", StringComparison.Ordinal))
+                return bootstrap;
+            string recoveryKey;
+            using (var hash = System.Security.Cryptography.SHA256.Create())
+                recoveryKey = "pair:" + Convert.ToBase64String(hash.ComputeHash(System.Text.Encoding.UTF8.GetBytes(bootstrap)));
+            var deviceToken = store.GetSecret(recoveryKey);
+            if (String.IsNullOrEmpty(deviceToken))
+            {
+                var bytes = new byte[32];
+                using (var random = System.Security.Cryptography.RandomNumberGenerator.Create()) random.GetBytes(bytes);
+                deviceToken = Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+                store.SetSecret(recoveryKey, deviceToken);
+            }
+            var config = BuildAgentConfig(connection, host);
+            new AgentApiClient(config, bootstrap, RuntimeVersion).PairIssuer(deviceToken);
+            return deviceToken;
+        }
+
         internal static void TestPms(ConnectionConfiguration connection, HostConfiguration host, ConfigurationStore store)
         {
             string error;

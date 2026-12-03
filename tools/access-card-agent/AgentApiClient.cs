@@ -152,6 +152,11 @@ namespace Pms.AccessCardAgent
             });
         }
 
+        internal void PairIssuer(string deviceToken)
+        {
+            Post("/access-card-agent/pair", new Dictionary<string, object> { { "deviceToken", deviceToken } });
+        }
+
         private Dictionary<string, object> Post(string path, object body)
         {
             var request = (HttpWebRequest)WebRequest.Create(_config.BaseUrl + path);

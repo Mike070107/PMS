@@ -554,8 +554,8 @@ export class AccessCardIssuanceController {
 
   @Get('batches/:id')
   @RequirePermission('business', 'view')
-  getBatch(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
-    return this.service.getBatch(id, user);
+  getBatch(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser, @CurrentAccess() access: ResolvedAccess) {
+    return this.service.getBatch(id, user, undefined, access);
   }
 
   @Post('batches/:batchId/items/:itemId/retry-access')
@@ -602,6 +602,11 @@ export class ParkingProofController {
 @Controller('access-card-agent')
 export class AccessCardAgentController {
   constructor(private readonly service: AccessCardIssuanceService) {}
+
+  @Post('pair')
+  pair(@Headers('x-agent-id') id: string, @Headers('authorization') authorization: string, @Body('deviceToken') deviceToken: unknown) {
+    return this.service.pairIssuer(id, bearerToken(authorization), deviceToken);
+  }
 
   @Post('heartbeat')
   heartbeat(

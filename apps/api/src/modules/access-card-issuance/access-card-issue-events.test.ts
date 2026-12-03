@@ -4,10 +4,14 @@ import assert from 'node:assert/strict';
 import { PGlite } from '@electric-sql/pglite';
 import { DataSource, QueryResult } from 'typeorm';
 import { Broadcaster } from 'typeorm/subscriber/Broadcaster';
-import { entities, AccessCardIssueBatch, AccessCardIssueEvent, AccessCardIssueItem } from '../../entities';
+import { BusinessService } from '../business/business.service';
+import { entities, BusinessTransaction, AccessCardIssueBatch, AccessCardIssueEvent, AccessCardIssueItem } from '../../entities';
 import { AccessCardIssuance1789261200000 } from '../../migrations/1789261200000-AccessCardIssuance';
 import { AccessCardIssueEvents1797400000000 } from '../../migrations/1797400000000-AccessCardIssueEvents';
 import { AccessCardIssuanceService } from './access-card-issuance.service';
+
+import { AccessCardLegacyDuplicateCheck1789347600000 } from '../../migrations/1789347600000-AccessCardLegacyDuplicateCheck';
+import { AccessCardIcNoReservation1792018800000 } from '../../migrations/1792018800000-AccessCardIcNoReservation';
 
 const user = { id: 9, tenantId: 1, role: 'tenant_admin' } as any;
 
@@ -120,4 +124,90 @@ test('发卡节点时间线：按时间返回、只追加不覆盖，写卡/捷�
   assert.deepEqual(events.map((event: AccessCardIssueEvent) => event.step), ['card_write', 'legacy_sync', 'access_grant']);
   assert.deepEqual(events.map((event: AccessCardIssueEvent) => event.status), ['succeeded', 'failed', 'failed']);
   assert.equal(events[1].message, '捷顺库连接超时');
+});
+
+test('only the selected tenant workstation with a current reader can receive a new card', async () => {
+  const service = Object.create(AccessCardIssuanceService.prototype);
+  const agent = {tenantId:1, agentKey:'issuer-a', kind:'issuer', enabled:true, status:'online', lastSeenAt:new Date(), capabilities:{cardWrite:true}};
+  service.agentRepo = {findOneBy: async (where:object) => Object.entries(where).every(([k,v])=>agent[k as keyof typeof agent]===v) ? agent : null};
+  await service.requireCardWorkstation(1, 'issuer-a');
+  for (const key of [undefined, 'issuer-b']) await assert.rejects(async()=>service.requireCardWorkstation(1,key));
+  await assert.rejects(async()=>service.requireCardWorkstation(2,'issuer-a'));
+  agent.capabilities.cardWrite=false;
+  await assert.rejects(async()=>service.requireCardWorkstation(1,'issuer-a'));
+});
+
+test('two readers receive only their own cards; older unbound work is untouched', async () => {
+  const {ds,pg,service} = await fixture();
+  try {
+    const qr:any = {query:(sql:string)=>pg.query(sql)};
+    await new AccessCardLegacyDuplicateCheck1789347600000().up(qr);
+    await new AccessCardIcNoReservation1792018800000().up(qr);
+    const create = async (station:string|null) => {
+      const {batch,item} = await seed(ds,{cardStatus:'waiting_for_card',cardCompletedAt:null});
+      await ds.getRepository(AccessCardIssueBatch).update(batch.id,{workstationId:station,status:'waiting_for_card',targetBuildingIds:[]});
+      return item.id;
+    };
+    const old = await create(null);
+    const a = await create('issuer-a');
+    const b = await create('issuer-b');
+    service.config = {get:()=> 'test-profile'};
+    service.authenticateAgent = async (key:string)=>({tenantId:1,agentKey:key,kind:'issuer',capabilities:{cardWrite:true}});
+    assert.equal((await service.claimAgentTask('issuer-b','isolated')).task.itemId,b);
+    assert.equal((await service.claimAgentTask('issuer-b','isolated')).task,null);
+    assert.equal((await service.claimAgentTask('issuer-a','isolated')).task.itemId,a);
+    assert.equal((await ds.getRepository(AccessCardIssueItem).findOneByOrFail({id:old})).attempts,0);
+  } finally {await pg.close();}
+});
+
+test('issuer pairing code is consumed once and never claims work; the same PC can recover a lost response',async()=>{
+  const {hashAgentToken,issueAgentSecret} = await import('./agent-auth');
+  const bootstrap='pair1_'+issueAgentSecret().token;
+  const device=issueAgentSecret().token;
+  const other=issueAgentSecret().token;
+  const station={version:'awaiting_pair',tokenHash:hashAgentToken(bootstrap)};
+  const repo={findOne:async()=>station,save:async()=>station};
+  const service:any=Object.create(AccessCardIssuanceService.prototype);
+  service.agentRepo={...repo,manager:{transaction:(fn:Function)=>fn({getRepository:()=>repo})}};
+  await assert.rejects(service.authenticateAgent('issuer-a',bootstrap));
+  await assert.rejects(service.pairIssuer('issuer-a',bootstrap+'x',device));
+  await service.pairIssuer('issuer-a',bootstrap,device);
+  await service.pairIssuer('issuer-a',bootstrap,device);
+  await assert.rejects(service.pairIssuer('issuer-a',bootstrap,other));
+  await assert.rejects(service.authenticateAgent('issuer-a',bootstrap));
+  assert.equal(await service.authenticateAgent('issuer-a',device),station);
+});
+
+test('cashier commit links one receipt to exactly the selected reader; rejected audit rolls both back',async()=>{
+  const {pg,ds,service:issuance}=await fixture();
+  try {
+    const base='id serial primary key, tenant_id int, created_by int, updated_by int, created_at timestamptz default now(),updated_at timestamptz default now()';
+    await pg.exec(`create table business_transactions(${base}, txn_no text unique, service_type text, status text, rule_id int, community_id int,
+      house_id int, owner_id int, target_type text, target_id int, quantity int,start_date date,end_date date,amount_cents int,payment_method text,
+      external_sync_status text,invoice_status text,remark text,snapshot jsonb);
+      create table business_logs(${base},transaction_id int,action text,detail jsonb);`);
+    issuance.resolveHouse=async()=>({house:{id:1},building:{id:1},community:{id:1},roomKey:'6/301',legacyStorageRoomKey:'6/301',phase:'phase2',accessSystem:'mjsystem'});
+    issuance.agentRepo={findOneBy:async(q:any)=>q.agentKey==='issuer-a'?{enabled:true,status:'online',lastSeenAt:new Date(),capabilities:{cardWrite:true}}:null};
+    const rules={id:4,unitPriceCents:2000,name:'门禁卡',billingUnit:'card'};
+    const business:any=Object.assign(Object.create(BusinessService.prototype),{
+      txnRepo:ds.getRepository(BusinessTransaction),issuance,findRule:async()=>rules,
+      estimate:async()=>({amountCents:2000,quantity:1}),houseRepo:{findOne:async()=>({id:1,buildingId:1})},
+      buildingRepo:{findOne:async()=>({id:1,communityId:1})},execution:{initialFor:()=>({status:'manual'})},
+    });
+    const dto={serviceType:'access_card',houseId:1,ruleId:4,quantity:1,workstationId:'issuer-a',cardPaymentKey:'00000000-0000-4000-8000-000000000001',expectedAmountCents:2000};
+    const unbound={...dto,workstationId:undefined};
+    await assert.rejects(business.complete(unbound,user),/发卡电脑/);
+    await assert.rejects(business.complete({...dto,workstationId:'issuer-b'},user),/未就绪/);
+    await pg.exec("alter table business_logs add constraint reject_audit check(action <> 'payment_confirmed')");
+    await assert.rejects(business.complete(dto,user),/reject_audit/);
+    assert.equal(await ds.getRepository(AccessCardIssueBatch).count(),0);
+    assert.equal(await ds.getRepository(BusinessTransaction).count(),0);
+    await pg.exec('alter table business_logs drop constraint reject_audit');
+    const [first,replay]=await Promise.all([business.complete(dto,user),business.complete(dto,user)]);
+    assert.equal(first.id,replay.id);
+    const batch=await ds.getRepository(AccessCardIssueBatch).findOneByOrFail({id:first.snapshot.cardIssue.batchId});
+    assert.equal(batch.workstationId,'issuer-a');assert.equal(first.amountCents,2000);
+    assert.equal(await ds.getRepository(AccessCardIssueBatch).count(),1);
+    await assert.rejects(business.complete({...dto,workstationId:'issuer-b'},user),/资料已变化/);
+  } finally {await pg.close()}
 });

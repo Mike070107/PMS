@@ -134,7 +134,11 @@ namespace Pms.DataSyncAssistant
                     if (!String.IsNullOrWhiteSpace(PasswordInput.Password)) _store.SetSecret(secretKey, PasswordInput.Password);
                     if (!String.IsNullOrWhiteSpace(MovementPasswordInput.Password))
                         _store.SetSecret(ConnectionAgentRuntime.MovementPasswordKey(item), MovementPasswordInput.Password);
-                    if (newAgentToken != null) _store.SetSecret(ConnectionAgentRuntime.TokenKey(item), newAgentToken);
+                    if (newAgentToken != null)
+                    {
+                        var deviceToken = ConnectionAgentRuntime.PairReader(item, _host, _store, newAgentToken);
+                        _store.SetSecret(ConnectionAgentRuntime.TokenKey(item), deviceToken);
+                    }
                     Result = item;
                     ResultChecksText.Text = String.Join("\n", test.Checks.Select(check => "✓  " + check).Concat(new[] { "✓  凭据已在本机加密保存" }).ToArray());
                 }

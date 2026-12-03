@@ -6,7 +6,7 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
-import { randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Brackets, EntityManager, In, IsNull, Not, Repository } from 'typeorm';
 import { AuthUser } from '../../common/current-user.decorator';
@@ -90,7 +90,7 @@ export class BusinessService {
     private readonly intakes: VehicleIntakeService,
     @InjectRepository(ParkingPlateTag)
     private readonly tagRepo: Repository<ParkingPlateTag>,
-    /** 门禁卡收费后直接建立真实发卡批次；缺失时退回旧占位逻辑，不让收费失败。 */
+    /** IC 卡收款与所选电脑的发卡任务一起提交。 */
     @Optional() private readonly issuance?: AccessCardIssuanceService,
   ) {}
 
@@ -735,6 +735,7 @@ export class BusinessService {
     this.validateCollectionDate(dto);
     if (dto.shopBuildingId != null && (!dto.intakeId || dto.houseId != null || dto.serviceType !== BusinessServiceType.PARKING_MONTHLY))
       throw new BadRequestException('商铺新车收费须关联原商铺登记');
+    if (dto.serviceType === BusinessServiceType.ACCESS_CARD) return this.completeCardPayment(dto, user, access);
     let existing = false;
     const plateOnly = dto.serviceType === BusinessServiceType.PARKING_MONTHLY && dto.houseId == null && !dto.intakeId;
     const txn = plateOnly ? await this.txnRepo.manager.transaction(async manager => {
@@ -907,8 +908,33 @@ export class BusinessService {
     return refs;
   }
 
+  private async completeCardPayment(dto: CompleteBusinessDto, user: AuthUser, access?: ResolvedAccess) {
+    if (!dto.workstationId || !dto.cardPaymentKey) throw new BadRequestException('请选择发卡电脑并从收款页确认办理');
+    if (dto.free && !dto.remark?.trim()) throw new BadRequestException('请填写赠卡理由');
+    if (!Number.isInteger(dto.quantity ?? 1) || (dto.quantity ?? 1) < 1 || (dto.quantity ?? 1) > 6) throw new BadRequestException('每次可办理 1 至 6 张卡');
+    const tenantId = this.requireTenant(user);
+    const digest = createHash('sha256').update([tenantId,user.id,dto.cardPaymentKey].join('/')).digest('hex');
+    const txnNo = 'AC' + digest.slice(0,32);
+    const signature = JSON.stringify([dto.houseId,dto.ownerId,dto.ruleId,dto.quantity ?? 1,dto.free ?? false,
+      dto.workstationId,dto.standardResourceId,dto.paymentMethod ?? 'cash',dto.remark ?? '',dto.expectedAmountCents]);
+    return this.txnRepo.manager.transaction(async manager => {
+      await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [txnNo]);
+      const repo = manager.getRepository(BusinessTransaction);
+      const existing = await repo.findOneBy({ tenantId, txnNo });
+      if (existing) {
+        const allowed = scopeCommunityIds(access);
+        if (allowed && (existing.communityId == null || !allowed.includes(existing.communityId))) throw new ForbiddenException('无权查看此小区的收款记录');
+        if (existing.snapshot.cardPaymentSignature !== signature) throw new BadRequestException('原收款资料已变化，请先核对办理记录');
+        return existing;
+      }
+      const scoped: BusinessService = Object.assign(Object.create(this), {txnRepo:repo, logRepo:manager.getRepository(BusinessLog)});
+      return scoped.completePayment(dto,user,access,manager,undefined,{txnNo,signature});
+    });
+  }
+
   private async completePayment(dto: CompleteBusinessDto, user: AuthUser, access?: ResolvedAccess, manager?: EntityManager,
-    plateRenewal?: { communityId: number; txnNo: string; signature: string }) {
+    plateRenewal?: { communityId: number; txnNo: string; signature: string },
+    cardPayment?: { txnNo: string; signature: string }) {
     const tenantId = this.requireTenant(user);
     // 新办车牌：车牌由业主扫码或办公室填写，登记期限以登记单为准，服务端重新报价。
     const intake = dto.intakeId && dto.serviceType === BusinessServiceType.PARKING_MONTHLY
@@ -931,6 +957,7 @@ export class BusinessService {
       if (!dto.customReason?.trim()) throw new BadRequestException('请写明非标准续期的原因，供物业经理审核');
     }
     const amountCents = custom ? dto.manualAmountCents! : estimate.amountCents;
+    if (cardPayment && dto.free && amountCents !== 0) throw new BadRequestException('所选收费标准不适用于赠卡');
     if (dto.expectedAmountCents !== undefined && dto.expectedAmountCents !== amountCents) throw new BadRequestException('应收金额已变化，请刷新报价后重新确认');
     // 车牌所在的缴费规则分组要和所用价格表对上：业主车不能按租客车价收，反之亦然
     let previousParkingClass = '';
@@ -1054,7 +1081,12 @@ export class BusinessService {
         snapshot.vehicle = { id: vehicle.id, plateNo: vehicle.plateNo, validUntil: vehicle.validUntil };
       }
     } else if (dto.serviceType === BusinessServiceType.ACCESS_CARD) {
-      const cardIssue = await this.issueAccessCards(dto, tenantId, user.id, user, access);
+      if (!this.issuance || !cardPayment || !dto.houseId) throw new BadRequestException('缺少房号或发卡服务尚未就绪');
+      const quantity = dto.quantity ?? 1;
+      const batch = await this.issuance.create({houseId:dto.houseId,quantity,extraBuildingIds:[],
+        workstationId:dto.workstationId,standardResourceId:dto.standardResourceId,idempotencyKey:'sale-'+cardPayment.txnNo},user,access,manager);
+      const cardIssue = {batchId:batch.id,quantity,workstationId:dto.workstationId,error:null};
+      snapshot.cardPaymentSignature = cardPayment.signature;
       targetType = 'access_card_batch';
       targetId = cardIssue.batchId;
       snapshot.cardIssue = cardIssue;
@@ -1062,7 +1094,7 @@ export class BusinessService {
 
     const record = this.txnRepo.create({
         tenantId,
-        txnNo: plateRenewal?.txnNo ?? this.makeTxnNo(dto.serviceType),
+        txnNo: cardPayment?.txnNo ?? plateRenewal?.txnNo ?? this.makeTxnNo(dto.serviceType),
         serviceType: dto.serviceType,
         status: BusinessTransactionStatus.PAID,
         ruleId: rule.id,
@@ -1249,46 +1281,6 @@ export class BusinessService {
       vehicle.updatedBy = operatorId;
     }
     return this.vehicleRepo.save(vehicle);
-  }
-
-  /**
-   * 门禁卡收费 → 真实发卡批次：收费成功即入队等待放卡，后续写卡/捷顺登记/门禁下发按批次节点留痕。
-   * 发卡路由没配好时不让收费失败：保留收费事实并把原因写进办理记录，由发卡页补办。
-   */
-  private async issueAccessCards(dto: CompleteBusinessDto, tenantId: number, operatorId: number, user: AuthUser, access?: ResolvedAccess) {
-    if (!dto.houseId) throw new BadRequestException('请选择业主房号');
-    const quantity = dto.quantity ?? 1;
-    if (this.issuance) {
-      try {
-        const batch = await this.issuance.create({
-          houseId: dto.houseId,
-          quantity,
-          extraBuildingIds: [],
-          idempotencyKey: `sale-${tenantId}-${dto.houseId}-${randomBytes(6).toString('hex')}`,
-        }, user, access);
-        return { batchId: batch.id as number, quantity, error: null as string | null };
-      } catch (error) {
-        return { batchId: null, quantity, error: error instanceof Error ? error.message : '发卡任务创建失败' };
-      }
-    }
-    const rows: AccessCard[] = [];
-    for (let i = 0; i < quantity; i += 1) {
-      rows.push(
-        this.cardRepo.create({
-          tenantId,
-          cardNo: `AC${Date.now()}${String(i + 1).padStart(2, '0')}`,
-          houseId: dto.houseId,
-          ownerId: dto.ownerId ?? null,
-          cardType: 'standard',
-          externalRef: null,
-          status: 'active',
-          createdBy: operatorId,
-          updatedBy: operatorId,
-        }),
-      );
-    }
-    const saved = await this.cardRepo.save(rows);
-    return { batchId: null as number | null, quantity, error: '当前环境未接入门禁发卡服务，已按旧逻辑登记占位卡号' as string | null, legacyCardIds: saved.map((card) => card.id) };
   }
 
   private async findRule(tenantId: number, ruleId: number, serviceType: BusinessServiceType) {

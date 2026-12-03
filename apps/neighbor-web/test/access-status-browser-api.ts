@@ -193,7 +193,7 @@ export async function request<T>(options: any): Promise<T> {
 
   if (options.url === '/address-tree') return COMMUNITIES as T;
   if (options.url === '/access-card-issuance/readiness') {
-    if (w.__standardRoutes) return { ...READINESS_NORMAL, features: { ...FEATURES, cardWrite: true }, agents: [...AGENTS, { id: 'issuer-fixture', kind: 'issuer', name: '兼容写卡工作站', status: 'online' }], standardWorkstations: [{ id: 'local-fixture', name: '合成标准工作站', resourceId: 'profile.a', resourceName: '读卡器 A' }, { id: 'local-fixture', name: '合成标准工作站', resourceId: 'profile.b', resourceName: '读卡器 B' }] } as T;
+    if (w.__standardRoutes) return { ...READINESS_NORMAL, features: { ...FEATURES, cardWrite: true }, agents: [...AGENTS, { id: 'issuer-fixture', kind: 'issuer', name: '兼容写卡工作站', status: 'online', capabilities: {cardWrite:true} }], standardWorkstations: [{ id: 'local-fixture', name: '合成标准工作站', resourceId: 'profile.a', resourceName: '读卡器 A' }, { id: 'local-fixture', name: '合成标准工作站', resourceId: 'profile.b', resourceName: '读卡器 B' }] } as T;
     return (scenario === 'nodoor' ? READINESS_NO_DOOR : READINESS_NORMAL) as T;
   }
   if (options.url === '/access-card-issuance/door/controllers') {

@@ -54,6 +54,10 @@ export class CreateAccessCardIssueDto {
 }
 
 export class EnrollAccessCardAgentDto {
+  @IsOptional()
+  @IsBoolean()
+  oneTimePairing?: boolean;
+
   @IsIn(['issuer', 'access_gateway', 'legacy_sync', 'parking_gateway'])
   @IsString()
   @MaxLength(30)

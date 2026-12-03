@@ -204,6 +204,24 @@ export class HouseholdParkingQueryDto {
 
 export class CompleteBusinessDto extends EstimateBusinessDto {
   @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  workstationId?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  standardResourceId?: string;
+
+  @IsOptional()
+  @Matches(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i)
+  cardPaymentKey?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  free?: boolean;
+
+  @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)

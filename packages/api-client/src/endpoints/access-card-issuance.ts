@@ -401,6 +401,7 @@ export const readiness = () =>
   request<AccessCardReadiness>({ url: '/access-card-issuance/readiness' });
 
 export const enrollAgent = (data: {
+  oneTimePairing?: boolean;
   kind: 'issuer' | 'access_gateway' | 'legacy_sync' | 'parking_gateway';
   name: string;
 }) => request<{

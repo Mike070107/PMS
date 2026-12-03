@@ -1,3 +1,5 @@
+import { ReaderPicker, CardIssuanceProgress } from '@/components/cashier/CardIssuance';
+import type { CardWorkstation } from '@/components/access/card-workstations';
 import CashierInvoice, {pendingInvoice} from '@/components/cashier/CashierInvoice';
 import ReceivedAmount from '@/components/cashier/ReceivedAmount';
 import ParkingMonthInventory from '@/components/cashier/ParkingMonthInventory';
@@ -9,7 +11,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import OwnerBusinessContact from '@/components/OwnerBusinessContact';
 import ParkingTab, { payCode, type ParkHouse, type ParkingCart } from '@/components/cashier/ParkingTab';
 import PaidHistory from '@/components/cashier/PaidHistory';
-import { accessCardIssuance, address, request } from '@pms/api-client';
+import { accessCardIssuance, address, request, ApiError } from '@pms/api-client';
 import { formatShopLabel, legacyParkingRoomField, parkingRoomAddress, type AddressCommunity } from '@pms/shared-types';
 import HousePicker, { type PickedHouse } from '@/components/HousePicker';
 import type { PickedAddress } from '@/components/HouseAddressPicker';
@@ -66,7 +68,7 @@ function resultState(status: string): ResultTask['state'] {
   if (status === 'review' || status === 'awaiting_docs' || status === 'running') return status;
   return ['manual', 'failed', 'mocked', 'dry_run'].includes(status) ? 'attention' : 'queued';
 }
-interface ChargeResult { title: string; amountCents: number; receiptNo: string; tasks: ResultTask[] }
+interface ChargeResult { card?:{ id:number; station:string; txnNo:string }; title: string; amountCents: number; receiptNo: string; tasks: ResultTask[] }
 
 /** 执行层状态 → 收银结果页提示 */
 const syncNote = (st: string, err?: string | null) => ({
@@ -134,6 +136,9 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
   const [repairOpen, setRepairOpen] = useState(false);
   const [selBills, setSelBills] = useState<string[]>([]);
   const [billErr, setBillErr] = useState('');
+  const [station,setStation] = useState<CardWorkstation | null>(null);
+  const [giftReason,setGiftReason] = useState('');
+  const cardIntentStorage = 'pms.card-payment.'+invoiceScope;
   const [cardQty, setCardQty] = useState(1);
   const [cardFree, setCardFree] = useState(false);
   const [parkCarts, setParkCarts] = useState<ParkingCart[]>([]);
@@ -444,7 +449,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
   const applyHouse = (h: HouseHit | null, from: SearchResult | null) => {
     navigationRevision.current += 1;
     setHouse(h); setPickedShop(null); setResult(from); setDone(null); setConfirmed(false);
-    setParkPlate(null); setParkCarts([]); setParkReady(false); setCardEst(null); setCardQty(1); setCardFree(false); setTab('wy');
+    setParkPlate(null); setParkCarts([]); setParkReady(false); setCardEst(null); setCardQty(1); setCardFree(false); setGiftReason(''); setStation(null); setTab('wy');
     if (h && !embeddedRenewalPlate) loadBills(h); else setBills(null);
   };
 
@@ -563,7 +568,9 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
   const parkingSubject = house ?? businessShop ?? (plateOnly
     ? { id: null, communityId: parkingCommunity?.id ?? null, communityName: parkingCommunity?.name, buildingNo: '', roomNo: '' } : null);
   const vehiclePhone = linkedIntake?.contactPhone || selectedVehicle?.contactPhone;
-  const cardRule = useMemo(() => rules.find((r) => r.serviceType === 'access_card' && (r.communityId == null || r.communityId === house?.communityId)), [rules, house]);
+  const cardRules = rules.filter(r => r.serviceType === 'access_card' && (r.communityId == null || r.communityId === house?.communityId));
+  const giftRule = cardRules.find(r => r.unitPriceCents === 0);
+  const cardRule = cardFree ? giftRule : cardRules.find(r => r.unitPriceCents > 0) ?? giftRule;
   const historyHouse = useMemo(() => house?.communityId ? {
     houseId: house.id, communityId: house.communityId, communityName: house.communityName,
     lane: house.lane, buildingNo: house.buildingNo, roomNo: house.roomNo,
@@ -595,7 +602,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
   useEffect(()=>setConfirmed(false),[house?.id,tab,pay,cartTotal,collectionDate]);
   // MIS 写账协议未落地：物业费/泊位费在这里只核对应收，收款仍在物业系统办理，避免两边账对不上
   const canCharge = deepReady && !(tab === 'pk' && linkedBlocked) && (isBillTab ? false : tab === 'pk'
-    ? parkReady && parkCarts.every(item => item.collectionDate === collectionDate) : (cardFree || !!cardEst));
+    ? parkReady && parkCarts.every(item => item.collectionDate === collectionDate) : (!!station && (cardFree ? !!giftReason.trim() : !!cardEst)));
 
   const charge = async () => {
     if ((!house && !plateOnly && !businessShop) || !canCharge || charging.current || (cartTotal > 0 && !confirmed)) return;
@@ -647,13 +654,27 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
               : syncNote(x.txn.externalSyncStatus), state: resultState(x.txn.externalSyncStatus) })) });
         okList.filter((x) => !['review', 'awaiting_docs'].includes(x.txn.externalSyncStatus)).forEach((x) => watchSync(x.txn.id, `续期 ${x.c.systemsLabel} · ${x.c.plate} 至 ${x.c.estimate.endDate}`));
         if (failMsg) toast(`${failMsg}；已登记的 ${okList.length} 辆不受影响，没登记的请重新办理`);
-      } else if (tab === 'ac' && cardRule && house) {
-        const cardPayment=await request<{id:number;txnNo:string;status:string;amountCents:number}>({ method: 'POST', url: '/business/complete', data: { serviceType: 'access_card', ruleId: cardRule.id, houseId: house.id, ownerId: house.owner?.id, quantity: cardQty, free: cardFree, paymentMethod: payCode(pay) } });
+      } else if (tab === 'ac' && cardRule && house && station) {
+        const data = {serviceType:'access_card', ruleId:cardRule.id, houseId:house.id, ownerId:house.owner?.id,
+          quantity:cardQty, free:cardFree, paymentMethod:payCode(pay), workstationId:station.id, standardResourceId:station.resourceId,expectedAmountCents:cartTotal,remark:cardFree ? giftReason.trim() : undefined};
+        const signature = JSON.stringify(data);
+        const stored = sessionStorage.getItem(cardIntentStorage);
+        const intent: {signature:string;key:string} = stored ? JSON.parse(stored) : {signature,key:crypto.randomUUID()};
+        if (intent.signature !== signature) throw new Error('上次收款结果待核对，请先按原资料查询或查看办理记录');
+        sessionStorage.setItem(cardIntentStorage,JSON.stringify(intent));
+        const payment = await request<{id:number;txnNo:string;amountCents:number;status:string;snapshot?:{cardIssue?:{batchId?:number;error?:string}}}>({
+          method:'POST',url:'/business/complete',data:{...data,cardPaymentKey:intent.key},
+        }).catch(error=>{
+          if (error instanceof ApiError && error.httpStatus === 400) sessionStorage.removeItem(cardIntentStorage);
+          throw error;
+        });
+        sessionStorage.removeItem(cardIntentStorage);
         if(revision!==navigationRevision.current)return;
-        if(!cardFree&&cardPayment.status==='paid'&&cardPayment.amountCents>0)offerInvoice(cardPayment.id);
-        setDone({ title: cardFree ? `赠卡 ${cardQty} 张` : `门禁卡 ${cardQty} 张`, amountCents: cartTotal, receiptNo: '—', tasks: [
-          { icon: 'key', title: `写卡 ${cardQty} 张`, note: '已排队，去发卡 / 「待处理」看写卡结果', state: 'queued' },
-        ] });
+        if(!cardFree && payment.status==='paid' && payment.amountCents>0)offerInvoice(payment.id);
+        const issue = payment.snapshot?.cardIssue;
+        setDone({title:cardFree ? `赠卡 ${cardQty} 张` : `门禁卡 ${cardQty} 张`,amountCents:payment.amountCents,receiptNo:'—',
+          card:issue?.batchId ? {id:issue.batchId,station:station.name,txnNo:payment.txnNo} : undefined,
+          tasks:issue?.batchId ? [] : [{icon:'key',title:'发卡',note:issue?.error || '未取得发卡回执，请核对办理记录',state:'attention'}]});
       }
       setConfirmed(false);
     } catch (e) { if (revision === navigationRevision.current) { const message = e instanceof Error ? e.message : '收款失败'; setErr(message); toast(message); } }
@@ -720,6 +741,8 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
             <div className="taskHd"><Icon name="flow" size={16} />后续自动任务（收款已完成，与下列执行相互独立）</div>
           </div>
           <div style={{ paddingBottom: 10 }}>
+            {done.card && <><CardIssuanceProgress key={done.card.id} id={done.card.id} station={done.card.station}/>
+              <button className="btn" style={{margin:'0 20px 12px'}} onClick={()=>navigate('/records?q='+encodeURIComponent(done.card!.txnNo))}>查看本笔办理记录</button></>}
             {done.tasks.map((t, i) => (
               <div className="taskRow" key={i}>
                 <div className={`ti ic ${t.state === 'done' ? 'green' : 'amber'}`}>{t.state === 'running' ? <div className="spin" /> : <Icon name={t.state === 'done' ? 'check' : t.state === 'queued' ? 'clock' : 'alert'} />}</div>
@@ -861,12 +884,15 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
                 <div className="panelHd"><b>该住户的门禁卡</b><span className="tag mute">{cardRule ? `新办/补办 ${money(cardRule.unitPriceCents / 100)}/张` : '未配门禁收费规则'}</span></div>
                 <div className="card" style={{ padding: '14px 16px', marginTop: 12 }}>
                   <div className="side-h" style={{ marginBottom: 10 }}><Icon name="plus" size={18} style={{ color: 'var(--acc-t)' }} />新办 / 补办</div>
+                  {cardFree && <label style={{display:'grid',gap:4,marginBottom:12}}>赠卡理由
+                    <input className="input" required maxLength={500} value={giftReason} onChange={e=>setGiftReason(e.target.value)}/></label>}
+                  <ReaderPicker selected={station} onSelect={setStation} disabled={busy}/>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                     <button className="btn" onClick={() => setCardQty((n) => Math.max(1, n - 1))}>−</button>
                     <b style={{ fontSize: 20, minWidth: 28, textAlign: 'center' }}>{cardQty}</b>
-                    <button className="btn" onClick={() => setCardQty((n) => Math.min(20, n + 1))}>＋</button>
+                    <button className="btn" onClick={() => setCardQty((n) => Math.min(6, n + 1))}>＋</button>
                     <span className="muted">张{cardRule && !cardFree ? ` × ${money(cardRule.unitPriceCents / 100)}` : ''}</span>
-                    <button className={`confirmLine ${cardFree ? 'on' : ''}`} style={{ width: 'auto', marginLeft: 'auto', marginBottom: 0 }} onClick={() => setCardFree((v) => !v)}>
+                    <button disabled={!giftRule} title={giftRule ? undefined : '未配置零元赠卡收费标准'} className={`confirmLine ${cardFree ? 'on' : ''}`} style={{ width: 'auto', marginLeft: 'auto', marginBottom: 0 }} onClick={() => setCardFree((v) => !v)}>
                       <div className="ck2"><Icon name="check" /></div>赠卡（0 元，需留理由）
                     </button>
                   </div>

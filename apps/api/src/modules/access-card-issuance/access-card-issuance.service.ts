@@ -108,7 +108,7 @@ import {
   ApplyLegacyCardMdbDto,
   GrantLegacyCardBoardsDto,
 } from './dto';
-import { agentTokenMatches, issueAgentSecret } from './agent-auth';
+import { agentTokenMatches, hashAgentToken, issueAgentSecret } from './agent-auth';
 import { prepareFamilyRegistration, validateRegistrationGarageNumbers, supportsFamilyActivation } from './parking-family';
 import { effectiveAgentStatus, orderAgentsByAvailability } from './agent-status';
 import { DeliyunParkingService } from './deliyun-parking.service';
@@ -1716,7 +1716,7 @@ export class AccessCardIssuanceService {
         kind: agent.kind,
         name: agent.name,
         version: agent.version,
-        status: effectiveAgentStatus(agent),
+        status: agent.enabled ? effectiveAgentStatus(agent) : 'offline',
         capabilities: agent.capabilities,
         lastSeenAt: agent.lastSeenAt,
       })),
@@ -3704,7 +3704,10 @@ export class AccessCardIssuanceService {
       createdBy: user.id,
     });
     agent.name = dto.name.trim();
-    agent.tokenHash = issued.tokenHash;
+    const pairing = dto.kind === 'issuer' && dto.oneTimePairing === true;
+    const credential = pairing ? 'pair1_' + issued.token : issued.token;
+    agent.tokenHash = hashAgentToken(credential);
+    if (dto.kind === 'issuer') agent.version = pairing ? 'awaiting_pair' : 'pending';
     agent.enabled = true;
     agent.status = 'offline';
     agent.capabilities = {};
@@ -3714,9 +3717,29 @@ export class AccessCardIssuanceService {
       id: saved.agentKey,
       kind: saved.kind,
       name: saved.name,
-      token: `${saved.agentKey}.${issued.token}`,
+      token: `${saved.agentKey}.${credential}`,
       message: '连接密钥只显示这一次；代理 ID 已固定在密钥中，只需粘贴这一项',
     };
+  }
+
+  async pairIssuer(agentKey: string, bootstrap: string, deviceToken: unknown) {
+    if (!agentKey || !bootstrap.startsWith('pair1_') || typeof deviceToken !== 'string' || !/^[a-zA-Z0-9_-]{43}$/.test(deviceToken))
+      throw new UnauthorizedException('写卡工作站配对信息无效');
+    return this.agentRepo.manager.transaction(async manager => {
+      const repo = manager.getRepository(AccessCardAgent);
+      const station = await repo.findOne({where:{agentKey,kind:'issuer',enabled:true},lock:{mode:'pessimistic_write'}});
+      if (!station) throw new UnauthorizedException('工作站不可用');
+      // The same PC can recover a lost response using its already persisted device credential.
+      if (station.version !== 'awaiting_pair') {
+        if (agentTokenMatches(deviceToken,station.tokenHash)) return {paired:true};
+        throw new UnauthorizedException('配对码已失效');
+      }
+      if (!agentTokenMatches(bootstrap,station.tokenHash)) throw new UnauthorizedException('配对码无效');
+      station.tokenHash=hashAgentToken(deviceToken);
+      station.version='paired';
+      await repo.save(station);
+      return {paired:true};
+    });
   }
 
   async heartbeat(agentKey: string, token: string, dto: AgentHeartbeatDto) {
@@ -3734,7 +3757,7 @@ export class AccessCardIssuanceService {
     const agent = await this.authenticateAgent(agentKey, token);
     // 停车网关使用独立的停车任务队列。在该队列落地前必须返回空，
     // 绝不能落入门禁的 legacy_sync 分支而误领发卡任务。
-    if (agent.kind === 'parking_gateway') return { task: null, retryAfterMs: 2500 };
+    if (agent.kind === 'parking_gateway' || (agent.kind === 'issuer' && agent.capabilities?.cardWrite !== true)) return { task: null, retryAfterMs: 2500 };
     if (agent.kind === 'access_gateway' &&
         (agent.capabilities?.accessDbWrite !== true || agent.capabilities?.controllerUpload !== true ||
           !supportsAccessCardDisplayName(agent.version))) {
@@ -3755,7 +3778,8 @@ export class AccessCardIssuanceService {
 
       if (agent.kind === 'issuer') {
         qb.andWhere('item.card_status = :cardStatus', { cardStatus: 'waiting_for_card' })
-          .andWhere('(batch.workstation_id IS NULL OR batch.workstation_id = :agentKey)', { agentKey });
+          .andWhere('batch.status IN (:...issuable)', { issuable: ['waiting_for_card','processing'] })
+          .andWhere('batch.workstation_id = :agentKey', { agentKey });
       } else if (agent.kind === 'access_gateway') {
         qb.andWhere('batch.project_phase = :phase', { phase: 'phase2' })
           .andWhere('item.card_status = :cardStatus', { cardStatus: 'card_completed' })
@@ -4381,7 +4405,19 @@ export class AccessCardIssuanceService {
     return { ok: true, itemId: item.id };
   }
 
-  async create(dto: CreateAccessCardIssueDto, user: AuthUser, access?: ResolvedAccess) {
+  async requireCardWorkstation(tenantId: number, workstationId?: string, resourceId?: string) {
+    if (!workstationId) throw new BadRequestException('请选择已绑定发卡器的电脑');
+    if (workstationId.startsWith('local-')) {
+      if (!this.standardCards) throw new BadRequestException('标准写卡通道未加载');
+      return this.standardCards.resolveRoute(tenantId, workstationId, resourceId);
+    }
+    const station = await this.agentRepo.findOneBy({ tenantId, kind: 'issuer', agentKey: workstationId, enabled: true });
+    if (resourceId || !station || effectiveAgentStatus(station) !== 'online' || station.capabilities?.cardWrite !== true)
+      throw new BadRequestException('所选发卡电脑或读卡器未就绪，请刷新后重新选择');
+    return null;
+  }
+
+  async create(dto: CreateAccessCardIssueDto, user: AuthUser, access?: ResolvedAccess, transaction?: EntityManager) {
     const tenantId = this.requireTenant(user);
     const context = await this.resolveHouse(dto.houseId, tenantId, access);
     const replay = async (existing: AccessCardIssueBatch) => {
@@ -4394,7 +4430,8 @@ export class AccessCardIssuanceService {
       await this.standardCards?.assertBatchReplay(existing, dto.standardResourceId);
       return this.getBatch(existing.id, user);
     };
-    const existing = await this.batchRepo.findOne({ where: { idempotencyKey: dto.idempotencyKey } });
+    const batchRepo = transaction?.getRepository(AccessCardIssueBatch) ?? this.batchRepo;
+    const existing = await batchRepo.findOne({ where: { idempotencyKey: dto.idempotencyKey } });
     if (existing) return replay(existing);
 
     if (context.phase === 'phase2' && !context.accessSystem) {
@@ -4419,11 +4456,10 @@ export class AccessCardIssuanceService {
     const targetBuildingIds = context.phase === 'phase2'
       ? [context.building.id, ...extraIds]
       : [];
-    if ((dto.workstationId?.startsWith('local-') || dto.standardResourceId) && !this.standardCards) throw new BadRequestException('标准写卡通道未加载');
-    const standardRoute = await this.standardCards?.resolveRoute(tenantId, dto.workstationId, dto.standardResourceId) ?? null;
+    const standardRoute = await this.requireCardWorkstation(tenantId, dto.workstationId, dto.standardResourceId);
     let created: AccessCardIssueBatch;
     try {
-      created = await this.batchRepo.manager.transaction(async (manager) => {
+      const save = async (manager: EntityManager) => {
         const batch = await manager.save(
           manager.create(AccessCardIssueBatch, {
             tenantId,
@@ -4475,30 +4511,36 @@ export class AccessCardIssuanceService {
         });
         await this.standardCards?.startBatch(manager, batch, items, standardRoute);
         return batch;
-      });
+      };
+      created = transaction ? await save(transaction) : await batchRepo.manager.transaction(save);
     } catch (error) {
+      if (transaction) throw error;
       if ((error as { code?: string }).code !== '23505') throw error;
       const raced = await this.batchRepo.findOne({ where: { idempotencyKey: dto.idempotencyKey } });
       if (!raced) throw error;
       return replay(raced);
     }
-    return this.getBatch(created.id, user);
+    return this.getBatch(created.id, user, transaction);
   }
 
-  async getBatch(id: number, user: AuthUser) {
+  async getBatch(id: number, user: AuthUser, transaction?: EntityManager, access?: ResolvedAccess) {
     const tenantId = this.requireTenant(user);
-    const batch = await this.batchRepo.findOne({ where: { id, tenantId } });
+    const batches = transaction?.getRepository(AccessCardIssueBatch) ?? this.batchRepo;
+    const itemRepo = transaction?.getRepository(AccessCardIssueItem) ?? this.itemRepo;
+    const batch = await batches.findOne({ where: { id, tenantId } });
     if (!batch) throw new NotFoundException('发卡任务不存在');
+    const allowed = scopeCommunityIds(access);
+    if (allowed && !allowed.includes(batch.communityId)) throw new ForbiddenException('无权查看此小区的发卡记录');
     const [items, events] = await Promise.all([
-      this.itemRepo.find({ where: { batchId: id, tenantId }, order: { sequence: 'ASC' } }),
-      this.issueEvents(id, tenantId),
+      itemRepo.find({ where: { batchId: id, tenantId }, order: { sequence: 'ASC' } }),
+      this.issueEvents(id, tenantId, transaction),
     ]);
     return { ...batch, items, events, deliverable: this.isDeliverable(batch, items) };
   }
 
   /** 批次节点时间线（旧→新）；办理记录与发卡详情共用同一份证据。 */
-  async issueEvents(batchId: number, tenantId: number) {
-    const repo = this.itemRepo?.manager?.getRepository(AccessCardIssueEvent);
+  async issueEvents(batchId: number, tenantId: number, transaction?: EntityManager) {
+    const repo = (transaction ?? this.itemRepo?.manager)?.getRepository(AccessCardIssueEvent);
     if (!repo) return [];
     return repo.find({
       where: { batchId, tenantId },
@@ -5141,7 +5183,7 @@ export class AccessCardIssuanceService {
   private async authenticateAgent(agentKey: string, token: string): Promise<AccessCardAgent> {
     if (!agentKey || !token) throw new UnauthorizedException('缺少代理凭据');
     const agent = await this.agentRepo.findOne({ where: { agentKey, enabled: true } });
-    if (!agent || !agentTokenMatches(token, agent.tokenHash)) {
+    if (!agent || agent.version === 'awaiting_pair' || !agentTokenMatches(token, agent.tokenHash)) {
       throw new UnauthorizedException('代理凭据无效');
     }
     return agent;
