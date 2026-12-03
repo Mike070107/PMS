@@ -222,3 +222,36 @@
 .statement-purchases tbody td:nth-child(2) {font-weight:600}
 .statement-purchases thead th:nth-child(4) {text-align:right}
 .statement-purchases tfoot th {border-top:2px solid #b8c9d8;font-weight:700}
+
+.parking-ledger {margin-block:12px;container-type:inline-size;color:#192e45}
+.parking-ledger .pl-panel {display:grid;gap:14px;padding:clamp(14px,2.5cqi,26px);margin-top:8px}
+.pl-panel h3,.pl-panel h4 {margin:0}
+.pl-panel h3 {font-size:20px}
+.pl-panel h4 {border-top:1px solid #dce4ed;padding-top:16px;font-size:16px}
+.pl-fields,.pl-term {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 18px}
+.pl-fields label,.pl-term label {display:grid;gap:5px;min-width:0;color:#405570;font-weight:600;font-size:14px}
+.pl-panel :is(select,input:not([type=checkbox])) {box-sizing:border-box;min-width:0;max-width:100%;border:1px solid #bccbda;border-radius:7px;background:white;color:#182e45;padding:8px;font:inherit;min-height:38px}
+.pl-presets,.pl-options,.pl-pager {display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.pl-presets {align-self:end}
+.pl-presets [aria-pressed=true] {background:#294f72;color:white}
+.pl-options {gap:12px;background:#f3f6fa;border-radius:8px;padding:10px}
+.pl-options label {display:inline-flex;align-items:center;gap:6px}
+.pl-options input[type=number] {width:6em}
+.pl-table {width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.pl-table :is(td,th) {text-align:left;padding:8px 12px;border-bottom:1px solid #e0e7ee}
+.pl-table th {color:#405570;background:#eef3f7;font-size:13px}
+.pl-table :is(td,th):last-child {text-align:right;white-space:nowrap}
+.pl-status {display:inline-block;padding:2px 8px;border-radius:5px;font-size:13px;background:#eef2f6;color:#455569}
+.pl-reuse {background:#e6eff9;color:#255482}
+.pl-create {background:#fff1d8;color:#805215}
+.pl-pager {justify-content:flex-end}
+.pl-total {display:flex;align-items:center;flex-wrap:wrap;gap:12px 26px;padding:14px;background:#eff5fa;border-radius:9px}
+.pl-total small,.pl-total strong,.pl-total b {display:block}
+.pl-total small {color:#4b627a}
+.pl-total strong {font-size:24px;font-variant-numeric:tabular-nums}
+.pl-total button {margin-left:auto}
+@container (max-width:540px) {
+  .pl-fields,.pl-term {grid-template-columns:minmax(0,1fr)}
+  .pl-total button {width:100%}
+  .pl-table :is(td,th) {padding:7px 5px}
+}

@@ -93,29 +93,31 @@ export default function ParkingMonthInventory({houseId,feeCode,vehicles,onGenera
   function quantity(value:string){
     setCount(value);setEnd(value&&Number(value)>=1?monthText(monthIndex(first)+Number(value)-1):'');
   }
-  return <section style={{marginBlock:12}}>
+  const [page,setPage]=useState(1),[size,setSize]=useState(10);
+  useEffect(()=>setPage(1),[inputsKey,size,open]);
+  return <section className="parking-ledger">
     <button type="button" className="btn g sm" disabled={binding} aria-expanded={open} onClick={()=>setOpen(!open)}>{open?'收起车位账单':'生成应收并收款'}</button>
-    {open&&<div className="card" style={{padding:16,display:'grid',gap:12}}>
+    {open&&<div className="card pl-panel"><h3>{feeCode==='04'?'泊位费':'停车管理费'}续费</h3><div className="pl-fields">
       <label>MIS 车位 <select value={registration} disabled={binding} onChange={e=>{setRegistration(e.target.value);setPlate(rows.find(r=>r.registrationId===e.target.value)?.boundPlate||'');setBindingError('')}}><option value="">请选择车位</option>{rows.map(r=><option key={r.registrationId} value={r.registrationId}>{r.officeCode} 项目 · {r.garageCode} 车库 · {r.spaceNo} 号车位</option>)}</select></label>
       {lookupError&&<span role="alert">{lookupError}</span>}
       <label>本户车牌 <select value={plate} disabled={!registration||binding} onChange={e=>void bindPlate(e.target.value)}><option value="">请选择车牌</option>{vehicles.map(v=><option key={v.plateNo} value={v.plateNo}>{v.plateNo} · 当前截止 {v.validUntil||'待核对'}</option>)}</select></label>
-      {binding&&<span role="status">正在保存车位绑定…</span>}{bindingError&&<span role="alert">{bindingError}</span>}
+      </div>{binding&&<span role="status">正在保存车位绑定…</span>}{bindingError&&<span role="alert">{bindingError}</span>}
       {vehicle&&registration&&<>
-        {!firstPlate&&<button type="button" className="btn sm" disabled={saving} onClick={()=>void designate()}>认定 {plate} 为本户第一辆车</button>}
+        <div className="pl-options">{!firstPlate&&<button type="button" className="btn sm" disabled={saving} onClick={()=>void designate()}>认定 {plate} 为本户第一辆车</button>}
         {firstPlate&&<span>本户首车 · {firstPlate}</span>}
         <label><input type="checkbox" checked={special} onChange={e=>setSpecial(e.target.checked)}/>经理特批</label>
         {special&&<label>特批实收月数 <input type="number" min={1} max={months} step={1} value={paid} onChange={e=>setPaid(e.target.value)}/></label>}
 
-        <label>续费月数 <input type="number" min="1" max="60" value={count} onChange={e=>quantity(e.target.value)}/></label>
-        <div style={{display:'flex',gap:6,flexWrap:'wrap'}}>{[1,3,6,12].map(n=><button className="btn sm" key={n} onClick={()=>quantity(String(n))}>{n}个月</button>)}<button className="btn sm" aria-label="减少一个月" disabled={months<=1} onClick={()=>quantity(String(months-1))}>−</button><button className="btn sm" aria-label="增加一个月" disabled={months>=60} onClick={()=>quantity(String(months+1))}>＋</button></div>
+        </div><h4>续费期限</h4><div className="pl-term"><label>续费月数 <input type="number" min="1" max="60" value={count} onChange={e=>quantity(e.target.value)}/></label>
+        <div className="pl-presets">{[1,3,6,12].map(n=><button className="btn sm" key={n} aria-pressed={months===n} onClick={()=>quantity(String(n))}>{n}个月</button>)}<button className="btn sm" aria-label="减少一个月" disabled={months<=1} onClick={()=>quantity(String(months-1))}>−</button><button className="btn sm" aria-label="增加一个月" disabled={months>=60} onClick={()=>quantity(String(months+1))}>＋</button></div>
         <label>开始月份 <input inputMode="numeric" maxLength={6} value={first} onChange={e=>{setFirst(e.target.value);setEnd(monthText(monthIndex(e.target.value)+months-1))}}/></label>
         <label>结束月份 <input inputMode="numeric" maxLength={6} value={end} onChange={e=>{setEnd(e.target.value);const n=monthIndex(e.target.value)-monthIndex(first)+1;setCount(Number.isFinite(n)?String(n):'')}}/></label>
-        {!valid&&<span role="alert">请用六位年月填写起止月份，范围为 1 至 60 个月。</span>}
+        </div>{!valid&&<span role="alert">请用六位年月填写起止月份，范围为 1 至 60 个月。</span>}
         {pending&&<span role="status">正在核对 MIS 账单…</span>}{error&&<span role="alert">{error}</span>}
-        {inventory&&<table><thead><tr><th>年月</th><th>账单状态</th><th>待收金额</th></tr></thead><tbody>{inventory.map(row=><tr key={row.period}><td>{row.period}</td><td>{{paid:'已缴',reuse:'已有应收',create:'尚未生成'}[row.action]}</td><td>{money(row.collectCents/100)}</td></tr>)}</tbody></table>}
-        {inventory&&<><span>实收 {money(inventory.reduce((sum,b)=>sum+b.collectCents,0)/100)} · 续至 {dayjs(end+'01').endOf('month').format('YYYY-MM-DD')}</span>
+        {inventory&&<><h4>逐月账单</h4><table className="pl-table"><thead><tr><th>年月</th><th>账单状态</th><th>待收金额</th></tr></thead><tbody>{inventory.slice((page-1)*size,page*size).map(row=><tr key={row.period}><td>{row.period}</td><td><span className={'pl-status pl-'+row.action}>{{paid:'已缴',reuse:'已有应收',create:'尚未生成'}[row.action]}</span></td><td>{money(row.collectCents/100)}</td></tr>)}</tbody></table>{inventory.length>10&&<nav className="pl-pager" aria-label="逐月账单分页"><label>每页 <select value={size} onChange={e=>setSize(Number(e.target.value))}>{[10,50,100].map(n=><option key={n}>{n}</option>)}</select> 条</label><button className="btn sm" disabled={page===1} onClick={()=>setPage(page-1)}>上一页</button><span>{page} / {Math.ceil(inventory.length/size)}</span><button className="btn sm" disabled={page*size>=inventory.length} onClick={()=>setPage(page+1)}>下一页</button></nav>}</>}
+        {inventory&&<div className="pl-total"><div><small>本次待收</small><strong>{money(inventory.reduce((sum,b)=>sum+b.collectCents,0)/100)}</strong></div><div><small>车牌续至</small><b>{dayjs(end+'01').endOf('month').format('YYYY-MM-DD')}</b></div>
           {cover.length>0&&<span>PMS 覆盖月份 {cover[0]}–{cover.at(-1)}</span>}
-          <button type="button" className="btn p" disabled={saving||pending||inventoryKey!==inputsKey||inventory.every(b=>b.action==='paid')} onClick={()=>void submit()}>{special?'提交特批审批':'生成应收'}</button></>}
+          <button type="button" className="btn p" disabled={saving||pending||inventoryKey!==inputsKey||inventory.every(b=>b.action==='paid')} onClick={()=>void submit()}>{special?'提交特批审批':'生成应收'}</button></div>}
         {message&&<span role="status">{message}</span>}
       </>}
     </div>}

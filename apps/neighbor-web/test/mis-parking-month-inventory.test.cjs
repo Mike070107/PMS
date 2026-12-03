@@ -16,7 +16,7 @@ test('车位及车牌选择后按跨年月份核账，两个费项独立', async
     if(url==='/fees/mis/parking/requests'){window.submitted=data;return {id:'1',state:data.paidMonths?'review':'ready',bills:[{action:'reuse',billId:'35'}]};}
     if (query.feeCode!==window.fee) throw Error('费项错误');
     if (url.endsWith('/registrations/1')) return {registrations:[{registrationId:'1',spaceNo:'018',garageCode:'001',officeCode:'01'}]};
-    if (url.endsWith('/months/1') && query.registrationId==='1') return {inventory:[{period:query.first,action:'reuse',collectCents:window.fee==='04'?15000:6750}]};
+    if (url.endsWith('/months/1') && query.registrationId==='1') return {inventory:Array.from({length:Number(query.months)||1},(_,i)=>({period:i?String(203000+i):query.first,action:'reuse',collectCents:window.fee==='04'?15000:6750}))};
     throw Error('意外请求');
   }`;
   const build = await esbuild.build({stdin:{contents:fixture,resolveDir:app,loader:'tsx'},bundle:true,
@@ -34,10 +34,16 @@ test('车位及车牌选择后按跨年月份核账，两个费项独立', async
       await page.getByRole('button',{name:'生成应收并收款'}).click();
       await page.getByLabel('本户车牌').selectOption('示例A');
       await page.getByLabel('开始月份').fill('202612');
+      await page.getByRole('button',{name:'12个月',exact:true}).click();
+      await page.getByRole('button',{name:'下一页'}).click();assert.equal(await page.locator('tbody tr').count(),2);
+      await page.getByLabel('每页').selectOption('50');assert.equal(await page.locator('tbody tr').count(),12);
+      await page.getByRole('button',{name:'1个月',exact:true}).click();
       await page.getByLabel('增加一个月').click();
       assert.equal(await page.getByLabel('结束月份').inputValue(),'202701');
-      await page.getByText('已有应收',{exact:true}).waitFor();
+      await page.getByText('已有应收',{exact:true}).first().waitFor();
       assert.match(await page.locator('tbody').innerText(),fee==='04'?/150.00/:/67.50/);
+      await page.addStyleTag({path:path.join(app,'src/styles/erp-reference.css')});
+      for(const width of [320,390,1100]){await page.setViewportSize({width,height:600});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));}
       if(fee==='14'){
         await page.getByLabel('经理特批').check();
         await page.getByRole('button',{name:'提交特批审批'}).click();

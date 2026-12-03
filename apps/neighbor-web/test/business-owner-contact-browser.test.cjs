@@ -78,7 +78,17 @@ const card=page.locator('.veh-card .veh-head[aria-expanded="false"]').first();
    await page.getByRole('dialog').screenshot({path:path.join(evidence,entry+'-contacts.png')});
    results.push({entry,ownerContactsReadOnly:true,contactWrites:0,businessWrites:0});continue;
   }
-  const contact=page.getByRole('region',{name:'业务联系人'});await contact.getByRole('button',{name:/业务联系人/}).waitFor();
+  if(entry==='cashier'){
+   const tabs=page.locator('.cashier-projects');
+   for(const name of ['物业费','泊位费','停车管理费','物业费','停车管理费','泊位费','物业费']){
+     await tabs.getByRole('button',{name:new RegExp(name)}).click();
+     const form=page.locator('.parking-ledger');
+     assert.equal(await form.count(),name==='物业费'?0:1);
+     if(name!=='物业费'){await form.getByRole('button',{name:'生成应收并收款'}).click();await form.getByRole('heading',{name:name+'续费'}).waitFor();}
+     assert.equal(await page.getByRole('button',{name:'收起车位账单'}).count(),name==='物业费'?0:1);
+   }
+ }
+ const contact=page.getByRole('region',{name:'业务联系人'});await contact.getByRole('button',{name:/业务联系人/}).waitFor();
  assert.equal((await page.evaluate(()=>window.__entryCalls)).filter(c=>c.method==='PATCH').length,0,entry+' does not write on opening');
  await contact.getByRole('button',{name:/业务联系人/}).click();await contact.getByLabel('业主姓名',{exact:true}).waitFor();
  assert.equal(await contact.getByLabel('业主姓名',{exact:true}).inputValue(),'入口测试业主');
