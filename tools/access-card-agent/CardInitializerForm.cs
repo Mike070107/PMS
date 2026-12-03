@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Media;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -33,6 +34,7 @@ namespace Pms.AccessCardAgent
         private int _completed;
         private int _alreadyInitialized, _alreadyAuthorized, _rejected, _failed;
         private int _serial;
+        private CardProfileSet _baseProfiles;
         private readonly HashSet<string> _seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly string _logPath;
 
@@ -130,7 +132,7 @@ namespace Pms.AccessCardAgent
             _primary.Click += delegate { Toggle(); };
             shell.Controls.Add(_primary);
 
-            _timer.Interval = 700;
+            _timer.Interval = 200;
             _timer.Tick += delegate { TickCards(); };
             _timer.Start();
             FormClosed += delegate { _timer.Stop(); _timer.Dispose(); };
@@ -164,12 +166,22 @@ namespace Pms.AccessCardAgent
             panel.Controls.Add(cell);
         }
 
+        /** 模板只从 DPAPI 读一次；每 200ms 重读会明显拖慢放卡响应。 */
+        private CardProfileSet BaseProfiles
+        {
+            get
+            {
+                if (_baseProfiles == null) _baseProfiles = CardProfiles.Load(_profilePath);
+                return _baseProfiles;
+            }
+        }
+
         /** 把内置模板每个扇区的 A/B 密钥按分组展示；密钥只从本机 DPAPI 模板读取，不写进源码或日志。 */
         private void ShowTemplateKeys()
         {
             try
             {
-                var profiles = CardProfiles.Load(_profilePath);
+                var profiles = BaseProfiles;
                 var groups = new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
                 for (var sector = 0; sector < 16; sector++)
                 {
@@ -228,6 +240,22 @@ namespace Pms.AccessCardAgent
         {
             RefreshReader();
             if (!_running || _busy || !CardReader.HasAcr122()) return;
+            // 等取卡阶段只做“卡还在不在”的轻量检查：不读块、不加载模板，拿起后下一轮立刻可放新卡。
+            if (_waitForRemoval)
+            {
+                if (CardReader.HasCardPresent()) return;
+                _waitForRemoval = false;
+                _cardState.Text = "等待下一张空白卡";
+                _message.Text = "请放入第 " + (_completed + 1) + " 张未加密空白卡。";
+                return;
+            }
+            if (!CardReader.HasCardPresent())
+            {
+                // 没放卡时不进读取流程，避免每 200ms 抛一次 PC/SC 异常。
+                _cardState.Text = "未放卡";
+                _message.Text = "请放入第 " + (_completed + 1) + " 张卡。";
+                return;
+            }
             _busy = true;
             var readKey = _readKey.Text.Trim().ToUpperInvariant();
             var writeKey = _writeKey.Text.Trim().ToUpperInvariant();
@@ -236,10 +264,9 @@ namespace Pms.AccessCardAgent
             {
                 try
                 {
-                    var profiles = CardProfiles.Load(_profilePath);
+                    var profiles = BaseProfiles;
                     var effective = useTemplate ? profiles : CardProfiles.WithUniformTargetKey(profiles, writeKey);
                     var inspection = CardReader.Inspect(effective, readKey);
-                    if (_waitForRemoval) return new CardWorkResult { Inspection = inspection, WaitOnly = true };
                     var wrote = inspection.State == PropertyCardState.UnencryptedBlank;
                     if (wrote)
                         inspection = useTemplate
@@ -353,18 +380,74 @@ namespace Pms.AccessCardAgent
         [DllImport("kernel32.dll")]
         private static extern bool Beep(int frequency, int duration);
 
+        [DllImport("user32.dll")]
+        private static extern bool MessageBeep(uint uType);
+
+        private static readonly Dictionary<string, SoundPlayer> Sounds = new Dictionary<string, SoundPlayer>();
+
+        /**
+         * 用内存 WAV 播提示音：不依赖主板蜂鸣器，也不会出现 Beep 返回成功却没有声音。
+         * 播放失败时退回 Beep / 系统提示音。
+         */
+        private static void PlayTones(int[] frequencies, int durationMs, int gapMs)
+        {
+            var key = String.Join("-", frequencies.Select(value => value.ToString()).ToArray()) + "|" + durationMs + "|" + gapMs;
+            SoundPlayer player;
+            if (!Sounds.TryGetValue(key, out player))
+            {
+                player = new SoundPlayer(BuildWave(frequencies, durationMs, gapMs));
+                Sounds[key] = player;
+            }
+            try { player.Play(); }
+            catch
+            {
+                try { if (!Beep(frequencies[0], durationMs)) MessageBeep(0x00000040); }
+                catch { try { MessageBeep(0x00000040); } catch { } }
+            }
+        }
+
+        private static Stream BuildWave(int[] frequencies, int durationMs, int gapMs)
+        {
+            const int sampleRate = 22050;
+            var toneSamples = durationMs * sampleRate / 1000;
+            var gapSamples = gapMs * sampleRate / 1000;
+            var writer = new BinaryWriter(new MemoryStream());
+            var dataBytes = frequencies.Length * (toneSamples + gapSamples) * 2;
+            writer.Write(new[] { (byte)'R', (byte)'I', (byte)'F', (byte)'F' });
+            writer.Write(36 + dataBytes);
+            writer.Write(new[] { (byte)'W', (byte)'A', (byte)'V', (byte)'E' });
+            writer.Write(new[] { (byte)'f', (byte)'m', (byte)'t', (byte)' ' });
+            writer.Write(16); writer.Write((short)1); writer.Write((short)1);
+            writer.Write(sampleRate); writer.Write(sampleRate * 2); writer.Write((short)2); writer.Write((short)16);
+            writer.Write(new[] { (byte)'d', (byte)'a', (byte)'t', (byte)'a' }); writer.Write(dataBytes);
+            var fade = Math.Max(1, Math.Min(toneSamples / 8, 120));
+            foreach (var frequency in frequencies)
+            {
+                for (var index = 0; index < toneSamples; index++)
+                {
+                    var envelope = 1.0;
+                    if (index < fade) envelope = (double)index / fade;
+                    else if (index > toneSamples - fade) envelope = (double)(toneSamples - index) / fade;
+                    var value = (short)(Math.Sin(2 * Math.PI * frequency * index / sampleRate) * 13000 * envelope);
+                    writer.Write(value);
+                }
+                for (var index = 0; index < gapSamples; index++) writer.Write((short)0);
+            }
+            writer.Flush();
+            var stream = (MemoryStream)writer.BaseStream;
+            stream.Position = 0;
+            return stream;
+        }
+
         /** 成功一声；失败/拒绝两声，声音在后台播放，不阻塞卡片处理。 */
         private static void BeepSuccess()
         {
-            Task.Factory.StartNew(delegate { try { Beep(2200, 140); } catch { } });
+            Task.Factory.StartNew(delegate { PlayTones(new[] { 2500 }, 140, 0); });
         }
 
         private static void BeepFailure()
         {
-            Task.Factory.StartNew(delegate
-            {
-                try { Beep(880, 150); System.Threading.Thread.Sleep(90); Beep(880, 150); } catch { }
-            });
+            Task.Factory.StartNew(delegate { PlayTones(new[] { 1000, 1000 }, 160, 90); });
         }
 
         private static string Csv(string value) { return "\"" + (value ?? "").Replace("\"", "\"\"") + "\""; }

@@ -65,6 +65,8 @@ namespace Pms.AccessCardAgent
         }
 
         public static bool HasAcr122() { return ListReaders().Any(r => r.IndexOf("ACR122", StringComparison.OrdinalIgnoreCase) >= 0); }
+        /** 只判断卡在不在：连接成功即视为在卡槽里，不认证、不读块，用于等取卡时的高频轮询。 */
+        public static bool HasCardPresent() { try { using (var session = Open()) return true; } catch { return false; } }
         public static string ReadUid() { using (var s = Open()) return Payload(s.Transmit(new byte[] { 0xFF, 0xCA, 0, 0, 0 }), "无法读取卡号"); }
         public static CardInspection Inspect(CardProfileSet profiles) { using (var s = Open()) return Inspect(s, profiles); }
         public static CardInspection Inspect(CardProfileSet profiles, string readKey) { using (var s = Open()) return Inspect(s, profiles, readKey); }
@@ -191,9 +193,15 @@ namespace Pms.AccessCardAgent
 
         private static IEnumerable<string> CandidateKeys(CardProfileSet profiles)
         {
-            var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { DefaultKey };
+            // 空白卡和普通扇区都用 FF，先试 FF 再试其它模板密钥，避免每个扇区先做多次无用认证。
+            var keys = new List<string> { DefaultKey };
             foreach (var profile in new[] { profiles.Blank, profiles.Initialized, profiles.Authorized })
-                for (var sector = 0; sector < 16; sector++) { var t = profile.Block(sector * 4 + 3); keys.Add(CardProfiles.Hex(t.Take(6).ToArray())); keys.Add(CardProfiles.Hex(t.Skip(10).Take(6).ToArray())); }
+                for (var sector = 0; sector < 16; sector++)
+                {
+                    var t = profile.Block(sector * 4 + 3);
+                    foreach (var key in new[] { CardProfiles.Hex(t.Take(6).ToArray()), CardProfiles.Hex(t.Skip(10).Take(6).ToArray()) })
+                        if (!keys.Contains(key, StringComparer.OrdinalIgnoreCase)) keys.Add(key);
+                }
             return keys;
         }
 
