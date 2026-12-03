@@ -9,6 +9,7 @@ import { buildOrdinaryInvoice, InvoiceBuyer, Seller } from './baiwang-invoice';
 import { fetchOriginal } from './baiwang-original';
 import { BusinessTransaction } from '../../entities/business-transaction.entity';
 import { scopeCommunityIds } from '../access/scope.util';
+import type { TaxItem } from './baiwang-invoice';
 import { cashierCharge } from './cashier-invoice';
 
 type Source = string | number;
@@ -63,10 +64,10 @@ export class BaiwangInvoiceService {
     if(typeof keyword!=='string'||!keyword.trim()||keyword.length>100)return [];
     return this.client.customers(tenant,keyword.trim());
   }
-  private async draft(source: Source, buyer: InvoiceBuyer, tenant: number, access: ResolvedAccess, seller: Seller, em?: EntityManager) {
+  private async draft(source: Source, buyer: InvoiceBuyer, tenant: number, access: ResolvedAccess, seller: Seller, catalog:Record<string,TaxItem>, em?: EntityManager) {
     const receipt=receiptKey(source);
     if(typeof source==='number'){
-      const row=await this.transaction(source,tenant,access,em),charge=cashierCharge(row),catalog=this.client.settings(tenant).catalog;
+      const row=await this.transaction(source,tenant,access,em),charge=cashierCharge(row);
       if(charge.items.some(i=>catalog[i.feeCode]?.spmc!==charge.project))throw new BadRequestException('请核对百旺商品映射：'+charge.project);
       const invoice=buildOrdinaryInvoice(charge.items,{...buyer,note:charge.note},seller,catalog);
       const hash=createHash('sha256').update(JSON.stringify([tenant,receipt,row.txnNo,invoice])).digest('hex');
@@ -77,7 +78,7 @@ export class BaiwangInvoiceService {
       throw new ConflictException('收据含未实收、已红冲或已开票明细');
     const items = bills.map(b => ({feeCode:b.feeCode,unit:b.unit,quantity:b.quantity == null ? null : Number(b.quantity),
       unitPriceCents:b.unitPriceCents,amountCents:b.amountCents}));
-    const invoice = buildOrdinaryInvoice(items,buyer,seller,this.client.settings(tenant).catalog);
+    const invoice = buildOrdinaryInvoice(items,buyer,seller,catalog);
     const hash = createHash('sha256').update(JSON.stringify([tenant,receipt,bills.map(b=>b.id),invoice])).digest('hex');
     return {invoice,hash};
   }
@@ -85,7 +86,7 @@ export class BaiwangInvoiceService {
     const tenant = invoiceTenant(user);
     await this.accessSource(receipt,tenant,access);
     const seller = await this.client.seller(tenant);
-    return this.draft(receipt,buyer,tenant,access,seller);
+    return this.draft(receipt,buyer,tenant,access,seller,(await this.client.settings(tenant)).catalog);
   }
   private async row(tenant: number,receipt: string,em = this.db.manager): Promise<Order | undefined> {
     return (await em.query('SELECT * FROM baiwang_invoice_orders WHERE tenant_id=$1 AND receipt_no=$2',[tenant,receipt]))[0];
@@ -100,18 +101,19 @@ export class BaiwangInvoiceService {
       return status(row);
     };
     if (prior) return existing(prior);
-    if (this.client.settings(tenant).issuingEnabled !== true) throw new ServiceUnavailableException('本租户未启用正式开具');
+    const settings=await this.client.settings(tenant);
+    if (settings.issuingEnabled !== true) throw new ServiceUnavailableException('本租户未启用正式开具');
     const seller = await this.client.seller(tenant);
     // 百旺可能数秒后才返回取号结果。收银单只在本地复核和保存时加锁。
     // 并发请求可取得未使用的申请号，只有成功占用原单的一方可以提交开票。
     let cashierOrderId: string | undefined;
     if (typeof source === 'number') {
-      const preview = await this.draft(source,buyer,tenant,access,seller);
+      const preview = await this.draft(source,buyer,tenant,access,seller,settings.catalog);
       if (preview.hash !== hash) throw new ConflictException('预览或收费内容已变化，请重新核对');
       cashierOrderId = await this.client.orderId(tenant);
     }
     const reservation = await this.db.transaction(async em => {
-      const draft = await this.draft(source,buyer,tenant,access,seller,em);
+      const draft = await this.draft(source,buyer,tenant,access,seller,settings.catalog,em);
       if (hash !== draft.hash) throw new ConflictException('预览或收费内容已变化，请重新核对');
       const current = await this.row(tenant,receipt,em);
       if (current) return {previous:existing(current)};

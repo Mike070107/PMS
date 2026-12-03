@@ -13,18 +13,20 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
-import { BusinessTransaction, FeeBill, Tenant, User } from '../src/entities';
+import { BusinessTransaction, FeeBill, Tenant, TenantConfig, User } from '../src/entities';
 import { JwtStrategy } from '../src/modules/auth/jwt.strategy';
 import { JwtAuthGuard } from '../src/modules/auth/jwt-auth.guard';
 import { PermissionsGuard } from '../src/modules/access/permissions.guard';
 import { AccessService } from '../src/modules/access/access.service';
 import { FeesService } from '../src/modules/fees/fees.service';
+import { BaiwangAccounts } from '../src/modules/fees/baiwang-accounts';
+import { BaiwangAccountController } from '../src/modules/fees/baiwang-account.controller';
 import { BaiwangClient } from '../src/modules/fees/baiwang-client';
 import { BaiwangInvoiceController } from '../src/modules/fees/baiwang-invoice.controller';
 import { BaiwangInvoiceService } from '../src/modules/fees/baiwang-invoice.service';
 import { BaiwangInvoiceOrders1797500000000 } from '../src/migrations/1797500000000-BaiwangInvoiceOrders';
 
-const seller = {xsfMc:'本机联调销方',xsfNsrsbh:'SANDBOX-SELLER',qyId:'sandbox',sksbh:'sandbox'};
+const seller = {xsfMc:'本机联调销方',xsfNsrsbh:process.env.BAIWANG_EMPTY_TEST_ACCOUNT==='1'?'913100000000000001':'SANDBOX-SELLER',qyId:'sandbox',sksbh:'sandbox'};
 const escape = (s:string) => String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
 async function makeOriginal(number:string, doc:any) {
   const executablePath = ['C:/Program Files/Google/Chrome/Application/chrome.exe','C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(existsSync);
@@ -43,12 +45,16 @@ async function makeOriginal(number:string, doc:any) {
 async function main() {
   const dir = process.env.BAIWANG_SANDBOX_DATA;
   if (!dir) throw Error('缺少隔离数据目录');
-  const db = new PGlite(join(dir,'pg'));
+  const db = process.env.BAIWANG_EMPTY_TEST_ACCOUNT==='1'?new PGlite():new PGlite(join(dir,'pg'));
   const query = async (sql:string, p?:any[]) => (await db.query(sql,p)).rows as any[];
   if (!(await query("SELECT to_regclass('baiwang_invoice_orders') AS t"))[0].t)
     await new BaiwangInvoiceOrders1797500000000().up({query} as any);
   await db.exec('CREATE TABLE IF NOT EXISTS sandbox_vendor (id text PRIMARY KEY, n bigint GENERATED ALWAYS AS IDENTITY UNIQUE, doc jsonb NOT NULL, day date NOT NULL DEFAULT CURRENT_DATE)');
   await db.exec('ALTER TABLE sandbox_vendor ADD COLUMN IF NOT EXISTS original bytea');
+  await db.exec(`CREATE TABLE IF NOT EXISTS tenants(id integer PRIMARY KEY,name text);
+    INSERT INTO tenants VALUES(1,'隔离测试物业公司') ON CONFLICT DO NOTHING;
+    CREATE TABLE IF NOT EXISTS tenant_configs(id serial PRIMARY KEY,tenant_id integer,key text,value jsonb,created_by integer,updated_by integer,updated_at timestamptz DEFAULT now(),UNIQUE(tenant_id,key));`);
+  const accountRepo={query,findOne:async({where}:any)=>(await query('SELECT value FROM tenant_configs WHERE tenant_id=$1 AND key=$2',[where.tenantId,where.key]))[0]};
   const source = new DataSource({type:'postgres',entities:[FeeBill,BusinessTransaction],synchronize:false});
   await (source as any).buildMetadatas();
   const runner=(connection:any,active=false):any=>{
@@ -141,18 +147,19 @@ async function main() {
       default: throw Error('隔离百旺不支持此操作');
     }
   };
-  @Module({imports:[PassportModule],controllers:[BaiwangInvoiceController,SandboxReceipts],providers:[BaiwangInvoiceService,BaiwangClient,JwtStrategy,JwtAuthGuard,PermissionsGuard,
+  @Module({imports:[PassportModule],controllers:[BaiwangAccountController,BaiwangInvoiceController,SandboxReceipts],providers:[BaiwangAccounts,{provide:getRepositoryToken(TenantConfig),useValue:accountRepo},BaiwangInvoiceService,BaiwangClient,JwtStrategy,JwtAuthGuard,PermissionsGuard,
     {provide:ConfigService,useValue:new ConfigService({JWT_SECRET:secret})},
     {provide:getRepositoryToken(User),useValue:{findOne:async({where}:any)=>where.id===1?{id:1,tenantId:1,role:'staff',status:'active'}:null}},
     {provide:getRepositoryToken(Tenant),useValue:{findOne:async()=>({enabled:true})}},
-    {provide:AccessService,useValue:{getAccess:async()=>({scopeAll:false,communityIds:[1],pages:{fees:{view:true,edit:true},business:{view:true,edit:true}}}),
+    {provide:AccessService,useValue:{getAccess:async()=>({scopeAll:false,communityIds:[1],pages:{fees:{view:true,edit:true},business:{view:true,edit:true},settings:{view:true,edit:true}}}),
       hasPermission:AccessService.prototype.hasPermission,hasAnyPermission:AccessService.prototype.hasAnyPermission}},
     {provide:FeesService,useValue:fees},{provide:DataSource,useValue:source}]})
   class Sandbox {}
   const app=await NestFactory.create(Sandbox,{logger:false});
   app.useGlobalPipes(new ValidationPipe({transform:true,whitelist:true}));
   const client=app.get(BaiwangClient);
-  await client.sendCode(1,1); await client.login(1,1,'000000');
+  if(process.env.BAIWANG_EMPTY_TEST_ACCOUNT==='1')process.env.BAIWANG_TENANTS='{}';
+  else{await client.sendCode(1,1);await client.login(1,1,'000000')}
   await app.listen(0,'127.0.0.1');
   // 仅写入父进程的专用管道。测试台持有临时 PMS 身份，浏览器只收票面数据。
   process.stdout.write(JSON.stringify({api:await app.getUrl(),token:new JwtService({secret}).sign({sub:1})})+'\n');

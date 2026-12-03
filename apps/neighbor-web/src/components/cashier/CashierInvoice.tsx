@@ -35,7 +35,7 @@ function validate(b:Buyer){
   return errors;
 }
 
-function BaiwangLogin({onConnected}:{onConnected:()=>void}) {
+export function BaiwangLogin({onConnected}:{onConnected:()=>void}) {
   const [sent,setSent]=useState(false),[code,setCode]=useState(''),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
   async function connect(login:boolean) {
     setBusy(true);
@@ -46,9 +46,9 @@ function BaiwangLogin({onConnected}:{onConnected:()=>void}) {
     }catch(e){setMessage(errorText(e))}finally{setBusy(false)}
   }
   return <details><summary>百旺短信认证</summary><fieldset>
-    <button className="btn" disabled={busy} onClick={()=>void connect(false)}>获取登录验证码</button>
+    <button type="button" className="btn" disabled={busy} onClick={()=>void connect(false)}>获取登录验证码</button>
     {sent&&<><label>短信验证码 <input autoComplete="one-time-code" inputMode="numeric" maxLength={8} value={code} onChange={e=>setCode(e.target.value)}/></label>
-      <button className="btn" disabled={busy||!/^\d{4,8}$/.test(code)} onClick={()=>void connect(true)}>连接百旺</button></>}
+      <button type="button" className="btn" disabled={busy||!/^\d{4,8}$/.test(code)} onClick={()=>void connect(true)}>连接百旺</button></>}
     <p role="status">{message}</p></fieldset></details>
 }
 
