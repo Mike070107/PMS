@@ -11,7 +11,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import OwnerBusinessContact from '@/components/OwnerBusinessContact';
 import ParkingTab, { payCode, type ParkHouse, type ParkingCart } from '@/components/cashier/ParkingTab';
 import PaidHistory from '@/components/cashier/PaidHistory';
-import { accessCardIssuance, address, request, ApiError } from '@pms/api-client';
+import { accessCardIssuance, address, request } from '@pms/api-client';
 import { formatShopLabel, legacyParkingRoomField, parkingRoomAddress, type AddressCommunity } from '@pms/shared-types';
 import HousePicker, { type PickedHouse } from '@/components/HousePicker';
 import type { PickedAddress } from '@/components/HouseAddressPicker';
@@ -665,7 +665,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
         const payment = await request<{id:number;txnNo:string;amountCents:number;status:string;snapshot?:{cardIssue?:{batchId?:number;error?:string}}}>({
           method:'POST',url:'/business/complete',data:{...data,cardPaymentKey:intent.key},
         }).catch(error=>{
-          if (error instanceof ApiError && error.httpStatus === 400) sessionStorage.removeItem(cardIntentStorage);
+          if (error instanceof Error && 'httpStatus' in error && error.httpStatus === 400) sessionStorage.removeItem(cardIntentStorage);
           throw error;
         });
         sessionStorage.removeItem(cardIntentStorage);

@@ -222,6 +222,7 @@ test('真实浏览器：完工面板在按钮下方覆盖Tab区域，桌面/窄�
    assert.ok(p.y<=trigger.y+trigger.height+8,`${width}: 应紧接实际按钮下方，手机操作换行不能产生大间隔`);
    assert.equal(await finishTrigger(page).getAttribute('aria-expanded'),'true');
    assert.ok(p.x>=0&&p.x+p.width<=width+1,`${width}: 不应横向出界`);
+   await panel(page).locator('summary').filter({hasText:'选择使用材料'}).click();
    const overlay=page.locator('.wo-completion-overlay');
    const bounds=await overlay.boundingBox();
    assert.ok(bounds.y+bounds.height<=height+1,`${width}: 面板必须限制在视口内`);
@@ -284,7 +285,7 @@ test('真实浏览器：完工失败保留输入及幂等键，等待期间切Ta
   await panel(page).locator('.mp-row input[inputmode="decimal"]').fill('2');
   await panel(page).locator('summary').filter({hasText:'向业主收费'}).click();
   await panel(page).locator('input[type="number"]').fill('12.5');
-  await panel(page).getByText('完工照片',{exact:true}).waitFor();
+  await panel(page).getByText('完工照片 / 视频',{exact:true}).waitFor();
   await page.route('**/upload',r=>r.fulfill({json:{objectKey:'test-only/finish.jpg'}}));
   await panel(page).locator('input[type=file]').setInputFiles({name:'finish.png',mimeType:'image/png',buffer:fs.readFileSync(path.join(app,'test/fixtures/work-order-media/sample.png'))});
   await panel(page).locator('img').filter({visible:true}).first().waitFor();
