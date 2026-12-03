@@ -50,6 +50,7 @@ import { AccessCard } from './access-card.entity';
 import { AccessCardAgent } from './access-card-agent.entity';
 import { LocalIntegration, LocalIntegrationTask } from './local-integration.entity';
 import { AccessCardIssueBatch } from './access-card-issue-batch.entity';
+import { AccessCardIssueEvent } from './access-card-issue-event.entity';
 import { AccessCardIssueItem } from './access-card-issue-item.entity';
 import { AccessCardLegacySnapshot } from './access-card-legacy-snapshot.entity';
 import { AccessCardLegacyCardCheck } from './access-card-legacy-card-check.entity';
@@ -175,6 +176,7 @@ export const entities = [
   LocalIntegration,
   LocalIntegrationTask,
   AccessCardIssueBatch,
+  AccessCardIssueEvent,
   AccessCardIssueItem,
   AccessCardLegacySnapshot,
   AccessCardLegacyCardCheck,
@@ -277,6 +279,7 @@ export {
   LocalIntegration,
   LocalIntegrationTask,
   AccessCardIssueBatch,
+  AccessCardIssueEvent,
   AccessCardIssueItem,
   AccessCardLegacySnapshot,
   AccessCardLegacyCardCheck,

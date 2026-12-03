@@ -1,5 +1,6 @@
 import {resolveAddressForTenant} from '../../common/address-lookup';
-import {BadRequestException,ForbiddenException,Injectable,NotFoundException} from '@nestjs/common';import {InjectRepository} from '@nestjs/typeorm';import {Repository} from 'typeorm';import {BusinessTransaction} from '../../entities/business-transaction.entity';import {AuthUser} from '../../common/current-user.decorator';import {ResolvedAccess} from '../access/access.service';import {scopeCommunityIds} from '../access/scope.util';
+import {BadRequestException,ForbiddenException,Injectable,NotFoundException} from '@nestjs/common';import {InjectRepository} from '@nestjs/typeorm';import {In,Repository} from 'typeorm';import {BusinessTransaction} from '../../entities/business-transaction.entity';
+import {AccessCardIssueEvent} from '../../entities/access-card-issue-event.entity';import {AuthUser} from '../../common/current-user.decorator';import {ResolvedAccess} from '../access/access.service';import {scopeCommunityIds} from '../access/scope.util';
 import {BusinessLog} from '../../entities/business-log.entity';
 import {BusinessServiceType,BusinessTransactionStatus} from '../../common/enums';
 import {parkingTimelinePage,plateSearchKey,changedVehicleSources,linkedParkingTaskSql} from './parking-timeline';
@@ -82,6 +83,12 @@ function detailOf(row:any){
   // 续期场景的原到期日：snapshot.parking.systems[].previousEndDate；多系统时取最早值，完整清单见 extra.parkingSystems
   periodFrom:row.serviceType==='parking_monthly'?(previousEnds.sort()[0]||null):null,
   periodTo:row.serviceType==='parking_monthly'?targetEndDate:null,
+  cardIssue:text(snapshot.cardIssue?.batchId)||text(snapshot.cardIssue?.error)?{
+    batchId:Number.isSafeInteger(Number(snapshot.cardIssue?.batchId))&&Number(snapshot.cardIssue?.batchId)>0?Number(snapshot.cardIssue?.batchId):null,
+    quantity:Number(snapshot.cardIssue?.quantity)||null,
+    error:text(snapshot.cardIssue?.error),
+    events:[] as Array<Record<string,unknown>>,
+  }:null,
    ...(row.serviceType==='parking_monthly'?{
     manualPricing,parkingOperations:parkingOperations(parking,execution,targetEndDate,spaces),
     execution:{status:text(row.externalSyncStatus),mode:text(execution.mode),finishedAt:isoText(execution.finishedAt),lastError:text(execution.lastError),
@@ -197,6 +204,17 @@ export class BusinessLedgerService{
       ${linkedParkingTaskSql}
       WHERE t.tenant_id=$1 AND t.txn_no=ANY($2::text[]) ORDER BY o.id`,[user.tenantId,payments.map(p=>p.txnNo)]);
    for(const payment of payments)Object.assign(payment.detail,{tasks:tasks.filter((task:any)=>task.txn===payment.txnNo)});
+  }
+  // 门禁卡收费单：把真实发卡批次的节点时间线带出来，办理记录详情才能看到每一步时间与成败。
+  const cardBatchIds=[...new Set(payments.map(p=>Number((p.detail as any)?.cardIssue?.batchId)).filter(id=>Number.isSafeInteger(id)&&id>0))];
+  if(cardBatchIds.length){
+   const events=await this.repo.manager.getRepository(AccessCardIssueEvent).find({where:{tenantId:user.tenantId!,batchId:In(cardBatchIds)},order:{createdAt:'ASC',id:'ASC'}});
+   for(const payment of payments){
+    const detail=payment.detail as any,batchId=Number(detail?.cardIssue?.batchId);
+    if(!detail?.cardIssue||!batchId)continue;
+    detail.cardIssue.events=events.filter((event:AccessCardIssueEvent)=>event.batchId===batchId)
+      .map((event:AccessCardIssueEvent)=>({step:event.step,status:event.status,message:event.message,at:event.createdAt}));
+   }
   }
   const indexed=new Map(payments.map(row=>[Number(row.id),row]));
   const entries=timeline?timeline.entries.map(e=>e.event?{id:e.id,serviceType:'parking_operation',operation:e.event,createdAt:e.at,

@@ -27,6 +27,14 @@ namespace Pms.AccessCardAgent
         public CardProfile Blank { get; set; }
         public CardProfile Initialized { get; set; }
         public CardProfile Authorized { get; set; }
+        /** 模板版本：旧版 DPAPI 文件没有该字段，Load 会自动用内置种子重建，避免继续用错模板初始化。 */
+        public string SeedVersion { get; set; }
+    }
+
+    internal sealed class ProfileVerification
+    {
+        public bool Ok { get; set; }
+        public string Report { get; set; }
     }
 
     /**
@@ -36,6 +44,8 @@ namespace Pms.AccessCardAgent
     {
         public const string ProtectedFileName = "access-card-profiles.dat";
         public const string EmbeddedSeedResource = "Pms.AccessCardAgent.access-card-profiles.seed";
+        /** 2026-12-03：修正初始化/空白模板颠倒；旧 DPAPI 文件必须按内置种子重建。 */
+        public const string CurrentSeedVersion = "2026-12-03";
         private static readonly Regex BlockLine = new Regex(
             @"(?im)^\s*\d+\s+[^:]*:\s*((?:[0-9A-F]{2}\s+){15}[0-9A-F]{2})\s*$",
             RegexOptions.Compiled);
@@ -46,7 +56,8 @@ namespace Pms.AccessCardAgent
             {
                 Blank = Parse("未加密空白卡", blankPath),
                 Initialized = Parse("枫桦景苑已加密初始卡", initializedPath),
-                Authorized = Parse("枫桦景苑大铁门授权卡", authorizedPath)
+                Authorized = Parse("枫桦景苑大铁门授权卡", authorizedPath),
+                SeedVersion = CurrentSeedVersion
             };
             Validate(profiles);
             SecretStore.Save(protectedPath, new JavaScriptSerializer().Serialize(profiles));
@@ -56,6 +67,10 @@ namespace Pms.AccessCardAgent
         {
             if (!File.Exists(protectedPath)) InstallEmbeddedSeed(protectedPath);
             var profiles = new JavaScriptSerializer().Deserialize<CardProfileSet>(SecretStore.Load(protectedPath));
+            if (profiles != null && !String.Equals(profiles.SeedVersion, CurrentSeedVersion, StringComparison.Ordinal))
+                InstallEmbeddedSeed(protectedPath); // 旧机器上的 DPAPI 模板没有版本号：用内置新种子覆盖，避免继续用错模板。
+            if (!String.Equals(profiles == null ? null : profiles.SeedVersion, CurrentSeedVersion, StringComparison.Ordinal))
+                profiles = new JavaScriptSerializer().Deserialize<CardProfileSet>(SecretStore.Load(protectedPath));
             Validate(profiles);
             return profiles;
         }
@@ -66,7 +81,8 @@ namespace Pms.AccessCardAgent
             {
                 Blank = Parse("未加密空白卡", blankPath),
                 Initialized = Parse("枫桦景苑已加密初始卡", initializedPath),
-                Authorized = Parse("枫桦景苑大铁门授权卡", authorizedPath)
+                Authorized = Parse("枫桦景苑大铁门授权卡", authorizedPath),
+                SeedVersion = CurrentSeedVersion
             };
             Validate(profiles);
             var plain = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(profiles));
@@ -88,6 +104,12 @@ namespace Pms.AccessCardAgent
 
         private static void InstallEmbeddedSeed(string protectedPath)
         {
+            var payload = new JavaScriptSerializer().Serialize(ReadEmbeddedSeed());
+            SecretStore.Save(protectedPath, payload);
+        }
+
+        private static CardProfileSet ReadEmbeddedSeed()
+        {
             using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(EmbeddedSeedResource))
             {
                 if (stream == null) throw new InvalidOperationException("当前助手未包含枫桦景苑卡片模板，请重新下载正式版本");
@@ -101,12 +123,45 @@ namespace Pms.AccessCardAgent
                 using (var output = new MemoryStream())
                 {
                     crypto.CopyTo(output);
-                    var json = Encoding.UTF8.GetString(output.ToArray());
-                    var profiles = new JavaScriptSerializer().Deserialize<CardProfileSet>(json);
+                    var profiles = new JavaScriptSerializer().Deserialize<CardProfileSet>(Encoding.UTF8.GetString(output.ToArray()));
                     Validate(profiles);
-                    SecretStore.Save(protectedPath, json);
+                    return profiles;
                 }
             }
+        }
+
+        /**
+         * 用三份真实 dump 核对内置模板：每个块逐一比较，返回可打印报告。
+         * 这是没有读卡器时唯一能证明“初始化写进去的密码和内容就是现场那张卡”的自检。
+         */
+        public static ProfileVerification VerifyEmbedded(string blankPath, string initializedPath, string authorizedPath)
+        {
+            var expected = new CardProfileSet
+            {
+                Blank = Parse("未加密空白卡", blankPath),
+                Initialized = Parse("枫桦景苑已加密初始卡", initializedPath),
+                Authorized = Parse("枫桦景苑大铁门授权卡", authorizedPath)
+            };
+            var actual = ReadEmbeddedSeed();
+            var report = new StringBuilder();
+            var ok = true;
+            foreach (var pair in new[]
+            {
+                new { Name = "空白卡", Expected = expected.Blank, Actual = actual.Blank },
+                new { Name = "初始卡", Expected = expected.Initialized, Actual = actual.Initialized },
+                new { Name = "大铁门授权卡", Expected = expected.Authorized, Actual = actual.Authorized }
+            })
+            {
+                var differences = Enumerable.Range(0, 64)
+                    .Where(block => !String.Equals(pair.Expected.Blocks[block], pair.Actual.Blocks[block], StringComparison.OrdinalIgnoreCase))
+                    .ToArray();
+                ok &= differences.Length == 0;
+                report.AppendLine(pair.Name + "：64 块逐一比对，" + (differences.Length == 0
+                    ? "与参考 dump 完全一致"
+                    : "不一致块 " + String.Join("、", differences.Select(block => block.ToString()).ToArray())));
+            }
+            report.Append("模板版本：" + actual.SeedVersion);
+            return new ProfileVerification { Ok = ok, Report = report.ToString() };
         }
 
         private static byte[] PortableKey()
@@ -137,6 +192,13 @@ namespace Pms.AccessCardAgent
             }
             if (profiles.Blank.Blocks[0] == profiles.Initialized.Blocks[0])
                 throw new InvalidOperationException("空白卡和初始卡样本必须来自不同实体卡");
+            // 初始化模板若和空白卡内容/密钥相同，写卡不会产生任何效果（历史故障根因）。
+            var dataChanged = Enumerable.Range(1, 62).Where(block => block % 4 != 3)
+                .Any(block => !String.Equals(profiles.Blank.Blocks[block], profiles.Initialized.Blocks[block], StringComparison.OrdinalIgnoreCase));
+            var keyChanged = Enumerable.Range(0, 16)
+                .Any(sector => !String.Equals(profiles.Blank.Blocks[sector * 4 + 3], profiles.Initialized.Blocks[sector * 4 + 3], StringComparison.OrdinalIgnoreCase));
+            if (!dataChanged && !keyChanged)
+                throw new InvalidOperationException("初始卡模板与空白卡完全相同，模板构建错误：请用真实初始化后的卡 dump 重新生成种子");
         }
 
         internal static byte[] Hex(string value)

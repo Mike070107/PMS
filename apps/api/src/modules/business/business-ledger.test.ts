@@ -67,6 +67,25 @@ test('ledger uses SQL scope, whole-filter aggregates, stable 20/50/100 paging an
  const partial:any=(await service.list({...q,serviceType:'parking_monthly'},user,access)).rows[0];
  assert.equal(partial.detail.parkingOperations.length,1);
  assert.equal(partial.detail.parkingOperations[0].status,'unrecorded');
+ // 门禁卡收费单：办理记录详情带出真实发卡批次时间线（节点时间与成败）。
+ await db.exec(`CREATE TABLE access_card_issue_events(id int, tenant_id int, batch_id int, item_id int, step text, status text, message text, detail jsonb, created_at timestamptz);
+  INSERT INTO access_card_issue_events VALUES
+   (1,1,501,NULL,'created','succeeded','已创建发卡任务：2 张','{}','2026-11-06T09:00:00+08'),
+   (2,1,501,1,'card_write','succeeded','实卡写入并逐块回读通过','{}','2026-11-06T09:05:00+08'),
+   (3,1,501,1,'access_grant','waiting','门禁主板离线，系统每小时自动重试下发','{}','2026-11-06T09:10:00+08');`);
+ await db.query(`INSERT INTO business_transactions(id,tenant_id,community_id,house_id,created_by,txn_no,service_type,status,amount_cents,payment_method,external_sync_status,created_at,snapshot,quantity,start_date,end_date)
+  VALUES(300,1,10,NULL,7,'CARD','access_card','paid',2000,'cash','synced','2026-11-06T09:00:00+08',$1,2,NULL,NULL)`,
+  [JSON.stringify({ cardIssue: { batchId: 501, quantity: 2, error: null } })]);
+ repo.manager.getRepository=()=>({find:async({where}:any)=>(await db.query(
+  `SELECT id, tenant_id AS "tenantId", batch_id AS "batchId", item_id AS "itemId", step, status, message, created_at AS "createdAt"
+   FROM access_card_issue_events WHERE tenant_id=$1 AND batch_id=ANY($2::int[]) ORDER BY created_at,id`,
+  [where.tenantId,where.batchId.value])).rows});
+ const cardRow:any=(await service.list({...q,serviceType:'access_card'},user,access)).rows[0];
+ assert.equal(cardRow.detail.cardIssue.batchId,501);
+ assert.equal(cardRow.detail.cardIssue.quantity,2);
+ assert.deepEqual(cardRow.detail.cardIssue.events.map((event:any)=>event.step),['created','card_write','access_grant']);
+ assert.equal(cardRow.detail.cardIssue.events[2].status,'waiting');
+ assert.match(String(cardRow.detail.cardIssue.events[2].message),/每小时自动重试/);
  // Persist the locked reversal with the real ledger SQL and verify net totals after re-reading.
  await db.exec('CREATE TABLE reversal_test_audit (original_id int, reversal_no text, reason text)');
  let auditFails=true;

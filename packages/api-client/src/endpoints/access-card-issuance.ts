@@ -77,6 +77,42 @@ export interface AccessCardIssueItem {
   controllerResults: Array<Record<string, unknown>>;
 }
 
+export interface AccessCardIssueEvent {
+  id: number;
+  batchId: number;
+  itemId: number | null;
+  /** created / card_inspect / card_write / legacy_sync / access_db / access_grant / access_retry / access_retry_auto */
+  step: string;
+  status: 'started' | 'succeeded' | 'failed' | 'waiting';
+  message: string | null;
+  detail: Record<string, unknown>;
+  createdAt: string;
+}
+
+/** 待处理中的门禁发卡事项：门禁库/捷顺库未完成，含离线主板的下一次自动重试时间。 */
+export interface AccessCardPendingIssue {
+  itemId: number;
+  batchId: number;
+  sequence: number;
+  roomLabel: string;
+  communityId: number;
+  projectPhase: ProjectPhase;
+  accessSystem: AccessSystem;
+  accessStatus: string;
+  legacySyncStatus: string;
+  icCardNo: string | null;
+  wgCardNo: string | null;
+  attempts: number;
+  lastError: string | null;
+  lastErrorRef: string | null;
+  controllerResults: Array<Record<string, unknown>>;
+  offlineBuildings: string[];
+  cardCompletedAt: string | null;
+  updatedAt: string;
+  nextRetryAt: string | null;
+  lastAutoRetryAt: string | null;
+}
+
 export interface AccessCardIssueBatch {
   id: number;
   houseId: number;
@@ -88,6 +124,7 @@ export interface AccessCardIssueBatch {
   currentSequence: number;
   deliverable: boolean;
   items: AccessCardIssueItem[];
+  events?: AccessCardIssueEvent[];
 }
 
 export interface AccessCardRecentRecord {
@@ -630,6 +667,9 @@ export const createBatch = (data: {
 
 export const batch = (id: number) =>
   request<AccessCardIssueBatch>({ url: `/access-card-issuance/batches/${id}` });
+
+export const pendingIssues = () =>
+  request<{ rows: AccessCardPendingIssue[]; count: number }>({ url: '/access-card-issuance/batches/pending' });
 
 export const retryAccessUpload = (batchId: number, itemId: number) =>
   request<AccessCardIssueBatch>({

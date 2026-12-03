@@ -52,6 +52,8 @@ export type {
   AccessCardHouseContext,
   AccessCardIssueBatch,
   AccessCardIssueItem,
+  AccessCardIssueEvent,
+  AccessCardPendingIssue,
   AccessCardAuthorization,
   AccessCardPermissionResult,
   AccessCardReadiness,

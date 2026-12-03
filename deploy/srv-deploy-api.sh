@@ -20,11 +20,15 @@ echo "deploying: $PKG"
 
 cd /opt/pms-repair/apps
 
-# Only the two additive standard-integration migrations in this frozen package.
-# Never run all pending TypeORM migrations or change historical business records.
+# Only additive migrations packaged in this release: standard integrations and the
+# access-card issue event table. Never run all pending TypeORM migrations or change
+# historical business records.
 migrate_standard_integrations() {
   if [ -f api/dist/production-local-integration-migration.js ]; then
     (cd api && node dist/production-local-integration-migration.js --apply)
+  fi
+  if [ -f api/dist/production-access-card-events-migration.js ]; then
+    (cd api && node dist/production-access-card-events-migration.js --apply)
   fi
 }
 

@@ -182,6 +182,19 @@ const CARD_STATUS: Record<string, { text: string; tone: string }> = {
 };
 const cardStatusLabel = (v?: string | null) => CARD_STATUS[v || ''] ?? { text: v ? '处理中' : '—', tone: 'mute' };
 
+/** 发卡节点：每一行都是服务端记录的真实时间与结果，不按当前状态倒推。 */
+const ISSUE_STEP_CN: Record<string, string> = {
+  created: '建立发卡任务',
+  card_inspect: '识别卡片',
+  card_write: '写入实卡',
+  legacy_sync: '捷顺库登记',
+  access_db: '写入门禁库',
+  access_grant: '授权楼栋下发',
+  access_retry: '手动重试下发',
+  access_retry_auto: '离线自动重试',
+};
+const ISSUE_STATUS_CN: Record<string, string> = { succeeded: '成功', failed: '失败', waiting: '等待重试', started: '执行中' };
+
 const fmtCardTime = (value?: string | null) => value && dayjs(value).isValid() ? formatBeijingDateTime(value, 'YYYY-MM-DD HH:mm') : '—';
 const actionText = (value: unknown) => typeof value === 'string' ? value : value == null ? '' : JSON.stringify(value);
 const cardActionResults = (raw: any): Array<{ name: string; ok: boolean; detail: string }> => {
@@ -1118,6 +1131,23 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
                 </div>
                 {batch.items.some((i) => i.lastErrorMessage) ? (
                   <div className="note2" style={{ marginTop: 8, color: 'var(--dang)' }}>{batch.items.filter((i) => i.lastErrorMessage).map((i) => `第 ${i.sequence} 张：${i.lastErrorMessage}`).join('；')}</div>
+                ) : null}
+                {(batch.events?.length ?? 0) > 0 ? (
+                  <div className="ac-log-list" data-testid="batch-timeline" style={{ marginTop: 12 }}>
+                    <b>发卡节点记录（最新在下）</b>
+                    {(batch.events ?? []).map((event) => (
+                      <div key={event.id} className={`ac-log-line ${event.status === 'succeeded' ? 'ok' : event.status === 'failed' ? 'dang' : 'warn'}`} data-step={event.step} data-status={event.status}>
+                        <span className="ac-log-time">{fmtCardTime(event.createdAt)}</span>
+                        <span className="ac-log-sep">·</span>
+                        <span className="ac-log-op">{ISSUE_STEP_CN[event.step] || event.step}</span>
+                        {event.itemId ? <><span className="ac-log-sep">·</span><span className="ac-log-building">第 {batch.items.find((item) => item.id === event.itemId)?.sequence ?? '—'} 张</span></> : null}
+                        <span className="ac-log-sep">·</span>
+                        <span className="ac-log-status">{ISSUE_STATUS_CN[event.status] || event.status}</span>
+                        <span className="ac-log-sep">·</span>
+                        <span className="ac-log-detail" title={event.message || ''}>{event.message || ''}</span>
+                      </div>
+                    ))}
+                  </div>
                 ) : null}
                 <div style={{ marginTop: 12 }}>
                   <button className="btn" onClick={() => { setBatch(null); setHistoryRetry((value) => value + 1); }}>结束 / 看结果</button>

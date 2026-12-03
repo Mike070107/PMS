@@ -21,6 +21,7 @@ import {
   ForbiddenException,
   HttpException,
   Injectable,
+  Logger,
   NotFoundException,
   Optional,
   ServiceUnavailableException,
@@ -37,6 +38,7 @@ import {
   AccessCardAgent,
   AccessCardAuthorization,
   AccessCardIssueBatch,
+  AccessCardIssueEvent,
   AccessCardIssueItem,
   AccessCardLegacyCardCheck,
   AccessCardLegacySnapshot,
@@ -197,6 +199,8 @@ const RECENT_LEGACY_POLL_MS = 300;
 
 @Injectable()
 export class AccessCardIssuanceService {
+  private readonly logger = new Logger(AccessCardIssuanceService.name);
+
   constructor(
     @InjectRepository(AccessCardIssueBatch)
     private readonly batchRepo: Repository<AccessCardIssueBatch>,
@@ -4306,6 +4310,7 @@ export class AccessCardIssuanceService {
         item.wgCardNo = item.batch.projectPhase === 'phase2' ? icToWg(icCardNo) : null;
         item.cardStatus = 'card_completed';
         item.cardCompletedAt = new Date();
+        await this.registerIssuedAccessCard(item, icCardNo);
       } else if (agent.kind === 'access_gateway') {
         if (item.cardStatus !== 'card_completed') throw new BadRequestException('实体卡尚未完成，不能同步门禁');
         item.controllerResults = this.mergeAuthorizationResults(
@@ -4352,6 +4357,25 @@ export class AccessCardIssuanceService {
     item.leaseExpiresAt = null;
     item.updatedBy = null;
     await this.itemRepo.save(item);
+    const step = agent.kind === 'issuer'
+      ? 'card_write'
+      : agent.kind === 'access_gateway' && dto.result === 'access_db_written' ? 'access_db' : agent.kind === 'access_gateway' ? 'access_grant' : 'legacy_sync';
+    const succeeded = dto.result === 'success' || dto.result === 'access_db_written';
+    const eventMessage = succeeded
+      ? step === 'card_write'
+        ? `实卡写入并逐块回读通过：IC ${item.icCardNo ?? ''}${item.wgCardNo ? ` / WG ${item.wgCardNo}` : ''}`
+        : step === 'access_db'
+          ? '门禁库已写入，等待控制器下发'
+          : step === 'access_grant'
+            ? '楼栋门禁权限已下发并确认'
+            : `捷顺库已登记：房号序号 ${item.legacyHouseSequence ?? ''} / 捷顺编号 ${item.legacyPersonNo ?? ''}`
+      : item.lastErrorMessage;
+    await this.recordIssueEvent(this.itemRepo.manager, {
+      tenantId: agent.tenantId, batchId: item.batchId, itemId: item.id, step,
+      status: succeeded ? 'succeeded' : dto.result === 'retry' ? 'waiting' : 'failed',
+      message: eventMessage,
+      detail: { result: dto.result, agent: agent.kind, attempts: item.attempts, errorRef: item.lastErrorRef, controllerResults: item.controllerResults ?? [] },
+    });
     await this.refreshBatchStatus(item.batch, agent.tenantId);
     return { ok: true, itemId: item.id };
   }
@@ -4443,6 +4467,11 @@ export class AccessCardIssuanceService {
           }),
         );
         await manager.save(items);
+        await this.recordIssueEvent(manager, {
+          tenantId, batchId: batch.id, step: 'created', status: 'succeeded',
+          message: `已创建发卡任务：${dto.quantity} 张（${context.phase === 'phase2' ? `二期 ${context.accessSystem}` : '一期只写卡'}）`,
+          detail: { quantity: dto.quantity, phase: context.phase, accessSystem: context.accessSystem, targetBuildingIds },
+        });
         await this.standardCards?.startBatch(manager, batch, items, standardRoute);
         return batch;
       });
@@ -4459,11 +4488,43 @@ export class AccessCardIssuanceService {
     const tenantId = this.requireTenant(user);
     const batch = await this.batchRepo.findOne({ where: { id, tenantId } });
     if (!batch) throw new NotFoundException('发卡任务不存在');
-    const items = await this.itemRepo.find({
-      where: { batchId: id, tenantId },
-      order: { sequence: 'ASC' },
+    const [items, events] = await Promise.all([
+      this.itemRepo.find({ where: { batchId: id, tenantId }, order: { sequence: 'ASC' } }),
+      this.issueEvents(id, tenantId),
+    ]);
+    return { ...batch, items, events, deliverable: this.isDeliverable(batch, items) };
+  }
+
+  /** 批次节点时间线（旧→新）；办理记录与发卡详情共用同一份证据。 */
+  async issueEvents(batchId: number, tenantId: number) {
+    const repo = this.itemRepo?.manager?.getRepository(AccessCardIssueEvent);
+    if (!repo) return [];
+    return repo.find({
+      where: { batchId, tenantId },
+      order: { createdAt: 'ASC', id: 'ASC' },
+      take: 500,
     });
-    return { ...batch, items, deliverable: this.isDeliverable(batch, items) };
+  }
+
+  /** 追加一条发卡节点记录：每步成功/失败都留时间，重试只追加不覆盖。 */
+  private async recordIssueEvent(manager: EntityManager, input: {
+    tenantId: number; batchId: number; itemId?: number | null; step: string;
+    status: 'started' | 'succeeded' | 'failed' | 'waiting';
+    message?: string | null; detail?: Record<string, unknown>;
+  }) {
+    const repo = manager && typeof manager.getRepository === 'function'
+      ? manager.getRepository(AccessCardIssueEvent)
+      : null;
+    if (!repo) return; // 单元测试桩没有完整 DataSource 时只跳过留痕，不影响业务状态。
+    await repo.save(repo.create({
+      tenantId: input.tenantId,
+      batchId: input.batchId,
+      itemId: input.itemId ?? null,
+      step: input.step,
+      status: input.status,
+      message: input.message ? input.message.slice(0, 500) : null,
+      detail: input.detail ?? {},
+    }));
   }
 
   /** 只重试楼栋门禁控制器下发，不重复写实体卡或旧库人员数据。 */
@@ -4484,7 +4545,117 @@ export class AccessCardIssuanceService {
     item.leaseExpiresAt = null;
     item.updatedBy = user.id;
     await this.itemRepo.save(item);
+    await this.recordIssueEvent(this.itemRepo.manager, {
+      tenantId, batchId, itemId: item.id, step: 'access_retry', status: 'started',
+      message: '操作员手动重试门禁下发', detail: { attempts: item.attempts },
+    });
     return this.getBatch(batchId, user);
+  }
+
+  /**
+   * 门禁主板离线时进入待处理，每小时自动重新排队一次。
+   * 只有“门禁库已写入、控制器回执明确离线”的项才算可自动重试；
+   * 重复卡、标准写卡未知结果等人工核对项不在范围内。
+   */
+  @Interval(3_600_000)
+  async retryOfflineAccessCardsHourly() {
+    try {
+      const count = await this.requeueOfflineAccessCards();
+      if (count > 0) this.logger.log(`门禁主板离线自动重试：已重新排队 ${count} 张卡`);
+    } catch (error) {
+      this.logger.error('门禁主板离线自动重试失败', error as Error);
+    }
+  }
+
+  async requeueOfflineAccessCards(): Promise<number> {
+    const candidates = await this.itemRepo.createQueryBuilder('item')
+      .innerJoinAndSelect('item.batch', 'batch')
+      .where('item.access_status IN (:...statuses)', { statuses: ['needs_operator', 'waiting_retry'] })
+      .andWhere('item.card_status = :cardStatus', { cardStatus: 'card_completed' })
+      .andWhere('batch.status <> :cancelled', { cancelled: 'cancelled' })
+      .getMany();
+    let requeued = 0;
+    for (const item of candidates) {
+      const offlineRows = (item.controllerResults ?? []).filter((row) => row.deviceOffline === true);
+      if (!offlineRows.length) continue;
+      const previousStatus = item.accessStatus;
+      item.accessStatus = 'pending';
+      item.leaseAgentKey = null;
+      item.leaseExpiresAt = null;
+      item.updatedBy = null;
+      await this.itemRepo.save(item);
+      await this.recordIssueEvent(this.itemRepo.manager, {
+        tenantId: item.tenantId, batchId: item.batchId, itemId: item.id,
+        step: 'access_retry_auto', status: 'waiting',
+        message: '门禁主板离线，系统每小时自动重试下发',
+        detail: {
+          previousStatus,
+          offlineBuildings: offlineRows.map((row) => String(row.buildingNo ?? row.buildingId ?? '')),
+          lastError: item.lastErrorMessage,
+        },
+      });
+      requeued += 1;
+    }
+    return requeued;
+  }
+
+  /** 待处理里的门禁发卡事项：门禁/捷顺库未完成或离线等待自动重试。 */
+  async pendingIssues(user: AuthUser, access?: ResolvedAccess) {
+    const tenantId = this.requireTenant(user);
+    const communityIds = scopeCommunityIds(access);
+    if (communityIds?.length === 0) return { rows: [], count: 0 };
+    const qb = this.itemRepo.createQueryBuilder('item')
+      .innerJoinAndSelect('item.batch', 'batch')
+      .where('item.tenant_id = :tenantId', { tenantId })
+      .andWhere('item.card_status = :cardStatus', { cardStatus: 'card_completed' })
+      .andWhere(new Brackets((where) => where
+        .where('item.access_status IN (:...accessStatuses)', { accessStatuses: ['waiting_retry', 'needs_operator'] })
+        .orWhere("(item.access_status = 'pending' AND item.last_error_message IS NOT NULL)")
+        .orWhere('item.legacy_sync_status IN (:...legacyStatuses)', { legacyStatuses: ['waiting_retry', 'conflict'] })))
+      .orderBy('item.updatedAt', 'ASC')
+      .take(200);
+    if (communityIds) qb.andWhere('batch.community_id IN (:...communityIds)', { communityIds });
+    const items = await qb.getMany();
+    const itemIds = items.map((item) => item.id);
+    const eventsRepo = this.itemRepo?.manager?.getRepository(AccessCardIssueEvent);
+    const autoEvents = eventsRepo && itemIds.length
+      ? await eventsRepo.find({
+        where: { tenantId, itemId: In(itemIds), step: 'access_retry_auto' },
+        order: { createdAt: 'DESC', id: 'DESC' },
+      })
+      : [];
+    const lastAutoRetry = new Map<number, Date>();
+    for (const event of autoEvents) {
+      if (event.itemId != null && !lastAutoRetry.has(event.itemId)) lastAutoRetry.set(event.itemId, event.createdAt);
+    }
+    const rows = items.map((item) => {
+      const offline = (item.controllerResults ?? []).some((row) => row.deviceOffline === true);
+      const lastAutoRetryAt = lastAutoRetry.get(item.id) ?? null;
+      return {
+        itemId: item.id,
+        batchId: item.batchId,
+        sequence: item.sequence,
+        roomLabel: item.batch.addressSnapshot,
+        communityId: item.batch.communityId,
+        projectPhase: item.batch.projectPhase,
+        accessSystem: item.batch.accessSystem,
+        accessStatus: item.accessStatus,
+        legacySyncStatus: item.legacySyncStatus,
+        icCardNo: item.icCardNo,
+        wgCardNo: item.wgCardNo,
+        attempts: item.attempts,
+        lastError: item.lastErrorMessage,
+        lastErrorRef: item.lastErrorRef,
+        controllerResults: item.controllerResults ?? [],
+        offlineBuildings: (item.controllerResults ?? []).filter((row) => row.deviceOffline === true).map((row) => String(row.buildingNo ?? row.buildingId ?? '')),
+        cardCompletedAt: item.cardCompletedAt,
+        updatedAt: item.updatedAt,
+        /** 只有真离线的项会由服务端每小时自动重试，页面据此显示下一次自动重试时间。 */
+        nextRetryAt: offline ? new Date((lastAutoRetryAt ?? item.updatedAt).getTime() + 3_600_000) : null,
+        lastAutoRetryAt,
+      };
+    });
+    return { rows, count: rows.length };
   }
 
   /** 开发/验收环境模拟实体卡、二期数据库和控制器全部成功。生产环境不可调用。 */
@@ -5047,6 +5218,27 @@ export class AccessCardIssuanceService {
     item.batch.status = 'needs_operator';
     item.batch.updatedBy = null;
     await this.batchRepo.save(item.batch);
+    await this.recordIssueEvent(this.itemRepo.manager, {
+      tenantId: item.tenantId, batchId: item.batchId, itemId: item.id,
+      step: 'card_write', status: 'failed', message,
+      detail: { reason: 'duplicate_card', errorRef: item.lastErrorRef },
+    });
+  }
+
+  /** 写卡成功后登记真实在用卡，供商铺绑定与在用卡查询；失败不推翻已完成的发卡事实。 */
+  private async registerIssuedAccessCard(item: AccessCardIssueItem, icCardNo: string) {
+    const manager = this.itemRepo?.manager;
+    if (!manager || typeof manager.getRepository !== 'function') return;
+    try {
+      const repo = manager.getRepository(AccessCard);
+      if (await repo.findOne({ where: { tenantId: item.tenantId, cardNo: icCardNo } })) return;
+      await repo.save(repo.create({
+        tenantId: item.tenantId, cardNo: icCardNo, houseId: item.batch?.houseId ?? null,
+        ownerId: null, shopBuildingId: null, cardType: 'standard', externalRef: null, status: 'active',
+      }));
+    } catch (error) {
+      this.logger.warn(`登记在用门禁卡失败（发卡已完成）：${(error as Error).message}`);
+    }
   }
 
   private async nextSimulationIc(tenantId: number): Promise<string> {

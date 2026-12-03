@@ -4,7 +4,9 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { randomBytes } from 'node:crypto';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Brackets, EntityManager, In, IsNull, Not, Repository } from 'typeorm';
 import { AuthUser } from '../../common/current-user.decorator';
@@ -41,6 +43,7 @@ import {
   UpsertBusinessRuleDto,
 } from './dto';
 import { BusinessExecutionService } from './business-execution.service';
+import { AccessCardIssuanceService } from '../access-card-issuance/access-card-issuance.service';
 import { findParkingTarget, PARKING_TARGETS, targetsForCommunity, validateRuleTarget } from './parking-targets';
 import { addDays, addMonthsClamped, renewalWindow } from './business-execution.util';
 import { AccessService } from '../access/access.service';
@@ -87,6 +90,8 @@ export class BusinessService {
     private readonly intakes: VehicleIntakeService,
     @InjectRepository(ParkingPlateTag)
     private readonly tagRepo: Repository<ParkingPlateTag>,
+    /** 门禁卡收费后直接建立真实发卡批次；缺失时退回旧占位逻辑，不让收费失败。 */
+    @Optional() private readonly issuance?: AccessCardIssuanceService,
   ) {}
 
   /** 车牌分类（按哪类收费）：收银台按车牌批量取 */
@@ -1049,10 +1054,10 @@ export class BusinessService {
         snapshot.vehicle = { id: vehicle.id, plateNo: vehicle.plateNo, validUntil: vehicle.validUntil };
       }
     } else if (dto.serviceType === BusinessServiceType.ACCESS_CARD) {
-      const created = await this.issueAccessCards(dto, tenantId, user.id);
+      const cardIssue = await this.issueAccessCards(dto, tenantId, user.id, user, access);
       targetType = 'access_card_batch';
-      targetId = created[0]?.id ?? null;
-      snapshot.cards = created.map((c) => ({ id: c.id, cardNo: c.cardNo }));
+      targetId = cardIssue.batchId;
+      snapshot.cardIssue = cardIssue;
     }
 
     const record = this.txnRepo.create({
@@ -1246,9 +1251,26 @@ export class BusinessService {
     return this.vehicleRepo.save(vehicle);
   }
 
-  private async issueAccessCards(dto: CompleteBusinessDto, tenantId: number, operatorId: number) {
+  /**
+   * 门禁卡收费 → 真实发卡批次：收费成功即入队等待放卡，后续写卡/捷顺登记/门禁下发按批次节点留痕。
+   * 发卡路由没配好时不让收费失败：保留收费事实并把原因写进办理记录，由发卡页补办。
+   */
+  private async issueAccessCards(dto: CompleteBusinessDto, tenantId: number, operatorId: number, user: AuthUser, access?: ResolvedAccess) {
     if (!dto.houseId) throw new BadRequestException('请选择业主房号');
     const quantity = dto.quantity ?? 1;
+    if (this.issuance) {
+      try {
+        const batch = await this.issuance.create({
+          houseId: dto.houseId,
+          quantity,
+          extraBuildingIds: [],
+          idempotencyKey: `sale-${tenantId}-${dto.houseId}-${randomBytes(6).toString('hex')}`,
+        }, user, access);
+        return { batchId: batch.id as number, quantity, error: null as string | null };
+      } catch (error) {
+        return { batchId: null, quantity, error: error instanceof Error ? error.message : '发卡任务创建失败' };
+      }
+    }
     const rows: AccessCard[] = [];
     for (let i = 0; i < quantity; i += 1) {
       rows.push(
@@ -1265,7 +1287,8 @@ export class BusinessService {
         }),
       );
     }
-    return this.cardRepo.save(rows);
+    const saved = await this.cardRepo.save(rows);
+    return { batchId: null as number | null, quantity, error: '当前环境未接入门禁发卡服务，已按旧逻辑登记占位卡号' as string | null, legacyCardIds: saved.map((card) => card.id) };
   }
 
   private async findRule(tenantId: number, ruleId: number, serviceType: BusinessServiceType) {

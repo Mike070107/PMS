@@ -4,6 +4,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import {
   AccessCardAgent,
   AccessCardIssueBatch,
+  AccessCardIssueEvent,
   AccessCardIssueItem,
   AccessCardLegacySnapshot,
   AccessCardLegacyCardCheck,

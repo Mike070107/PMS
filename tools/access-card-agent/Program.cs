@@ -328,6 +328,13 @@ namespace Pms.AccessCardAgent
                     Console.WriteLine("便携版卡片模板已生成：" + args[1]);
                     return 0;
                 }
+                if (args.Length == 4 && args[0] == "--verify-card-profiles")
+                {
+                    var verification = CardProfiles.VerifyEmbedded(args[1], args[2], args[3]);
+                    Console.WriteLine(verification.Report);
+                    Console.WriteLine(verification.Ok ? "结果：内置模板与三份参考 dump 完全一致" : "结果：内置模板与参考 dump 不一致，禁止发布");
+                    return verification.Ok ? 0 : 2;
+                }
                 if (args.Length > 0 && args[0] == "--inspect-card")
                 {
                     PrintCardInspection(CardReader.Inspect(CardProfiles.Load(Path.Combine(root, CardProfiles.ProtectedFileName))));

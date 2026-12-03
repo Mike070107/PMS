@@ -4,6 +4,7 @@ import {useEffect,useRef,useState} from 'react';
 import {request} from '@pms/api-client';import {useNavigate,useSearchParams} from 'react-router-dom';import {useSession} from '@/lib/auth';
 import {dayjs,money,payLabel} from '@/lib/format';import DateInput from '@/components/DateInput';import Icon from '@/components/Icon';
 import '@/styles/records-detail.css';
+import '@/styles/access-door.css';
 import ParkingReversalSheet from '@/components/ParkingReversalSheet';
 
 /** 后端 detail（api-followups 新增）：业务明细；未上线时下面所有字段都按可选处理。 */
@@ -21,6 +22,9 @@ interface TxnDetail {
   amountCents?: number | null; paidAt?: string | null;
   operatorName?: string | null; paymentMethod?: string | null;
   serviceType?: string | null; extra?: Record<string, unknown> | null;
+  /** 门禁卡收费：真实发卡批次与逐节点时间线（服务端按 access_card_issue_events 回传）。 */
+  cardIssue?: { batchId: number | null; quantity: number | null; error: string | null;
+    events: Array<{ step: string; status: string; message: string | null; at: string }> } | null;
 }
 interface ParkingEvent {
  taskId?:number; historyId?:number; timeBasis?:string; kind:string; database?:string; status:string; verified?:boolean; remaining?:number;
@@ -30,6 +34,8 @@ interface ParkingEvent {
 const actions:Record<string,string>={delete_vehicle:'注销车辆',add_vehicle:'新增车辆',renew_vehicle:'车辆续期',change_plate:'变更车牌',rebind_owner:'变更绑定用户',update_garages:'调整车库授权',update_vehicle_type:'修改车辆类型',download_vehicle:'下发设备',sync_vehicle_info:'同步车辆资料',owner_info_update:'更新住户资料'};
 const taskStates:Record<string,string>={observed:'旧库变更记录',completed:'已完成',failed:'失败',cancelled:'已取消',pending:'待执行',running:'执行中'};
 const garages:Record<string,string>={main:'二期大车库',civil:'人防车库',phase1:'一期地面车库',phase2:'二期地面车库'};
+const CARD_STEP_CN:Record<string,string>={created:'建立发卡任务',card_inspect:'识别卡片',card_write:'写入实卡',legacy_sync:'捷顺库登记',access_db:'写入门禁库',access_grant:'授权楼栋下发',access_retry:'手动重试下发',access_retry_auto:'离线自动重试'};
+const CARD_STEP_STATUS_CN:Record<string,string>={succeeded:'成功',failed:'失败',waiting:'等待重试',started:'执行中'};
 interface Txn{operation?:ParkingEvent;id:number;txnNo:string;serviceType:string;status:string;amountCents:number;paymentMethod:string|null;createdAt:string;collectionDate?:string;externalSyncStatus:string;address?:string;plateNo?:string;cashier?:string;detail?:TxnDetail|null;canReverse?:boolean;reversedByTxnNo?:string|null;reversal?:{originalTxnNo:string;reason:string;reviewValidity?:boolean}|null;}
 function backdatedCollection(t: Pick<Txn,'collectionDate'|'createdAt'>) {
   return t.collectionDate && t.collectionDate !== formatBeijingDateTime(t.createdAt, 'YYYY-MM-DD') ? t.collectionDate : null;
@@ -201,6 +207,26 @@ export default function Records(){
         ['申请人',review.requestedBy],['申请时间',auditDate(review.requestedAt)],['审批人',review.decidedBy],['审批时间',auditDate(review.decidedAt)],['审批意见',review.decisionReason]].map(([k,v])=><div className="rec-detail-item" key={k}><span>{k}</span><b>{v||missing}</b></div>)}</div>
     </section>}
     {renderParkingOperations(t)}
+    {t.detail?.cardIssue ? <section className="rec-detail-extra" aria-label="门禁发卡进度">
+      <b>门禁发卡</b>
+      {t.detail.cardIssue.batchId ? <span className="muted"> · 任务 #{t.detail.cardIssue.batchId}{t.detail.cardIssue.quantity ? ` · ${t.detail.cardIssue.quantity} 张` : ''}</span> : null}
+      {t.detail.cardIssue.error ? <p className="rec-operation-note" role="alert">未建立发卡任务：{t.detail.cardIssue.error}</p> : null}
+      {(t.detail.cardIssue.events ?? []).length ? (
+        <div className="ac-log-list" data-testid="record-card-timeline">
+          {(t.detail.cardIssue.events ?? []).map((event, index) => (
+            <div key={`${event.at}-${event.step}-${index}`} className={`ac-log-line ${event.status === 'succeeded' ? 'ok' : event.status === 'failed' ? 'dang' : 'warn'}`} data-step={event.step} data-status={event.status}>
+              <span className="ac-log-time">{formatBeijingDateTime(event.at, 'YYYY-MM-DD HH:mm')}</span>
+              <span className="ac-log-sep">·</span>
+              <span className="ac-log-op">{CARD_STEP_CN[event.step] || event.step}</span>
+              <span className="ac-log-sep">·</span>
+              <span className="ac-log-status">{CARD_STEP_STATUS_CN[event.status] || event.status}</span>
+              <span className="ac-log-sep">·</span>
+              <span className="ac-log-detail" title={event.message || ''}>{event.message || ''}</span>
+            </div>
+          ))}
+        </div>
+      ) : t.detail.cardIssue.batchId ? <div className="muted">发卡任务已建立，等待放卡后记录节点。</div> : null}
+    </section> : null}
     {!!t.detail?.tasks?.length&&<section className="rec-detail-extra"><b>关联现场任务</b>{t.detail.tasks.map(op=><div key={op.taskId} className="rec-operation-note">#{op.taskId} · {actions[op.kind]||'车辆操作'} · {taskStates[op.status]||'未记录'}{op.completedAt?' · '+formatBeijingDateTime(op.completedAt,'YYYY-MM-DD HH:mm:ss'):''}{op.deviceVerification==='confirmed'?' · 设备已确认':''}{op.retryChannels?.length?' · 补发机号 '+op.retryChannels.join('、'):''}</div>)}</section>}
      {extra.length?(
      <div className="rec-detail-extra">

@@ -4,7 +4,8 @@ import { formatBeijingDateTime } from '@pms/shared-types';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { accessCardIssuance, request } from '@pms/api-client';
-import type { AccessCardReadiness } from '@pms/api-client';
+import type { AccessCardPendingIssue, AccessCardReadiness } from '@pms/api-client';
+import { accessStatusLabel, legacyStatusLabel } from '@/lib/access-card-status';
 import { dayjs } from '@/lib/format';
 import Icon from '@/components/Icon';
 import type { IconName } from '@/components/Icon';
@@ -117,6 +118,20 @@ export default function Pending() {
     return () => { alive = false; clearInterval(timer); window.removeEventListener('focus', loadIntakes); };
   }, [canViewIntakes, intakeRefresh]);
   const canViewFamily = ['family-cars', 'family-cars-approve', 'app:family-car-approve', 'app:approve-business-manager'].some(key => can(key, 'view'));
+  // 门禁发卡待处理：门禁主板离线后服务端每小时自动重试，这里展示原单与下一次重试时间。
+  const [cardIssues, setCardIssues] = useState<AccessCardPendingIssue[] | null>(null);
+  const [cardIssuesError, setCardIssuesError] = useState('');
+  useEffect(() => {
+    let alive = true;
+    const loadCardIssues = () => {
+      accessCardIssuance.pendingIssues()
+        .then((result) => { if (alive) { setCardIssues(Array.isArray(result?.rows) ? result.rows : []); setCardIssuesError(''); } })
+        .catch((error) => { if (alive) setCardIssuesError(error instanceof Error && error.message ? error.message : '门禁发卡待办读取失败'); });
+    };
+    void loadCardIssues();
+    const timer = setInterval(loadCardIssues, 30000);
+    return () => { alive = false; clearInterval(timer); };
+  }, []);
   type ReviewGroup = { status: string; label: string; total: number; rows: { id: number; plate: string; roomKey: string; latestAction?: ActionSummary; lastError?: string | null }[] };
   const [familyGroups, setFamilyGroups] = useState<ReviewGroup[]>([]);
   const [familyError, setFamilyError] = useState('');
@@ -259,7 +274,7 @@ export default function Pending() {
     { icon: 'check' as IconName, tone: 'amber', v: groups.dry.length, section: 'dry', k: '演练待正式写入' },
     { icon: 'cpu' as IconName, tone: 'red', v: badAgents.length + (deliyunDown ? 1 : 0), section: 'devices', k: '设备 / 助手异常' },
   ];
-  const hasAny = plateReviews.length || plateError || executionError || reviewError || deviceError || txns === null || ready === null || (canViewFamily && (!familyLoaded || familyError || familyGroups.some(group => group.total))) || (canViewIntakes && (intakeLoading || intakeError || intakes?.length || awaitingPayment.length || awaitingSubmission.length)) || groups.review.length || groups.docs.length || groups.needHand.length || groups.inFlight.length || groups.dry.length || badAgents.length || deliyunDown;
+  const hasAny = plateReviews.length || plateError || executionError || reviewError || deviceError || txns === null || ready === null || (canViewFamily && (!familyLoaded || familyError || familyGroups.some(group => group.total))) || (canViewIntakes && (intakeLoading || intakeError || intakes?.length || awaitingPayment.length || awaitingSubmission.length)) || groups.review.length || groups.docs.length || groups.needHand.length || groups.inFlight.length || groups.dry.length || badAgents.length || deliyunDown || (cardIssues?.length ?? 0) || cardIssuesError;
 
   const row = (t: Txn) => {
     const s = ST[t.externalSyncStatus] || ST.queued;
@@ -328,6 +343,28 @@ export default function Pending() {
 
       {(executionError || reviewError || deviceError) && <p role="alert">部分待办读取失败：{[executionError && '收款执行', reviewError && '经理审核', deviceError && '设备状态'].filter(Boolean).join('、')}。<button className="btn sm" onClick={load}>重新读取</button></p>}
       {plateError && <p role="alert">换牌待办：{plateError}</p>}
+      {cardIssuesError && <p role="alert">门禁发卡待办：{cardIssuesError}<button className="btn sm" style={{ marginLeft: 10 }} onClick={() => nav('/access-cards')}>去发卡页查看</button></p>}
+      {cardIssues?.length ? <section id="pending-access-cards" aria-label="门禁发卡待处理">
+        <div className="secTitle"><Icon name="key" size={18} style={{ color: 'var(--warn)' }} />门禁发卡待处理</div>
+        <p className="muted">门禁主板离线时卡片已写入并登记，权限下发会每小时自动重试；已成功的步骤不会重做。</p>
+        {cardIssues.map((issue) => {
+          const access = accessStatusLabel(issue.accessStatus, issue.controllerResults ?? []);
+          const legacy = legacyStatusLabel(issue.legacySyncStatus);
+          return (
+            <div className="pendRow" key={`access-${issue.itemId}`} style={{ flexWrap: 'wrap' }}>
+              <div className="pm" style={{ flex: '1 1 240px', minWidth: 0, overflowWrap: 'anywhere' }}>
+                <b>{issue.roomLabel} · 第 {issue.sequence} 张 <span className={`tag ${access.tone}`}>{access.text}</span></b>
+                <div className="pending-next">下一步 · {issue.offlineBuildings.length
+                  ? `门禁主板离线（${issue.offlineBuildings.join('、')} 号楼），系统每小时自动重试下发，无需重复写卡`
+                  : '核对失败原因，在发卡页只重试未完成步骤'}</div>
+                <small>IC {issue.icCardNo || '—'}{issue.wgCardNo ? ` · WG ${issue.wgCardNo}` : ''} · 捷顺 {legacy.text} · 尝试 {issue.attempts} 次{issue.lastAutoRetryAt ? ` · 上次自动重试 ${formatBeijingDateTime(issue.lastAutoRetryAt, 'MM-DD HH:mm')}` : ''}{issue.nextRetryAt ? ` · 下次自动重试 ${formatBeijingDateTime(issue.nextRetryAt, 'MM-DD HH:mm')}` : ''}</small>
+                {issue.lastError ? <small style={{ color: 'var(--dang)' }}>{issue.lastError}</small> : null}
+              </div>
+              <button className="btn sm" style={{ marginLeft: 'auto' }} onClick={() => nav('/access-cards')}>去发卡页查看</button>
+            </div>
+          );
+        })}
+      </section> : null}
       {canViewFamily && familyError && <p role="alert">{familyError} <button className="btn sm" onClick={() => setIntakeRefresh(n => n + 1)}>重试</button></p>}
       {canViewFamily && !familyLoaded && !familyError && <Loading />}
       {plateReviews.some(r=>r.status==='failed') || groups.needHand.length || familyGroup('blocked')?.total ? <><div id="pending-manual" className="secTitle"><Icon name="alert" size={18} style={{ color: 'var(--dang)' }} />需人工处理</div>{groups.needHand.map(row)}{familyRows('blocked')}{plateRows('failed')}</> : null}

@@ -546,6 +546,12 @@ export class AccessCardIssuanceController {
     return this.service.retryHistoryAuthorization(id, user, access);
   }
 
+  @Get('batches/pending')
+  @RequirePermission('business', 'view')
+  pendingIssues(@CurrentUser() user: AuthUser, @CurrentAccess() access: ResolvedAccess) {
+    return this.service.pendingIssues(user, access);
+  }
+
   @Get('batches/:id')
   @RequirePermission('business', 'view')
   getBatch(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
