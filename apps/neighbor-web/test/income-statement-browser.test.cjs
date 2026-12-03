@@ -14,6 +14,7 @@ test('每日泊位购卡逐页核对、换日、跨页导出，与分项收入�
  try {
   for(const daily of [true,false]){
    const page=await browser.newPage({viewport:{width:960,height:800}});
+   page.setDefaultTimeout(15000);
    await page.setContent('<div id="app"></div>');
    await page.evaluate(d=>{window.daily=d;window.fixture=({url,query,data})=>{
     if(url.includes('details/queries'))return {status:'completed',rows:[{database:data.database,fields:{kind:'summary',count:0,amountCents:0}}]};
@@ -21,12 +22,17 @@ test('每日泊位购卡逐页核对、换日、跨页导出，与分项收入�
     return {total:n,amountCents:n*15000,rows:!query.page?[]:Array.from({length:Math.min(20,Math.max(0,n-(query.page-1)*20))},(_,i)=>({paidAt:query.date,amountCents:15000,period:'2026-12-01 至 2026-12-31',plate:'车牌'+((query.page-1)*20+i+1),address:'2/301'}))};
    }},daily);
    await page.addScriptTag({content:built.outputFiles[0].text});
-   if(!daily)await page.getByRole('button',{name:'21 笔'}).click();
+   await page.locator('#statement-detail thead th').first().waitFor();
+   if(daily)assert.deepEqual(await page.locator('#statement-detail thead th').allTextContents(),['序号','车牌号','续费月份','金额（元）','室号']);
+   if(!daily){ const table=page.getByRole('table').first(); assert.deepEqual(await table.locator('thead th').allTextContents(),['项目','MIS 笔数','MIS 金额','本系统笔数','本系统金额','差额']); const berth=table.getByRole('row').filter({hasText:'泊位费'}); await berth.getByRole('link',{name:'21 笔'}).click(); assert.match(await berth.locator('td').last().innerText(),/3,150\.00/); }
    await page.getByText('车牌1',{exact:true}).waitFor();
    await page.getByRole('button',{name:'下一页'}).click();
-   await page.getByText('车牌21',{exact:true}).waitFor();
+   await page.getByText('车牌11',{exact:true}).waitFor();
+   await page.getByRole('button',{name:'下一页'}).click();await page.getByText('车牌21',{exact:true}).waitFor();
+   for(const size of ['50','100']){await page.getByRole('combobox').selectOption(size);assert.equal(await page.locator('#statement-detail tbody tr').count(),21);assert.equal(await page.getByRole('button',{name:'下一页'}).isDisabled(),true);}
    const event=page.waitForEvent('download');await page.getByRole('button',{name:'导出 Excel'}).click();
    const dl=await event;const {Workbook}=require('exceljs');const wb=new Workbook();await wb.xlsx.readFile(await dl.path());
+   if(daily)assert.equal(wb.worksheets[0].getRow(2).getCell(3).value,'续费月份');
    assert.equal(wb.worksheets[0].rowCount,24);
    assert.equal(wb.worksheets[0].getRow(24).getCell(daily?4:7).value,3150);
    if(daily){await page.locator('input').click();await page.locator('.ant-picker-cell-in-view:not(.ant-picker-cell-selected) .ant-picker-cell-inner').first().click();await page.getByText('车牌1',{exact:true}).waitFor();}
