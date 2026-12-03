@@ -31,26 +31,27 @@ class PrintLedger:
             db.execute("CREATE TABLE IF NOT EXISTS spool(number TEXT PRIMARY KEY, device TEXT, job INTEGER)")
             # 未取得作业号的占位即结果未知，进程重启也保留。
 
-    def submit(self, number, raw, device_info, send, driver_test):
+    def submit(self, number, raw, device_info, send, driver_test, *, reprint_id=None):
+        key = number if reprint_id is None else f"reprint:{number}:{reprint_id}"
         with closing(sqlite3.connect(self.path, timeout=10)) as db:
             with db:
                 db.execute("BEGIN IMMEDIATE")
-                old = db.execute("SELECT device,job FROM spool WHERE number=?", (number,)).fetchone()
+                old = db.execute("SELECT device,job FROM spool WHERE number=?", (key,)).fetchone()
                 if old:
                     device, job = old
                     if job is None:
                         raise RuntimeError("已尝试送印，请核对 Windows 打印队列")
                     return dict(state="spooled", device=device, job=job, driverTest=driver_test)
                 device = device_info()["name"]
-                db.execute("INSERT INTO spool(number,device) VALUES(?,?)", (number, device))
+                db.execute("INSERT INTO spool(number,device) VALUES(?,?)", (key, device))
             try:
                 job = send(raw, device, number, driver_test=driver_test)
             except PrinterUnavailable:
                 with db:
-                    db.execute("DELETE FROM spool WHERE number=?", (number,))
+                    db.execute("DELETE FROM spool WHERE number=?", (key,))
                 raise
             with db:
-                db.execute("UPDATE spool SET job=? WHERE number=?", (job, number))
+                db.execute("UPDATE spool SET job=? WHERE number=?", (job, key))
             return dict(state="spooled", device=device, job=job, driverTest=driver_test)
 
 
@@ -59,7 +60,7 @@ class CashierPrinter(BaseHTTPRequestHandler):
         pass
 
     def trusted(self):
-        return (self.path == "/invoice" and self.headers.get("Host") == "127.0.0.1:18759"
+        return (self.path in ("/invoice", "/reprint") and self.headers.get("Host") == "127.0.0.1:18759"
                 and self.headers.get("Origin") in self.server.origins)
 
     def reply(self, status, payload=None):
@@ -69,7 +70,7 @@ class CashierPrinter(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Origin", self.headers["Origin"])
             self.send_header("Vary", "Origin")
             self.send_header("Access-Control-Allow-Methods", "POST")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Invoice-Number")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Invoice-Number, X-Reprint-Id")
             self.send_header("Access-Control-Allow-Private-Network", "true")
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
@@ -90,6 +91,11 @@ class CashierPrinter(BaseHTTPRequestHandler):
                 return self.reply(400, {"message": "原票格式或大小不符合要求"})
             self.connection.settimeout(20)
             number = self.headers.get("X-Invoice-Number", "")
+            reprint_id = None
+            if self.path == "/reprint":
+                reprint_id = self.headers.get("X-Reprint-Id", "")
+                if not re.fullmatch(r"[0-9a-f]{32}", reprint_id):
+                    return self.reply(400, {"message": "补打作业标识无效"})
             raw = self.rfile.read(length)
             if len(raw) != length:
                 raise ValueError("原票传输不完整")
@@ -98,7 +104,7 @@ class CashierPrinter(BaseHTTPRequestHandler):
             except (ValueError, RuntimeError) as exc:
                 return self.reply(400, {"message": str(exc)})
             driver_test = self.headers["Origin"] in self.server.test_origins
-            result = self.server.ledgers[driver_test].submit(number, raw, default_device, send_original, driver_test)
+            result = self.server.ledgers[driver_test].submit(number, raw, default_device, send_original, driver_test, reprint_id=reprint_id)
         except PrinterUnavailable as exc:
             return self.reply(503, {"message": str(exc)})
         except RuntimeError:

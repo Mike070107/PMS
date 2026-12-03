@@ -52,10 +52,11 @@ def send_original(raw, expected_device, number, *, driver_test):
         handle = win32print.OpenPrinter(name)
         try:
             mode = win32print.GetPrinter(handle,2)["pDevMode"]
-            mode.Fields |= win32con.DM_COLOR | win32con.DM_ORIENTATION | win32con.DM_PAPERSIZE
+            mode.Copies = 1
+            mode.Fields |= win32con.DM_COPIES | win32con.DM_COLOR | win32con.DM_ORIENTATION | win32con.DM_PAPERSIZE
             mode.Fields &= ~(win32con.DM_PAPERWIDTH | win32con.DM_PAPERLENGTH)
             mode.Color, mode.Orientation, mode.PaperSize = win32con.DMCOLOR_MONOCHROME, win32con.DMORIENT_PORTRAIT, win32con.DMPAPER_A4
-            if win32print.DocumentProperties(0,handle,name,mode,mode,10) < 0 or mode.PaperSize != win32con.DMPAPER_A4 or mode.Orientation != win32con.DMORIENT_PORTRAIT:
+            if win32print.DocumentProperties(0,handle,name,mode,mode,10) < 0 or mode.Copies != 1 or mode.PaperSize != win32con.DMPAPER_A4 or mode.Orientation != win32con.DMORIENT_PORTRAIT:
                 raise PrinterUnavailable("驱动未接受 A4 竖向设置")
             dc = win32ui.CreateDCFromHandle(win32gui.CreateDC("WINSPOOL",name,mode))
             try:

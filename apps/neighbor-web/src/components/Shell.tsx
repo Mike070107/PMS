@@ -40,6 +40,7 @@ export const NAV: NavItem[] = [
   { key: 'berth-purchases', name: '泊位费购卡清单', icon: 'receipt', to: '/berth-purchases', permissionKey: 'fees', group: '总览' },
   { key: 'meters', name: '抄表管理', rail: '抄表', icon: 'flow', to: '/meters', permissionKey: 'meters', group: '收费' },
   { key: 'apartment', name: '公寓收费台', rail: '公寓', icon: 'building', to: '/apartment', permissionKey: 'apartment-cashier', group: '收费' },
+  { key: 'historical-invoice', name: '历史原票补打', rail: '原票补打', icon: 'receipt', to: '/historical-invoice', permissionKey: 'business', group: '收费' },
   { key: 'invoice-account', name: '开票账号配置', rail: '开票账号', icon: 'gear', to: '/invoice-account', permissionKey: 'settings', group: '收费' },
   { key: 'cashier', name: '收银台', rail: '收银台', icon: 'cash', to: '/cashier', group: '收费' },
   { key: 'vehicles', name: '车辆管理', rail: '车辆', icon: 'car', to: '/vehicles', group: '车辆管理' },
@@ -83,7 +84,7 @@ export const NAV: NavItem[] = [
  *  例外：用户要求把「分析」「统计」合并成「统计分析」菜单分组（纯前端菜单展示，权限分组仍为「分析」）。 */
 export const GROUPS: Array<{ title: string; keys: string[]; icon: IconName; tone: string }> = [
   { title: '总览', keys: ['today','reconciliation','berth-purchases'], icon: 'today', tone: 'green' },
-  { title: '收费办理', keys: ['cashier', 'invoice-account', 'meters', 'apartment', 'bills', 'standards', 'apartment-standards', 'pending', 'records'], icon: 'wallet', tone: 'blue' },
+  { title: '收费办理', keys: ['cashier', 'historical-invoice', 'invoice-account', 'meters', 'apartment', 'bills', 'standards', 'apartment-standards', 'pending', 'records'], icon: 'wallet', tone: 'blue' },
   { title: '车辆管理', keys: ['vehicles', 'plates', 'family-cars', 'garage-main', 'garage-civil'], icon: 'car', tone: 'slate' },
   { title: '门禁管理', keys: ['access-cards', 'access-devices', 'access-staff', 'access-orbit'], icon: 'key', tone: 'blue' },
   { title: '报修养护', keys: ['work-orders', 'maint', 'notes'], icon: 'wrench', tone: 'orange' },
