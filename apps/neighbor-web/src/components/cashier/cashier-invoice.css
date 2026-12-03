@@ -1,0 +1,48 @@
+.cashier-invoice{box-sizing:border-box;width:min(1020px,calc(100vw - 24px));max-height:calc(100dvh - 24px);border:1px solid var(--line,#cbdad8);padding:0;border-radius:12px;background:var(--panel,#fff);color:var(--ink,#193b3b);box-shadow:0 18px 56px #16333336}
+.cashier-invoice[open]{display:flex;flex-direction:column}
+.cashier-invoice::backdrop{background:#18323975}
+.cashier-invoice.ci-ask{width:min(400px,calc(100vw - 24px))}
+.ci-head,.cashier-invoice main,.cashier-invoice footer{padding:14px 20px}
+.ci-head{border-bottom:1px solid #dae6e3}
+.ci-head h2{margin:0;font-size:20px;color:var(--acc-t,#146c66)}
+.cashier-invoice main{min-height:0;overflow:auto;overscroll-behavior:contain}
+.cashier-invoice footer{flex:none;border-top:1px solid #dae6e3;display:flex;justify-content:flex-end;align-items:center;gap:12px;flex-wrap:wrap;padding-bottom:max(14px,env(safe-area-inset-bottom))}
+.cashier-invoice fieldset{margin:12px 0;padding:10px 14px 14px;border:1px solid #cbdcd8;min-width:0}
+.cashier-invoice legend,.ci-lines h3{font-size:15px;font-weight:650}
+.ci-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.ci-grid label{display:block}
+.ci-grid input{display:block;width:100%;min-width:0;height:38px;font:inherit;background:white;color:inherit;border:1px solid #a9bdb8;border-radius:5px;padding:5px 9px}
+.ci-grid input[aria-invalid=true]{border-color:#b43028}
+.ci-grid small{color:#ab3127}
+.ci-check{display:inline-flex;align-items:center;gap:6px;min-height:34px}
+.ci-check input{width:17px;height:17px;accent-color:#15766e}
+.ci-overview{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;overflow-wrap:anywhere}
+.ci-lines h3,.ci-lines p{margin:4px 0}
+.ci-lines b{font-variant-numeric:tabular-nums}
+.ci-name{position:relative}
+.ci-name ul{position:absolute;z-index:2;top:62px;left:0;margin:0;padding:0;max-height:170px;overflow:auto;width:100%;background:white;border:1px solid #a7bbb6;box-shadow:0 4px 12px #17383225;list-style:none}
+.ci-name li{padding:6px 9px;cursor:pointer;overflow-wrap:anywhere}
+.ci-name li:hover,.ci-name li[aria-selected=true]{background:#fff3cf}
+.ci-name li span{display:block;font-size:12px;color:#506560}
+.cashier-invoice [role=status]:empty{display:none}
+@media(max-width:550px){.ci-grid{grid-template-columns:1fr}
+.cashier-invoice footer{gap:8px}
+.ci-head,.cashier-invoice main,.cashier-invoice footer{padding:10px 12px}
+}
+
+.cashier-invoice .ci-head { text-align:center; }
+.cashier-invoice:not(.ci-ask) .ci-head h2 { display:inline-block; border-bottom:3px double #2b999a; padding:0 18px 3px; }
+.ci-parties { display:grid; grid-template-columns:3fr 2fr; column-gap:12px; }
+.ci-seller dl { margin:8px 0; }
+.ci-seller dt { color:#506560; font-size:13px; }
+.ci-seller dd { margin:3px 0 10px; overflow-wrap:anywhere; }
+.cashier-invoice details { margin-top:8px; }
+.ci-table-wrap { overflow-x:auto; }
+.ci-lines table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+.ci-lines th,.ci-lines td { padding:7px 9px; border:1px solid #ccddda; text-align:right; white-space:nowrap; }
+.ci-lines th { background:#217d80; color:white; font-weight:500; }
+.ci-lines th:first-child,.ci-lines td:first-child { text-align:left; }
+.ci-totals { display:flex; justify-content:flex-end; gap:6px 18px; flex-wrap:wrap; padding:9px; background:#f3f8f7; }
+.ci-totals b { color:#915021; }
+.ci-note { padding:6px 9px; }
+@media(max-width:680px) { .ci-parties { grid-template-columns:1fr; } .ci-seller dl { display:grid; grid-template-columns:max-content 1fr; gap:4px 10px; } .ci-seller dd { margin:0; } .ci-grid { grid-template-columns:1fr; } }

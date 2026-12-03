@@ -18,6 +18,8 @@ export function configure(c: RequestConfig) {
 }
 
 export interface RequestOptions {
+  /** Web 端读取已鉴权的二进制原件。 */
+  responseType?: 'blob';
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   url: string;
   data?: any;
@@ -223,6 +225,7 @@ async function requestViaFetch<T>(
     } catch {}
     throw new ApiError(res.status, msg, res.status);
   }
+  if (opts.responseType === 'blob') return await res.blob() as T;
   const body = await res.json().catch(() => null);
   return unwrap(body);
 }

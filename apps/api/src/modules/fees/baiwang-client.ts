@@ -81,6 +81,17 @@ export class BaiwangClient {
         (typeof r.data === 'number' && !Number.isSafeInteger(r.data))) throw unavailable();
     return String(r.data);
   }
+  async customers(tenant:number,name:string):Promise<{name:string;taxId:string}[]> {
+    await this.seller(tenant);
+    const r=await this.json(this.session(tenant),'/ykp/khgl/queryKhList.do',{pageNo:1,pageSize:10,khmc:name,id:''});
+    if(r.code!==0||!Array.isArray(r.data?.data))throw unavailable();
+    const unique=new Map<string,{name:string;taxId:string}>();
+    for(const row of r.data.data){
+      const customer=String(row.khmc??'').trim(),taxId=String(row.nsrsbh??'').trim().toUpperCase();
+      if(customer.includes(name)&&/^(?:[A-Z0-9]{15}|[A-Z0-9]{17,18}|[A-Z0-9]{20})$/.test(taxId))unique.set(customer+'|'+taxId,{name:customer,taxId});
+    }
+    return [...unique.values()].slice(0,10);
+  }
   async submit(tenant: number, id: string, invoice: ReturnType<typeof buildOrdinaryInvoice>) {
     if (this.settings(tenant).issuingEnabled !== true) throw new ServiceUnavailableException('本租户未启用正式开具');
     const result = await this.json(this.session(tenant),'/ykp/elec/applyElecInvoice.do',{...invoice,id});

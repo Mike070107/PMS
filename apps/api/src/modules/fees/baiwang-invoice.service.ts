@@ -7,6 +7,16 @@ import { FeesService } from './fees.service';
 import { BaiwangClient } from './baiwang-client';
 import { buildOrdinaryInvoice, InvoiceBuyer, Seller } from './baiwang-invoice';
 import { fetchOriginal } from './baiwang-original';
+import { BusinessTransaction } from '../../entities/business-transaction.entity';
+import { scopeCommunityIds } from '../access/scope.util';
+import { cashierCharge } from './cashier-invoice';
+
+type Source = string | number;
+function receiptKey(source: Source) {
+  if(typeof source==='number')return '@cashier:'+source;
+  if(source.startsWith('@cashier:'))throw new BadRequestException('请从原收款单操作');
+  return source;
+}
 
 export function invoiceTenant(user: AuthUser) {
   if (!user.tenantId) throw new ForbiddenException('需要当前租户身份');
@@ -23,7 +33,45 @@ function status(row: Order) {
 export class BaiwangInvoiceService {
   constructor(private readonly fees: FeesService, private readonly client: BaiwangClient, private readonly db: DataSource) {}
 
-  private async draft(receipt: string, buyer: InvoiceBuyer, tenant: number, access: ResolvedAccess, seller: Seller, em?: EntityManager) {
+  private async transaction(id:number,tenant:number,access:ResolvedAccess,em?:EntityManager){
+    if(!access||!Number.isSafeInteger(id)||id<1)throw new ForbiddenException('收款单不可访问');
+    const row=await (em??this.db.manager).findOne(BusinessTransaction,{where:{id,tenantId:tenant},...(em?{lock:{mode:'pessimistic_write' as const}}:{})});
+    const scope=scopeCommunityIds(access);
+    if(!row||!['mis_property','mis_berth','access_card'].includes(row.serviceType)||(scope&&(!row.communityId||!scope.includes(row.communityId))))
+      throw new NotFoundException('收款单不存在或不在当前范围');
+    const page=String(row.serviceType)==='access_card'?'business':'fees';
+    if(!access.isPlatformAdmin&&!access.pages[page]?.edit)throw new ForbiddenException('缺少本类收款的办理权限');
+    return row;
+  }
+  private async accessSource(source:Source,tenant:number,access:ResolvedAccess){
+    if(typeof source==='number')await this.transaction(source,tenant,access);
+    else await this.fees.loadReceipt(tenant,receiptKey(source),access);
+  }
+  async defaults(id:number,user:AuthUser,access:ResolvedAccess){
+    const tenant=invoiceTenant(user),row=await this.transaction(id,tenant,access);
+    const charge=cashierCharge(row);
+    const [house]=await this.db.query(`SELECT h.room_no,b.lane,b.building_no,u.unit_no FROM houses h
+      JOIN buildings b ON b.id=h.building_id AND b.tenant_id=h.tenant_id LEFT JOIN units u ON u.id=h.unit_id AND u.tenant_id=h.tenant_id
+      WHERE h.id=$1 AND h.tenant_id=$2`,[row.houseId,tenant]);
+    const room=house?[house.lane,house.building_no,house.unit_no,house.room_no].filter(Boolean).join('-'):'';
+    const order=await this.row(tenant,receiptKey(id));
+    return {room,project:charge.project,note:charge.note,amountCents:row.amountCents,txnNo:row.txnNo,order:order?status(order):null};
+  }
+  async customers(id:number,keyword:string,user:AuthUser,access:ResolvedAccess){
+    const tenant=invoiceTenant(user);
+    await this.transaction(id,tenant,access);
+    if(typeof keyword!=='string'||!keyword.trim()||keyword.length>100)return [];
+    return this.client.customers(tenant,keyword.trim());
+  }
+  private async draft(source: Source, buyer: InvoiceBuyer, tenant: number, access: ResolvedAccess, seller: Seller, em?: EntityManager) {
+    const receipt=receiptKey(source);
+    if(typeof source==='number'){
+      const row=await this.transaction(source,tenant,access,em),charge=cashierCharge(row),catalog=this.client.settings(tenant).catalog;
+      if(charge.items.some(i=>catalog[i.feeCode]?.spmc!==charge.project))throw new BadRequestException('请核对百旺商品映射：'+charge.project);
+      const invoice=buildOrdinaryInvoice(charge.items,{...buyer,note:charge.note},seller,catalog);
+      const hash=createHash('sha256').update(JSON.stringify([tenant,receipt,row.txnNo,invoice])).digest('hex');
+      return {invoice,hash};
+    }
     const bills = await this.fees.loadReceipt(tenant,receipt,access,em);
     if (bills.some(b => b.status !== 'paid' || !b.paidAt || b.originalReceiptNo || b.reversalReceiptNo || b.invoiceNo))
       throw new ConflictException('收据含未实收、已红冲或已开票明细');
@@ -33,18 +81,19 @@ export class BaiwangInvoiceService {
     const hash = createHash('sha256').update(JSON.stringify([tenant,receipt,bills.map(b=>b.id),invoice])).digest('hex');
     return {invoice,hash};
   }
-  async preview(receipt: string,buyer: InvoiceBuyer,user: AuthUser,access: ResolvedAccess) {
+  async preview(receipt: Source,buyer: InvoiceBuyer,user: AuthUser,access: ResolvedAccess) {
     const tenant = invoiceTenant(user);
-    await this.fees.loadReceipt(tenant,receipt,access);
+    await this.accessSource(receipt,tenant,access);
     const seller = await this.client.seller(tenant);
     return this.draft(receipt,buyer,tenant,access,seller);
   }
   private async row(tenant: number,receipt: string,em = this.db.manager): Promise<Order | undefined> {
     return (await em.query('SELECT * FROM baiwang_invoice_orders WHERE tenant_id=$1 AND receipt_no=$2',[tenant,receipt]))[0];
   }
-  async confirm(receipt: string,buyer: InvoiceBuyer,hash: string,user: AuthUser,access: ResolvedAccess) {
+  async confirm(source: Source,buyer: InvoiceBuyer,hash: string,user: AuthUser,access: ResolvedAccess) {
     const tenant = invoiceTenant(user);
-    await this.fees.loadReceipt(tenant,receipt,access);
+    const receipt=receiptKey(source);
+    await this.accessSource(source,tenant,access);
     const prior = await this.row(tenant,receipt);
     const existing = (row: Order) => {
       if (row.draft_hash !== hash) throw new ConflictException('本收据已有开票订单，请回查原订单');
@@ -54,7 +103,7 @@ export class BaiwangInvoiceService {
     if (this.client.settings(tenant).issuingEnabled !== true) throw new ServiceUnavailableException('本租户未启用正式开具');
     const seller = await this.client.seller(tenant);
     const reservation = await this.db.transaction(async em => {
-      const draft = await this.draft(receipt,buyer,tenant,access,seller,em);
+      const draft = await this.draft(source,buyer,tenant,access,seller,em);
       if (hash !== draft.hash) throw new ConflictException('预览或收费内容已变化，请重新核对');
       const current = await this.row(tenant,receipt,em);
       if (current) return {previous:existing(current)};
@@ -74,9 +123,10 @@ export class BaiwangInvoiceService {
     await this.db.query("UPDATE baiwang_invoice_orders SET state=$3, updated_at=now() WHERE tenant_id=$1 AND receipt_no=$2 AND state='pending'",[tenant,receipt,state]);
     return status((await this.row(tenant,receipt))!);
   }
-  private async authorized(receipt: string,user: AuthUser,access: ResolvedAccess) {
+  private async authorized(source: Source,user: AuthUser,access: ResolvedAccess) {
     const tenant = invoiceTenant(user);
-    await this.fees.loadReceipt(tenant,receipt,access);
+    const receipt=receiptKey(source);
+    await this.accessSource(source,tenant,access);
     const row = await this.row(tenant,receipt);
     if (!row) throw new NotFoundException('本收据暂无百旺开票订单');
     return {tenant,row};
@@ -84,17 +134,21 @@ export class BaiwangInvoiceService {
   private expected(row: Order, number: string, day: string) {
     return {number,day,buyer:row.buyer,buyerTaxId:row.buyer_tax_id,sellerTaxId:row.seller_tax_id,amountCents:Number(row.amount_cents)};
   }
-  async reconcile(receipt: string,user: AuthUser,access: ResolvedAccess) {
-    const {tenant,row} = await this.authorized(receipt,user,access);
+  async reconcile(source: Source,user: AuthUser,access: ResolvedAccess) {
+    const receipt=receiptKey(source);
+    const {tenant,row} = await this.authorized(source,user,access);
     if (row.state === 'issued') return status(row);
     const result = await this.client.result(tenant,row.vendor_id);
     if (!result) return status(row);
     await this.client.record(tenant,this.expected(row,result.number,result.day));
-    await this.db.query("UPDATE baiwang_invoice_orders SET state='issued',invoice_no=$3,issue_day=$4,updated_at=now() WHERE tenant_id=$1 AND receipt_no=$2 AND invoice_no IS NULL",
-      [tenant,receipt,result.number,result.day]);
+    await this.db.transaction(async em=>{
+      await em.query("UPDATE baiwang_invoice_orders SET state='issued',invoice_no=$3,issue_day=$4,updated_at=now() WHERE tenant_id=$1 AND receipt_no=$2 AND invoice_no IS NULL",
+        [tenant,receipt,result.number,result.day]);
+      if(typeof source==='number')await em.update(BusinessTransaction,{id:source,tenantId:tenant},{invoiceStatus:'issued'});
+    });
     return status((await this.row(tenant,receipt))!);
   }
-  async original(receipt: string,user: AuthUser,access: ResolvedAccess) {
+  async original(receipt: Source,user: AuthUser,access: ResolvedAccess) {
     const {tenant,row} = await this.authorized(receipt,user,access);
     if (row.state !== 'issued' || !row.invoice_no || !row.issue_day) throw new BadRequestException('请先回查已开具的发票号码');
     const expected = this.expected(row,row.invoice_no,row.issue_day);

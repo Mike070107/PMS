@@ -13,7 +13,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
-import { FeeBill, Tenant, User } from '../src/entities';
+import { BusinessTransaction, FeeBill, Tenant, User } from '../src/entities';
 import { JwtStrategy } from '../src/modules/auth/jwt.strategy';
 import { JwtAuthGuard } from '../src/modules/auth/jwt-auth.guard';
 import { PermissionsGuard } from '../src/modules/access/permissions.guard';
@@ -35,7 +35,7 @@ async function makeOriginal(number:string, doc:any) {
     await page.setContent('<meta charset="utf-8"><style>@page{size:190mm 115mm;margin:8mm}body{font:16px sans-serif}.row{margin:12px 0;display:grid;grid-template-columns:1fr 1fr}</style>'+
       '<h2>开票联调测试件</h2><p>模拟百旺回执 · 无税务效力</p><div class="row"><span>'+number+'</span><span>SANDBOX-SELLER</span></div>'+
       '<div class="row"><span>'+escape(doc.gmfMc)+'</span><span>'+escape(doc.gmfNsrsbh)+'</span></div>'+
-      '<div class="row"><span>维修费</span><span>'+escape(doc.jshj)+'</span></div><div class="row"><span>价税合计（大写）</span><span>（小写）</span></div>'+
+      '<div class="row"><span>'+escape(doc.detailParam.map((item:any)=>item.spmc).join('、'))+'</span><span>'+escape(doc.jshj)+'</span></div><div class="row"><span>价税合计（大写）</span><span>（小写）</span></div>'+
       '<div class="row"><span>叁拾柒圆陆角整</span><span>¥37.60</span></div>');
     return await page.pdf({preferCSSPageSize:true});
   } finally { await browser.close(); }
@@ -49,7 +49,7 @@ async function main() {
     await new BaiwangInvoiceOrders1797500000000().up({query} as any);
   await db.exec('CREATE TABLE IF NOT EXISTS sandbox_vendor (id text PRIMARY KEY, n bigint GENERATED ALWAYS AS IDENTITY UNIQUE, doc jsonb NOT NULL, day date NOT NULL DEFAULT CURRENT_DATE)');
   await db.exec('ALTER TABLE sandbox_vendor ADD COLUMN IF NOT EXISTS original bytea');
-  const source = new DataSource({type:'postgres',entities:[FeeBill],synchronize:false});
+  const source = new DataSource({type:'postgres',entities:[FeeBill,BusinessTransaction],synchronize:false});
   await (source as any).buildMetadatas();
   const runner=(connection:any,active=false):any=>{
     const qr:any={connection:source,isReleased:false,isTransactionActive:active,data:{},release:async()=>{},
@@ -63,12 +63,19 @@ async function main() {
   (source as any).isInitialized=true;
   source.createQueryRunner=()=>runner(db);
   source.transaction=((fn:Function)=>db.transaction(tx=>fn(runner(tx,true).manager))) as any;
-  const columns=source.getMetadata(FeeBill).columns.map(c=>{
+  const columnsFor=(entity:typeof FeeBill|typeof BusinessTransaction)=>source.getMetadata(entity).columns.map(c=>{
     const type=c.type===Number?'integer':c.type===String?'varchar':c.type;
     return '"'+c.databaseName+'" '+(c.isPrimary?'serial PRIMARY KEY':type)+(c.isNullable||c.isPrimary?'':' NOT NULL')+
       (['created_at','updated_at'].includes(c.databaseName)?' DEFAULT now()':'');
   });
-  await db.exec('CREATE TABLE IF NOT EXISTS fee_bills('+columns.join(',')+', UNIQUE(tenant_id,receipt_no))');
+  await db.exec('CREATE TABLE IF NOT EXISTS fee_bills('+columnsFor(FeeBill).join(',')+', UNIQUE(tenant_id,receipt_no))');
+  await db.exec('CREATE TABLE IF NOT EXISTS business_transactions('+columnsFor(BusinessTransaction).join(',')+', UNIQUE(tenant_id,txn_no))');
+  await db.exec(`CREATE TABLE IF NOT EXISTS houses(id integer PRIMARY KEY,tenant_id integer,building_id integer,unit_id integer,room_no text);
+    CREATE TABLE IF NOT EXISTS buildings(id integer PRIMARY KEY,tenant_id integer,lane text,building_no text);
+    CREATE TABLE IF NOT EXISTS units(id integer PRIMARY KEY,tenant_id integer,unit_no text);
+    INSERT INTO buildings VALUES(1,1,'88','6') ON CONFLICT DO NOTHING;
+    INSERT INTO houses VALUES(1,1,1,NULL,'301') ON CONFLICT DO NOTHING;`);
+  const projects:Record<string,string>={'01':'物业管理费','14':'车辆管理费','04':'泊位费','16':'泊位费',access_card:'IC卡',repair:'维修费'};
   const seed=async(r:string)=>query("INSERT INTO fee_bills (tenant_id,community_id,house_id,fee_code,fee_name,period,amount_cents,quantity,unit_price_cents,unit,status,paid_at,receipt_no,source,created_by,updated_by) VALUES(1,1,1,'repair','维修费',to_char(current_date,'YYYYMM'),3760,2,1880,'次','paid',now(),$1,'manual',1,1) ON CONFLICT (tenant_id,receipt_no) DO NOTHING",[r]);
   for(const row of await query('SELECT receipt_no FROM baiwang_invoice_orders WHERE tenant_id=1')){
     if(/^DEMO-[A-F0-9]{16}$/.test(row.receipt_no))await seed(row.receipt_no);
@@ -76,6 +83,17 @@ async function main() {
   const fees=Object.assign(Object.create(FeesService.prototype),{billRepo:source.getRepository(FeeBill)});
   @Controller('fees/baiwang/sandbox') @UseGuards(JwtAuthGuard)
   class SandboxReceipts{
+    @Post('cashier-payment') async payment(@Body() body:{code:string,quantity?:number,free?:boolean,periods?:string[]}) {
+      if(!['01','14','04','16','access_card'].includes(body.code))throw Error('测试类别无效');
+      const code=body.code,card=code==='access_card',amount=body.free?0:3760;
+      const months=body.periods??[];
+      const bills=months.map((period,i)=>({id:String(i+1),feeCode:code,period,amountCents:Math.floor(amount/months.length)+(i===0?amount%months.length:0)}));
+      const [row]=await query(`INSERT INTO business_transactions
+        (tenant_id,txn_no,service_type,status,community_id,house_id,quantity,amount_cents,external_sync_status,invoice_status,snapshot)
+        VALUES(1,$1,$2,'paid',1,1,$3,$4,'mocked','pending',$5) RETURNING id,txn_no AS "txnNo",status,amount_cents AS "amountCents",external_sync_status AS "externalSyncStatus"`,
+        ['TEST-'+randomBytes(8).toString('hex'),card?'access_card':code==='01'?'mis_property':'mis_berth',card?(body.quantity??1):months.length,amount,JSON.stringify(card?{}:{mis:{command:{bills}}})]);
+      return row;
+    }
     @Post('receipt') async create(@Body() body:{receipt?:string}){
       const r=body.receipt&&/^DEMO-[A-F0-9]{16}$/.test(body.receipt)?body.receipt:'DEMO-'+randomBytes(8).toString('hex').toUpperCase();
       await seed(r);return {receipt:r};
@@ -83,7 +101,7 @@ async function main() {
   }
   const secret = randomBytes(48).toString('hex');
   process.env.BAIWANG_TENANTS=JSON.stringify({1:{loginPhone:'13000000000',sellerTaxId:seller.xsfNsrsbh,issuingEnabled:true,
-    catalog:{repair:{spmc:'维修费',spmcJc:'*测试服务*维修费',spbm:'1000000000000000000',rateBps:100}}}});
+    catalog:Object.fromEntries(Object.entries(projects).map(([key,spmc])=>[key,{spmc,spmcJc:'*测试服务*'+spmc,spbm:'1000000000000000000',rateBps:100}]))}});
   const json = (data:any) => Response.json(data);
   global.fetch = async (url,options) => {
     const u=new URL(String(url));
@@ -102,6 +120,10 @@ async function main() {
     if (u.pathname.endsWith('/login.do')) return json({code:1,data:{USERID:'sandbox'}});
     const body=options?.body ? JSON.parse(String(options.body)) : {};
     switch(u.pathname) {
+      case '/ykp/khgl/queryKhList.do': return json({code:0,data:{data:[
+        {khmc:'上海联调物业有限公司',nsrsbh:'913100000000000001'},
+        {khmc:'上海联调设备有限公司',nsrsbh:'913100000000000002'}
+      ].filter(r=>r.khmc.includes(body.khmc))}});
       case '/ykp/elec/queryElecQyxx.do': return json({code:0,data:seller});
       case '/ykp/elec/getFpkjid.do': return json({code:0,data:randomUUID()});
       case '/ykp/elec/applyElecInvoice.do':
@@ -123,7 +145,7 @@ async function main() {
     {provide:ConfigService,useValue:new ConfigService({JWT_SECRET:secret})},
     {provide:getRepositoryToken(User),useValue:{findOne:async({where}:any)=>where.id===1?{id:1,tenantId:1,role:'staff',status:'active'}:null}},
     {provide:getRepositoryToken(Tenant),useValue:{findOne:async()=>({enabled:true})}},
-    {provide:AccessService,useValue:{getAccess:async()=>({scopeAll:false,communityIds:[1],pages:{fees:{view:true,edit:true}}}),
+    {provide:AccessService,useValue:{getAccess:async()=>({scopeAll:false,communityIds:[1],pages:{fees:{view:true,edit:true},business:{view:true,edit:true}}}),
       hasPermission:AccessService.prototype.hasPermission,hasAnyPermission:AccessService.prototype.hasAnyPermission}},
     {provide:FeesService,useValue:fees},{provide:DataSource,useValue:source}]})
   class Sandbox {}

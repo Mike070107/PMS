@@ -1,3 +1,4 @@
+import CashierInvoice, {pendingInvoice} from '@/components/cashier/CashierInvoice';
 import ReceivedAmount from '@/components/cashier/ReceivedAmount';
 import ParkingMonthInventory from '@/components/cashier/ParkingMonthInventory';
 import { flushSync } from 'react-dom';
@@ -92,6 +93,10 @@ const PAYMENTS: Array<{ k: string; icon: IconName }> = [
 export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: { embeddedIntakeId?: number; embeddedRenewalPlate?: string; onBusyChange?: (busy: boolean) => void } = {}) {
   const navigate = useNavigate();
   const session = useSession();
+  const invoiceScope=JSON.stringify([session.actingTenant?.id??session.user?.tenantId,session.user?.id,session.actingOffice?.id]);
+  const [invoiceOrder,setInvoiceOrder]=useState<{id:number;scope:string}|null>(null);
+  useEffect(()=>{const id=pendingInvoice(invoiceScope);setInvoiceOrder(id?{id,scope:invoiceScope}:null)},[invoiceScope]);
+  const invoiceDialog=invoiceOrder?.scope===invoiceScope?<CashierInvoice key={invoiceScope+invoiceOrder.id} id={invoiceOrder.id} scope={invoiceScope} onClose={()=>setInvoiceOrder(null)}/>:null;
   const [params] = useSearchParams();
   const renewalSearch = params.get('renewPlate');
   const embedded = embeddedIntakeId !== undefined;
@@ -638,7 +643,9 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
         okList.filter((x) => !['review', 'awaiting_docs'].includes(x.txn.externalSyncStatus)).forEach((x) => watchSync(x.txn.id, `续期 ${x.c.systemsLabel} · ${x.c.plate} 至 ${x.c.estimate.endDate}`));
         if (failMsg) toast(`${failMsg}；已登记的 ${okList.length} 辆不受影响，没登记的请重新办理`);
       } else if (tab === 'ac' && cardRule && house) {
-        await request({ method: 'POST', url: '/business/complete', data: { serviceType: 'access_card', ruleId: cardRule.id, houseId: house.id, ownerId: house.owner?.id, quantity: cardQty, free: cardFree, paymentMethod: payCode(pay) } });
+        const cardPayment=await request<{id:number;txnNo:string;status:string;amountCents:number}>({ method: 'POST', url: '/business/complete', data: { serviceType: 'access_card', ruleId: cardRule.id, houseId: house.id, ownerId: house.owner?.id, quantity: cardQty, free: cardFree, paymentMethod: payCode(pay) } });
+        if(revision!==navigationRevision.current)return;
+        if(!cardFree&&cardPayment.status==='paid'&&cardPayment.amountCents>0)setInvoiceOrder({id:cardPayment.id,scope:invoiceScope});
         setDone({ title: cardFree ? `赠卡 ${cardQty} 张` : `门禁卡 ${cardQty} 张`, amountCents: cartTotal, receiptNo: '—', tasks: [
           { icon: 'key', title: `写卡 ${cardQty} 张`, note: '已排队，去发卡 / 「待处理」看写卡结果', state: 'queued' },
         ] });
@@ -690,6 +697,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
   if (done && deepReady) {
     return (
       <div className="resultWrap">
+        {invoiceDialog}
         <div className="card">
           <div className="resultHero">
             <div className="ring"><Icon name="check" /></div>
@@ -725,6 +733,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
 
   return (
     <>
+      {invoiceDialog}
       <div className="ph" style={{ marginBottom: 14, display: embedded || embeddedRenewalPlate ? 'none' : undefined }}>
         <div>
           <div className="h1row"><ToneIcon kind="cashier" /><h1 style={{ fontSize: 22 }}>收银台</h1></div>
@@ -866,7 +875,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
           {embedded && linkedBlocked ? null : embedded && !parkCarts.length ? <div className="card cart2" style={{padding:16}}>
             <button type="button" className="btn p" onClick={showChargeErrors}>收费并办理</button>
             <small className="muted">{chargeAttempted ? '请补齐标红项；资料确认并试算完成后可收款' : '请核对本次登记'}</small>
-          </div> : isBillTab && house?<MisCollectionPanel key={`${house.id}-${tab}`} houseId={house.id} label={billLabel} bills={selBillRows} loading={bills===null||!!billErr} onSaved={()=>{setSelBills([]);void loadBills(house);}}/>:<div className="card cart2">
+          </div> : isBillTab && house?<MisCollectionPanel key={`${house.id}-${tab}`} houseId={house.id} label={billLabel} bills={selBillRows} loading={bills===null||!!billErr} onSaved={posting=>{setSelBills([]);void loadBills(house);if(posting?.status==='paid'&&posting.amountCents>0)setInvoiceOrder({id:posting.id,scope:invoiceScope});}}/>:<div className="card cart2">
             <div className="cartHd"><Icon name="receipt" /><b>本次办理</b><span className="cnt">{isBillTab ? billLabel : tab === 'pk' ? '停车缴费' : '门禁卡'}</span></div>
             <div className="cartBody">
               {isBillTab ? (

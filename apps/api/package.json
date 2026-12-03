@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "test:baiwang-invoice": "node -r ts-node/register/transpile-only --test src/modules/fees/baiwang-invoice.test.ts src/modules/fees/baiwang-invoice.http.test.ts",
+    "test:baiwang-invoice": "node -r ts-node/register/transpile-only --test src/modules/fees/baiwang-invoice.test.ts src/modules/fees/baiwang-invoice.http.test.ts src/modules/fees/cashier-invoice.test.ts",
     "test:property-archive": "node -r ts-node/register --test src/modules/owners-mgmt/property-archive.persistence.test.ts src/modules/properties/properties-office.test.ts src/modules/properties/properties-delete.test.ts src/modules/fees/cashier-finance.persistence.test.ts src/modules/owners-mgmt/production-classification.persistence.test.ts",
     "test:mis-collections": "node -r ts-node/register/transpile-only --test src/modules/fees/mis-collection-effect.test.ts src/modules/fees/mis-collection-followup.test.ts src/modules/fees/mis-collection.persistence.test.ts src/modules/fees/mis-notification-status.persistence.test.ts src/modules/fees/mis-collection.http.test.ts src/modules/fees/mis-collection-safety.test.ts",
     "test:mis-ledger": "node -r ts-node/register --test src/modules/fees/mis-ledger.query.test.ts src/modules/fees/mis-ledger.service.test.ts src/modules/fees/mis-ledger.http.test.ts",

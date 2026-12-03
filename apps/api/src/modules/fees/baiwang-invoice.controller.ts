@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Header, Param, Post, StreamableFile, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Header, Param, ParseIntPipe, Post, Query, StreamableFile, UseGuards } from '@nestjs/common';
 import { IsIn, IsOptional, IsString, Matches, MaxLength } from 'class-validator';
 import { AuthUser, CurrentUser } from '../../common/current-user.decorator';
 import { RequirePermission } from '../../common/require-permission.decorator';
@@ -30,6 +30,32 @@ class LoginDto { @Matches(/^\d{4,8}$/) code: string; }
 @UseGuards(JwtAuthGuard,PermissionsGuard)
 export class BaiwangInvoiceController {
   constructor(private readonly invoices: BaiwangInvoiceService, private readonly client: BaiwangClient) {}
+  @Get('cashier/:id') @RequirePermission(['fees','business'],'edit')
+  defaults(@Param('id',ParseIntPipe) id:number,@CurrentUser() u:AuthUser,@CurrentAccess() a:ResolvedAccess){
+    return this.invoices.defaults(id,u,a);
+  }
+  @Get('cashier/:id/customers') @RequirePermission(['fees','business'],'edit')
+  customers(@Param('id',ParseIntPipe) id:number,@Query('name') name:string,@CurrentUser() u:AuthUser,@CurrentAccess() a:ResolvedAccess){
+    return this.invoices.customers(id,name,u,a);
+  }
+  @Post('cashier/:id/preview') @RequirePermission(['fees','business'],'edit')
+  cashierPreview(@Param('id',ParseIntPipe) id:number,@Body() buyer:BuyerDto,@CurrentUser() u:AuthUser,@CurrentAccess() a:ResolvedAccess){
+    return this.invoices.preview(id,buyer,u,a);
+  }
+  @Post('cashier/:id/confirm') @RequirePermission(['fees','business'],'edit')
+  cashierConfirm(@Param('id',ParseIntPipe) id:number,@Body() buyer:ConfirmDto,@CurrentUser() u:AuthUser,@CurrentAccess() a:ResolvedAccess){
+    return this.invoices.confirm(id,buyer,buyer.hash,u,a);
+  }
+  @Post('cashier/:id/reconcile') @RequirePermission(['fees','business'],'edit')
+  cashierReconcile(@Param('id',ParseIntPipe) id:number,@CurrentUser() u:AuthUser,@CurrentAccess() a:ResolvedAccess){
+    return this.invoices.reconcile(id,u,a);
+  }
+  @Get('cashier/:id/original.pdf') @RequirePermission(['fees','business'],'edit')
+  @Header('Cache-Control','private, no-store')
+  async cashierOriginal(@Param('id',ParseIntPipe) id:number,@CurrentUser() u:AuthUser,@CurrentAccess() a:ResolvedAccess){
+    const pdf=await this.invoices.original(id,u,a);
+    return new StreamableFile(pdf.bytes,{type:'application/pdf',disposition:'inline; filename="'+pdf.number+'.pdf"'});
+  }
   @Post('connection/sms') @RequirePermission('settings','edit')
   sms(@CurrentUser() user: AuthUser) { return this.client.sendCode(invoiceTenant(user),user.id); }
   @Post('connection/login') @RequirePermission('settings','edit')

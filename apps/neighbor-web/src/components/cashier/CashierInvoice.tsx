@@ -1,0 +1,187 @@
+import {useEffect,useRef,useState} from 'react';
+import {request} from '@pms/api-client';
+import './cashier-invoice.css';
+
+interface Buyer {kind:'person'|'company';name:string;taxId:string;email:string;phone:string;address:string;telephone:string;bank:string;account:string}
+interface Order {state:string;number:string|null;hash:string;amountCents:number}
+interface Defaults {room:string;project:string;note:string;amountCents:number;txnNo:string;order:Order|null}
+interface Draft {hash:string;invoice:{xsfMc:string;xsfNsrsbh:string;jshj:string;hjje:string;hjse:string;bz?:string;detailParam:{spmc:string;sl:string;dj:string;je:string;dw:string;slv:string;se:string}[]}}
+interface Customer {name:string;taxId:string}
+interface Pending {id:number;hash:string;print:boolean}
+const sleep=(ms:number)=>new Promise<void>(ok=>setTimeout(ok,ms));
+const printer='http://127.0.0.1:18759/invoice';
+const blank:Buyer={kind:'person',name:'',taxId:'',phone:'',email:'',address:'',telephone:'',bank:'',account:''};
+const errorText=(e:unknown)=>e instanceof Error?e.message:'请求未完成';
+const storageKey=(scope:string)=>'pms.cashier.invoice:'+scope;
+function pendingRows(scope:string):Pending[]{
+  try{
+    const rows:unknown=JSON.parse(sessionStorage.getItem(storageKey(scope))||'[]');
+    return Array.isArray(rows)?rows.filter(row=>row&&Number.isSafeInteger(row.id)&&row.id>0&&/^[0-9a-f]{64}$/.test(row.hash)&&typeof row.print==='boolean'):[];
+  }catch{return []}
+}
+function remember(scope:string,id:number,row?:Pending){
+  const rows=pendingRows(scope).filter(v=>v.id!==id);
+  if(row)rows.push(row);
+  sessionStorage.setItem(storageKey(scope),JSON.stringify(rows));
+}
+export function pendingInvoice(scope:string){return pendingRows(scope)[0]?.id}
+function validate(b:Buyer){
+  const errors:Partial<Record<keyof Buyer,string>>={};
+  if(!b.name.trim()||(b.kind==='person'&&(b.name.trim().length<2||b.name.trim().length>96)))errors.name=b.kind==='person'?'请填写 2 至 96 个字符的自然人名称':'请填写公司全称';
+  if(b.kind==='company'&&!/^(?:[A-Z0-9]{15}|[A-Z0-9]{17,18}|[A-Z0-9]{20})$/i.test(b.taxId.trim()))errors.taxId='请核对公司纳税人识别号';
+  if(b.phone&&!/^1\d{10}$/.test(b.phone.trim()))errors.phone='请填写 11 位手机号';
+  if(b.email&&(b.email.split(';').length>4||b.email.split(';').some(s=>!/^[^\s@;]+@[^\s@;]+\.[^\s@;]+$/.test(s))))errors.email='请核对邮箱，多个地址以英文分号分隔';
+  return errors;
+}
+
+export default function CashierInvoice({id,scope,onClose}:{id:number;scope:string;onClose:()=>void}){
+  const base='/fees/baiwang/cashier/'+id,dialog=useRef<HTMLDialogElement>(null);
+  const initial=useRef(pendingRows(scope).find(v=>v.id===id)).current;
+  const [stage,setStage]=useState<'ask'|'edit'|'result'>(initial?'result':'ask');
+  const [info,setInfo]=useState<Defaults|null>(null),[buyer,setBuyer]=useState<Buyer>(blank);
+  const [print,setPrint]=useState(initial?.print??true),[draft,setDraft]=useState<Draft|null>(null);
+  const [face,setFace]=useState<Draft['invoice']|null>(null);
+  const [customers,setCustomers]=useState<Customer[]>([]),[active,setActive]=useState(-1),[search,setSearch]=useState(false);
+  const [searchError,setSearchError]=useState(''),[errors,setErrors]=useState<ReturnType<typeof validate>>({});
+  const [message,setMessage]=useState(''),[busy,setBusy]=useState(false),[retry,setRetry]=useState(0);
+  const [finished,setFinished]=useState(false),[issued,setIssued]=useState('');
+  const [pdf,setPdf]=useState(''),url=useRef(''),alive=useRef(true),running=useRef(false);
+  const pending=useRef<Pending|undefined>(initial), revision=useRef(0), initialized=useRef(false);
+  useEffect(()=>{
+    alive.current=true;const el=dialog.current;el?.showModal();
+    return ()=>{alive.current=false;el?.close();if(url.current)URL.revokeObjectURL(url.current)};
+  },[]);
+  function edit(field:keyof Buyer,value:string){
+    revision.current++;setDraft(null);setMessage('');setErrors(e=>({...e,[field]:undefined}));
+    setBuyer(b=>({...b,[field]:value,...(field==='name'&&b.kind==='company'?{taxId:''}:{})}));
+    if(field==='name'&&buyer.kind==='company'){setCustomers([]);setActive(-1);setSearch(true);setSearchError(value.trim()?'正在查找历史客户…':'')}
+  }
+  function toggle(person:boolean){
+    revision.current++;setDraft(null);setErrors({});setCustomers([]);setActive(-1);setSearch(false);setSearchError('');setMessage('');
+    setBuyer(b=>({...b,kind:person?'person':'company',name:person?info?.room||'':'',taxId:'',address:'',telephone:'',bank:'',account:''}));
+  }
+  function choose(c:Customer){
+    revision.current++;setBuyer(b=>({...b,name:c.name,taxId:c.taxId}));setDraft(null);setSearch(false);setSearchError('');setCustomers([]);setActive(-1);setErrors(e=>({...e,name:undefined,taxId:undefined}));
+  }
+  useEffect(()=>{
+    if(stage!=='edit')return;
+    let current=true;
+    request<Defaults>({url:base}).then(v=>{
+      if(!current)return;setInfo(v);
+      if(v.order){pending.current={id,hash:v.order.hash,print:false};setStage('result');return}
+      if(!initialized.current){setBuyer({...blank,name:v.room});initialized.current=true;}
+    }).catch(e=>{if(current)setMessage(errorText(e))});
+    return ()=>{current=false};
+  },[stage,base,retry,id]);
+  useEffect(()=>{
+    if(stage!=='edit'||!info||Object.keys(validate(buyer)).length)return;
+    let current=true;const rev=revision.current;
+    const t=setTimeout(()=>{request<Draft>({method:'POST',url:base+'/preview',data:buyer}).then(v=>{
+      if(current&&rev===revision.current){setDraft(v);setFace(v.invoice);setMessage('')}
+    }).catch(e=>{if(current&&rev===revision.current)setMessage(errorText(e))})},180);
+    return ()=>{current=false;clearTimeout(t)};
+  },[buyer,stage,info,base,retry]);
+  useEffect(()=>{
+    if(!search||buyer.kind!=='company'||!buyer.name.trim())return;
+    let current=true;const rev=revision.current;
+    const t=setTimeout(()=>{request<Customer[]>({url:base+'/customers',query:{name:buyer.name.trim()}}).then(rows=>{
+      if(current&&rev===revision.current){setCustomers(rows);setActive(-1);setSearchError(rows.length?'':'无匹配客户，可手动填写公司名称和税号')}
+    }).catch(()=>{if(current)setSearchError('历史客户暂不可用，可填写完整公司名称和税号')})},180);
+    return ()=>{current=false;clearTimeout(t)};
+  },[buyer.kind,buyer.name,base,search]);
+  async function follow(job:Pending){
+    setMessage('正在按原开票订单回查…');
+    let order:Order|undefined;
+    for(const ms of [0,750,1500,2500,4000,6000]){
+      await sleep(ms);if(!alive.current)return;
+      try{order=await request<Order>({method:'POST',url:base+'/reconcile'})}
+      catch(e){
+        if((e as {httpStatus?:number}).httpStatus===404){
+          const current=await request<Defaults>({url:base});
+          if(!current.order&&alive.current){remember(scope,id);pending.current=undefined;setStage('edit');throw Error('暂未查到开票订单，请核对当前预览后确认');}
+        }
+        throw e;
+      }
+      if(order.hash!==job.hash)throw Error('回查订单与确认的票面不一致');
+      if(order.state==='issued'&&order.number)break;
+    }
+    if(!order?.number||order.state!=='issued')throw Error('百旺仍在处理，可继续回查本单');
+    if(!alive.current)return;
+    setIssued(order.number);setMessage('发票已开具，正在核对原票…');
+    const blob=await request<Blob>({url:base+'/original.pdf',responseType:'blob',timeout:45000});
+    if(!alive.current)return;
+    if(!blob.type.startsWith('application/pdf')||await blob.slice(0,5).text()!=='%PDF-')throw Error('暂未取得已核对的原票 PDF');
+    if(url.current)URL.revokeObjectURL(url.current);
+    url.current=URL.createObjectURL(blob);setPdf(url.current);
+    let result='已开票，已取得原票。';
+    if(job.print){
+      setMessage('原票已核对，正在送至本机默认打印机…');
+      let res:Response;
+      try{res=await fetch(printer,{method:'POST',headers:{'Content-Type':'application/pdf','X-Invoice-Number':order.number},body:blob,signal:AbortSignal.timeout(45000)})}
+      catch{throw Error('发票已开具，本机打印服务未返回回执。可恢复打印服务后核对原作业。')}
+      const r=await res.json();
+      if(!res.ok||r.state!=='spooled')throw Error(r.message||'打印作业需要核对');
+      result='已送至 '+r.device+'，Windows 作业号 '+r.job+(r.driverTest?'（驱动联调）':'');
+    }
+    remember(scope,id);pending.current=undefined;
+    if(alive.current){setFinished(true);setMessage(result)}
+  }
+  async function run(submit:boolean){
+    if(running.current)return;
+    if(submit){
+      const invalid=validate(buyer);setErrors(invalid);
+      const first=Object.keys(invalid)[0];if(first){dialog.current?.querySelector<HTMLInputElement>('#ci-'+first)?.focus();return}
+      if(!draft){setMessage('请等候后台核对票面后确认');return}
+    }
+    running.current=true;setBusy(true);
+    try{
+      if(submit&&draft){
+        const job={id,hash:draft.hash,print};remember(scope,id,job);pending.current=job;
+        setStage('result');setMessage('正在提交百旺开票申请…');
+        try{await request<Order>({method:'POST',url:base+'/confirm',data:{...buyer,hash:draft.hash},timeout:45000})}
+        catch(e){
+          const http=(e as {httpStatus?:number}).httpStatus;
+          if(http&&[400,403,409,422].includes(http)){
+            remember(scope,id);pending.current=undefined;setStage('edit');throw e;
+          }
+          // 先核对是否已经保存订单，避免因提交前的禁用或断线把本单锁死。
+          const current=await request<Defaults>({url:base});
+          if(!current.order){remember(scope,id);pending.current=undefined;setStage('edit');throw e;}
+        }
+      }
+      if(pending.current&&alive.current)await follow(pending.current);
+    }catch(e){if(alive.current)setMessage(errorText(e))}
+    finally{running.current=false;if(alive.current)setBusy(false)}
+  }
+  useEffect(()=>{if(stage==='result'&&pending.current&&!running.current)void run(false)},[stage]);
+  const input=(key:Exclude<keyof Buyer,'kind'|'name'>,label:string,max:number)=><label htmlFor={'ci-'+key}>{label}<input id={'ci-'+key} value={buyer[key]} maxLength={max} aria-invalid={!!errors[key]} aria-describedby={'ci-err-'+key} onChange={e=>edit(key,e.target.value)}/><small id={'ci-err-'+key}>{errors[key]}</small></label>;
+  return <dialog ref={dialog} className={'cashier-invoice '+(stage==='ask'?' ci-ask':'')} aria-labelledby="ci-title" onCancel={e=>{e.preventDefault();if(!busy)onClose()}}>
+    <div className="ci-head"><h2 id="ci-title">{stage==='ask'?'收款成功，是否开发票？':stage==='edit'?'电子发票（普通发票）':'开票结果'}</h2></div>
+    {stage==='ask'?<footer><button className="btn" onClick={onClose}>否</button><button className="btn p" onClick={()=>setStage('edit')}>是，开发票</button></footer>:
+    stage==='edit'?<><main>
+      {info?<><div className="ci-overview"><span>收款单号　{info.txnNo}</span><b>实收 ¥{(info.amountCents/100).toFixed(2)}</b></div>
+      <div className="ci-parties"><fieldset><legend>购买方</legend><label className="ci-check"><input type="checkbox" checked={buyer.kind==='person'} onChange={e=>toggle(e.target.checked)}/>自然人</label>
+      <div className="ci-grid"><div className="ci-name"><label htmlFor="ci-name">名称</label><input id="ci-name" role="combobox" autoComplete="off" aria-expanded={customers.length>0} aria-controls="ci-customers" aria-autocomplete="list" aria-activedescendant={active>=0?'ci-opt-'+active:undefined} aria-invalid={!!errors.name} aria-describedby="ci-err-name" maxLength={100} value={buyer.name}
+        onChange={e=>edit('name',e.target.value)} onBlur={()=>{setSearchError('');setSearch(false);setCustomers([]);setActive(-1)}} onKeyDown={e=>{
+          if(!customers.length)return;
+          if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();setActive(n=>(n+(e.key==='ArrowDown'?1:-1)+customers.length)%customers.length)}
+          if(e.key==='Enter'&&active>=0){e.preventDefault();choose(customers[active])}
+          if(e.key==='Escape'){e.preventDefault();e.stopPropagation();setSearch(false);setCustomers([]);setActive(-1)}
+        }}/><small id="ci-err-name">{errors.name||searchError}</small>
+        <ul id="ci-customers" role="listbox" hidden={!customers.length}>{customers.map((c,i)=><li key={c.name+c.taxId} id={'ci-opt-'+i} role="option" aria-selected={active===i} onMouseDown={e=>e.preventDefault()} onClick={()=>choose(c)}>{c.name}<span>{c.taxId}</span></li>)}</ul></div>
+        {buyer.kind==='company'&&input('taxId','纳税人识别号',20)}</div>
+        {buyer.kind==='company'&&<details><summary>地址、电话及开户信息</summary><div className="ci-grid">{input('address','地址',100)}{input('telephone','电话',30)}{input('bank','开户行',100)}{input('account','账号',50)}</div></details>}</fieldset>
+      <fieldset className="ci-seller"><legend>销售方</legend><dl><dt>名称</dt><dd>{face?.xsfMc||'待后台核对'}</dd><dt>纳税人识别号</dt><dd>{face?.xsfNsrsbh||'—'}</dd></dl></fieldset></div>
+      <section className="ci-lines" aria-label="收费明细">
+        <div className="ci-table-wrap"><table><thead><tr>{['项目名称','单位','数量','单价（含税）','金额（含税）','税率','税额'].map(h=><th key={h} scope="col">{h}</th>)}</tr></thead>
+          <tbody>{face?face.detailParam.map((item,i)=><tr key={i}><td>{item.spmc}</td><td>{item.dw}</td><td>{item.sl}</td><td>{item.dj}</td><td>{item.je}</td><td>{Number(item.slv)*100}%</td><td>{item.se}</td></tr>):
+            <tr><td>{info.project}</td><td colSpan={6}>待核对票面</td></tr>}</tbody></table></div>
+        <div className="ci-totals"><span>不含税金额　{face?'¥'+face.hjje:'—'}</span><span>税额　{face?'¥'+face.hjse:'—'}</span><b>价税合计　¥{(info.amountCents/100).toFixed(2)}</b></div>
+        {info.note&&<p className="ci-note"><span>备注</span>　<b>{info.note}</b></p>}
+      </section>
+      <fieldset><legend>发票推送</legend><div className="ci-grid">{input('phone','手机',11)}{input('email','邮箱',85)}</div></fieldset></>:!message&&<p>正在读取收费记录…</p>}
+      <p role="status">{message}</p></main><footer><button className="btn" onClick={onClose}>取消</button>{message&&<button className="btn" onClick={()=>setRetry(v=>v+1)}>重新读取</button>}
+      <label className="ci-check"><input type="checkbox" checked={print} onChange={e=>setPrint(e.target.checked)}/>打印</label><button className="btn p" disabled={!info||busy||(!draft&&!Object.keys(validate(buyer)).length)} onClick={()=>void run(true)}>确认开票</button></footer></>:
+    <><main>{issued&&<p>发票号码　<b>{issued}</b></p>}<p role="status">{message}</p>{pdf&&<a href={pdf} target="_blank" rel="noreferrer">查看原票 PDF</a>}</main><footer>{!busy&&!finished&&<button className="btn p" onClick={()=>void run(false)}>继续办理原单</button>}<button className="btn" disabled={busy} onClick={onClose}>关闭</button></footer></>}
+  </dialog>;
+}

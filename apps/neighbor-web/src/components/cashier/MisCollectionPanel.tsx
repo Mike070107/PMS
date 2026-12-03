@@ -1,9 +1,9 @@
 import ReceivedAmount from './ReceivedAmount';
 import {useEffect,useRef,useState} from 'react';import {request} from '@pms/api-client';import {useSession} from '@/lib/auth';import {can} from '@/lib/perm';import {money,payLabel} from '@/lib/format';import PayMethods from '@/components/PayMethods';import FeeIcon from '@/components/FeeIcon';import MisPostingStatus from './MisPostingStatus';
-interface Props{houseId:number;label:string;bills:Array<{id:string;amountCents:number;feeName:string;period:string}>;loading?:boolean;onSaved:()=>void}
+interface Props{houseId:number;label:string;bills:Array<{id:string;amountCents:number;feeName:string;period:string}>;loading?:boolean;onSaved:(posting?:Posting)=>void}
 interface Readiness{enabled:boolean;methods:string[];reason:string}
 interface Command{houseId:number;billIds:string[];amountCents:number;paymentMethod:string;confirmed:true;idempotencyKey:string}
-interface Posting{id:number;txnNo:string;amountCents:number;externalSyncStatus:string;receiptNo?:string;paymentMethod?:string}
+interface Posting{status?:string;id:number;txnNo:string;amountCents:number;externalSyncStatus:string;receiptNo?:string;paymentMethod?:string}
 export default function MisCollectionPanel(props:Props){
  const session=useSession(),actor=JSON.stringify([session.actingTenant?.id,session.user?.id,props.houseId]),context=JSON.stringify([actor,session.generation,session.access?.scopeAll,session.access?.communityIds]),storageKey='pms.mis.pending:'+actor;
  const [ready,setReady]=useState<{context:string;data:Readiness}|null>(null),[error,setError]=useState(''),[retry,setRetry]=useState(0),[pay,setPay]=useState(''),[confirmedStamp,setConfirmedStamp]=useState(''),[busy,setBusy]=useState(false),[posting,setPosting]=useState<{actor:string;data:Posting}|null>(null);
@@ -14,7 +14,7 @@ export default function MisCollectionPanel(props:Props){
  const total=props.bills.reduce((s,b)=>s+b.amountCents,0),validBills=props.bills.length>0&&props.bills.length<=120&&new Set(props.bills.map(b=>b.id)).size===props.bills.length&&props.bills.every(b=>/^[1-9]\d{0,17}$/.test(b.id)&&Number.isSafeInteger(b.amountCents)&&b.amountCents>=0)&&Number.isSafeInteger(total)&&total<=2147483647;
  const stamp=JSON.stringify([context,props.bills.map(b=>[b.id,b.amountCents]),pay]),confirmed=confirmedStamp===stamp,canEdit=can('fees','edit'),enabled=!!readiness?.enabled&&canEdit&&!props.loading&&validBills&&readiness.methods.includes(pay);
  useEffect(()=>{let alive=true;const n=++generation.current.n;request<Readiness>({url:'/fees/mis/postings/readiness'}).then(r=>{if(alive&&generation.current.context===context&&generation.current.n===n){setReady({context,data:r});setPay(v=>r.methods.includes(v)?v:r.methods.includes('cash')?'cash':r.methods[0]||'')}}).catch(()=>{if(alive&&generation.current.context===context)setError('MIS收款条件读取失败，请重试')});return()=>{alive=false;generation.current.n++}},[context,retry]);
- const accept=(data:Posting)=>{if(!Number.isSafeInteger(data.id)||data.id<1)throw Error('invalid result');setPosting({actor,data});setError('');props.onSaved()};
+ const accept=(data:Posting)=>{if(!Number.isSafeInteger(data.id)||data.id<1)throw Error('invalid result');setPosting({actor,data});setError('');props.onSaved(data)};
  const submit=async()=>{if(running.current||!enabled||!confirmed||currentPending)return;running.current=true;setBusy(true);setError('');const n=generation.current.n;let saved=false;
   try{const command:Command={houseId:props.houseId,billIds:props.bills.map(b=>b.id),amountCents:total,paymentMethod:pay,confirmed:true,idempotencyKey:crypto.randomUUID()};sessionStorage.setItem(storageKey,JSON.stringify(command));saved=true;setPending({actor,command});const data=await request<Posting>({method:'POST',url:'/fees/mis/postings',data:command,timeout:25000});if(generation.current.context===context&&generation.current.n===n)accept(data)}
   catch{if(generation.current.context===context&&generation.current.n===n)setError(saved?'本次登记结果未确认：请核对原办理单，不要重新收款':'浏览器未能保存原单标识，尚未提交，请恢复存储后重试')}
