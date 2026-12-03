@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
-using System.Collections.Generic;
+using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -12,12 +14,14 @@ namespace Pms.AccessCardAgent
     /** 采购空白卡的离线批量加密工具；不连 PMS，不分配 ICNO，不写业主权限。 */
     internal sealed class CardInitializerForm : Form
     {
+        private const string TemplateKeyLabel = "内置模板（逐扇区密钥）";
         private readonly string _profilePath;
         private readonly Label _readerState = new Label();
         private readonly Label _cardState = new Label();
         private readonly Label _count = new Label();
         private readonly Label _summary = new Label();
         private readonly Label _message = new Label();
+        private readonly Label _templateKeys = new Label();
         private readonly TextBox _readKey = new TextBox();
         private readonly TextBox _writeKey = new TextBox();
         private readonly ListView _log = new ListView();
@@ -28,6 +32,7 @@ namespace Pms.AccessCardAgent
         private bool _waitForRemoval;
         private int _completed;
         private int _alreadyInitialized, _alreadyAuthorized, _rejected, _failed;
+        private int _serial;
         private readonly HashSet<string> _seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly string _logPath;
 
@@ -39,20 +44,21 @@ namespace Pms.AccessCardAgent
             Font = new Font("Microsoft YaHei UI", 10F);
             AutoScaleMode = AutoScaleMode.Dpi;
             StartPosition = FormStartPosition.CenterScreen;
-            MinimumSize = new Size(760, 720);
-            ClientSize = new Size(900, 780);
+            MinimumSize = new Size(780, 820);
+            ClientSize = new Size(920, 880);
             BackColor = Color.FromArgb(244, 250, 249);
             Icon = SystemIcons.Shield;
 
-            var shell = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(28), ColumnCount = 1, RowCount = 8 };
-            shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            shell.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            shell.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            var shell = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(28), ColumnCount = 1, RowCount = 9 };
+            shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));   // 标题
+            shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));   // 说明
+            shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));   // 设备状态
+            shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));   // 密钥
+            shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));   // 模板密钥说明
+            shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));   // 进度
+            shell.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); // 记录表：占满剩余高度
+            shell.RowStyles.Add(new RowStyle(SizeType.Absolute, 64)); // 提示
+            shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));   // 主按钮
             Controls.Add(shell);
 
             shell.Controls.Add(new Label {
@@ -62,24 +68,30 @@ namespace Pms.AccessCardAgent
             });
             shell.Controls.Add(new Label {
                 Text = "仅用于将采购的未加密空白卡制作成本小区初始卡。本工具不写房号、不授权大门、不连接捷顺数据库。",
-                AutoSize = true, MaximumSize = new Size(640, 0), ForeColor = Color.FromArgb(71, 85, 105),
-                Margin = new Padding(0, 0, 0, 24)
+                AutoSize = true, MaximumSize = new Size(660, 0), ForeColor = Color.FromArgb(71, 85, 105),
+                Margin = new Padding(0, 0, 0, 20)
             });
 
-            var states = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, BackColor = Color.White, Padding = new Padding(20), Margin = new Padding(0, 0, 0, 16) };
+            var states = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, BackColor = Color.White, Padding = new Padding(20), Margin = new Padding(0, 0, 0, 14) };
             states.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             states.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             AddState(states, "USB 发卡器", _readerState);
             AddState(states, "当前卡片", _cardState);
             shell.Controls.Add(states);
 
-            var keys = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, BackColor = Color.White, Padding = new Padding(16), Margin = new Padding(0, 0, 0, 16) };
+            var keys = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, BackColor = Color.White, Padding = new Padding(16), Margin = new Padding(0, 0, 0, 10) };
             keys.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50)); keys.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             AddKey(keys, "默认读取密钥", _readKey, "FFFFFFFFFFFF");
-            AddKey(keys, "目标写入密钥", _writeKey, "使用内置模板密钥");
+            AddKey(keys, "目标写入密钥", _writeKey, TemplateKeyLabel);
             shell.Controls.Add(keys);
 
-            var progress = new Panel { Dock = DockStyle.Top, Height = 112, BackColor = Color.FromArgb(15, 118, 110), Margin = new Padding(0, 0, 0, 16), Padding = new Padding(22) };
+            _templateKeys.AutoSize = true;
+            _templateKeys.MaximumSize = new Size(840, 0);
+            _templateKeys.ForeColor = Color.FromArgb(100, 116, 139);
+            _templateKeys.Margin = new Padding(2, 0, 0, 14);
+            shell.Controls.Add(_templateKeys);
+
+            var progress = new Panel { Dock = DockStyle.Top, Height = 112, BackColor = Color.FromArgb(15, 118, 110), Margin = new Padding(0, 0, 0, 14), Padding = new Padding(22) };
             progress.Controls.Add(new Label { Text = "本次已完成", AutoSize = true, ForeColor = Color.White, Location = new Point(22, 18) });
             _count.Text = "0 张";
             _count.AutoSize = true;
@@ -92,14 +104,17 @@ namespace Pms.AccessCardAgent
             shell.Controls.Add(progress);
 
             _log.Dock = DockStyle.Fill; _log.View = View.Details; _log.FullRowSelect = true; _log.GridLines = true;
-            _log.Columns.Add("时间", 80); _log.Columns.Add("卡号 UID", 150); _log.Columns.Add("结果", 150); _log.Columns.Add("说明", 420);
+            _log.HideSelection = false;
+            _log.Columns.Add("序号", 54); _log.Columns.Add("时间", 84); _log.Columns.Add("卡号 UID", 150);
+            _log.Columns.Add("结果", 100); _log.Columns.Add("说明", 430);
             shell.Controls.Add(_log);
 
             _message.Dock = DockStyle.Fill;
-            _message.Padding = new Padding(18);
+            _message.Padding = new Padding(16, 8, 16, 8);
             _message.BackColor = Color.White;
             _message.ForeColor = Color.FromArgb(51, 65, 85);
             _message.Text = "请连接 ACR122U，然后点击“开始批量初始化”。";
+            _message.TextAlign = ContentAlignment.MiddleLeft;
             _message.AutoEllipsis = true;
             shell.Controls.Add(_message);
 
@@ -120,15 +135,19 @@ namespace Pms.AccessCardAgent
             _timer.Start();
             FormClosed += delegate { _timer.Stop(); _timer.Dispose(); };
             RefreshReader();
+            ShowTemplateKeys();
         }
 
-        private static void AddKey(TableLayoutPanel panel, string caption, TextBox input, string placeholder)
+        private static void AddKey(TableLayoutPanel panel, string caption, TextBox input, string defaultValue)
         {
             var cell = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, RowCount = 2, Margin = new Padding(0, 0, 12, 0) };
             cell.Controls.Add(new Label { Text = caption, AutoSize = true, ForeColor = Color.FromArgb(71, 85, 105) });
-            input.Text = caption.IndexOf("读取", StringComparison.Ordinal) >= 0 ? placeholder : "";
-            input.PasswordChar = '●'; input.MaxLength = 12; input.Dock = DockStyle.Top;
-            input.AccessibleDescription = placeholder;
+            input.Text = defaultValue;
+            input.PasswordChar = '\0';
+            input.UseSystemPasswordChar = false;
+            input.MaxLength = 40;
+            input.Dock = DockStyle.Top;
+            input.Font = new Font("Consolas", 11F);
             cell.Controls.Add(input); panel.Controls.Add(cell);
         }
 
@@ -145,10 +164,53 @@ namespace Pms.AccessCardAgent
             panel.Controls.Add(cell);
         }
 
+        /** 把内置模板每个扇区的 A/B 密钥按分组展示；密钥只从本机 DPAPI 模板读取，不写进源码或日志。 */
+        private void ShowTemplateKeys()
+        {
+            try
+            {
+                var profiles = CardProfiles.Load(_profilePath);
+                var groups = new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
+                for (var sector = 0; sector < 16; sector++)
+                {
+                    var trailer = profiles.Initialized.Block(sector * 4 + 3);
+                    var signature = CardProfiles.Hex(trailer.Take(6).ToArray()) + " / " + CardProfiles.Hex(trailer.Skip(10).Take(6).ToArray());
+                    if (!groups.ContainsKey(signature)) groups[signature] = new List<int>();
+                    groups[signature].Add(sector);
+                }
+                var parts = groups.Select(pair => "扇区 " + CompressRanges(pair.Value) + "：A " + pair.Key.Split(new[] { " / " }, StringSplitOptions.None)[0] + "，B " + pair.Key.Split(new[] { " / " }, StringSplitOptions.None)[1]);
+                _templateKeys.Text = "内置模板密钥（初始化时逐扇区写入，只读）：" + String.Join("；", parts.ToArray());
+            }
+            catch (Exception exception)
+            {
+                _templateKeys.Text = "内置模板密钥读取失败：" + exception.Message;
+            }
+        }
+
+        private static string CompressRanges(List<int> sectors)
+        {
+            sectors.Sort();
+            var parts = new List<string>();
+            var start = sectors[0];
+            var previous = start;
+            for (var index = 1; index <= sectors.Count; index++)
+            {
+                var current = index < sectors.Count ? sectors[index] : -99;
+                if (current == previous + 1) { previous = current; continue; }
+                parts.Add(start == previous ? start.ToString() : start + "-" + previous);
+                start = current; previous = current;
+            }
+            return String.Join("、", parts.ToArray());
+        }
+
         private void Toggle()
         {
-            if (!_running && (!ValidKey(_readKey.Text) || (!String.IsNullOrWhiteSpace(_writeKey.Text) && !ValidKey(_writeKey.Text))))
-            { _message.Text = "读取密钥和目标密钥必须是12位十六进制；目标密钥留空表示使用内置模板。"; return; }
+            var useTemplate = UseTemplateKey(_writeKey.Text);
+            if (!_running && (!ValidKey(_readKey.Text) || (!useTemplate && !ValidKey(_writeKey.Text))))
+            {
+                _message.Text = "读取密钥必须是12位十六进制；目标写入密钥留空或保持“" + TemplateKeyLabel + "”表示使用内置模板，也可填12位十六进制。";
+                return;
+            }
             _running = !_running;
             _primary.Text = _running ? "停止批量初始化" : "开始批量初始化";
             _primary.BackColor = _running ? Color.FromArgb(71, 85, 105) : Color.FromArgb(3, 105, 161);
@@ -169,17 +231,18 @@ namespace Pms.AccessCardAgent
             _busy = true;
             var readKey = _readKey.Text.Trim().ToUpperInvariant();
             var writeKey = _writeKey.Text.Trim().ToUpperInvariant();
+            var useTemplate = UseTemplateKey(writeKey);
             Task.Factory.StartNew(delegate
             {
                 try
                 {
                     var profiles = CardProfiles.Load(_profilePath);
-                    var effective = String.IsNullOrWhiteSpace(writeKey) ? profiles : CardProfiles.WithUniformTargetKey(profiles, writeKey);
+                    var effective = useTemplate ? profiles : CardProfiles.WithUniformTargetKey(profiles, writeKey);
                     var inspection = CardReader.Inspect(effective, readKey);
                     if (_waitForRemoval) return new CardWorkResult { Inspection = inspection, WaitOnly = true };
                     var wrote = inspection.State == PropertyCardState.UnencryptedBlank;
                     if (wrote)
-                        inspection = String.IsNullOrWhiteSpace(writeKey)
+                        inspection = useTemplate
                             ? CardReader.InitializeBlank(profiles)
                             : CardReader.InitializeBlank(profiles, readKey, writeKey);
                     return new CardWorkResult { Inspection = inspection, Wrote = wrote };
@@ -205,9 +268,12 @@ namespace Pms.AccessCardAgent
                     }
                     else if (!_waitForRemoval)
                     {
-                        _cardState.Text = "未放卡";
+                        // 一次放卡只记一条失败：保持等待取卡，避免同一张卡每 0.7 秒重复刷屏。
+                        _waitForRemoval = true;
+                        _cardState.Text = "处理失败，请取走";
                         _message.Text = result.Error;
                         _failed++; AddLog("", "失败", result.Error); UpdateSummary();
+                        BeepFailure();
                     }
                     return;
                 }
@@ -224,6 +290,7 @@ namespace Pms.AccessCardAgent
                     _message.Text = "第 " + _completed + " 张已加密并整卡回读通过，请取走卡片。";
                     _waitForRemoval = true;
                     AddLog(result.Inspection.Uid, "初始化成功", "整卡回读通过"); UpdateSummary();
+                    BeepSuccess();
                 }
                 else
                 {
@@ -239,8 +306,15 @@ namespace Pms.AccessCardAgent
                     else _rejected++;
                     AddLog(result.Inspection.Uid, result.Inspection.State == PropertyCardState.Initialized ? "已初始化" : result.Inspection.State == PropertyCardState.Authorized ? "已授权" : "拒绝", result.Inspection.Message);
                     UpdateSummary();
+                    BeepFailure();
                 }
             }));
+        }
+
+        private static bool UseTemplateKey(string value)
+        {
+            var text = (value ?? "").Trim();
+            return text.Length == 0 || text == TemplateKeyLabel || text.IndexOf("内置模板", StringComparison.Ordinal) >= 0;
         }
 
         private static bool ValidKey(string value) { return Regex.IsMatch((value ?? "").Trim(), "^[0-9A-Fa-f]{12}$"); }
@@ -255,7 +329,10 @@ namespace Pms.AccessCardAgent
             uid = uid ?? "";
             if (!String.IsNullOrEmpty(uid) && !_seen.Add(uid)) detail += "（本次已处理过该UID）";
             var now = DateTime.Now;
-            _log.Items.Insert(0, new ListViewItem(new[] { now.ToString("HH:mm:ss"), uid, result, detail }));
+            _serial += 1;
+            var item = new ListViewItem(new[] { _serial.ToString(), now.ToString("HH:mm:ss"), uid, result, detail });
+            item.ForeColor = ResultColor(result);
+            _log.Items.Insert(0, item);
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(_logPath));
@@ -263,6 +340,31 @@ namespace Pms.AccessCardAgent
                 File.AppendAllText(_logPath, Csv(now.ToString("yyyy-MM-dd HH:mm:ss")) + "," + Csv(uid) + "," + Csv(result) + "," + Csv(detail) + "\r\n", Encoding.UTF8);
             }
             catch (Exception exception) { _message.Text = "卡片处理已完成，但日志保存失败：" + exception.Message; }
+        }
+
+        private static Color ResultColor(string result)
+        {
+            if (result == "初始化成功") return Color.FromArgb(15, 118, 110);
+            if (result == "失败" || result == "拒绝") return Color.FromArgb(185, 28, 28);
+            if (result == "已初始化" || result == "已授权") return Color.FromArgb(180, 83, 9);
+            return Color.FromArgb(51, 65, 85);
+        }
+
+        [DllImport("kernel32.dll")]
+        private static extern bool Beep(int frequency, int duration);
+
+        /** 成功一声；失败/拒绝两声，声音在后台播放，不阻塞卡片处理。 */
+        private static void BeepSuccess()
+        {
+            Task.Factory.StartNew(delegate { try { Beep(2200, 140); } catch { } });
+        }
+
+        private static void BeepFailure()
+        {
+            Task.Factory.StartNew(delegate
+            {
+                try { Beep(880, 150); System.Threading.Thread.Sleep(90); Beep(880, 150); } catch { }
+            });
         }
 
         private static string Csv(string value) { return "\"" + (value ?? "").Replace("\"", "\"\"") + "\""; }
