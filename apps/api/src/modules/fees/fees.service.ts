@@ -2437,10 +2437,12 @@ export class FeesService {
     return byReceipt;
   }
 
-  private async loadReceipt(tenantId: number, receiptNo: string, access?: ResolvedAccess) {
-    const bills = await this.billRepo.find({
+  async loadReceipt(tenantId: number, receiptNo: string, access?: ResolvedAccess, manager?: EntityManager) {
+    const repo = manager ? manager.getRepository(FeeBill) : this.billRepo;
+    const bills = await repo.find({
       where: { tenantId, receiptNo },
       order: { id: 'ASC' },
+      ...(manager ? { lock: { mode: 'pessimistic_write' as const } } : {}),
     });
     if (!bills.length) throw new NotFoundException('收据不存在');
     // 旧库收据号可能跨户复用；不能截取有权限的部分后把它当作整张收据。

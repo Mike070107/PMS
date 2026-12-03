@@ -1,0 +1,102 @@
+import { BadRequestException, BadGatewayException, Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { buildOrdinaryInvoice, ExpectedInvoice, Seller, TaxItem, verifyInvoiceRecord } from './baiwang-invoice';
+
+type Session = Map<string,string>;
+const origin = 'https://yun.baiwangjs.com';
+interface Settings { loginPhone: string; sellerTaxId: string; catalog: Record<string,TaxItem>; issuingEnabled?: boolean }
+const unavailable = () => new BadGatewayException('百旺未返回可核验的回执，请核对后台连接');
+@Injectable()
+export class BaiwangClient {
+  private readonly active = new Map<number,Session>();
+  private readonly pending = new Map<number,{phone:string; userId:number; jar:Session; since:number; ready:boolean}>();
+
+  settings(tenant: number): Settings {
+    const config = JSON.parse(process.env.BAIWANG_TENANTS || '{}')[tenant];
+    if (!config?.sellerTaxId || !/^1\d{10}$/.test(config.loginPhone) || !config.catalog)
+      throw new ServiceUnavailableException('本租户尚未配置百旺销方、登录手机与收费项目');
+    return config;
+  }
+  private async request(jar: Session, path: string, options: RequestInit = {}) {
+    const headers = new Headers(options.headers);
+    headers.set('X-Requested-With','XMLHttpRequest');
+    headers.set('Referer',origin + (path.startsWith('/portal/manage/') ? '/portal/manage/loginYp.html' : '/portal/manage/mainYp.html'));
+    headers.set('Cookie',Array.from(jar, ([key,value]) => key + '=' + value).join('; '));
+    const response = await fetch(origin + path, {...options, headers, redirect:'manual',signal:AbortSignal.timeout(12000)});
+    if (!response.ok) throw unavailable();
+    for (const cookie of response.headers.getSetCookie()) {
+      const pair = cookie.split(';',1)[0], index = pair.indexOf('=');
+      if (index > 0) jar.set(pair.slice(0,index),pair.slice(index+1));
+    }
+    return response;
+  }
+  private async json(jar: Session, path: string, body?: unknown) {
+    const options = body === undefined ? {} : {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)};
+    const response = await this.request(jar,path,options);
+    try { return await response.json() as Record<string,any>; } catch { throw unavailable(); }
+  }
+  private session(tenant: number) {
+    const jar = this.active.get(tenant);
+    if (!jar) throw new ServiceUnavailableException('百旺后台需要短信登录');
+    return jar;
+  }
+  async sendCode(tenant: number, userId: number) {
+    const phone = this.settings(tenant).loginPhone;
+    if (Date.now() - (this.pending.get(tenant)?.since ?? 0) < 60000) throw new BadRequestException('验证码已请求，请稍后再试');
+    const attempt = {phone,userId,jar:new Map<string,string>(),since:Date.now(),ready:false};
+    this.pending.set(tenant,attempt);
+    await (await this.request(attempt.jar,'/portal/manage/loginYp.html')).arrayBuffer();
+    const response = await this.request(attempt.jar,'/portal/manage/sendSmsCode.do',{method:'POST',body:new URLSearchParams({username:phone})});
+    const result = await response.json() as {code?: number};
+    if (result.code !== 1) throw unavailable();
+    attempt.ready = true;
+    return {sent:true};
+  }
+  async login(tenant: number, userId: number, code: string) {
+    const attempt = this.pending.get(tenant);
+    if (!attempt?.ready || attempt.userId !== userId || attempt.phone !== this.settings(tenant).loginPhone ||
+        Date.now()-attempt.since > 600000 || !/^\d{4,8}$/.test(code))
+      throw new BadRequestException('请核对本次短信登录请求与验证码');
+    const result = await this.json(attempt.jar,'/portal/manage/login.do',{username:attempt.phone,smsCode:code,loginType:'sms'});
+    if (result.code !== 1 || !result.data?.USERID) throw unavailable();
+    const auth = result.data;
+    for (const [name,value] of Object.entries({QX_USER:JSON.stringify(auth),USER_SEQ:String(auth.USERID),FIRST_ENTER:'1',CURRENT_QY_ID:auth.CURRENT_QY_ID})) {
+      if (value != null) attempt.jar.set(name,encodeURIComponent(String(value)));
+    }
+    await this.seller(tenant,attempt.jar);
+    if (this.pending.get(tenant) !== attempt) throw new BadRequestException('短信登录请求已更新');
+    this.active.set(tenant,attempt.jar);
+    this.pending.delete(tenant);
+    return {connected:true};
+  }
+  async seller(tenant: number, jar = this.session(tenant)): Promise<Seller> {
+    const {code,data} = await this.json(jar,'/ykp/elec/queryElecQyxx.do');
+    if (code !== 0 || !data?.xsfMc || data.xsfNsrsbh !== this.settings(tenant).sellerTaxId ||
+        !data.qyId || !data.sksbh) throw new BadGatewayException('百旺当前销方与本租户配置不匹配');
+    if (String(data.openMac) === '1') throw new ServiceUnavailableException('百旺要求使用已绑定设备');
+    return {xsfMc:data.xsfMc,xsfNsrsbh:data.xsfNsrsbh,qyId:String(data.qyId),sksbh:String(data.sksbh)};
+  }
+  async orderId(tenant: number) {
+    const r = await this.json(this.session(tenant),'/ykp/elec/getFpkjid.do');
+    if (r.code !== 0 || !['number','string'].includes(typeof r.data) || !/^[\w-]{1,80}$/.test(String(r.data)) ||
+        (typeof r.data === 'number' && !Number.isSafeInteger(r.data))) throw unavailable();
+    return String(r.data);
+  }
+  async submit(tenant: number, id: string, invoice: ReturnType<typeof buildOrdinaryInvoice>) {
+    if (this.settings(tenant).issuingEnabled !== true) throw new ServiceUnavailableException('本租户未启用正式开具');
+    const result = await this.json(this.session(tenant),'/ykp/elec/applyElecInvoice.do',{...invoice,id});
+    return result.code === 0;
+  }
+  async result(tenant: number, id: string) {
+    const r = await this.json(this.session(tenant),'/ykp/elec/queryInvRes.do?id='+encodeURIComponent(id));
+    if (r.code !== 0) return null;
+    const number = r.data?.qdfphm || r.data?.fpHm, day = String(r.data?.kprq || '').slice(0,10);
+    if (typeof number !== 'string' || !/^\d{20}$/.test(number) || !/^\d{4}-\d\d-\d\d$/.test(day)) return null;
+    return {number,day};
+  }
+  async record(tenant: number, expected: ExpectedInvoice) {
+    const r = await this.json(this.session(tenant),'/ykp/stats/invoiceComputeList.do',{
+      pageNo:1,pageSize:10,startTime:expected.day,endTime:expected.day,elecBz:2,qdfphm:expected.number});
+    if (r.code !== 0 || !Array.isArray(r.data?.data)) throw unavailable();
+    return verifyInvoiceRecord(r.data.data,expected);
+  }
+}

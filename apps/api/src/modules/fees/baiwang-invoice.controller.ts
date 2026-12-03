@@ -1,0 +1,59 @@
+import { Body, Controller, Get, Header, Param, Post, StreamableFile, UseGuards } from '@nestjs/common';
+import { IsIn, IsOptional, IsString, Matches, MaxLength } from 'class-validator';
+import { AuthUser, CurrentUser } from '../../common/current-user.decorator';
+import { RequirePermission } from '../../common/require-permission.decorator';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { PermissionsGuard } from '../access/permissions.guard';
+import { CurrentAccess } from '../access/current-access.decorator';
+import { ResolvedAccess } from '../access/access.service';
+import { BaiwangClient } from './baiwang-client';
+import { InvoiceBuyer } from './baiwang-invoice';
+import { invoicePrintHtml } from './baiwang-original';
+import { BaiwangInvoiceService, invoiceTenant } from './baiwang-invoice.service';
+
+class BuyerDto implements InvoiceBuyer {
+  @IsIn(['person','company']) kind: 'person' | 'company';
+  @IsString() @MaxLength(100) name: string;
+  @IsOptional() @IsString() @MaxLength(20) taxId?: string;
+  @IsOptional() @IsString() @MaxLength(85) email?: string;
+  @IsOptional() @IsString() @MaxLength(11) phone?: string;
+}
+class ConfirmDto extends BuyerDto { @Matches(/^[0-9a-f]{64}$/) hash: string; }
+class LoginDto { @Matches(/^\d{4,8}$/) code: string; }
+
+@Controller('fees/baiwang')
+@UseGuards(JwtAuthGuard,PermissionsGuard)
+export class BaiwangInvoiceController {
+  constructor(private readonly invoices: BaiwangInvoiceService, private readonly client: BaiwangClient) {}
+  @Post('connection/sms') @RequirePermission('settings','edit')
+  sms(@CurrentUser() user: AuthUser) { return this.client.sendCode(invoiceTenant(user),user.id); }
+  @Post('connection/login') @RequirePermission('settings','edit')
+  login(@CurrentUser() user: AuthUser,@Body() body: LoginDto) { return this.client.login(invoiceTenant(user),user.id,body.code); }
+
+  @Post('receipts/:receipt/preview') @RequirePermission(['fees','apartment-cashier'],'edit')
+  preview(@Param('receipt') receipt: string,@Body() buyer: BuyerDto,@CurrentUser() user: AuthUser,@CurrentAccess() access: ResolvedAccess) {
+    return this.invoices.preview(receipt,buyer,user,access);
+  }
+  @Post('receipts/:receipt/confirm') @RequirePermission(['fees','apartment-cashier'],'edit')
+  confirm(@Param('receipt') receipt: string,@Body() buyer: ConfirmDto,@CurrentUser() user: AuthUser,@CurrentAccess() access: ResolvedAccess) {
+    return this.invoices.confirm(receipt,buyer,buyer.hash,user,access);
+  }
+  @Post('receipts/:receipt/reconcile') @RequirePermission(['fees','apartment-cashier'],'view')
+  reconcile(@Param('receipt') receipt: string,@CurrentUser() user: AuthUser,@CurrentAccess() access: ResolvedAccess) {
+    return this.invoices.reconcile(receipt,user,access);
+  }
+  @Get('receipts/:receipt/original.pdf') @RequirePermission(['fees','apartment-cashier'],'view')
+  @Header('Cache-Control','private, no-store')
+  async original(@Param('receipt') receipt: string,@CurrentUser() user: AuthUser,@CurrentAccess() access: ResolvedAccess) {
+    const pdf = await this.invoices.original(receipt,user,access);
+    return new StreamableFile(pdf.bytes,{type:'application/pdf',disposition:'inline; filename="'+pdf.number+'.pdf"'});
+  }
+  @Get('receipts/:receipt/print-view') @RequirePermission(['fees','apartment-cashier'],'view')
+  @Header('Content-Type','text/html; charset=utf-8')
+  @Header('Cache-Control','private, no-store')
+  @Header('Content-Security-Policy',"default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'self'")
+  async printView(@Param('receipt') receipt: string,@CurrentUser() user: AuthUser,@CurrentAccess() access: ResolvedAccess) {
+    const pdf = await this.invoices.original(receipt,user,access);
+    return invoicePrintHtml(pdf.bytes);
+  }
+}

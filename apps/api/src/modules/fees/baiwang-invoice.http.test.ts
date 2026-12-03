@@ -1,0 +1,136 @@
+import 'reflect-metadata';
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Module, ValidationPipe } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import { PGlite } from '@electric-sql/pglite';
+import { DataSource } from 'typeorm';
+import { FeesService } from './fees.service';
+import { BaiwangClient } from './baiwang-client';
+import { BaiwangInvoiceController } from './baiwang-invoice.controller';
+import { BaiwangInvoiceService } from './baiwang-invoice.service';
+import { BaiwangInvoiceOrders1797500000000 } from '../../migrations/1797500000000-BaiwangInvoiceOrders';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { PermissionsGuard } from '../access/permissions.guard';
+import { AccessService } from '../access/access.service';
+
+test('PMS HTTP 短信登录、收费预览、并发确认、断线回查、原票读取失败与权限', async () => {
+  const db = new PGlite();
+  const query = async (sql: string,p?: any[]) => (await db.query(sql,p)).rows;
+  await new BaiwangInvoiceOrders1797500000000().up({query} as any);
+  const bill = {id:1,houseId:10,communityId:10,feeCode:'repair',amountCents:3000,quantity:'1',unitPriceCents:3000,
+    status:'paid',paidAt:new Date(),originalReceiptNo:null,reversalReceiptNo:null,invoiceNo:null,unit:'次'};
+  const repo = {find:async ({where}: any) => where.tenantId === 1 && ['TEST','SECOND'].includes(where.receiptNo) ? [bill] : []};
+  const fees = Object.assign(Object.create(FeesService.prototype),{billRepo:repo});
+  const source = {query,manager:{query},transaction:(fn: Function) => db.transaction(tx => fn({
+    query:async (sql: string,p?: any[]) => (await tx.query(sql,p)).rows,getRepository:()=>repo}))};
+  @Module({controllers:[BaiwangInvoiceController],providers:[BaiwangInvoiceService,BaiwangClient,JwtAuthGuard,PermissionsGuard,
+    {provide:FeesService,useValue:fees},{provide:DataSource,useValue:source},
+    {provide:AccessService,useValue:{hasAnyPermission:AccessService.prototype.hasAnyPermission,hasPermission:AccessService.prototype.hasPermission}}]})
+  class Suite {}
+  const app = await NestFactory.create(Suite,{logger:false});
+  for (const mod of (app as any).container.getModules().values()) for (const map of [mod.providers,mod.injectables])
+    for (const {instance} of map.values()) if (instance instanceof JwtAuthGuard) instance.canActivate = ((ctx: any) => {
+      const r = ctx.switchToHttp().getRequest(), edit = r.headers['x-edit'] !== 'no';
+      r.user = {id:7,tenantId:Number(r.headers['x-tenant'] ?? 1)};
+      r.access = {scopeAll:false,communityIds:r.headers['x-area'] === 'other' ? [2] : [10],
+        pages:{fees:{view:true,edit},settings:{view:true,edit}}};
+      return true;
+    }) as any;
+  app.useGlobalPipes(new ValidationPipe({whitelist:true,transform:true}));
+  await app.listen(0,'127.0.0.1');
+  const host = await app.getUrl(), old = process.env.BAIWANG_TENANTS, originalFetch = global.fetch;
+  const catalog = {repair:{spmc:'维修费',spmcJc:'*测试分类*维修费',spbm:'1000000000000000000',rateBps:100}};
+  const seller = {xsfMc:'合成销方',xsfNsrsbh:'SANDBOX-SELLER',qyId:'TEST',sksbh:'TEST'};
+  process.env.BAIWANG_TENANTS = JSON.stringify({1:{loginPhone:'13000000000',sellerTaxId:seller.xsfNsrsbh,catalog,issuingEnabled:true}});
+  let writes = 0, orders = 0, amount = '30.00', completed = false, sms = 0;
+  let pdfAvailable = false;
+  const sample = readFileSync(join(__dirname,'../../../test/fixtures/baiwang-synthetic.pdf'));
+  const number = '10000000000000000001', day = '2026-01-01', buyer = {kind:'person',name:'合成购方'};
+  const ok = (body: object) => Response.json(body);
+  global.fetch = async (url,options) => {
+    const u = new URL(String(url));
+    if (u.origin === host) return originalFetch(url,options);
+    if (u.hostname === 'xz.bwfapiao.com') return pdfAvailable ? new Response(new Uint8Array(sample)) : new Response(null,{status:503});
+    assert.equal(u.origin,'https://yun.baiwangjs.com');
+    if (u.pathname.endsWith('/loginYp.html')) return new Response('sandbox',{headers:{'Set-Cookie':'JSESSIONID=test; Path=/; Secure'}});
+    const cookie = new Headers(options?.headers).get('cookie')!;
+    assert.match(cookie,/JSESSIONID=test/);
+    if (u.pathname.endsWith('/sendSmsCode.do')) { sms++; return ok({code:1}); }
+    if (u.pathname.endsWith('/login.do')) return ok({code:1,data:{USERID:'test'}});
+    assert.match(cookie,/QX_USER=/);
+    switch (u.pathname) {
+      case '/ykp/elec/queryElecQyxx.do': return ok({code:0,data:seller});
+      case '/ykp/elec/getFpkjid.do': return ok({code:0,data:'id-'+(++orders)});
+      case '/ykp/elec/applyElecInvoice.do':
+        writes++;
+        if (JSON.parse(String(options?.body)).id === 'id-2') return ok({code:0});
+        assert.equal(JSON.parse(String(options?.body)).id,'id-1');
+        throw Error('模拟百旺已受理后连接中断');
+      case '/ykp/elec/queryInvRes.do':
+        assert.equal(u.searchParams.get('id'),'id-1');
+        return completed ? ok({code:0,data:{qdfphm:number,kprq:day}}) : ok({code:1});
+      case '/ykp/stats/invoiceComputeList.do': return ok({code:0,data:{data:[{...seller,gmfMc:buyer.name,qdfphm:number,kprq:day,jshj:amount,pdf:'https://xz.bwfapiao.com/test'}]}});
+      default: throw Error('意外的百旺请求');
+    }
+  };
+  const post = (action: string, data: any={}, headers={}) => fetch(host+'/fees/baiwang/'+action,{
+    method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(data)});
+  const base = 'receipts/TEST/';
+  try {
+    assert.equal((await post('connection/login',{code:'123456'})).status,400);
+    assert.equal((await post('connection/sms',{}, {'x-edit':'no'})).status,403);
+    assert.equal((await post('connection/sms')).status,201);
+    assert.equal((await post('connection/sms')).status,400);
+    assert.equal(sms,1);
+    assert.equal((await post('connection/login',{code:'123456'})).status,201);
+    assert.equal((await post(base+'preview',buyer,{'x-area':'other'})).status,403);
+    assert.equal((await post(base+'preview',buyer,{'x-tenant':'2'})).status,404);
+    const preview = await (await post(base+'preview',{...buyer,amountCents:1})).json() as any;
+    assert.equal(preview.invoice.jshj,'30.00');
+    const body = {...buyer,hash:preview.hash};
+    assert.equal((await post(base+'confirm',body,{'x-edit':'no'})).status,403);
+    assert.equal((await post(base+'confirm',{...body,hash:'0'.repeat(64)})).status,409);
+    const replies = await Promise.all([post(base+'confirm',body),post(base+'confirm',body)]);
+    assert.deepEqual(replies.map(r=>r.status),[201,201]);
+    assert.equal(orders,1); assert.equal(writes,1);
+    const read = async () => (await (await post(base+'reconcile')).json()) as any;
+    assert.equal((await read()).state,'review');
+    completed = true; amount = '29.70';
+    assert.equal((await post(base+'reconcile')).status,409);
+    amount = '30.00';
+    assert.equal((await read()).number,number);
+    const pdf = await fetch(host+'/fees/baiwang/'+base+'original.pdf');
+    assert.equal(pdf.status,502);
+    assert.equal((await read()).state,'issued');
+    pdfAvailable = true;
+    const original = await fetch(host+'/fees/baiwang/'+base+'original.pdf');
+    assert.equal(original.headers.get('content-type'),'application/pdf');
+    assert.ok(Buffer.from(await original.arrayBuffer()).equals(sample));
+    const sheet = await fetch(host+'/fees/baiwang/'+base+'print-view');
+    assert.equal(sheet.status,200);
+    assert.match(await sheet.text(),/data:image\/png;base64,/);
+    assert.equal((await post(base+'confirm',body)).status,201);
+    assert.equal(writes,1);
+    assert.equal((await query('SELECT count(*) AS n FROM baiwang_invoice_orders'))[0]['n'],1);
+    const next = 'receipts/SECOND/';
+    const other = {...buyer,kind:'company',name:'合成公司',taxId:'91310000000000000X',email:'billing@example.invalid'};
+    bill.status = 'refunded';
+    assert.equal((await post(next+'preview',other)).status,409);
+    bill.status = 'paid';
+    const company = await (await post(next+'preview',other)).json() as any;
+    const accepted = await (await post(next+'confirm',{...other,hash:company.hash})).json() as any;
+    assert.equal(accepted.state,'accepted');
+    assert.equal(accepted.number,null);
+    assert.equal((await fetch(host+'/fees/baiwang/'+next+'original.pdf')).status,400);
+    assert.equal((await post(next+'confirm',{...other,hash:company.hash})).status,201);
+    assert.equal(writes,2);
+  } finally {
+    global.fetch = originalFetch;
+    if (old === undefined) delete process.env.BAIWANG_TENANTS; else process.env.BAIWANG_TENANTS = old;
+    await app.close();
+    await db.close();
+  }
+});
