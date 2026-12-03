@@ -2411,20 +2411,17 @@ export class RepairsService implements OnModuleInit {
       ? await this.registeredAddressText(request.submittedBy, tenantId)
       : null;
 
-    // 进度里「员工小程序提交」要写清是哪位同事提交的：巡查顺手报的单，办公室和维修工
-    // 得知道该找谁问现场情况（2026-08-27 要求）。业主提交的不动，报修人一栏已经有名字
-    const submitter =
-      request?.source === RepairSource.STAFF_MINIAPP && request.submittedBy
-        ? await this.userRepo.findOne({
-            where: { id: request.submittedBy, tenantId },
-            select: ['id', 'name'],
-          })
-        : null;
+    const submitter = request?.submittedBy
+      ? await this.userRepo.findOne({
+          where: { id: request.submittedBy, tenantId },
+          select: ['id', 'name', 'wxNickname'],
+        })
+      : null;
     const staffSourceLabel = REPAIR_SOURCE_LABELS[RepairSource.STAFF_MINIAPP];
     const withSubmitter = (log: WorkOrderLog) => {
       const note = this.displayLogNote(log.note);
       const isCreate = log.action === 'create' || log.action === 'create_auto_assign';
-      if (!submitter || !isCreate || !note?.startsWith(staffSourceLabel)) return note;
+      if (request?.source !== RepairSource.STAFF_MINIAPP || !submitter || !isCreate || !note?.startsWith(staffSourceLabel)) return note;
       return `${submitter.name || '未命名员工'} 在${note}`;
     };
 
@@ -2466,6 +2463,9 @@ export class RepairsService implements OnModuleInit {
     return {
       workOrder: {
         ...workOrder,
+        source: request?.source ?? null,
+        sourceLabel: request?.source ? REPAIR_SOURCE_LABELS[request.source] ?? request.source : null,
+        submittedByName: request?.submittedBy ? submitter?.name || submitter?.wxNickname || '未记录姓名' : null,
         assigneeName: workOrder.assigneeId
           ? assignee?.name || '未知维修工'
           : null,

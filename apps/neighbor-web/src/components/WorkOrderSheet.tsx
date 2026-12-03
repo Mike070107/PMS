@@ -170,7 +170,7 @@ export default function WorkOrderSheet({
     <Sheet
       open
       onClose={onClose}
-      subtitle={loading ? '加载中…' : wo ? `${wo.orderNo} · ${wo.sourceLabel || '物业登记'} · ${ago(wo.createdAt)}` : ''}
+      subtitle={loading ? '加载中…' : wo ? [wo.orderNo, wo.sourceLabel, ago(wo.createdAt)].filter(Boolean).join(' · ') : ''}
       title={wo?.summaryAddress || '工单详情'}
       headExtra={head}
     >
@@ -368,7 +368,8 @@ function InfoTab({ detail }: { detail: WorkOrderDetail }) {
           <><dt>原始报修内容</dt><dd style={{ color: 'var(--muted-foreground)' }}>{req.originalContent}</dd></>
         ) : null}
         <dt>联系人</dt><dd>{req?.contactName || wo.contactName || '—'} · {req?.contactPhone || '—'}</dd>
-        <dt>报修来源</dt><dd>{wo.sourceLabel || '—'}{wo.submittedByName ? `（${wo.submittedByName} 提交）` : ''}</dd>
+        <dt>报修来源</dt><dd>{wo.sourceLabel || '—'}</dd>
+        <dt>报修登记人</dt><dd>{wo.submittedByName || '未记录'}</dd>
         <dt>登记时间</dt><dd>{formatBeijingDateTime(wo.createdAt, 'YYYY-MM-DD HH:mm')}</dd>
       </dl>
 

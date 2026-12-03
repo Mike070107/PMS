@@ -24,6 +24,7 @@ const orders = [
   {...base,id:5,orderNo:'SYN-5',status:'completed',completedAt:'2026-11-09T00:00Z'},
 ];
 if(mode==='waiting-material') orders.find(o=>o.id===4).status='waiting_material';
+Object.assign(orders.find(o=>o.id===4), {submittedByName:'前台小陈',sourceLabel:'物业办公室登记',contactName:'测试住户'});
 window.__markWaiting = () => { orders.find(o=>o.id===4).status='waiting_material'; };
 export const address = {tree:async()=>[]};
 export const repairs = {
@@ -80,6 +81,29 @@ async function fixture(run) {
 }
 const shot=(page,name)=>page.screenshot({path:path.join(evidence,name+'.png'),fullPage:true});
 const ids=page=>page.locator('.wo-list-table tbody tr').evaluateAll(rows=>rows.map(r=>r.lastElementChild.textContent));
+
+test('报修登记人在概况单独展示，刷新可回读，历史空值有提示', {timeout:60000}, async()=>{
+ await fixture(async(page,url)=>{
+  await page.goto(url+'/?view=list&filter=all');
+  await page.locator('.wo-list-table tbody tr').filter({hasText:'SYN-4'}).click();
+  const field = label => page.locator('.sh-b dt').filter({hasText:label}).locator('+ dd');
+  for (const [width,height] of [[1440,900],[375,600]]) {
+   await page.setViewportSize({width,height});
+   await page.reload();
+   await page.locator('.sh-b .kv').first().waitFor();
+   const registrar = field('报修登记人');
+   assert.equal(await registrar.count(),1);
+   await registrar.scrollIntoViewIfNeeded();
+   assert.equal(await registrar.innerText(),'前台小陈');
+   const bounds = await registrar.boundingBox();
+   assert.ok(bounds.x>=0 && bounds.x+bounds.width<=width+1 && bounds.y>=0 && bounds.y+bounds.height<=height+1);
+   assert.match(await field('联系人').innerText(),/测试住户/);
+   assert.equal(await field('报修来源').innerText(),'物业办公室登记');
+  }
+  await page.goto(url+'/?sel=1');
+  assert.equal(await field('报修登记人').innerText(),'未记录');
+ });
+});
 
 test('真实浏览器：桌面/窄屏省略号、整行开详情、下一步固定在四页签上方、更多可见', {timeout:90000},async()=>{
  await fixture(async(page,url)=>{
