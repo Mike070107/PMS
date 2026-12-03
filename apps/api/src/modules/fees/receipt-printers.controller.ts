@@ -54,7 +54,7 @@ export class ReceiptPrintersController {
   async manage(@CurrentUser() u: AuthUser, @CurrentAccess() a: ResolvedAccess) {
     const t = admin(u, a);
     const printers = await this.db.query(
-      `SELECT p.id,name,queue_name,token_hash IS NOT NULL AS bound, ${online} AS online
+      `SELECT p.id,name,queue_name,host_id,(SELECT h.name FROM receipt_print_hosts h WHERE h.id=p.host_id AND h.tenant_id=p.tenant_id) AS host_name,token_hash IS NOT NULL AS bound, ${online} AS online
        FROM receipt_printers p WHERE tenant_id=$1 ORDER BY id`,[t]);
     return {printers};
   }
@@ -68,6 +68,20 @@ export class ReceiptPrintersController {
     return this.db.query(`SELECT p.id,p.name,EXISTS(SELECT 1 FROM receipt_print_grants g WHERE g.printer_id=p.id AND g.employee_id=$2) AS allowed
       FROM receipt_printers p WHERE p.tenant_id=$1 ORDER BY p.name,p.id`,[tenant,employeeId]);
   }
+  @Post('hosts')
+  @RequirePermission('business','edit')
+  async registerHost(@CurrentUser() u:AuthUser,@CurrentAccess() a:ResolvedAccess,@Body('name') name:string) {
+    const tenant=admin(u,a);
+    if (typeof name!=='string' || !name.trim() || name.trim().length>60) throw new BadRequestException('请填写现场助手的电脑名称，最多60字');
+    const key=issueAgentSecret();
+    const rows=await this.db.query(`INSERT INTO receipt_print_hosts(tenant_id,name,created_by,pairing_hash,expires_at)
+      VALUES($1,$2,$3,$4,now()+interval '10 minutes') ON CONFLICT(tenant_id,name) DO UPDATE
+      SET pairing_hash=excluded.pairing_hash,expires_at=excluded.expires_at
+      WHERE receipt_print_hosts.token_hash IS NULL AND receipt_print_hosts.expires_at<=now() RETURNING id`,[tenant,name.trim(),u.id,key.tokenHash]);
+    if (!rows.length) throw new ConflictException('该电脑已绑定或配对码仍有效');
+    return {code:key.token};
+  }
+
   @Post('register')
   @RequirePermission('business', 'edit')
   async register(
@@ -97,7 +111,7 @@ export class ReceiptPrintersController {
       t = admin(u, a);
     await this.db.transaction(async (m) => {
       const rows = await m.query(
-        "WITH p AS (UPDATE receipt_printers SET pairing_hash=$3,expires_at=now()+interval '10 minutes',token_hash=NULL,seen_at=NULL,queue_name=NULL WHERE id=$1 AND tenant_id=$2 RETURNING id) SELECT id FROM p",
+        "WITH p AS (UPDATE receipt_printers SET pairing_hash=$3,expires_at=now()+interval '10 minutes',token_hash=NULL,seen_at=NULL,queue_name=NULL WHERE id=$1 AND tenant_id=$2 AND host_id IS NULL RETURNING id) SELECT id FROM p",
         [id, t, key.tokenHash],
       );
       if (!rows.length) throw new ForbiddenException();
@@ -256,6 +270,36 @@ export class ReceiptPrintersController {
 @Controller('receipt-print-agent')
 export class ReceiptPrintAgentController {
   constructor(private db: DataSource) {}
+  @Post('bind-host')
+  async bindHost(@Headers('authorization') auth:string,@Body('deviceToken') token:string) {
+    const pairingHash=secret(auth),tokenHash=secret('Bearer '+token);
+    if (pairingHash===tokenHash) throw new BadRequestException('设备密钥与配对码必须不同');
+    const result=await this.db.query(`WITH h AS (UPDATE receipt_print_hosts SET token_hash=$2 WHERE pairing_hash=$1
+      AND ((token_hash IS NULL AND expires_at>now()) OR token_hash=$2) RETURNING id) SELECT id FROM h`,[pairingHash,tokenHash]);
+    if (!result.length) throw new UnauthorizedException('配对码已过期或已被其他电脑使用');
+    return {paired:true};
+  }
+
+  @Post('queues')
+  async addQueue(@Headers('authorization') auth:string,@Body() body:{queue:string;name:string;token:string}) {
+    const hash=secret(auth),queueHash=secret('Bearer '+body?.token);
+    if(hash===queueHash || typeof body?.queue!=='string'||!body.queue.trim()||body.queue.length>160||
+      typeof body.name!=='string'||!body.name.trim()||body.name.trim().length>60) throw new BadRequestException('打印机名称或队列无效');
+    return this.db.transaction(async m=>{
+      const [h]=await m.query('SELECT id,tenant_id,created_by FROM receipt_print_hosts WHERE token_hash=$1 FOR UPDATE',[hash]);
+      if(!h)throw new UnauthorizedException('现场助手尚未绑定');
+      const [existing]=await m.query('SELECT id,token_hash FROM receipt_printers WHERE host_id=$1 AND queue_name=$2',[h.id,body.queue]);
+      if(existing) {
+        if(existing.token_hash!==queueHash)throw new ConflictException('本地打印队列已登记');
+        return {id:existing.id};
+      }
+      const [row]=await m.query(`INSERT INTO receipt_printers(tenant_id,host_id,created_by,name,queue_name,token_hash)
+        VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING RETURNING id`,[h.tenant_id,h.id,h.created_by,body.name.trim(),body.queue,queueHash]);
+      if(!row)throw new ConflictException('打印机名称已使用，请更换显示名称');
+      return row;
+    });
+  }
+
   @Post('bind')
   async bind(
     @Headers('authorization') auth: string,

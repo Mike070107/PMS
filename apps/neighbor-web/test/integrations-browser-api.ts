@@ -19,3 +19,5 @@ const result = (name: string, request?: any) => {
 };
 export const localIntegrations = { list: () => result('list'), enroll: (r: any) => result('enroll', r), rotateSecret: () => result('rotate'), setEnabled: (_: string, enabled: boolean) => result('enabled', { enabled }) };
 export const accessCardIssuance = { readiness: () => result('readiness'), enrollAgent: (r: any) => result('legacy', r) };
+
+export const request = async () => [];

@@ -54,24 +54,31 @@ const RECENT_POLL_MS = 1500;
 const RECENT_POLL_MAX = 5;
 
 interface CapabilityTag { key: string; ok: boolean; text: string; title: string }
-/**
- * 顶部门禁能力标签：按 readiness.features 分项显示，不再用一句「发卡工作站离线」概括整页。
- * 生产现场 readiness 里没有 issuer 类 agent（只有 access_gateway/legacy_sync/parking_gateway），
- * 写卡工作站是否接入要看 features.cardWrite，而不是找 agent.kind==='issuer'。
- */
 function readinessCapabilityTags(readiness: AccessCardReadiness | null): CapabilityTag[] {
   const f = readiness?.features;
   if (!f) return [];
+  const onlineIssuers = readiness.agents.filter(a => a.kind === 'issuer' && a.status === 'online');
+  const hasReader = onlineIssuers.some(a => a.capabilities?.pcscReader);
+  let cardText = '写卡工作站未接入';
+  let cardHelp = '请在设备管理注册工作站，再在发卡电脑的现场助手中绑定 USB 发卡器。';
+  if (f.cardWrite) {
+    cardText = '写卡工作站已接入';
+    cardHelp = '可选择已就绪的工作站发卡。';
+  } else if (hasReader) {
+    cardText = '读卡器已连接 · 发卡模板未就绪';
+    cardHelp = '助手在线且已识别读卡器。请在这台电脑配置现场发卡模板。';
+  } else if (onlineIssuers.length) {
+    cardText = '助手在线 · 等待读卡器';
+    cardHelp = '请核对所绑定电脑上的 ACR122U 是否已连接。';
+  }
   const doorWritable = !!f.accessDbWrite && !!f.controllerUpload;
   const missing = [!f.accessDbWrite ? '.88 门禁库写入' : '', !f.controllerUpload ? '楼栋控制器下发' : ''].filter(Boolean).join('、');
   return [
     {
       key: 'cardWrite',
       ok: !!f.cardWrite,
-      text: f.cardWrite ? '写卡工作站已接入' : '写卡工作站未接入',
-      title: f.cardWrite
-        ? '写卡工作站已接入，新卡可写到读卡器'
-        : '当前没有写卡工作站接入，新卡暂不能写到读卡器；查发卡历史、写入 .88 门禁库、远程开门不受影响',
+      text: cardText,
+      title: cardHelp,
     },
     {
       key: 'legacyDbWrite',
@@ -1153,7 +1160,7 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
                 ? (readinessError ? '门禁能力状态暂时读取失败，请刷新页面后重试。' : '正在读取门禁能力状态…')
                 : readiness.features?.cardWrite
                   ? `写卡要读卡器，由${issuer ? `在线工作站「${issuer.name}」` : '工作站'}自动完成；本页负责建任务、看进度、下发失败单张重试。`
-                  : '写卡工作站未接入，新卡暂不能写到读卡器；查发卡历史、写入 .88 门禁库和远程开门不受影响，等写卡工作站上线后再写卡。'}
+                  : capabilityTags.find(tag => tag.key === 'cardWrite')?.title}
             </div>
           </div>}
 

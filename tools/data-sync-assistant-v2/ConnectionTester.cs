@@ -23,6 +23,12 @@ namespace Pms.DataSyncAssistant
                 return TestSql(item, password);
             if (item.Type == ConnectionTypes.BuildingAccess)
                 return TestAccessDatabases(item, password);
+            if (item.Type == ConnectionTypes.ReceiptPrinter) {
+                string queue;
+                if(!item.Parameters.TryGetValue("queue",out queue) || !SiteReceiptPrinter.Queues().Contains(queue))
+                    throw new InvalidOperationException("未找到所选 Windows 打印队列");
+                return new ConnectionTestResult { Success=true,Summary="已找到本地小票打印机" }.WithChecks(new[]{queue});
+            }
             if (item.Type == ConnectionTypes.CardReader)
                 return TestReader();
             throw new InvalidOperationException("尚不支持这种连接类型");

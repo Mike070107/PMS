@@ -25,7 +25,7 @@
     </Grid>
 
     <Grid Grid.Row="2" Margin="26,0,26,18">
-      <UniformGrid x:Name="TypePanel" Columns="2" Rows="2">
+      <UniformGrid x:Name="TypePanel" Columns="2">
         <RadioButton x:Name="ParkingType" GroupName="type" Tag="parking_sql" IsChecked="True" Checked="Type_Checked" Margin="0,0,10,10">
           <Border Style="{StaticResource WizardTypeCard}"><StackPanel><TextBlock Text="停车系统" FontSize="15" FontWeight="SemiBold" /><TextBlock Text="连接 SQL Server 停车数据库" Foreground="{StaticResource PmsMuted}" FontSize="11" Margin="0,7,0,0" /></StackPanel></Border>
         </RadioButton>
@@ -37,6 +37,9 @@
         </RadioButton>
         <RadioButton x:Name="CardReaderType" GroupName="type" Tag="pcsc_reader" Checked="Type_Checked">
           <Border Style="{StaticResource WizardTypeCard}"><StackPanel><TextBlock Text="USB 发卡器" FontSize="15" FontWeight="SemiBold" /><TextBlock Text="自动发现本机 PC/SC 读卡器" Foreground="{StaticResource PmsMuted}" FontSize="11" Margin="0,7,0,0" /></StackPanel></Border>
+        </RadioButton>
+        <RadioButton x:Name="ReceiptPrinterType" GroupName="type" Tag="receipt_printer" Checked="Type_Checked" Margin="0,0,10,0">
+          <Border Style="{StaticResource WizardTypeCard}"><StackPanel><TextBlock Text="本地小票打印机" FontSize="15" FontWeight="SemiBold"/><TextBlock Text="接收 PMS 公寓小票，使用本机 ESC/POS 队列" TextWrapping="Wrap"/></StackPanel></Border>
         </RadioButton>
       </UniformGrid>
 
@@ -71,6 +74,10 @@
           <StackPanel x:Name="FileFields" Visibility="Collapsed" Margin="0,10,0,0">
             <TextBlock Text="MjSystem 数据库文件" Foreground="{StaticResource PmsMuted}" Margin="0,0,0,5" /><TextBox x:Name="MjSystemPathInput" />
             <TextBlock Text="iCCard 数据库文件" Foreground="{StaticResource PmsMuted}" Margin="0,10,0,5" /><TextBox x:Name="IcCardPathInput" />
+          </StackPanel>
+          <StackPanel x:Name="PrinterFields" Visibility="Collapsed" Margin="0,8,0,8">
+            <TextBlock Text="本机 ESC/POS 小票打印队列"/><ComboBox x:Name="PrinterQueue" MinHeight="32"/>
+            <TextBlock Text="首次使用需输入 PMS 助手配对码；已绑定后直接选择队列。" TextWrapping="Wrap"/>
           </StackPanel>
           <StackPanel x:Name="ReaderFields" Visibility="Collapsed" Margin="0,10,0,0"><TextBlock Text="检测到的读卡器" Foreground="{StaticResource PmsMuted}" Margin="0,0,0,5" /><TextBox x:Name="ReaderInput" IsReadOnly="True" Text="等待设备检测" /></StackPanel>
           <TextBlock x:Name="PasswordLabel" Text="数据库密码" Foreground="{StaticResource PmsMuted}" Margin="0,10,0,5" />

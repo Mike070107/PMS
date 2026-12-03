@@ -10,8 +10,10 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 
+#if !PMS_SITE_ASSISTANT
 [assembly: AssemblyVersion("1.0.0.0")]
 [assembly: AssemblyFileVersion("1.0.0.0")]
+#endif
 internal sealed class ReceiptService : ServiceBase {
     internal const string NameId="PmsReceiptPrinter";
     internal static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"PMS","ReceiptPrinter","State");
@@ -23,9 +25,9 @@ internal sealed class ReceiptService : ServiceBase {
     internal class Binding {public string token;public string queue;}
     internal class Job {public int id;public string[] lines;}
     internal class Reply {public string token;public Job job;}
-    internal static Reply Post(string route,string token,object body) {
+    internal static Reply Post(string route,string token,object body,string baseUrl="https://prsznh.cn/api/v1") {
         var json=new JavaScriptSerializer{MaxJsonLength=16384};
-        var req=(HttpWebRequest)WebRequest.Create("https://prsznh.cn/api/v1/receipt-print-agent/"+route);
+        var req=(HttpWebRequest)WebRequest.Create(baseUrl+"/receipt-print-agent/"+route);
         req.AllowAutoRedirect=false;req.Timeout=8000;req.ReadWriteTimeout=8000;req.Method="POST";
         req.ContentType="application/json";req.Headers["Authorization"]="Bearer "+token;
         byte[] data=Encoding.UTF8.GetBytes(json.Serialize(body));
@@ -58,6 +60,7 @@ internal sealed class ReceiptService : ServiceBase {
         Store(rate,Encoding.ASCII.GetBytes(String.Join("\n",recent)));
         Store(mark,Encoding.ASCII.GetBytes(id.ToString()));
     }
+#if !PMS_SITE_ASSISTANT
     public ReceiptService(){ServiceName=NameId;}
     protected override void OnStart(string[] args){worker=new Thread(RunLoop){IsBackground=true};worker.Start();}
     protected override void OnStop(){stop.Set();if(worker!=null) worker.Join(18000);}
@@ -114,4 +117,5 @@ internal sealed class ReceiptService : ServiceBase {
         System.Windows.Forms.Application.EnableVisualStyles();
         System.Windows.Forms.Application.Run(new Setup());return 0;
     }
+#endif
 }

@@ -4412,8 +4412,14 @@ export class AccessCardIssuanceService {
       return this.standardCards.resolveRoute(tenantId, workstationId, resourceId);
     }
     const station = await this.agentRepo.findOneBy({ tenantId, kind: 'issuer', agentKey: workstationId, enabled: true });
-    if (resourceId || !station || effectiveAgentStatus(station) !== 'online' || station.capabilities?.cardWrite !== true)
-      throw new BadRequestException('所选发卡电脑或读卡器未就绪，请刷新后重新选择');
+    if (resourceId || !station || effectiveAgentStatus(station) !== 'online')
+      throw new BadRequestException('所选发卡电脑未就绪，请核对工作站的在线状态');
+    if (station.capabilities?.cardWrite !== true) {
+      const reason = station.capabilities?.pcscReader
+        ? '读卡器已连接，助手尚未加载可用的发卡模板'
+        : '助手已在线，尚未检测到 ACR122U 读卡器';
+      throw new BadRequestException(reason);
+    }
     return null;
   }
 

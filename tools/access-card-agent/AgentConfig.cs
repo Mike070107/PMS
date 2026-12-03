@@ -12,7 +12,7 @@ namespace Pms.AccessCardAgent
 
         internal string CardProfileFile()
         {
-            return String.IsNullOrEmpty(ProtectedCardProfilePath)
+            return String.IsNullOrEmpty(ProtectedCardProfilePath) || !File.Exists(ProtectedCardProfilePath)
                 ? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, CardProfiles.ProtectedFileName)
                 : ProtectedCardProfilePath;
         }

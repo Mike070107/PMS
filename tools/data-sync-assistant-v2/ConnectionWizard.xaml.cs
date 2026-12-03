@@ -30,6 +30,7 @@ namespace Pms.DataSyncAssistant
                 LegacyAccessType.IsChecked = _type == ConnectionTypes.LegacyAccess;
                 BuildingAccessType.IsChecked = _type == ConnectionTypes.BuildingAccess;
                 CardReaderType.IsChecked = _type == ConnectionTypes.CardReader;
+                ReceiptPrinterType.IsChecked = _type == ConnectionTypes.ReceiptPrinter;
             }
             ApplyDefaults();
         }
@@ -84,7 +85,7 @@ namespace Pms.DataSyncAssistant
             }
             else
             {
-                NameInput.Text = "办公室发卡器"; ReaderInput.Text = "将由正式设备适配器自动检测";
+                NameInput.Text = _type == ConnectionTypes.ReceiptPrinter ? "" : "办公室发卡器"; ReaderInput.Text = "将由正式设备适配器自动检测";
             }
             UpdateFieldVisibility();
         }
@@ -93,16 +94,24 @@ namespace Pms.DataSyncAssistant
         {
             var isSql = _type == ConnectionTypes.Parking || _type == ConnectionTypes.LegacyAccess;
             var isFile = _type == ConnectionTypes.BuildingAccess;
+            var isPrinter = _type == ConnectionTypes.ReceiptPrinter;
             var isReader = _type == ConnectionTypes.CardReader;
+            PrinterFields.Visibility = isPrinter ? Visibility.Visible : Visibility.Collapsed;
+            if(isPrinter) {
+                PrinterQueue.ItemsSource = SiteReceiptPrinter.Queues();
+                if(_editing!=null) PrinterQueue.SelectedItem=Get(_editing,"queue");
+                AgentCredentialInput.IsEnabled=!SiteReceiptPrinter.IsBound(_store,_host);
+                AgentCredentialHint.Text=AgentCredentialInput.IsEnabled ? "首次添加打印机，请粘贴该助手的一次性配对码。" : "本机已绑定，可直接添加打印队列。";
+            } else AgentCredentialInput.IsEnabled=true;
             SqlFields.Visibility = isSql ? Visibility.Visible : Visibility.Collapsed;
             DatabaseFields.Visibility = isSql ? Visibility.Visible : Visibility.Collapsed;
             // 旧版外部历史库参数仅保留作配置迁移，不再作为停车进出与金额报表的用户输入。
             MovementFields.Visibility = Visibility.Collapsed;
             FileFields.Visibility = isFile ? Visibility.Visible : Visibility.Collapsed;
             ReaderFields.Visibility = isReader ? Visibility.Visible : Visibility.Collapsed;
-            PasswordLabel.Visibility = isReader ? Visibility.Collapsed : Visibility.Visible;
-            PasswordInput.Visibility = isReader ? Visibility.Collapsed : Visibility.Visible;
-            PasswordHint.Visibility = isReader ? Visibility.Collapsed : Visibility.Visible;
+            PasswordLabel.Visibility = isReader || isPrinter ? Visibility.Collapsed : Visibility.Visible;
+            PasswordInput.Visibility = isReader || isPrinter ? Visibility.Collapsed : Visibility.Visible;
+            PasswordHint.Visibility = isReader || isPrinter ? Visibility.Collapsed : Visibility.Visible;
         }
 
         private void Next_Click(object sender, RoutedEventArgs e)
@@ -184,6 +193,15 @@ namespace Pms.DataSyncAssistant
             item.Name = NameInput.Text.Trim();
             item.HostName = _host.Name;
             item.HostIp = _host.IpAddress;
+            if (_type == ConnectionTypes.ReceiptPrinter) {
+                var queue = PrinterQueue.SelectedItem as string;
+                if(String.IsNullOrEmpty(queue)) throw new InvalidOperationException("请选择已安装的本地小票打印机");
+                if(_store.Load().Connections.Any(c=>c.Type==_type && c.Id!=item.Id && Get(c,"queue")==queue))
+                    throw new InvalidOperationException("此打印队列已添加");
+                item.Parameters["queue"]=queue;
+                item.DataLocation=queue;
+                return item;
+            }
             item.Parameters["server"] = ServerInput.Text.Trim();
             item.Parameters["user"] = UserInput.Text.Trim();
             item.Parameters["database1"] = DatabaseOneInput.Text.Trim();
@@ -204,6 +222,14 @@ namespace Pms.DataSyncAssistant
         private string PrepareAgentCredential(ConnectionConfiguration item)
         {
             var input = AgentCredentialInput.Password;
+            if(item.Type==ConnectionTypes.ReceiptPrinter) {
+                SiteReceiptPrinter.Bind(_store,_host,input.Trim());
+                AgentCredentialInput.Clear();
+                AgentCredentialInput.IsEnabled = false;
+                AgentCredentialHint.Text = "本机已绑定，可直接添加打印队列。";
+                SiteReceiptPrinter.Attach(_store,_host,item);
+                return null;
+            }
             if (String.IsNullOrWhiteSpace(input))
             {
                 string error;

@@ -105,6 +105,7 @@ namespace Pms.DataSyncAssistant
         public const string Parking = "parking_sql";
         public const string LegacyAccess = "legacy_access_sql";
         public const string BuildingAccess = "building_access_mdb";
+        public const string ReceiptPrinter = "receipt_printer";
         public const string CardReader = "pcsc_reader";
 
         public static string Label(string type)
@@ -112,6 +113,7 @@ namespace Pms.DataSyncAssistant
             if (type == Parking) return "停车系统";
             if (type == LegacyAccess) return "小区大门门禁系统";
             if (type == BuildingAccess) return "楼栋门禁系统";
+            if (type == ReceiptPrinter) return "本地小票打印机";
             if (type == CardReader) return "USB 发卡器";
             return "数据连接";
         }

@@ -80,6 +80,20 @@ namespace Pms.DataSyncAssistant
             Directory.CreateDirectory(root);
             try
             {
+                var state=Path.Combine(root,"receipt-test");
+                Directory.CreateDirectory(state);
+                var job=new ReceiptService.Job {id=1,lines=new[]{"合成小票"}};
+                int submissions=0;
+                SiteReceiptPrinter.SubmitJob(state,job,(id,lines)=>submissions++);
+                if(submissions!=1 || File.ReadAllLines(Path.Combine(state,"report"))[1]!="spooled")
+                    throw new InvalidOperationException("小票未记录提交回执");
+                try {SiteReceiptPrinter.SubmitJob(state,job,(id,lines)=>submissions++);} catch(InvalidOperationException){}
+                if(submissions!=1) throw new InvalidOperationException("重复提交小票");
+                File.Delete(Path.Combine(state,"report"));
+                job.id=2;
+                try {SiteReceiptPrinter.SubmitJob(state,job,(id,lines)=>{throw new IOException("合成断线");});} catch(IOException){}
+                if(!File.Exists(Path.Combine(state,"check-paper")) || File.ReadAllLines(Path.Combine(state,"report"))[1]!="unknown")
+                    throw new InvalidOperationException("没有保留结果未知的小票");
                 var store = new ConfigurationStore(root);
                 var config = store.Load();
                 if (config.SchemaVersion != 2 || String.IsNullOrWhiteSpace(config.Host.HostId))

@@ -7,6 +7,7 @@ import {
   ReceiptPrintersController,
   ReceiptPrintAgentController,
 } from './receipt-printers.controller';
+import {ReceiptPrinterHosts1797410000000} from '../../migrations/1797410000000-ReceiptPrinterHosts';
 import { issueAgentSecret } from '../access-card-issuance/agent-auth';
 
 test('隔离 PostgreSQL：绑定、撤权、收费范围、防重复领取和结果不明保护', async () => {
@@ -26,6 +27,7 @@ test('隔离 PostgreSQL：绑定、撤权、收费范围、防重复领取和结
     await new ReceiptPrint1796700000000().up({
       query: (s: string) => pg.exec(s),
     } as any);
+    await new ReceiptPrinterHosts1797410000000().up({query:(s:string)=>pg.exec(s)} as any);
     const cashier = { id: 5, tenantId: 1, role: 'staff' },
       other = { ...cashier, id: 6, tenantId: 2 };
     const all: any = { scopeAll: true, isTenantAdmin: true };
@@ -45,6 +47,26 @@ test('隔离 PostgreSQL：绑定、撤权、收费范围、防重复领取和结
     await assert.rejects(
       ui.register(cashier, { ...all, scopeAll: false }, '禁止'),
     );
+    const host = await (ui as any).registerHost(cashier,all,'收费处电脑');
+    const device = issueAgentSecret().token;
+    await (agent as any).bindHost('Bearer '+host.code,device);
+    await (agent as any).bindHost('Bearer '+host.code,device);
+    await assert.rejects((agent as any).bindHost('Bearer '+host.code,issueAgentSecret().token));
+    const attach=(queue:string,token:string)=> (agent as any).addQueue('Bearer '+device,{queue,name:queue,token});
+    const queueKey=issueAgentSecret().token;
+    const row=await attach('前台小票',queueKey);
+    assert.equal((await attach('前台小票',queueKey)).id,row.id);
+    assert.notEqual((await attach('备份小票',issueAgentSecret().token)).id,row.id);
+    await assert.rejects((agent as any).addQueue('Bearer '+issueAgentSecret().token,{queue:'未绑定',name:'未绑定',token:queueKey}));
+    const remoteToken = 'Bearer ' + queueKey;
+    await ui.grant(row.id, cashier, all, { employeeId: 5, allow: true });
+    assert.equal((await agent.next(remoteToken)).job, null);
+    const remoteJob = await ui.enqueue(row.id, {
+      receiptNo: 'host-receipt', requestId: 'host-request-123', reprint: false,
+    }, cashier, all);
+    assert.equal((await agent.next(remoteToken)).job.id, remoteJob.id);
+    await agent.report(remoteToken, { id: remoteJob.id, state: 'spooled' });
+    assert.equal((await ui.status(remoteJob.id, cashier)).state, 'spooled');
     const p = await ui.register(cashier, all, '测试一号'),
       bind = 'Bearer ' + p.code;
     const token = 'Bearer ' + (await agent.bind(bind, '合成 XP-80C')).token;
@@ -61,7 +83,7 @@ test('隔离 PostgreSQL：绑定、撤权、收费范围、防重复领取和结
     await assert.rejects(ui.enqueue(p.id, b, cashier, all));
     await ui.grant(p.id, cashier, all, { employeeId: 5, allow: true });
     assert.equal((await ui.list(other)).length, 0);
-    assert.equal((await ui.employeePrinters(5,cashier,all))[0].allowed,true);
+    assert.equal((await ui.employeePrinters(5,cashier,all)).find((r:any)=>r.id===p.id).allowed,true);
     await assert.rejects(ui.employeePrinters(6,cashier,all));
     await assert.rejects(ui.employeePrinters(5,cashier,{...all,scopeAll:false}));
     await assert.rejects(ui.enqueue(p.id, b, cashier, all));
@@ -98,7 +120,7 @@ test('隔离 PostgreSQL：绑定、撤权、收费范围、防重复领取和结
     await ui.grant(p.id, cashier, all, { employeeId: 5, allow: false });
     assert.equal((await agent.next(token)).job, null);
     assert.equal((await ui.status(copy.id, cashier)).state, 'cancelled');
-    assert.equal((await ui.employeePrinters(5,cashier,all))[0].allowed,false);
+    assert.equal((await ui.employeePrinters(5,cashier,all)).find((r:any)=>r.id===p.id).allowed,false);
     await ui.reset(p.id, cashier, all);
     await assert.rejects(agent.next(token));
   } finally {

@@ -7,6 +7,8 @@ type Printer = {
   id: number;
   name: string;
   queue_name: string | null;
+  host_id?: number;
+  host_name?: string;
   bound: boolean;
   online: boolean;
 };
@@ -20,8 +22,7 @@ export function ReceiptPrinters() {
   return <PrinterSettings key={JSON.stringify(auth.captureIdentity())} />;
 }
 function PrinterSettings() {
-  const [open, setOpen] = useState(false),
-    [inventory, setInventory] = useState<Inventory>();
+  const [inventory, setInventory] = useState<Inventory>();
   const [name, setName] = useState(''),
     [code, setCode] = useState(''),
     [error, setError] = useState(''),
@@ -32,8 +33,8 @@ function PrinterSettings() {
     setInventory(i);
   }, []);
   useEffect(() => {
-    if (open) void load().catch((e) => setError(e.message));
-  }, [load, open]);
+    void load().catch((e) => setError(e.message));
+  }, [load]);
   async function save(url: string, data: Record<string, unknown>) {
     if (busy) return;
     setBusy(true);
@@ -57,25 +58,8 @@ function PrinterSettings() {
     }
   }
   return (
-    <details
-      className="card"
-      onToggle={(e) => setOpen(e.currentTarget.open)}
-      style={{ padding: 16, marginBottom: 16 }}
-    >
-      <summary style={{ cursor: 'pointer', fontWeight: 650 }}>
-        公寓小票打印机
-      </summary>
-      {open && (
-        <div style={{ display: 'grid', gap: 12, marginTop: 12 }}>
-          <a
-            href={
-              import.meta.env.BASE_URL +
-              'downloads/receipt-printer/PmsReceiptPrinter.exe'
-            }
-            download
-          >
-            下载 Windows 打印助手
-          </a>
+    <div style={{display:'grid',gap:12,marginTop:12}}>
+          <p>先绑定现场助手，再在该电脑的助手里添加本地小票打印机。已绑定的电脑可以继续添加打印机。</p>
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -84,10 +68,10 @@ function PrinterSettings() {
                 document.getElementById('receipt-printer-name')?.focus();
                 return;
               }
-              void save('register', { name });
+              void save('hosts', { name });
             }}
           >
-            <label htmlFor="receipt-printer-name">打印机名称</label>{' '}
+            <label htmlFor="receipt-printer-name">助手电脑名称</label>{' '}
             <input
               id="receipt-printer-name"
               className="in"
@@ -103,7 +87,7 @@ function PrinterSettings() {
             />
             {invalid && (
               <small id="printer-name-error" role="alert">
-                请输入打印机名称
+                请输入助手所在电脑的名称
               </small>
             )}{' '}
             <button className="btn p" disabled={busy}>
@@ -138,8 +122,8 @@ function PrinterSettings() {
               <summary>
                 {p.name} · {p.online ? '在线' : p.bound ? '离线' : '待绑定'}
               </summary>
-              <p>{p.queue_name}</p>
-              <button
+              <p>{[p.host_name,p.queue_name].filter(Boolean).join(' · ')}</p>
+              {!p.host_id && <button
                 className="btn"
                 disabled={busy}
                 onClick={() => {
@@ -151,12 +135,10 @@ function PrinterSettings() {
                     void save(p.id + '/reset', {});
                 }}
               >
-                重新绑定
-              </button>
+                重新绑定原打印助手
+              </button>}
             </details>
           ))}
-        </div>
-      )}
-    </details>
+    </div>
   );
 }

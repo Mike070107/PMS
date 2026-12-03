@@ -24,6 +24,9 @@ cd /opt/pms-repair/apps
 # access-card issue event table. Never run all pending TypeORM migrations or change
 # historical business records.
 migrate_standard_integrations() {
+  if [ -f api/dist/production-receipt-host-migration.js ]; then
+    (cd api && node dist/production-receipt-host-migration.js --apply)
+  fi
   if [ -f api/dist/production-local-integration-migration.js ]; then
     (cd api && node dist/production-local-integration-migration.js --apply)
   fi

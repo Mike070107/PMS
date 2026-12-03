@@ -47,13 +47,13 @@ test('系统与设备登记打印机、授权与隐藏绑定码，桌面及手�
             return r.fulfill({
               json: { printers, employees: [{ id: 7, name: '合成收费员' }] },
             });
-          if (endpoint === 'receipt-printers/register') {
+          if (endpoint === 'receipt-printers/hosts') {
             printers.push({
               id: 2,
               name: r.request().postDataJSON().name,
               grants: [],
               online: false,
-              bound: false,
+              bound: true, host_id: 1, host_name:'隔离电脑', queue_name:'合成热敏队列',
             });
             return r.fulfill({ json: { code: 'synthetic-pairing-only' } });
           }
@@ -81,20 +81,17 @@ test('系统与设备登记打印机、授权与隐藏绑定码，桌面及手�
         ? '/beta'
         : '';
       await page.goto('https://isolated.test' + base + '/devices');
-      await page.getByText('公寓小票打印机', { exact: true }).click();
+      await page.getByLabel('接入类型').selectOption('printer');
       await page.getByRole('button', { name: '生成绑定码' }).click();
-      const name = page.getByLabel('打印机名称');
-      await page.getByText('请输入打印机名称').waitFor();
+      const name = page.getByLabel('助手电脑名称');
+      await page.getByText('请输入助手所在电脑的名称').waitFor();
       assert.ok(await name.evaluate((el) => el === document.activeElement));
       await name.fill('合成收银台');
       await page.getByRole('button', { name: '生成绑定码' }).click();
       await page.getByText('synthetic-pairing-only').waitFor();
       await page.getByRole('button', { name: '隐藏绑定码' }).click();
-      await page.getByText('合成收银台 · 待绑定').click();
-      const link = page.getByRole('link', { name: '下载 Windows 打印助手' });
-      assert.ok(
-        (await link.getAttribute('href')).endsWith('/PmsReceiptPrinter.exe'),
-      );
+      await page.getByText('合成收银台 · 离线').click();
+      await page.getByText('隔离电脑 · 合成热敏队列').waitFor();
       assert.equal(await page.getByText('允许打印的员工').count(),0);
       const openEmployee=async()=>{
         await page.goto('https://isolated.test'+base+'/staff');

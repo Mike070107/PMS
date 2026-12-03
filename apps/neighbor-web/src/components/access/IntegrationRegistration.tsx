@@ -1,3 +1,4 @@
+import {ReceiptPrinters} from './ReceiptPrinters';
 import { useEffect, useState } from 'react';
 import { accessCardIssuance, localIntegrations } from '@pms/api-client';
 import type { AccessCardReadiness } from '@pms/api-client/src/endpoints/access-card-issuance';
@@ -7,10 +8,10 @@ import { can } from '@/lib/perm';
 import { Loading, ErrorNote, toast } from '@/components/ui';
 
 type LegacyKind = 'issuer' | 'legacy_sync' | 'access_gateway' | 'parking_gateway';
-const KINDS: Array<[LegacyKind | 'standard', string]> = [
+const KINDS: Array<[LegacyKind | 'standard' | 'printer', string]> = [
   ['issuer', '写卡工作站（Windows / ACR122U）'], ['legacy_sync', '现场旧库同步服务（兼容旧协议）'],
   ['access_gateway', '现场门禁网关服务（兼容旧协议）'], ['parking_gateway', '现场停车网关服务（兼容旧协议）'],
-  ['standard', '标准适配服务（协议 1.0 / 新厂商接入）'],
+  ['printer', '现场助手 · 本地打印机'], ['standard', '标准适配服务（协议 1.0 / 新厂商接入）'],
 ];
 const OPS: Array<[Operation, string]> = [['card.inspect', '读取实卡 UID'], ['card.write', '按已分配卡号写卡并回读'], ['access.query', '查询门禁'], ['access.grant', '授权门禁'], ['access.revoke', '撤销门禁'],
   ['access.controller.apply', '下发控制器'], ['parking.query', '查询停车'], ['parking.vehicle.upsert', '登记车辆'], ['parking.vehicle.renew', '车辆续期']];
@@ -19,7 +20,7 @@ export default function IntegrationRegistration({ agents, legacyKnown, onChanged
   const session = useSession();
   const editable = can('business', 'edit');
   const fullScope = session.access?.scopeAll === true;
-  const [kind, setKind] = useState<LegacyKind | 'standard'>('issuer');
+  const [kind, setKind] = useState<LegacyKind | 'standard' | 'printer'>('issuer');
   const [name, setName] = useState('');
   const [resourceId, setResourceId] = useState('site.main');
   const [operations, setOperations] = useState<Operation[]>(['access.query']);
@@ -53,6 +54,7 @@ export default function IntegrationRegistration({ agents, legacyKnown, onChanged
     finally { if (auth.isCurrent(identity)) setBusy(false); }
   }
   function register() {
+    if (kind === 'printer') return;
     if (!name.trim()) { setError('请填写电脑或服务名称'); return; }
     if (kind === 'standard') {
       if (!operations.length) { setError('至少选择一项本地适配器已经实现的能力'); return; }
@@ -65,24 +67,25 @@ export default function IntegrationRegistration({ agents, legacyKnown, onChanged
     if (existing && !window.confirm(`该${kind === 'issuer' ? '工作站名称' : '固定服务类型'}已有连接「${existing.name}」。继续会轮换密钥，旧客户端立即失效；必须重新配置该电脑。确定继续？`)) return;
     void run(() => accessCardIssuance.enrollAgent({ kind, name: name.trim(), ...(kind === 'issuer' ? {oneTimePairing:true} : {}) }));
   }
+  const RegistrationForm = kind === 'printer' ? 'div' : 'form';
   return <section aria-label="接入注册与管理" className="card" style={{ padding: 20, marginBottom: 16 }}>
     <h2 style={{ fontSize: 17, marginTop: 0 }}>添加写卡工作站 / 现场助手与服务</h2>
     <p className="muted">写卡电脑只需连接读卡器，不需要数据库密码。既有服务继续使用兼容协议；新厂商通过标准协议接入，数据库和字段映射仅保存在现场适配器。</p>
-    {editable ? <form onSubmit={e => { e.preventDefault(); register(); }}>
+    {editable ? <RegistrationForm onSubmit={kind === 'printer' ? undefined : e => { e.preventDefault(); register(); }}>
       <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0 }}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: 16 }}>
-          <label>接入类型<select className="input" value={kind} onChange={e => setKind(e.target.value as typeof kind)} style={{ width: '100%', minHeight: 44 }}>{KINDS.map(([id, label]) => <option key={id} value={id} disabled={id === 'standard' && !fullScope}>{label}</option>)}</select></label>
-          <label>电脑 / 服务名称<input className="input" required maxLength={100} value={name} onChange={e => setName(e.target.value)} style={{ width: '100%', minHeight: 44 }} /></label>
+          <label>接入类型<select className="input" value={kind} onChange={e => setKind(e.target.value as typeof kind)} style={{ width: '100%', minHeight: 44 }}>{KINDS.filter(([id])=>id!=='printer'||(fullScope&&session.access?.isTenantAdmin)).map(([id, label]) => <option key={id} value={id} disabled={id === 'standard' && !fullScope}>{label}</option>)}</select></label>
+          {kind!=='printer'&&<label>电脑 / 服务名称<input className="input" required maxLength={100} value={name} onChange={e => setName(e.target.value)} style={{ width: '100%', minHeight: 44 }} /></label>}
         </div>
-        {kind === 'standard' ? <>
+        {kind === 'printer' ? <ReceiptPrinters/> : kind === 'standard' ? <>
           <label style={{ display: 'block', marginTop: 16 }}>逻辑资源 ID<input className="input" required pattern={'[a-zA-Z0-9][a-zA-Z0-9._:\\-]*'} maxLength={80} value={resourceId} onChange={e => setResourceId(e.target.value)} style={{ width: '100%', minHeight: 44 }} /></label>
           <p className="muted">资源 ID 是稳定业务标识，不是数据库地址、表名或 SQL。写卡资源还对应本地卡片模板；读写两项都就绪后，才会出现在门禁发卡的工作站选择中。仅勾选现场适配器已实现的能力。</p>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 20px' }}>{OPS.map(([operation, label]) => <label key={operation} style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 44 }}><input type="checkbox" checked={operations.includes(operation)} onChange={e => setOperations(v => e.target.checked ? [...v, operation] : v.filter(o => o !== operation))} />{label}</label>)}</div>
         </> : <p className="muted">{kind === 'issuer' ? '在发卡电脑安装现场数据连接助手 2.6.16 或以上版本，选择读卡器连接，再粘贴配对码。每台电脑使用不同名称。' : '兼容协议每类固定服务复用一个身份；重新注册会使原连接密钥失效，不会创建并行副本。'}</p>}
-        {kind !== 'standard' && !legacyKnown ? <p className="muted">需要先读取现有连接，才能安全注册兼容服务；避免误轮换现场密钥。</p> : null}
-        <button className="btn p" type="submit" disabled={busy || (kind !== 'standard' && !legacyKnown)}>{busy ? '正在处理…' : '注册并生成一次性密钥'}</button>
+        {kind !== 'printer' && kind !== 'standard' && !legacyKnown ? <p className="muted">需要先读取现有连接，才能安全注册兼容服务；避免误轮换现场密钥。</p> : null}
+        {kind!=='printer'&&<button className="btn p" type="submit" disabled={busy || (kind !== 'standard' && !legacyKnown)}>{busy ? '正在处理…' : '注册并生成一次性密钥'}</button>}
       </fieldset>
-    </form> : <p className="muted">需要业务编辑权限才能注册或变更连接。</p>}
+    </RegistrationForm> : <p className="muted">需要业务编辑权限才能注册或变更连接。</p>}
     {error ? <div role="alert" style={{ marginTop: 12 }}><ErrorNote>{error}</ErrorNote></div> : null}
     {secret && auth.isCurrent(secret.identity) ? <div role="status" style={{ marginTop: 16 }}>
       <b>「{secret.name}」连接密钥（仅本次显示）</b>

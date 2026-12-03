@@ -115,6 +115,10 @@ namespace Pms.DataSyncAssistant
         {
             try
             {
+                if (_connection.Type == ConnectionTypes.ReceiptPrinter) {
+                    SiteReceiptPrinter.Run(_connection,_host,_store,_stop,SetState);
+                    return;
+                }
                 var config = BuildAgentConfig(_connection, _host);
                 var token = _store.GetSecret(TokenKey(_connection));
                 var api = new AgentApiClient(config, token, RuntimeVersion);
@@ -140,6 +144,10 @@ namespace Pms.DataSyncAssistant
 
         internal static bool CanStart(ConnectionConfiguration connection, ConfigurationStore store, out string error)
         {
+            if(connection.Type == ConnectionTypes.ReceiptPrinter) {
+                error=store.HasSecret(TokenKey(connection)) ? null : "打印队列未绑定";
+                return error==null;
+            }
             var kind = KindFor(connection.Type);
             if (kind == null)
             {
@@ -175,7 +183,7 @@ namespace Pms.DataSyncAssistant
             {
                 var profile = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
                     "PMS", "DataSyncAssistant", CardProfiles.ProtectedFileName);
-                if (System.IO.File.Exists(profile)) config.ProtectedCardProfilePath = profile;
+                config.ProtectedCardProfilePath = profile;
             }
             config.BaseUrl = String.IsNullOrWhiteSpace(host.BaseUrl) ? "https://prsznh.cn/api/v1" : host.BaseUrl.TrimEnd('/');
             config.AgentId = Get(connection, "agentId");
@@ -222,6 +230,10 @@ namespace Pms.DataSyncAssistant
         {
             string error;
             if (!CanStart(connection, store, out error)) throw new InvalidOperationException(connection.Name + "：" + error);
+            if(connection.Type==ConnectionTypes.ReceiptPrinter) {
+                SiteReceiptPrinter.Attach(store,host,connection);
+                return;
+            }
             var config = BuildAgentConfig(connection, host);
             var api = new AgentApiClient(config, store.GetSecret(TokenKey(connection)), RuntimeVersion);
             var hasReader = config.Kind != "issuer" || CardReader.HasAcr122();

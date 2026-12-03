@@ -98,10 +98,14 @@ namespace Pms.AccessCardAgent
                         legacyRead = true;
                         legacyWrite = true;
                     }
-                    _api.Heartbeat(BuildCapabilities(_config, hasReader, false, accessWrite,
-                        controllerUpload, accessRead, legacyWrite, legacyRead, accessCardQuery));
+                    var capabilities = BuildCapabilities(_config, hasReader, false, accessWrite,
+                        controllerUpload, accessRead, legacyWrite, legacyRead, accessCardQuery);
+                    _api.Heartbeat(capabilities);
                     AgentStatus.MarkConnected();
-                    SetConnectionState(true, "PMS 心跳正常");
+                    string message = "PMS 心跳正常";
+                    if (_config.Kind == "issuer" && !capabilities["cardWrite"])
+                        message = hasReader ? "PMS 已连接，读卡器已识别，现场发卡模板未就绪" : "PMS 已连接，等待 ACR122U 读卡器";
+                    SetConnectionState(true, message);
                     if (_config.Kind == "legacy_sync")
                     {
                         var cardCheckTask = _api.ClaimLegacyCardCheck();

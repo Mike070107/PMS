@@ -286,6 +286,7 @@ test('真实浏览器：完工失败保留输入及幂等键，等待期间切Ta
   await panel(page).locator('summary').filter({hasText:'向业主收费'}).click();
   await panel(page).locator('input[type="number"]').fill('12.5');
   await panel(page).getByText('完工照片 / 视频',{exact:true}).waitFor();
+  await page.route('**/upload/file?*',r=>r.fulfill({contentType:'image/png',body:fs.readFileSync(path.join(app,'test/fixtures/work-order-media/sample.png'))}));
   await page.route('**/upload',r=>r.fulfill({json:{objectKey:'test-only/finish.jpg'}}));
   await panel(page).locator('input[type=file]').setInputFiles({name:'finish.png',mimeType:'image/png',buffer:fs.readFileSync(path.join(app,'test/fixtures/work-order-media/sample.png'))});
   await panel(page).locator('img').filter({visible:true}).first().waitFor();

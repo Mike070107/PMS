@@ -134,7 +134,8 @@ test('only the selected tenant workstation with a current reader can receive a n
   for (const key of [undefined, 'issuer-b']) await assert.rejects(async()=>service.requireCardWorkstation(1,key));
   await assert.rejects(async()=>service.requireCardWorkstation(2,'issuer-a'));
   agent.capabilities.cardWrite=false;
-  await assert.rejects(async()=>service.requireCardWorkstation(1,'issuer-a'));
+  Object.assign(agent.capabilities, {pcscReader:true});
+  await assert.rejects(async()=>service.requireCardWorkstation(1,'issuer-a'), /已连接.*发卡模板/);
 });
 
 test('two readers receive only their own cards; older unbound work is untouched', async () => {

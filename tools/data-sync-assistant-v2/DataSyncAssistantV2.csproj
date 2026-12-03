@@ -22,6 +22,7 @@
     <DebugType>pdbonly</DebugType>
     <Optimize>true</Optimize>
   </PropertyGroup>
+  <PropertyGroup><DefineConstants>$(DefineConstants);PMS_SITE_ASSISTANT</DefineConstants></PropertyGroup>
   <ItemGroup>
     <Reference Include="System" />
     <Reference Include="System.Core" />
@@ -58,6 +59,9 @@
     </Compile>
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="Models.cs" />
+    <Compile Include="SiteReceiptPrinter.cs" />
+    <Compile Include="..\receipt-printer\ReceiptService.cs"><Link>Adapters\ReceiptService.cs</Link></Compile>
+    <Compile Include="..\receipt-printer\RollPrinter.cs"><Link>Adapters\RollPrinter.cs</Link></Compile>
     <Compile Include="ConfigurationStore.cs" />
     <Compile Include="ActivityStore.cs" />
     <Compile Include="LegacyConfigurationMigrator.cs" />

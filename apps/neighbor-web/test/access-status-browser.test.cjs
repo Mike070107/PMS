@@ -173,6 +173,16 @@ async function pickHouse({ click, clickText, waitFor }) {
   await waitFor("!!document.querySelector('[data-testid=history-block] .ac-history-table') && document.querySelectorAll('[data-testid=history-block] tbody tr[data-card-id]').length >= 1", '发卡历史');
 }
 
+test('助手在线且读卡器已识别时指出发卡模板未就绪', async () => {
+  await withPage(async ({js,waitFor}) => {
+    await waitFor("!!document.getElementById('show-devices')",'设备管理入口');
+    await js("window.__readerWithoutProfile=true;document.getElementById('show-devices').click()");
+    await waitFor("!!document.querySelector('.door-panel')",'切换设备页');
+    await js("document.getElementById('show-cards').click()");
+    await waitFor("[...document.querySelectorAll('.ph .act .tag')].some(el=>el.textContent.includes('发卡模板未就绪'))",'显示工作站已连接和缺少的写卡条件');
+  });
+});
+
 test('门禁发卡页能力分项 + 设备管理独立页（控制器/在线/无二期小区不误报离线）', { timeout: 120000 }, async () => {
   await withPage(async ({ js, call, click, waitFor, screenshot }) => {
     await waitFor("!!document.querySelector('.findBar')", '门禁发卡页挂载');
