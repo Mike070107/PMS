@@ -8583,3 +8583,10 @@
   - 209f1197 IC卡收款按所选工作站配对、写卡并回查办理进度
   - a0041422 工单详情展示实际报修登记人
 
+## 2026-12-03 23:09 · api · 9ff42abd
+
+- 包：`pms-api-fast-20261203-230204.tar.gz`
+- 提交：9ff42abd Merge branch 'main' into codex/site-assistant-printers
+- 自上次（eb3e682f）以来上线的相关提交：
+  - 8c24c3c9 现场助手接入本机小票队列，并区分发卡模板与读卡器就绪状态
+
