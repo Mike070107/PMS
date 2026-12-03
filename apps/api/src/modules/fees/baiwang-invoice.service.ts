@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { Logger, BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { DataSource, EntityManager } from 'typeorm';
 import { AuthUser } from '../../common/current-user.decorator';
@@ -34,14 +34,14 @@ function status(row: Order) {
 export class BaiwangInvoiceService {
   constructor(private readonly fees: FeesService, private readonly client: BaiwangClient, private readonly db: DataSource) {}
 
-  private async transaction(id:number,tenant:number,access:ResolvedAccess,em?:EntityManager){
+  private async transaction(id:number,tenant:number,access:ResolvedAccess,em?:EntityManager,readOriginal=false){
     if(!access||!Number.isSafeInteger(id)||id<1)throw new ForbiddenException('收款单不可访问');
     const row=await (em??this.db.manager).findOne(BusinessTransaction,{where:{id,tenantId:tenant},...(em?{lock:{mode:'pessimistic_write' as const}}:{})});
     const scope=scopeCommunityIds(access);
     if(!row||!['mis_property','mis_berth','access_card'].includes(row.serviceType)||(scope&&(!row.communityId||!scope.includes(row.communityId))))
       throw new NotFoundException('收款单不存在或不在当前范围');
     const page=String(row.serviceType)==='access_card'?'business':'fees';
-    if(!access.isPlatformAdmin&&!access.pages[page]?.edit)throw new ForbiddenException('缺少本类收款的办理权限');
+    if(!access.isPlatformAdmin&&!access.pages[page]?.edit&&!(readOriginal&&access.pages.business?.view))throw new ForbiddenException('缺少本类收款的办理权限');
     return row;
   }
   private async accessSource(source:Source,tenant:number,access:ResolvedAccess){
@@ -56,7 +56,27 @@ export class BaiwangInvoiceService {
       WHERE h.id=$1 AND h.tenant_id=$2`,[row.houseId,tenant]);
     const room=house?[house.lane,house.building_no,house.unit_no,house.room_no].filter(Boolean).join('-'):'';
     const order=await this.row(tenant,receiptKey(id));
-    return {room,project:charge.project,note:charge.note,amountCents:row.amountCents,txnNo:row.txnNo,order:order?status(order):null};
+    const [cached]=await this.db.query('SELECT default_draft FROM baiwang_cashier_previews WHERE tenant_id=$1 AND txn_id=$2',[tenant,id]);
+    return {prepared:cached?.default_draft??null,room,project:charge.project,note:charge.note,amountCents:row.amountCents,txnNo:row.txnNo,order:order?status(order):null};
+  }
+  async prepareAfterPayment(id:number,user:AuthUser,access:ResolvedAccess) {
+    const tenant=invoiceTenant(user);
+    if(!await this.client.enabled(tenant))return;
+    try{
+      const data=await this.defaults(id,user,access);
+      if(data.order||data.prepared)return;
+      if(!data.room)throw Error('缺少房号');
+      const buyer:InvoiceBuyer={kind:'person',name:data.room};
+      const draft=await this.preview(id,buyer,user,access);
+      await this.db.query(`INSERT INTO baiwang_cashier_previews(tenant_id,txn_id,prepared_at,default_draft) VALUES($1,$2,now(),$3)
+        ON CONFLICT(tenant_id,txn_id) DO UPDATE SET default_draft=EXCLUDED.default_draft`,[tenant,id,JSON.stringify(draft)]);
+    }catch{
+      await this.db.query(`INSERT INTO baiwang_cashier_previews(tenant_id,txn_id,failed_at) VALUES($1,$2,now())
+        ON CONFLICT(tenant_id,txn_id) DO UPDATE SET failed_at=now() WHERE baiwang_cashier_previews.prepared_at IS NULL`,[tenant,id]);
+    }
+  }
+  dispatchPreview(id:number,user:AuthUser,access:ResolvedAccess){
+    void this.prepareAfterPayment(id,user,access).catch(()=>new Logger(BaiwangInvoiceService.name).error('原收款单预览准备未完成'));
   }
   async customers(id:number,keyword:string,user:AuthUser,access:ResolvedAccess){
     const tenant=invoiceTenant(user);
@@ -86,10 +106,14 @@ export class BaiwangInvoiceService {
     const tenant = invoiceTenant(user);
     await this.accessSource(receipt,tenant,access);
     const seller = await this.client.seller(tenant);
-    return this.draft(receipt,buyer,tenant,access,seller,(await this.client.settings(tenant)).catalog);
+    const draft=await this.draft(receipt,buyer,tenant,access,seller,(await this.client.settings(tenant)).catalog);
+    if(typeof receipt==='number')await this.db.query(`INSERT INTO baiwang_cashier_previews(tenant_id,txn_id,prepared_at) VALUES($1,$2,now())
+      ON CONFLICT(tenant_id,txn_id) DO UPDATE SET prepared_at=COALESCE(baiwang_cashier_previews.prepared_at,now()),failed_at=NULL
+      WHERE baiwang_cashier_previews.prepared_at IS NULL`,[tenant,receipt]);
+    return draft;
   }
   private async row(tenant: number,receipt: string,em = this.db.manager): Promise<Order | undefined> {
-    return (await em.query('SELECT * FROM baiwang_invoice_orders WHERE tenant_id=$1 AND receipt_no=$2',[tenant,receipt]))[0];
+    return (await em.query('SELECT receipt_no,vendor_id,draft_hash,state,invoice_no,issue_day,amount_cents,buyer,buyer_tax_id,seller_tax_id FROM baiwang_invoice_orders WHERE tenant_id=$1 AND receipt_no=$2',[tenant,receipt]))[0];
   }
   async confirm(source: Source,buyer: InvoiceBuyer,hash: string,user: AuthUser,access: ResolvedAccess) {
     const tenant = invoiceTenant(user);
@@ -126,17 +150,21 @@ export class BaiwangInvoiceService {
     });
     if (reservation.previous) return reservation.previous;
     // 提交前已持久化订单号。断线、进程退出或用户双击都只允许回查这张订单。
+    await this.db.query('UPDATE baiwang_invoice_orders SET submit_started_at=now() WHERE tenant_id=$1 AND receipt_no=$2',[tenant,receipt]);
+    let outcome='unknown';
     let state = 'review';
     try {
-      if (await this.client.submit(tenant,reservation.id!,reservation.invoice!)) state = 'accepted';
+      if (await this.client.submit(tenant,reservation.id!,reservation.invoice!)) {state='accepted';outcome='accepted'}
+      else outcome='not_accepted';
     } catch { /* 上游可能已经受理。 */ }
-    await this.db.query("UPDATE baiwang_invoice_orders SET state=$3, updated_at=now() WHERE tenant_id=$1 AND receipt_no=$2 AND state='pending'",[tenant,receipt,state]);
+    await this.db.query("UPDATE baiwang_invoice_orders SET state=CASE WHEN state='pending' THEN $3 ELSE state END, submit_outcome=$4, submit_finished_at=now(), updated_at=CASE WHEN state='issued' THEN updated_at ELSE now() END WHERE tenant_id=$1 AND receipt_no=$2",[tenant,receipt,state,outcome]);
     return status((await this.row(tenant,receipt))!);
   }
-  private async authorized(source: Source,user: AuthUser,access: ResolvedAccess) {
+  private async authorized(source: Source,user: AuthUser,access: ResolvedAccess,readOriginal=false) {
     const tenant = invoiceTenant(user);
     const receipt=receiptKey(source);
-    await this.accessSource(source,tenant,access);
+    if(readOriginal&&typeof source==='number')await this.transaction(source,tenant,access,undefined,true);
+    else await this.accessSource(source,tenant,access);
     const row = await this.row(tenant,receipt);
     if (!row) throw new NotFoundException('本收据暂无百旺开票订单');
     return {tenant,row};
@@ -159,10 +187,17 @@ export class BaiwangInvoiceService {
     return status((await this.row(tenant,receipt))!);
   }
   async original(receipt: Source,user: AuthUser,access: ResolvedAccess) {
-    const {tenant,row} = await this.authorized(receipt,user,access);
+    const {tenant,row} = await this.authorized(receipt,user,access,true);
     if (row.state !== 'issued' || !row.invoice_no || !row.issue_day) throw new BadRequestException('请先回查已开具的发票号码');
     const expected = this.expected(row,row.invoice_no,row.issue_day);
-    const record = await this.client.record(tenant,expected);
-    return {number:expected.number, bytes:await fetchOriginal(record.pdf || record.gspdfdz,expected)};
+    const key=receiptKey(receipt);
+    const [cached]=await this.db.query('SELECT original_pdf FROM baiwang_invoice_orders WHERE tenant_id=$1 AND receipt_no=$2 AND invoice_no=$3',[tenant,key,expected.number]);
+    if(cached?.original_pdf)return {number:expected.number,bytes:Buffer.from(cached.original_pdf)};
+    const record=await this.client.record(tenant,expected);
+    const raw=await fetchOriginal(record.pdf||record.gspdfdz,expected);
+    const [saved]=await this.db.query(`WITH saved AS (UPDATE baiwang_invoice_orders SET original_pdf=COALESCE(original_pdf,$4)
+      WHERE tenant_id=$1 AND receipt_no=$2 AND invoice_no=$3 RETURNING original_pdf) SELECT original_pdf FROM saved`,[tenant,key,expected.number,raw]);
+    if(!saved?.original_pdf)throw new ConflictException('办理单关联发票已变化');
+    return {number:expected.number,bytes:Buffer.from(saved.original_pdf)};
   }
 }

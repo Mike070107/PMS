@@ -1,0 +1,8 @@
+.rec-invoice {box-sizing:border-box;width:min(960px,96vw);max-width:96vw;max-height:94dvh;border:0;border-radius:10px;padding:16px;color:inherit;overflow:auto;background:var(--surface,#fff)}
+.rec-invoice::backdrop {background:#162a37a6}
+.rec-invoice header,.rec-invoice footer,.rec-invoice-meta {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 18px}
+.rec-invoice h2 {font-size:20px;margin:0}
+.rec-invoice-meta {justify-content:flex-start;margin:10px 0;font-size:14px;overflow-wrap:anywhere}
+.rec-invoice iframe {display:block;width:100%;height:clamp(160px,58dvh,650px);border:1px solid #d1d9dc;background:#eceff1}
+.rec-invoice footer {margin-top:12px}.rec-invoice small{display:block;color:var(--muted,#536568);margin-top:4px}
+.rec-invoice [role=alert] {color:var(--dang,#a22828)}

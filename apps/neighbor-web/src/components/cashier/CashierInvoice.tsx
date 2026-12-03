@@ -5,7 +5,7 @@ import './cashier-invoice.css';
 
 interface Buyer {kind:'person'|'company';name:string;taxId:string;email:string;phone:string;address:string;telephone:string;bank:string;account:string}
 interface Order {state:string;number:string|null;hash:string;amountCents:number}
-interface Defaults {room:string;project:string;note:string;amountCents:number;txnNo:string;order:Order|null}
+interface Defaults {prepared?:Draft|null;room:string;project:string;note:string;amountCents:number;txnNo:string;order:Order|null}
 interface Draft {hash:string;invoice:{xsfMc:string;xsfNsrsbh:string;jshj:string;hjje:string;hjse:string;bz?:string;detailParam:{spmc:string;sl:string;dj:string;je:string;dw:string;slv:string;se:string}[]}}
 interface Customer {name:string;taxId:string}
 interface Pending {id:number;hash:string;print:boolean}
@@ -87,7 +87,7 @@ export default function CashierInvoice({id,scope,onClose}:{id:number;scope:strin
     request<Defaults>({url:base}).then(v=>{
       if(!current)return;setInfo(v);
       if(v.order){pending.current={id,hash:v.order.hash,print:false};setStage('result');return}
-      if(!initialized.current){setBuyer({...blank,name:v.room});initialized.current=true;}
+      if(!initialized.current){setBuyer({...blank,name:v.room});if(v.prepared){setDraft(v.prepared);setFace(v.prepared.invoice)}initialized.current=true;}
     }).catch(e=>{if(current)setMessage(errorText(e))});
     return ()=>{current=false};
   },[stage,base,retry,id]);

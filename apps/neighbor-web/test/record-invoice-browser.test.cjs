@@ -1,0 +1,96 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs/promises');
+const path=require('node:path');
+const http=require('node:http');
+const {chromium}=require('playwright-core');
+
+test('办理记录按单查看原票；重试保留同一作业，成功回执在刷新后可恢复', {timeout:90000},async()=>{
+  const dist=path.resolve(__dirname,'../dist');
+  const types={'.js':'application/javascript','.css':'text/css','.html':'text/html','.svg':'image/svg+xml'};
+  const server=http.createServer(async(req,res)=>{
+    const pathname=new URL(req.url,'http://localhost').pathname;
+    const file=path.join(dist,pathname.startsWith('/assets/')?pathname.slice(1):'index.html');
+    try {const data=await fs.readFile(file);res.writeHead(200,{'Content-Type':types[path.extname(file)]||'application/octet-stream'});res.end(data)}
+    catch{res.writeHead(404);res.end()}
+  });
+  await new Promise(ok=>server.listen(0,'127.0.0.1',ok));
+  const origin='http://127.0.0.1:'+server.address().port;
+  const browser=await chromium.launch({channel:'chrome'});
+  try {
+    const page=await browser.newPage({viewport:{width:1440,height:900}});
+    const user={id:1,tenantId:1,name:'隔离收银员'};
+    const access={scopeAll:true,pages:{business:{view:true,edit:true}}};
+    const token='isolated.'+Buffer.from(JSON.stringify({exp:Math.floor(Date.now()/1000)+600})).toString('base64url')+'.local';
+    const jobs=[];let writes=0,reads=0;
+    const original=await fs.readFile(path.resolve(__dirname,'../../api/test/fixtures/baiwang-synthetic.pdf'));
+    await page.route('**/*',async route=>{
+      const request=route.request(),url=new URL(request.url());
+      if(url.href==='http://127.0.0.1:18759/reprint'){
+        jobs.push(request.headers()['x-reprint-id']);
+        assert.equal(request.headers()['x-invoice-number'],'10000000000000000001');
+        assert.deepEqual(request.postDataBuffer(),original);
+        if(jobs.length===1)return route.abort();
+        return route.fulfill({json:{state:'spooled',device:'隔离打印机',job:31,driverTest:true}});
+      }
+      if(url.origin!==origin)return route.abort();
+      if(!url.pathname.startsWith('/api/'))return route.continue();
+      if(url.pathname.endsWith('/auth/admin-login'))return route.fulfill({json:{accessToken:token,user}});
+      if(url.pathname.endsWith('/auth/me'))return route.fulfill({json:{user,access}});
+      if(url.pathname.endsWith('/business/transaction-ledger')){
+        const row={id:81,txnNo:'TEST-81',serviceType:'mis_property',status:'paid',amountCents:3000,createdAt:'2026-12-01',invoiceState:'issued',invoiceNumber:'10000000000000000001',externalSyncStatus:'synced',invoiceSubmitAt:'2026-12-01T00:01:00Z',invoiceResultAt:'2026-12-01T00:01:02Z',invoiceOutcome:'accepted',invoiceVerifiedAt:'2026-12-01T00:01:05Z',detail:{mis:{bills:Array.from({length:12},(_,i)=>({period:'2026'+String(i+1).padStart(2,'0'),amountCents:250})),action:'post',writeStartedAt:'2026-12-01T00:00:01Z',writeFinishedAt:'2026-12-01T00:00:04Z',writeStatus:'synced',attempts:1}}};
+        const card={...row,id:83,txnNo:'TEST-CARD',serviceType:'access_card',invoiceState:null,invoiceNumber:null,detail:{cardIssue:{batchId:9,quantity:1,phase:'phase2',targets:['18','19'],events:[{step:'access_grant',status:'waiting',at:'2026-12-01T00:04:00Z',buildings:[{name:'18',status:'controller_uploaded'},{name:'19',status:'controller_failed',databaseWritten:true}]},{step:'access_db',status:'succeeded',at:'2026-12-01T00:03:00Z'},{step:'legacy_sync',status:'succeeded',at:'2026-12-01T00:02:00Z'},{step:'card_write',status:'succeeded',station:'一号收银电脑',at:'2026-12-01T00:01:00Z'}]}}};
+        const berth={...row,id:84,txnNo:'TEST-BERTH',serviceType:'mis_berth',invoiceNumber:null,invoiceState:null,detail:{mis:{...row.detail.mis,project:'泊位费'}}};
+        const rows=url.searchParams.get('invoice')==='issued'?[row]:[row,{...row,id:82,txnNo:'TEST-82',invoiceState:null,invoiceNumber:null},card,berth];
+        return route.fulfill({json:{rows,total:rows.length,page:1,pageSize:10,summary:{paidCents:3000,refundedCents:0,netCents:3000,freeCount:0,syncedCount:0}}});
+      }
+      if(url.pathname.endsWith('/fees/baiwang/cashier/81/original.pdf')&&request.method()==='GET'){
+        if(++reads===1)return route.fulfill({status:503,json:{message:'原票暂不可用'}});
+        return route.fulfill({contentType:'application/pdf',body:original});
+      }
+      if(url.pathname.includes('/fees/baiwang'))writes++;
+      return route.fulfill({json:[]});
+    });
+    await page.goto(origin+'/login?login=password&next=/records');
+    await page.getByPlaceholder('手机号 / 登录账号').fill('test');
+    await page.getByPlaceholder('密码',{exact:true}).fill('test');
+    await page.getByPlaceholder('密码',{exact:true}).press('Enter');
+    await page.getByRole('heading',{name:'办理记录',exact:true}).waitFor();
+    await page.getByText('暂无关联发票',{exact:true}).first().waitFor();
+    await page.getByRole('row').filter({hasText:'TEST-BERTH'}).getByRole('button',{name:'详情'}).click();
+    await page.getByText('泊位费 MIS 销账开始写入',{exact:false}).waitFor();
+    await page.getByRole('row').filter({hasText:'TEST-CARD'}).getByRole('button',{name:'详情'}).click();
+    const timeline=page.getByTestId('record-card-timeline');
+    for(const label of ['一号收银电脑','捷顺门禁系统写入','二期门禁系统写入','楼栋 18 · 权限下发成功','楼栋 19 · 权限下发失败'])assert.ok((await timeline.innerText()).includes(label),label);
+    await page.getByLabel('仅看已开票').check();
+    const open=page.getByRole('button',{name:'查看发票',exact:true});
+    const row=page.getByRole('row').filter({hasText:'TEST-81'});
+    await row.getByRole('button',{name:'详情',exact:true}).click();
+    const progress=page.getByRole('region',{name:'收款与开票进度'});
+    await progress.getByText(/本次合并收款 12 笔/).waitFor();
+    assert.match(await progress.innerText(),/MIS 销账开始写入/);
+    assert.match(await progress.innerText(),/发起百旺开票调用/);
+    await progress.getByRole('button',{name:'查看原票及补打'}).click();
+    await page.getByRole('button',{name:'重新读取原票'}).click();
+    const dialog=page.getByRole('dialog',{name:'发票原件'});
+    await dialog.getByTitle('发票原件 PDF').waitFor();
+    const download=page.waitForEvent('download');
+    await dialog.getByRole('link',{name:'下载原票 PDF'}).click();
+    const file=await download;assert.equal(file.suggestedFilename(),'10000000000000000001.pdf');
+    assert.deepEqual(await fs.readFile(await file.path()),original);
+    assert.equal(await dialog.locator('input[type=file]').count(),0);
+    const confirm=dialog.getByRole('button',{name:'确认补打一份'});
+    await page.setViewportSize({width:360,height:540});
+    assert.ok((await dialog.boundingBox()).width<=360);
+    await confirm.click();
+    await page.getByText(/本机打印服务未返回回执/).waitFor();
+    await confirm.click();
+    await page.getByText(/Windows 作业号 31/).waitFor();
+    assert.equal(jobs.length,2);assert.equal(jobs[0],jobs[1]);
+    await page.reload();
+    await open.click();await page.getByText(/Windows 作业号 31/).waitFor();
+    await page.getByRole('button',{name:'准备再补打一份'}).click();
+    await confirm.click();await page.getByText(/Windows 作业号 31/).waitFor();
+    assert.notEqual(jobs[1],jobs[2]);assert.equal(writes,0);
+  } finally {await browser.close();await new Promise(ok=>server.close(ok))}
+});

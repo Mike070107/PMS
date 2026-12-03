@@ -1,0 +1,77 @@
+import {useEffect, useRef, useState} from 'react';
+import {request} from '@pms/api-client';
+import './record-invoice.css';
+
+type Attempt = {id:string; receipt?:string};
+type Props = {id:number; txnNo:string; number:string; tenant:number|string; canPrint:boolean; onClose:()=>void};
+
+function lastAttempt(key:string):Attempt|null {
+  const raw=localStorage.getItem(key);
+  if(!raw)return null;
+  const value=JSON.parse(raw) as Attempt;
+  if(!/^[a-f0-9]{32}$/.test(value.id))throw Error('本机补打记录异常，请核对打印队列');
+  return value;
+}
+
+export default function RecordInvoice({id,txnNo,number,tenant,canPrint,onClose}:Props){
+  const dialog=useRef<HTMLDialogElement>(null),running=useRef(false);
+  const [pdf,setPdf]=useState<{blob:Blob;url:string}|null>(null);
+  const [loading,setLoading]=useState(true),[retry,setRetry]=useState(0);
+  const [busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState('');
+  const [receipt,setReceipt]=useState('');
+  const key='pms.record-reprint.'+tenant+'.'+id+'.'+number;
+  useEffect(()=>{
+    const el=dialog.current;el?.showModal();return ()=>el?.close();
+  },[]);
+  useEffect(()=>{
+    let current=true,url='';
+    setPdf(null);setLoading(true);setError('');setMessage('');setReceipt('');
+    async function load(){
+      try{
+        const blob=await request<Blob>({url:'/fees/baiwang/cashier/'+id+'/original.pdf',responseType:'blob',timeout:45000});
+        if(!blob.type.startsWith('application/pdf')||await blob.slice(0,5).text()!=='%PDF-')throw Error('未取得这笔办理单的原票 PDF');
+        if(!current)return;
+        url=URL.createObjectURL(blob);setPdf({blob,url});
+        const last=lastAttempt(key);
+        if(last?.receipt)setReceipt(last.receipt);
+        else if(last)setMessage('上次送印结果待核对，重试将沿用原作业。');
+      }catch(e){if(current)setError(e instanceof Error?e.message:'读取原票失败')}
+      finally{if(current)setLoading(false)}
+    }
+    void load();
+    return ()=>{current=false;if(url)URL.revokeObjectURL(url)};
+  },[id,key,retry]);
+  async function print(){
+    if(!pdf||!canPrint||running.current||receipt)return;
+    running.current=true;setBusy(true);setError('');setMessage('');
+    try {
+      await navigator.locks.request(key,async()=>{
+        let job=lastAttempt(key);
+        if(job?.receipt){setReceipt(job.receipt);return}
+        job??={id:crypto.randomUUID().replace(/-/g,'')};
+        localStorage.setItem(key,JSON.stringify(job));
+        const res=await fetch('http://127.0.0.1:18759/reprint',{
+          method:'POST',body:pdf.blob,signal:AbortSignal.timeout(45000),
+          headers:{'Content-Type':'application/pdf','X-Invoice-Number':number,'X-Reprint-Id':job.id}
+        });
+        const reply=await res.json();
+        if(!res.ok||reply.state!=='spooled'||!Number.isInteger(reply.job)||reply.job<1)throw Error(reply.message||'未收到打印作业回执');
+        const result=(reply.driverTest?'驱动测试作业':'已送至默认打印机')+' · '+reply.device+' · Windows 作业号 '+reply.job;
+        setReceipt(result);localStorage.setItem(key,JSON.stringify({...job,receipt:result}));
+      });
+    }catch(e){setError(e instanceof TypeError||e instanceof DOMException?'本机打印服务未返回回执，请核对服务和 Windows 队列后重试。':e instanceof Error?e.message:'请核对原打印作业')}
+    finally{running.current=false;setBusy(false)}
+  }
+  return <dialog className="rec-invoice" ref={dialog} aria-labelledby="rec-invoice-title"
+    onCancel={e=>{e.preventDefault();if(!running.current)onClose()}}>
+    <header><h2 id="rec-invoice-title">发票原件</h2><button type="button" className="btn" disabled={busy} onClick={onClose}>关闭</button></header>
+    <div className="rec-invoice-meta"><span>办理单号 {txnNo}</span><span>发票号码 {number}</span></div>
+    {loading&&<p role="status">正在读取本单原票…</p>}
+    {pdf&&<iframe src={pdf.url+'#toolbar=0'} title="发票原件 PDF"/>}
+    {error&&<p role="alert">{error} {!loading&&!pdf&&<button className="btn" onClick={()=>setRetry(v=>v+1)}>重新读取原票</button>}</p>}
+    {message&&<p role="status">{message}</p>}{receipt&&<p role="status">{receipt}</p>}
+    <footer><div>{pdf&&<a href={pdf.url} target="_blank" rel="noreferrer">在新窗口查看 PDF</a>} {pdf&&<a href={pdf.url} download={number+'.pdf'}>下载原票 PDF</a>}<small>本机默认打印机 · A4 竖向 · 黑白 · 发票位于上半页</small></div>
+      {canPrint&&(receipt?<button className="btn" onClick={()=>{localStorage.removeItem(key);setReceipt('');setMessage('已准备另一份，确认后将再打印一份。')}}>准备再补打一份</button>:
+        <button className="btn p" disabled={!pdf||busy} onClick={()=>void print()}>{busy?'正在送印…':'确认补打一份'}</button>)}</footer>
+  </dialog>;
+}

@@ -27,7 +27,8 @@ export class MisPostingService{
   if(process.env.MIS_POSTING_MODE!=='on')return;
   const row=await this.repo.findOne({where:{id}});if(!row||!['mis_property','mis_berth'].includes(row.serviceType)||row.status!=='paid'||!['mis_queued','mis_unknown'].includes(row.externalSyncStatus))return;
   const inspect=row.externalSyncStatus==='mis_unknown',claimedStatus=inspect?'mis_checking':'mis_running';
-  const mis={...(row.snapshot.mis as any)},snapshot={...row.snapshot,mis:{...mis,runId:randomUUID(),attempts:Number(mis.attempts||0)+1,startedAt:new Date().toISOString()}};
+  const now=new Date().toISOString();
+  const mis={...(row.snapshot.mis as any)},snapshot={...row.snapshot,mis:{...mis,runId:randomUUID(),attempts:Number(mis.attempts||0)+1,startedAt:now,finishedAt:null,action:inspect?'inspect':'post',...(!inspect?{writeStartedAt:now,writeFinishedAt:null,writeStatus:null}:{})}};
   const where={id:row.id,tenantId:row.tenantId,serviceType:row.serviceType,externalSyncStatus:row.externalSyncStatus};
   const claim=await this.repo.update(where,{externalSyncStatus:claimedStatus,snapshot:snapshot as any});if(!claim.affected)return;
   let status:string,lastError:string|null=null,result:any=null;
@@ -35,7 +36,7 @@ export class MisPostingService{
    result=inspect?await this.connector.inspect(mis.command):await this.connector.post(mis.command);
    if(result?.state==='synced')status='synced';else{status=inspect?'mis_manual':'mis_unknown';lastError=inspect?'原凭证未确认销账；收款事实已保留，请核查后在原单重试，勿再次收款':'源库未给出完整核验结果，请按原凭证核查';}
   }catch(e){status=inspect?'mis_unknown':(e as any)?.state==='unknown'?'mis_unknown':'mis_failed';lastError=status==='mis_unknown'?'MIS结果未知：系统只核查原凭证，不自动重复销账或收款':'MIS销账未完成：收款事实已保留，请核查原单后重试';}
-  await this.repo.update({id:row.id,tenantId:row.tenantId,externalSyncStatus:claimedStatus,snapshot:Equal(snapshot)},{externalSyncStatus:status,snapshot:{...snapshot,mis:{...snapshot.mis,lastError,result,finishedAt:new Date().toISOString()}} as any});
+  await this.repo.update({id:row.id,tenantId:row.tenantId,externalSyncStatus:claimedStatus,snapshot:Equal(snapshot)},{externalSyncStatus:status,snapshot:{...snapshot,mis:{...snapshot.mis,lastError,result,finishedAt:new Date().toISOString(),...(!inspect?{writeFinishedAt:new Date().toISOString(),writeStatus:status}:{})}} as any});
  }
  async retry(id:number,user:AuthUser,access?:ResolvedAccess){
   await this.detail(id,user,access);if(process.env.MIS_POSTING_MODE!=='on')throw new ServiceUnavailableException('MIS正式写入未启用，不会重试销账');

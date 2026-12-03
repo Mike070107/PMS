@@ -54,7 +54,7 @@ export class BaiwangInvoiceController {
   cashierReconcile(@Param('id',ParseIntPipe) id:number,@CurrentUser() u:AuthUser,@CurrentAccess() a:ResolvedAccess){
     return this.invoices.reconcile(id,u,a);
   }
-  @Get('cashier/:id/original.pdf') @RequirePermission(['fees','business'],'edit')
+  @Get('cashier/:id/original.pdf') @RequirePermission(['fees','business'],'view')
   @Header('Cache-Control','private, no-store')
   async cashierOriginal(@Param('id',ParseIntPipe) id:number,@CurrentUser() u:AuthUser,@CurrentAccess() a:ResolvedAccess){
     const pdf=await this.invoices.original(id,u,a);

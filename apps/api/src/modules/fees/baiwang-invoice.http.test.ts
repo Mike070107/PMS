@@ -11,6 +11,7 @@ import { FeesService } from './fees.service';
 import { BaiwangClient } from './baiwang-client';
 import { BaiwangInvoiceController } from './baiwang-invoice.controller';
 import { BaiwangInvoiceService } from './baiwang-invoice.service';
+import { CashierInvoiceHistory1797500000001 } from '../../migrations/1797500000001-CashierInvoiceHistory';
 import { BaiwangInvoiceOrders1797500000000 } from '../../migrations/1797500000000-BaiwangInvoiceOrders';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { PermissionsGuard } from '../access/permissions.guard';
@@ -20,11 +21,12 @@ test('PMS HTTP 短信登录、收费预览、并发确认、断线回查、原�
   const db = new PGlite();
   const query = async (sql: string,p?: any[]) => (await db.query(sql,p)).rows;
   await new BaiwangInvoiceOrders1797500000000().up({query} as any);
+  await new CashierInvoiceHistory1797500000001().up({query} as any);
   const bill = {id:1,houseId:10,communityId:10,feeCode:'repair',amountCents:3000,quantity:'1',unitPriceCents:3000,
     status:'paid',paidAt:new Date(),originalReceiptNo:null,reversalReceiptNo:null,invoiceNo:null,unit:'次'};
   const repo = {find:async ({where}: any) => where.tenantId === 1 && ['TEST','SECOND'].includes(where.receiptNo) ? [bill] : []};
   const fees = Object.assign(Object.create(FeesService.prototype),{billRepo:repo});
-  const source = {query,manager:{query},transaction:(fn: Function) => db.transaction(tx => fn({
+  const source = {query,manager:{query,findOne:async (_:unknown,{where}:any)=>where.id===81&&where.tenantId===1?{id:81,tenantId:1,communityId:10,serviceType:'mis_property'}:null},transaction:(fn: Function) => db.transaction(tx => fn({
     query:async (sql: string,p?: any[]) => (await tx.query(sql,p)).rows,getRepository:()=>repo}))};
   @Module({controllers:[BaiwangInvoiceController],providers:[BaiwangInvoiceService,BaiwangClient,JwtAuthGuard,PermissionsGuard,
     {provide:FeesService,useValue:fees},{provide:DataSource,useValue:source},
@@ -36,7 +38,7 @@ test('PMS HTTP 短信登录、收费预览、并发确认、断线回查、原�
       const r = ctx.switchToHttp().getRequest(), edit = r.headers['x-edit'] !== 'no';
       r.user = {id:7,tenantId:Number(r.headers['x-tenant'] ?? 1)};
       r.access = {scopeAll:false,communityIds:r.headers['x-area'] === 'other' ? [2] : [10],
-        pages:{fees:{view:true,edit},settings:{view:true,edit}}};
+        pages:{business:{view:r.headers['x-records']==='yes',edit:false},fees:{view:true,edit},settings:{view:true,edit}}};
       return true;
     }) as any;
   app.useGlobalPipes(new ValidationPipe({whitelist:true,transform:true}));
@@ -126,6 +128,16 @@ test('PMS HTTP 短信登录、收费预览、并发确认、断线回查、原�
     assert.equal(accepted.number,null);
     assert.equal((await fetch(host+'/fees/baiwang/'+next+'original.pdf')).status,400);
     assert.equal((await post(next+'confirm',{...other,hash:company.hash})).status,201);
+    assert.equal(writes,2);
+    await query('UPDATE baiwang_invoice_orders SET receipt_no=$1 WHERE receipt_no=$2',['@cashier:81','TEST']);
+    const recordPdf=(headers:Record<string,string>)=>fetch(host+'/fees/baiwang/cashier/81/original.pdf',{headers:{'x-edit':'no',...headers}});
+    pdfAvailable=false; // 百旺下载离线后仍应返回先前核验的原始字节。
+    const viewed=await recordPdf({'x-records':'yes'});
+    assert.equal(viewed.status,200);assert.deepEqual(Buffer.from(await viewed.arrayBuffer()),sample);
+    assert.equal((await recordPdf({'x-records':'yes','x-area':'other'})).status,404);
+    assert.equal((await recordPdf({'x-records':'yes','x-tenant':'2'})).status,404);
+    assert.equal((await recordPdf({})).status,403);
+    assert.equal((await post('cashier/81/confirm',body,{'x-edit':'no','x-records':'yes'})).status,403);
     assert.equal(writes,2);
   } finally {
     global.fetch = originalFetch;

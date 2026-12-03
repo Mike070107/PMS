@@ -1,5 +1,6 @@
 import {resolveAddressForTenant} from '../../common/address-lookup';
 import {BadRequestException,ForbiddenException,Injectable,NotFoundException} from '@nestjs/common';import {InjectRepository} from '@nestjs/typeorm';import {In,Repository} from 'typeorm';import {BusinessTransaction} from '../../entities/business-transaction.entity';
+import {recordCardProgress} from './record-card-progress';
 import {AccessCardIssueEvent} from '../../entities/access-card-issue-event.entity';import {AuthUser} from '../../common/current-user.decorator';import {ResolvedAccess} from '../access/access.service';import {scopeCommunityIds} from '../access/scope.util';
 import {BusinessLog} from '../../entities/business-log.entity';
 import {BusinessServiceType,BusinessTransactionStatus} from '../../common/enums';
@@ -79,6 +80,10 @@ function detailOf(row:any){
  if(estimate.endDate)extra.periodEnd=text(estimate.endDate);
  if(parking.newVehicle)extra.newVehicle=true;
  return {
+  mis:snapshot.mis?{project:({'01':'物业费','04':'泊位费','16':'泊位费','14':'车辆管理费'} as Record<string,string>)[snapshot.mis.command?.bills?.[0]?.feeCode]||'收费',bills:objects(snapshot.mis.command?.bills).map(b=>({period:text(b.period),amountCents:b.amountCents})),
+    action:text(snapshot.mis.action),startedAt:isoText(snapshot.mis.startedAt),finishedAt:isoText(snapshot.mis.finishedAt),
+    writeStartedAt:isoText(snapshot.mis.writeStartedAt),writeFinishedAt:isoText(snapshot.mis.writeFinishedAt),writeStatus:text(snapshot.mis.writeStatus),
+    attempts:Number(snapshot.mis.attempts)||0,error:text(snapshot.mis.lastError),receiptNo:text(snapshot.mis.command?.receiptNo)}:null,
   plateNo:text(parking.plate)||text(vehicle.plateNo)||text(row.plateNo),
   // 续期场景的原到期日：snapshot.parking.systems[].previousEndDate；多系统时取最早值，完整清单见 extra.parkingSystems
   periodFrom:row.serviceType==='parking_monthly'?(previousEnds.sort()[0]||null):null,
@@ -103,7 +108,7 @@ function detailOf(row:any){
   extra,
  };
 }
-export interface BusinessLedgerQuery{includeOperations?:number;page?:number;pageSize?:number;from?:string;to?:string;communityId?:number;q?:string;serviceType?:string;status?:string;kind?:string;}
+export interface BusinessLedgerQuery{invoice?:'all'|'issued';includeOperations?:number;page?:number;pageSize?:number;from?:string;to?:string;communityId?:number;q?:string;serviceType?:string;status?:string;kind?:string;}
 @Injectable()
 export class BusinessLedgerService{
  constructor(@InjectRepository(BusinessTransaction) private readonly repo:Repository<BusinessTransaction>){}
@@ -151,7 +156,7 @@ export class BusinessLedgerService{
  }
  async list(q:BusinessLedgerQuery,user:AuthUser,access?:ResolvedAccess){
   if(!user.tenantId||!access)throw new ForbiddenException('缺少公司或数据范围授权');
-  const requested=q.page??1,pageSize=q.pageSize??20;if(!Number.isInteger(requested)||requested<1||requested>1000000||![20,50,100].includes(pageSize))throw new BadRequestException('分页仅支持20、50、100条');
+  const requested=q.page??1,pageSize=q.pageSize??20;if(!Number.isInteger(requested)||requested<1||requested>1000000||![10,20,50,100].includes(pageSize))throw new BadRequestException('分页仅支持10、20、50、100条');
   for(const d of[q.from,q.to])if(d&&(!/^\d{4}-\d{2}-\d{2}$/.test(d)||!Number.isFinite(Date.parse(d))||new Date(d).toISOString().slice(0,10)!==d))throw new BadRequestException('收款日期不合法');if(q.from&&q.to&&q.from>q.to)throw new BadRequestException('开始日期不能晚于结束日期');
   if(q.serviceType&&!['parking_monthly','access_card','mis_property','mis_berth'].includes(q.serviceType))throw new BadRequestException('业务类型不合法');if(q.status&&!['paid','refunded','cancelled'].includes(q.status))throw new BadRequestException('收款状态不合法');if(q.kind&&q.kind!=='free')throw new BadRequestException('金额筛选不合法');if(q.q&&q.q.length>120)throw new BadRequestException('查询词过长');
   const scope=scopeCommunityIds(access);if(q.communityId&&(!Number.isSafeInteger(q.communityId)||q.communityId<1||scope&&!scope.includes(q.communityId)))throw new ForbiddenException('该小区不在当前数据范围');
@@ -159,12 +164,17 @@ export class BusinessLedgerService{
   const address="COALESCE(NULLIF(t.snapshot->'intake'->>'propertyLabel',''),NULLIF(t.snapshot->'house'->>'address',''),CONCAT_WS('/',NULLIF(c.name,''),NULLIF(b.lane,''),NULLIF(b.building_no,''),NULLIF(h.room_no,'')))";
   const plate="COALESCE(NULLIF(t.snapshot->'vehicle'->>'plateNo',''),t.snapshot->'parking'->>'plate','')";
   const base=this.repo.createQueryBuilder('t').leftJoin('houses','h','h.id=t.house_id AND h.tenant_id=t.tenant_id').leftJoin('buildings','b','b.id=h.building_id AND b.tenant_id=t.tenant_id').leftJoin('communities','c','c.id=t.community_id AND c.tenant_id=t.tenant_id').leftJoin('users','u','u.id=t.created_by AND u.tenant_id=t.tenant_id').where('t.tenant_id=:tenant',{tenant:user.tenantId});
+  if(q.invoice){
+   base.leftJoin('baiwang_invoice_orders','inv',"inv.tenant_id=t.tenant_id AND inv.receipt_no=('@cashier:' || t.id::text)");
+   base.leftJoin('baiwang_cashier_previews','ip','ip.tenant_id=t.tenant_id AND ip.txn_id=t.id');
+   if(q.invoice==='issued')base.andWhere("inv.state='issued' AND inv.invoice_no IS NOT NULL");
+  }
   if(scope)base.andWhere('t.community_id IN (:...scope)',{scope});if(q.communityId)base.andWhere('t.community_id=:community',{community:q.communityId});
   if(q.serviceType)base.andWhere('t.service_type=:service',{service:q.serviceType});if(q.status)base.andWhere('t.status=:status',{status:q.status});if(q.kind==='free')base.andWhere('t.amount_cents=0');
   const collectionDay=collectionDaySql('t');
   if(q.from)base.andWhere(`${collectionDay} >= :from`,{from:q.from});if(q.to)base.andWhere(`${collectionDay} <= :to`,{to:q.to});
   if(q.q?.trim()){
-   const match=await resolveAddressForTenant(this.repo.manager.connection,user.tenantId!,q.q);
+   const match=q.invoice&&/^\d{20}$/.test(q.q.trim())?null:await resolveAddressForTenant(this.repo.manager.connection,user.tenantId!,q.q);
    if(match)base.andWhere(match.allHouseIds.length?'t.house_id IN (:...addressHouseIds)':'1=0',{addressHouseIds:match.allHouseIds});
    else {
     const key=q.includeOperations===1&&plateSearchKey(q.q);
@@ -175,15 +185,19 @@ export class BusinessLedgerService{
         OR EXISTS (SELECT 1 FROM parking_operations a WHERE a.tenant_id=t.tenant_id AND a.kind='add_vehicle' AND a.status='completed'
           AND a.database=old.database AND a.result->>'issueId'=old.source_record_id AND a.idempotency_key='biz:'||t.txn_no||':register:'||a.database)))`:'';
     base.andWhere(`(t.txn_no ILIKE :term OR t.snapshot->>'reversedByTxnNo' ILIKE :term OR t.snapshot#>>'{reversal,originalTxnNo}' ILIKE :term
-    OR ${address} ILIKE :term OR ${plate} ILIKE :term OR u.name ILIKE :term${related})`,{changedPlate:key,term:'%'+q.q.trim().replace(/[\\%_]/g,c=>'\\'+c)+'%'});
+    OR ${address} ILIKE :term OR ${plate} ILIKE :term OR u.name ILIKE :term${q.invoice?' OR inv.invoice_no ILIKE :term':''}${related})`,{changedPlate:key,term:'%'+q.q.trim().replace(/[\\%_]/g,c=>'\\'+c)+'%'});
    }
   }
   const paid="COALESCE(SUM(CASE WHEN t.status='paid' THEN t.amount_cents::bigint ELSE 0 END),0)",refunded="COALESCE(SUM(CASE WHEN t.status='refunded' THEN ABS(t.amount_cents::bigint) ELSE 0 END),0)";
   const totals=await base.clone().select('COUNT(*)','total').addSelect(paid,'paidCents').addSelect(refunded,'refundedCents').addSelect(`(${paid})-(${refunded})`,'netCents').addSelect("COALESCE(SUM(CASE WHEN t.status='paid' AND t.amount_cents=0 THEN 1 ELSE 0 END),0)",'freeCount').addSelect("COALESCE(SUM(CASE WHEN t.status='paid' THEN 1 ELSE 0 END),0)",'paidCount').addSelect("COALESCE(SUM(CASE WHEN t.external_sync_status='synced' THEN 1 ELSE 0 END),0)",'syncedCount').getRawOne<Record<string,string>>();
   const safe=(v:unknown)=>{const n=Number(v??0);if(!Number.isSafeInteger(n))throw new BadRequestException('汇总超出安全范围，请缩小筛选');return n};let total=safe(totals?.total),page=Math.min(requested,Math.max(1,Math.ceil(total/pageSize)));
   const detailQuery=base.clone().select(['t.id AS id','t.txn_no AS "txnNo"','t.service_type AS "serviceType"','t.status AS status','t.amount_cents AS "amountCents"','t.payment_method AS "paymentMethod"','t.external_sync_status AS "externalSyncStatus"','t.created_at AS "createdAt"','t.community_id AS "communityId"','t.house_id AS "houseId"','t.quantity AS quantity','t.snapshot AS snapshot','t.start_date::text AS "startDate"','t.end_date::text AS "endDate"','u.name AS cashier',`${address} AS address`,`${plate} AS "plateNo"`,`${collectionDay} AS "collectionDate"`]);
+  if(q.invoice)detailQuery.addSelect('inv.state','invoiceState').addSelect('inv.invoice_no','invoiceNumber')
+    .addSelect('ip.prepared_at','invoicePreviewAt').addSelect('ip.failed_at','invoicePreviewFailedAt')
+    .addSelect('inv.submit_started_at','invoiceSubmitAt').addSelect('inv.submit_finished_at','invoiceResultAt')
+    .addSelect('inv.submit_outcome','invoiceOutcome').addSelect("CASE WHEN inv.state='issued' THEN inv.updated_at END",'invoiceVerifiedAt');
   let timeline:Awaited<ReturnType<typeof parkingTimelinePage>>|undefined;
-  if(q.includeOperations===1 && !q.kind && !q.status && (!q.serviceType||q.serviceType==='parking_monthly')){
+  if(q.includeOperations===1 && q.invoice!=='issued' && !q.kind && !q.status && (!q.serviceType||q.serviceType==='parking_monthly')){
     const paymentKeys=base.clone().select(['t.id AS id','t.created_at AS at',`${collectionDay} AS day`]);
     timeline=await parkingTimelinePage((sql,params)=>this.repo.manager.connection.query(sql,params),paymentKeys.getQueryAndParameters(),
       user.tenantId,q.communityId?[q.communityId]:scope,q,requested,pageSize);
@@ -209,11 +223,11 @@ export class BusinessLedgerService{
   const cardBatchIds=[...new Set(payments.map(p=>Number((p.detail as any)?.cardIssue?.batchId)).filter(id=>Number.isSafeInteger(id)&&id>0))];
   if(cardBatchIds.length){
    const events=await this.repo.manager.getRepository(AccessCardIssueEvent).find({where:{tenantId:user.tenantId!,batchId:In(cardBatchIds)},order:{createdAt:'ASC',id:'ASC'}});
+   const cardProgress=await recordCardProgress(this.repo.manager.connection,user.tenantId!,cardBatchIds,events);
    for(const payment of payments){
     const detail=payment.detail as any,batchId=Number(detail?.cardIssue?.batchId);
     if(!detail?.cardIssue||!batchId)continue;
-    detail.cardIssue.events=events.filter((event:AccessCardIssueEvent)=>event.batchId===batchId)
-      .map((event:AccessCardIssueEvent)=>({step:event.step,status:event.status,message:event.message,at:event.createdAt}));
+    Object.assign(detail.cardIssue,cardProgress.get(batchId));
    }
   }
   const indexed=new Map(payments.map(row=>[Number(row.id),row]));

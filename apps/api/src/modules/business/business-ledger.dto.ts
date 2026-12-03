@@ -7,9 +7,10 @@ export class ReverseParkingPaymentDto {
   reason!: string;
 }
 export class BusinessLedgerQueryDto{
+ @IsOptional() @IsIn(['all','issued']) invoice?:'all'|'issued';
  @IsOptional() @Type(()=>Number) @IsIn([1]) includeOperations?:number;
  @IsOptional() @Type(()=>Number) @IsInt() @Min(1) @Max(1000000) page?:number;
- @IsOptional() @Type(()=>Number) @IsIn([20,50,100]) pageSize?:number;
+ @IsOptional() @Type(()=>Number) @IsIn([10,20,50,100]) pageSize?:number;
  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) @IsDateString({strict:true}) from?:string;
  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) @IsDateString({strict:true}) to?:string;
  @IsOptional() @Type(()=>Number) @IsInt() @Min(1) @Max(2147483647) communityId?:number;

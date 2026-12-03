@@ -4303,7 +4303,7 @@ export class AccessCardIssuanceService {
           .andWhere('item.id <> :itemId', { itemId: item.id })
           .getExists();
         if (duplicate) {
-          await this.blockDuplicateCard(item, `这张卡已在 PMS 登记：IC 卡号 ${icCardNo}，本次已停止，不会重复写卡。`);
+          await this.blockDuplicateCard(item, `这张卡已在 PMS 登记：IC 卡号 ${icCardNo}，本次已停止，不会重复写卡。`,agent.name);
           return { ok: false, itemId: item.id, status: 'duplicate_card', message: item.lastErrorMessage };
         }
         item.icCardNo = icCardNo;
@@ -4374,7 +4374,8 @@ export class AccessCardIssuanceService {
       tenantId: agent.tenantId, batchId: item.batchId, itemId: item.id, step,
       status: succeeded ? 'succeeded' : dto.result === 'retry' ? 'waiting' : 'failed',
       message: eventMessage,
-      detail: { result: dto.result, agent: agent.kind, attempts: item.attempts, errorRef: item.lastErrorRef, controllerResults: item.controllerResults ?? [] },
+      detail: { result: dto.result, agent: agent.kind, stationName: agent.name, stationId: agent.id, sequence: item.sequence,
+        attempts: item.attempts, errorRef: item.lastErrorRef, controllerResults: dto.controllerResults ?? [] },
     });
     await this.refreshBatchStatus(item.batch, agent.tenantId);
     return { ok: true, itemId: item.id };
@@ -5207,7 +5208,7 @@ export class AccessCardIssuanceService {
     return icCardNo;
   }
 
-  private async blockDuplicateCard(item: AccessCardIssueItem, message: string): Promise<void> {
+  private async blockDuplicateCard(item: AccessCardIssueItem, message: string, stationName?:string): Promise<void> {
     item.cardStatus = 'duplicate_card';
     item.lastErrorRef = randomBytes(4).toString('hex').toUpperCase();
     item.lastErrorMessage = message;
@@ -5221,7 +5222,7 @@ export class AccessCardIssuanceService {
     await this.recordIssueEvent(this.itemRepo.manager, {
       tenantId: item.tenantId, batchId: item.batchId, itemId: item.id,
       step: 'card_write', status: 'failed', message,
-      detail: { reason: 'duplicate_card', errorRef: item.lastErrorRef },
+      detail: { reason: 'duplicate_card', errorRef: item.lastErrorRef, stationName, sequence:item.sequence },
     });
   }
 

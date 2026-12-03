@@ -9,6 +9,11 @@ test('ledger uses SQL scope, whole-filter aggregates, stable 20/50/100 paging an
  INSERT INTO business_transactions VALUES(100,1,20,NULL,7,'OUT','mis_property','paid',90000,'cash','synced','2026-11-06T01:00:00+08','{}',1),(101,2,10,NULL,7,'TENANT','mis_property','paid',90000,'cash','synced','2026-11-06T01:00:00+08','{}',1),(102,1,NULL,NULL,7,'NULL','mis_property','paid',90000,'cash','synced','2026-11-06T01:00:00+08','{}',1),(103,1,10,NULL,7,'PREVIOUS','mis_property','paid',90000,'cash','synced','2026-11-05T23:59:59+08','{}',1);`);
  const service=new BusinessLedgerService(repo),user:any={id:7,tenantId:1},access:any={scopeAll:false,communityIds:[10]},q={from:'2026-11-06',to:'2026-11-06'};
  await db.exec('UPDATE business_transactions SET house_id=9 WHERE id=1');assert.equal((await service.list({...q,q:'228/6/502'},user,access)).total,1,'复用全站地址识别，不按展示地址字符串猜匹配');
+  await db.exec("CREATE TABLE baiwang_cashier_previews(tenant_id int,txn_id int,prepared_at timestamptz,failed_at timestamptz); CREATE TABLE baiwang_invoice_orders(tenant_id int,receipt_no text,state text,invoice_no text,submit_started_at timestamptz,submit_finished_at timestamptz,submit_outcome text,updated_at timestamptz); INSERT INTO baiwang_invoice_orders(tenant_id,receipt_no,state,invoice_no) VALUES(1,'@cashier:1','issued','10000000000000000831'),(2,'@cashier:1','issued','20000000000000000831'),(1,'@cashier:2','review',NULL)");
+  const issued=await service.list({...q,invoice:'issued',pageSize:10} as any,user,access);
+  assert.equal(issued.total,1);assert.equal((issued.rows[0] as any).invoiceNumber,'10000000000000000831');
+  assert.equal((await service.list({...q,invoice:'all',q:'10000000000000000831'} as any,user,access)).total,1);
+  assert.equal((await service.list({...q,invoice:'issued',q:'20000000000000000831'} as any,user,access)).total,0);
  const second=await service.list({...q,page:2},user,access);assert.equal(second.total,26);assert.equal(second.pageSize,20);assert.equal(second.rows.length,6);assert.equal(second.summary.netCents,2600);assert.deepEqual(second.rows.map((r:any)=>r.id),[6,5,4,3,2,1]);
  assert.equal((second.summary as any).paidCount,26);assert.deepEqual((second.summary as any).byService,[{serviceType:'mis_property',paidCents:2600,paidCount:26}]);
  const large=await service.list({...q,pageSize:50},user,access);assert.equal(large.rows.length,26);const beyond=await service.list({...q,page:999},user,access);assert.equal(beyond.page,2);assert.equal(beyond.rows.length,6);
@@ -68,24 +73,35 @@ test('ledger uses SQL scope, whole-filter aggregates, stable 20/50/100 paging an
  assert.equal(partial.detail.parkingOperations.length,1);
  assert.equal(partial.detail.parkingOperations[0].status,'unrecorded');
  // 门禁卡收费单：办理记录详情带出真实发卡批次时间线（节点时间与成败）。
- await db.exec(`CREATE TABLE access_card_issue_events(id int, tenant_id int, batch_id int, item_id int, step text, status text, message text, detail jsonb, created_at timestamptz);
+ await db.exec(`CREATE TABLE access_card_issue_batches(id int,tenant_id int,project_phase text,workstation_id text,target_building_ids jsonb);
+  CREATE TABLE access_card_issue_items(id int,tenant_id int,batch_id int,sequence int,card_completed_at timestamptz,legacy_synced_at timestamptz,access_completed_at timestamptz,controller_results jsonb);
+  CREATE TABLE access_card_agents(tenant_id int,kind text,agent_key text,name text);
+  CREATE TABLE local_integrations(tenant_id int,key text,name text);
+  CREATE TABLE local_integration_tasks(tenant_id int,issuance_item_id int,integration_key text,status text,completed_at timestamptz,operation text);
+  INSERT INTO access_card_issue_batches VALUES(501,1,'phase2',NULL,'[]');
+  INSERT INTO access_card_issue_items VALUES(1,1,501,1,NULL,'2026-11-06T09:06:00+08',NULL,'[]'),(2,1,501,2,NULL,NULL,NULL,'[]');
+  INSERT INTO local_integrations VALUES(1,'local-test','二号收银电脑');
+  INSERT INTO local_integration_tasks VALUES(1,2,'local-test','succeeded','2026-11-06T09:04:00+08','card.write');
+  CREATE TABLE access_card_issue_events(id int, tenant_id int, batch_id int, item_id int, step text, status text, message text, detail jsonb, created_at timestamptz);
   INSERT INTO access_card_issue_events VALUES
    (1,1,501,NULL,'created','succeeded','已创建发卡任务：2 张','{}','2026-11-06T09:00:00+08'),
-   (2,1,501,1,'card_write','succeeded','实卡写入并逐块回读通过','{}','2026-11-06T09:05:00+08'),
-   (3,1,501,1,'access_grant','waiting','门禁主板离线，系统每小时自动重试下发','{}','2026-11-06T09:10:00+08');`);
+   (2,1,501,1,'card_write','succeeded','实卡写入并逐块回读通过','{"stationName":"一号收银电脑"}','2026-11-06T09:05:00+08'),
+   (3,1,501,1,'access_grant','waiting','门禁主板离线，系统每小时自动重试下发','{"controllerResults":[{"buildingNo":"18","status":"controller_uploaded"},{"buildingNo":"19","status":"controller_failed","accessDatabaseWritten":true}]}','2026-11-06T09:10:00+08');`);
  await db.query(`INSERT INTO business_transactions(id,tenant_id,community_id,house_id,created_by,txn_no,service_type,status,amount_cents,payment_method,external_sync_status,created_at,snapshot,quantity,start_date,end_date)
   VALUES(300,1,10,NULL,7,'CARD','access_card','paid',2000,'cash','synced','2026-11-06T09:00:00+08',$1,2,NULL,NULL)`,
   [JSON.stringify({ cardIssue: { batchId: 501, quantity: 2, error: null } })]);
  repo.manager.getRepository=()=>({find:async({where}:any)=>(await db.query(
-  `SELECT id, tenant_id AS "tenantId", batch_id AS "batchId", item_id AS "itemId", step, status, message, created_at AS "createdAt"
+  `SELECT id, tenant_id AS "tenantId", batch_id AS "batchId", item_id AS "itemId", step, status, message, detail, created_at AS "createdAt"
    FROM access_card_issue_events WHERE tenant_id=$1 AND batch_id=ANY($2::int[]) ORDER BY created_at,id`,
   [where.tenantId,where.batchId.value])).rows});
  const cardRow:any=(await service.list({...q,serviceType:'access_card'},user,access)).rows[0];
  assert.equal(cardRow.detail.cardIssue.batchId,501);
  assert.equal(cardRow.detail.cardIssue.quantity,2);
- assert.deepEqual(cardRow.detail.cardIssue.events.map((event:any)=>event.step),['created','card_write','access_grant']);
- assert.equal(cardRow.detail.cardIssue.events[2].status,'waiting');
- assert.match(String(cardRow.detail.cardIssue.events[2].message),/每小时自动重试/);
+ assert.deepEqual(cardRow.detail.cardIssue.events.map((event:any)=>event.step),['access_grant','legacy_sync','card_write','card_write','created']);
+ assert.equal(cardRow.detail.cardIssue.events[0].status,'waiting');
+ assert.match(String(cardRow.detail.cardIssue.events[0].message),/每小时自动重试/);
+ assert.equal(cardRow.detail.cardIssue.events[2].station,'一号收银电脑');assert.equal(cardRow.detail.cardIssue.events[3].station,'二号收银电脑');
+ assert.deepEqual(cardRow.detail.cardIssue.events[0].buildings.map((b:any)=>[b.name,b.status,b.databaseWritten]),[['18','controller_uploaded',false],['19','controller_failed',true]]);
  // Persist the locked reversal with the real ledger SQL and verify net totals after re-reading.
  await db.exec('CREATE TABLE reversal_test_audit (original_id int, reversal_no text, reason text)');
  let auditFails=true;

@@ -1,12 +1,13 @@
 import {Body,Controller,Get,Param,ParseIntPipe,Post,Query,UseGuards} from '@nestjs/common';
 import {AuthUser,CurrentUser} from '../../common/current-user.decorator';import {CurrentAccess} from '../access/current-access.decorator';import {ResolvedAccess} from '../access/access.service';import {RequirePermission} from '../../common/require-permission.decorator';import {JwtAuthGuard} from '../auth/jwt-auth.guard';import {PermissionsGuard} from '../access/permissions.guard';
+import {BaiwangInvoiceService} from './baiwang-invoice.service';
 import {MisPostingService} from './mis-posting.service';import {CreateMisPostingDto} from './mis-posting.dto';
 @UseGuards(JwtAuthGuard,PermissionsGuard)
 @Controller('fees/mis/postings')
 export class MisPostingController{
- constructor(private readonly posting:MisPostingService){}
+ constructor(private readonly posting:MisPostingService,private readonly invoices:BaiwangInvoiceService){}
  @Post() @RequirePermission('fees','edit')
- async create(@Body() dto:CreateMisPostingDto,@CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess){const row=await this.posting.create(dto,user,access);if(row.externalSyncStatus==='mis_queued')this.posting.dispatchQueued(row.id);return this.posting.detail(row.id,user,access);}
+ async create(@Body() dto:CreateMisPostingDto,@CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess){const row=await this.posting.create(dto,user,access);if(row.externalSyncStatus==='mis_queued')this.posting.dispatchQueued(row.id);this.invoices.dispatchPreview(row.id,user,access);return this.posting.detail(row.id,user,access);}
  @Post(':id/retry') @RequirePermission('fees','edit')
  retry(@Param('id',ParseIntPipe) id:number|string,@CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess){return this.posting.retry(Number(id),user,access);}
  @Get('readiness') @RequirePermission('fees','view')
