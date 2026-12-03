@@ -27,6 +27,9 @@ migrate_standard_integrations() {
   if [ -f api/dist/production-local-integration-migration.js ]; then
     (cd api && node dist/production-local-integration-migration.js --apply)
   fi
+  if [ -f api/dist/production-baiwang-invoice-migration.js ]; then
+    (cd api && node dist/production-baiwang-invoice-migration.js)
+  fi
   if [ -f api/dist/production-access-card-events-migration.js ]; then
     (cd api && node dist/production-access-card-events-migration.js --apply)
   fi

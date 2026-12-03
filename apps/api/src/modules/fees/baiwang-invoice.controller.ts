@@ -30,6 +30,10 @@ class LoginDto { @Matches(/^\d{4,8}$/) code: string; }
 @UseGuards(JwtAuthGuard,PermissionsGuard)
 export class BaiwangInvoiceController {
   constructor(private readonly invoices: BaiwangInvoiceService, private readonly client: BaiwangClient) {}
+  @Get('availability') @RequirePermission(['fees','business'],'edit')
+  availability(@CurrentUser() user:AuthUser) {
+    return {enabled:this.client.enabled(invoiceTenant(user))};
+  }
   @Get('cashier/:id') @RequirePermission(['fees','business'],'edit')
   defaults(@Param('id',ParseIntPipe) id:number,@CurrentUser() u:AuthUser,@CurrentAccess() a:ResolvedAccess){
     return this.invoices.defaults(id,u,a);

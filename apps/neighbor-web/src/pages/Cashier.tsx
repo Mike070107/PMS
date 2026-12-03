@@ -96,6 +96,11 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
   const invoiceScope=JSON.stringify([session.actingTenant?.id??session.user?.tenantId,session.user?.id,session.actingOffice?.id]);
   const [invoiceOrder,setInvoiceOrder]=useState<{id:number;scope:string}|null>(null);
   useEffect(()=>{const id=pendingInvoice(invoiceScope);setInvoiceOrder(id?{id,scope:invoiceScope}:null)},[invoiceScope]);
+  const offerInvoice=(id:number)=>{
+    void request<{enabled:boolean}>({url:'/fees/baiwang/availability'}).then(r=>{
+      if(r.enabled)setInvoiceOrder({id,scope:invoiceScope});
+    }).catch(()=>toast('收款已登记，开票服务状态暂未取得'));
+  };
   const invoiceDialog=invoiceOrder?.scope===invoiceScope?<CashierInvoice key={invoiceScope+invoiceOrder.id} id={invoiceOrder.id} scope={invoiceScope} onClose={()=>setInvoiceOrder(null)}/>:null;
   const [params] = useSearchParams();
   const renewalSearch = params.get('renewPlate');
@@ -645,7 +650,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
       } else if (tab === 'ac' && cardRule && house) {
         const cardPayment=await request<{id:number;txnNo:string;status:string;amountCents:number}>({ method: 'POST', url: '/business/complete', data: { serviceType: 'access_card', ruleId: cardRule.id, houseId: house.id, ownerId: house.owner?.id, quantity: cardQty, free: cardFree, paymentMethod: payCode(pay) } });
         if(revision!==navigationRevision.current)return;
-        if(!cardFree&&cardPayment.status==='paid'&&cardPayment.amountCents>0)setInvoiceOrder({id:cardPayment.id,scope:invoiceScope});
+        if(!cardFree&&cardPayment.status==='paid'&&cardPayment.amountCents>0)offerInvoice(cardPayment.id);
         setDone({ title: cardFree ? `赠卡 ${cardQty} 张` : `门禁卡 ${cardQty} 张`, amountCents: cartTotal, receiptNo: '—', tasks: [
           { icon: 'key', title: `写卡 ${cardQty} 张`, note: '已排队，去发卡 / 「待处理」看写卡结果', state: 'queued' },
         ] });
@@ -875,7 +880,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
           {embedded && linkedBlocked ? null : embedded && !parkCarts.length ? <div className="card cart2" style={{padding:16}}>
             <button type="button" className="btn p" onClick={showChargeErrors}>收费并办理</button>
             <small className="muted">{chargeAttempted ? '请补齐标红项；资料确认并试算完成后可收款' : '请核对本次登记'}</small>
-          </div> : isBillTab && house?<MisCollectionPanel key={`${house.id}-${tab}`} houseId={house.id} label={billLabel} bills={selBillRows} loading={bills===null||!!billErr} onSaved={posting=>{setSelBills([]);void loadBills(house);if(posting?.status==='paid'&&posting.amountCents>0)setInvoiceOrder({id:posting.id,scope:invoiceScope});}}/>:<div className="card cart2">
+          </div> : isBillTab && house?<MisCollectionPanel key={`${house.id}-${tab}`} houseId={house.id} label={billLabel} bills={selBillRows} loading={bills===null||!!billErr} onSaved={posting=>{setSelBills([]);void loadBills(house);if(posting?.status==='paid'&&posting.amountCents>0)offerInvoice(posting.id);}}/>:<div className="card cart2">
             <div className="cartHd"><Icon name="receipt" /><b>本次办理</b><span className="cnt">{isBillTab ? billLabel : tab === 'pk' ? '停车缴费' : '门禁卡'}</span></div>
             <div className="cartBody">
               {isBillTab ? (

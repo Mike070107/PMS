@@ -97,7 +97,8 @@ class CashierPrinter(BaseHTTPRequestHandler):
                 verify_original(number, raw)
             except (ValueError, RuntimeError) as exc:
                 return self.reply(400, {"message": str(exc)})
-            result = self.server.ledger.submit(number, raw, default_device, send_original, self.server.driver_test)
+            driver_test = self.headers["Origin"] in self.server.test_origins
+            result = self.server.ledgers[driver_test].submit(number, raw, default_device, send_original, driver_test)
         except PrinterUnavailable as exc:
             return self.reply(503, {"message": str(exc)})
         except RuntimeError:
@@ -111,9 +112,13 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--origin", action="append", required=True)
     parser.add_argument("--driver-test", action="store_true", help="驱动输出到临时文件")
+    parser.add_argument("--driver-test-origin", action="append", default=[], help="仅对指定联调来源使用驱动文件")
     args = parser.parse_args()
+    test_origins = set(args.origin if args.driver_test else args.driver_test_origin)
+    if not test_origins.issubset(args.origin):
+        parser.error("驱动测试来源必须同时列在允许来源中")
     for origin in args.origin:
-        if origin == "http://127.0.0.1:18758" and not args.driver_test:
+        if origin == "http://127.0.0.1:18758" and origin not in test_origins:
             parser.error("隔离收银台只允许驱动测试模式")
         u = urlsplit(origin)
         if (u.scheme != "https" and not (u.scheme == "http" and u.hostname in ("localhost", "127.0.0.1"))) or not u.hostname or u.username or u.password or u.path or u.query or u.fragment:
@@ -122,8 +127,9 @@ def main():
     folder.mkdir(parents=True, exist_ok=True)
     with ThreadingHTTPServer(("127.0.0.1", 18759), CashierPrinter) as server:
         server.origins = set(args.origin)
-        server.driver_test = args.driver_test
-        server.ledger = PrintLedger(folder / ("test.sqlite" if args.driver_test else "printer.sqlite"))
+        server.test_origins = test_origins
+        server.ledgers = {mode: PrintLedger(folder / ("test.sqlite" if mode else "printer.sqlite"))
+                          for mode in {origin in test_origins for origin in args.origin}}
         server.serve_forever()
 
 

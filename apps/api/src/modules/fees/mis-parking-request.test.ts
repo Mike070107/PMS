@@ -8,6 +8,9 @@ import {PGlite} from '@electric-sql/pglite';
 import {ParkingBindings1797300000000} from '../../migrations/1797300000000-ParkingBindings';
 import {ParkingRequests1797300100000} from '../../migrations/1797300100000-ParkingRequests';
 import {ParkingRequestService} from './mis-parking-request.service';
+import {BaiwangInvoiceService} from './baiwang-invoice.service';
+import {ensureInvoiceOrders} from '../../production-baiwang-invoice-migration';
+import {setTimeout as delay} from 'node:timers/promises';
 import {misParkingPeriod} from './mis-parking-period';
 
 test('04普通与14特批，隔离数据库验证审批、通知和实收后回读流程',async()=>{
@@ -22,6 +25,8 @@ test('04普通与14特批，隔离数据库验证审批、通知和实收后回�
  (ds.driver as any).master={connect(cb:any){const prior=tail;let release:()=>void;tail=new Promise<void>(r=>release=r);void prior.then(()=>cb(null,client,()=>release()))}};(ds as any).isInitialized=true;
 
  try{
+  const migration=ds.createQueryRunner();
+  try{await ensureInvoiceOrders(migration);await ensureInvoiceOrders(migration)}finally{await migration.release()}
   await new ParkingBindings1797300000000().up(m as any);await new ParkingRequests1797300100000().up(m as any);
   await db.exec(`CREATE TABLE communities(id int,tenant_id int,office_id int); INSERT INTO communities VALUES(5,1,11);
     CREATE TABLE notifications(tenant_id int,receiver_id int,channel text,event_key text,title text,payload jsonb,status text);
@@ -29,7 +34,7 @@ test('04普通与14特批，隔离数据库验证审批、通知和实收后回�
     INSERT INTO mis_parking_bindings(tenant_id,house_id,registration_id,plate,operator_id) VALUES(1,2,'10','沪A12345',7),(1,2,'11','沪A12345',7);`);
   process.env.MIS_POSTING_MODE='on';process.env.MIS_PARKING_GENERATION_MODE='on';process.env.MIS_FEES_TENANT_ID='1';
   process.env.MIS_POSTING_MAPPING=JSON.stringify({tenants:{1:{collectors:{7:{id:'TEST',name:'测试'}},methods:{cash:{id:1,name:'现金'}}}}});
-  const user:any={id:7,tenantId:1},access:any={scopeAll:true,pages:{fees:{view:true}}};
+  const user:any={id:7,tenantId:1},access:any={scopeAll:true,pages:{fees:{view:true,edit:true}}};
   for(const feeCode of ['04','14'] as const){
     const special=feeCode==='14',reg=special?'11':'10',rate=special?6750:15000,office=special?'02':'01',garage=special?'002':'001';
     const decision=special?{kind:'approved' as const,paidMonths:7}:{kind:'ordinary' as const,firstCar:true};
@@ -56,12 +61,39 @@ test('04普通与14特批，隔离数据库验证审批、通知和实收后回�
     if(special)await service.decide(ready.id,true,'',{...user,id:8},access);
     assert.equal(generated,1);assert.equal(renewed,0);
     const bills=inventory.map(b=>({id:b.billId,period:b.period,feeCode,amountCents:rate}));
-    const posting=new MisPostingService(ds.getRepository(BusinessTransaction),{postingContext:async()=>({houseId:2,communityId:5,address:'隔离地址',ownerId:'3',officeCodes:[office],bills})},{inspect:async()=>({state:'unpaid'}),post:async()=>({state:'synced'})});
+    // 04 让 MIS 回执挂起；14 让百旺取号挂起。另一条链必须能先完成。
+    let release!:()=>void, entered!:()=>void;
+    const gate=new Promise<void>(resolve=>{release=resolve});
+    const started=new Promise<void>(resolve=>{entered=resolve});
+    const wait=async()=>{entered();await gate};
+    const posting=new MisPostingService(ds.getRepository(BusinessTransaction),{postingContext:async()=>({houseId:2,communityId:5,address:'隔离地址',ownerId:'3',officeCodes:[office],bills})},{inspect:async()=>({state:'unpaid'}),post:async()=>{if(!special)await wait();return {state:'synced'}}});
     const payment={houseId:2,billIds:bills.map(b=>b.id),amountCents:dto.amountCents,paymentMethod:'cash',confirmed:true,idempotencyKey:crypto.randomUUID()};
     const receipt=await posting.create(payment,user,access);
     assert.equal((await posting.create(payment,user,access)).id,receipt.id);
-    await posting.runOne(receipt.id);
-    for(let i=0;i<4;i++)await service.sweep();
+    const project=special?'车辆管理费':'泊位费';
+    const invoices=new BaiwangInvoiceService(null as any,{
+      settings:()=>({issuingEnabled:true,catalog:{[feeCode]:{spmc:project,spmcJc:'*联调*'+project,spbm:'1000000000000000000',rateBps:100}}}),
+      seller:async()=>({xsfMc:'隔离销方',xsfNsrsbh:'SANDBOX',qyId:'t',sksbh:'t'}),
+      orderId:async()=>{if(special)await wait();return 'order-'+feeCode},
+      submit:async()=>{if(special)throw Error('模拟百旺失联');return true},
+      result:async()=>({number:'990000000000000000'+feeCode,day:'2026-12-03'}),record:async()=>({})
+    } as any,ds);
+    const buyer={kind:'person' as const,name:'隔离房号'};
+    const preview=await invoices.preview(receipt.id,buyer,user,access);
+    const issue=()=>invoices.confirm(receipt.id,buyer,preview.hash,user,access);
+    const finishParking=async()=>{await posting.runOne(receipt.id);for(let i=0;i<4;i++)await service.sweep()};
+    const first=special?issue():finishParking();
+    try{
+      await started;
+      const other=special?finishParking():(async()=>{
+        assert.equal((await issue()).state,'accepted');
+        assert.equal((await invoices.reconcile(receipt.id,user,access)).state,'issued');
+        assert.equal((await posting.detail(receipt.id,user,access)).externalSyncStatus,'mis_running');
+      })();
+      const timer=new AbortController();
+      try{await Promise.race([other,delay(4000,null,{signal:timer.signal}).then(()=>{throw Error('外部请求占用了另一条办理链的数据库事务')})])}finally{timer.abort()}
+    }finally{release();await first}
+    if(special)assert.equal((await issue()).state,'review');
     assert.equal(verified,1);assert.equal(renewed,1);
     assert.equal((await service.visible(user,access,ready.id))[0].state,'synced');
   }

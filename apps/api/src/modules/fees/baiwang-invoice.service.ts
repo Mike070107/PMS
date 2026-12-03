@@ -102,12 +102,20 @@ export class BaiwangInvoiceService {
     if (prior) return existing(prior);
     if (this.client.settings(tenant).issuingEnabled !== true) throw new ServiceUnavailableException('本租户未启用正式开具');
     const seller = await this.client.seller(tenant);
+    // 百旺可能数秒后才返回取号结果。收银单只在本地复核和保存时加锁。
+    // 并发请求可取得未使用的申请号，只有成功占用原单的一方可以提交开票。
+    let cashierOrderId: string | undefined;
+    if (typeof source === 'number') {
+      const preview = await this.draft(source,buyer,tenant,access,seller);
+      if (preview.hash !== hash) throw new ConflictException('预览或收费内容已变化，请重新核对');
+      cashierOrderId = await this.client.orderId(tenant);
+    }
     const reservation = await this.db.transaction(async em => {
       const draft = await this.draft(source,buyer,tenant,access,seller,em);
       if (hash !== draft.hash) throw new ConflictException('预览或收费内容已变化，请重新核对');
       const current = await this.row(tenant,receipt,em);
       if (current) return {previous:existing(current)};
-      const id = await this.client.orderId(tenant);
+      const id = cashierOrderId ?? await this.client.orderId(tenant);
       const doc = draft.invoice;
       await em.query(
         "INSERT INTO baiwang_invoice_orders (tenant_id,receipt_no,vendor_id,draft_hash,buyer,buyer_tax_id,seller_tax_id,amount_cents,state,created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'pending',$9)",

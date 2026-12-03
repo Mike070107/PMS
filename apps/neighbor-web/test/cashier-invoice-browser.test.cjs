@@ -73,7 +73,7 @@ test('真实收银页四个入口：预览、后台确认、原票和本机默�
       if(outcome==='decline')await page.getByRole('button',{name:'否',exact:true}).click();
       else await page.getByText(free?'收款已登记':'本次登记结果未确认',{exact:free}).first().waitFor();
       assert.equal(await page.getByRole('dialog').count(),0);
-      assert.ok(calls.every(url=>!url.includes('/fees/baiwang/')&&!url.includes(':18759/')));
+      assert.ok(calls.every(url=>(!url.includes('/fees/baiwang/')||url.endsWith('/availability'))&&!url.includes(':18759/')));
       await page.close();
     }
   }finally{await browser.close()}

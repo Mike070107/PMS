@@ -40,7 +40,7 @@ async function main(){
       if(req.method==='GET'&&assets[p]){res.setHeader('Content-Type',p.endsWith('js')?'text/javascript':'text/css');return res.end(assets[p])}
       if(req.method==='GET'&&p==='/'){res.setHeader('Content-Type','text/html;charset=utf-8');return res.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/cashier.css"><div id="root"></div><script type="module" src="/cashier.js"></script></html>')}
       let body='';for await(const buf of req){body+=buf;if(body.length>16384)return json(413,{})}
-      if(/^\/fees\/baiwang\/cashier\/\d+(\/(preview|confirm|reconcile|original\.pdf|customers))?$/.test(p)){
+      if(p==='/fees/baiwang/availability'||/^\/fees\/baiwang\/cashier\/\d+(\/(preview|confirm|reconcile|original\.pdf|customers))?$/.test(p)){
         const r=await backend(p+u.search,req.method,body||undefined);
         res.writeHead(r.status,{'Content-Type':r.headers.get('Content-Type'),'Cache-Control':'no-store'});return res.end(Buffer.from(await r.arrayBuffer()));
       }

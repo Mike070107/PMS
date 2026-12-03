@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {request} from '@pms/api-client';
+import {can} from '@/lib/perm';
 import './cashier-invoice.css';
 
 interface Buyer {kind:'person'|'company';name:string;taxId:string;email:string;phone:string;address:string;telephone:string;bank:string;account:string}
@@ -32,6 +33,23 @@ function validate(b:Buyer){
   if(b.phone&&!/^1\d{10}$/.test(b.phone.trim()))errors.phone='请填写 11 位手机号';
   if(b.email&&(b.email.split(';').length>4||b.email.split(';').some(s=>!/^[^\s@;]+@[^\s@;]+\.[^\s@;]+$/.test(s))))errors.email='请核对邮箱，多个地址以英文分号分隔';
   return errors;
+}
+
+function BaiwangLogin({onConnected}:{onConnected:()=>void}) {
+  const [sent,setSent]=useState(false),[code,setCode]=useState(''),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
+  async function connect(login:boolean) {
+    setBusy(true);
+    try {
+      await request({method:'POST',url:'/fees/baiwang/connection/'+(login?'login':'sms'),data:login?{code}:{}});
+      if(login){setCode('');setMessage('百旺已连接');onConnected()}
+      else{setSent(true);setMessage('验证码已发往本租户的百旺登录手机')}
+    }catch(e){setMessage(errorText(e))}finally{setBusy(false)}
+  }
+  return <details><summary>百旺短信认证</summary><fieldset>
+    <button className="btn" disabled={busy} onClick={()=>void connect(false)}>获取登录验证码</button>
+    {sent&&<><label>短信验证码 <input autoComplete="one-time-code" inputMode="numeric" maxLength={8} value={code} onChange={e=>setCode(e.target.value)}/></label>
+      <button className="btn" disabled={busy||!/^\d{4,8}$/.test(code)} onClick={()=>void connect(true)}>连接百旺</button></>}
+    <p role="status">{message}</p></fieldset></details>
 }
 
 export default function CashierInvoice({id,scope,onClose}:{id:number;scope:string;onClose:()=>void}){
@@ -154,6 +172,7 @@ export default function CashierInvoice({id,scope,onClose}:{id:number;scope:strin
     finally{running.current=false;if(alive.current)setBusy(false)}
   }
   useEffect(()=>{if(stage==='result'&&pending.current&&!running.current)void run(false)},[stage]);
+  const loginPanel=can('settings','edit')?<BaiwangLogin onConnected={()=>{if(stage==='result')void run(false);else setRetry(v=>v+1)}}/>:null;
   const input=(key:Exclude<keyof Buyer,'kind'|'name'>,label:string,max:number)=><label htmlFor={'ci-'+key}>{label}<input id={'ci-'+key} value={buyer[key]} maxLength={max} aria-invalid={!!errors[key]} aria-describedby={'ci-err-'+key} onChange={e=>edit(key,e.target.value)}/><small id={'ci-err-'+key}>{errors[key]}</small></label>;
   return <dialog ref={dialog} className={'cashier-invoice '+(stage==='ask'?' ci-ask':'')} aria-labelledby="ci-title" onCancel={e=>{e.preventDefault();if(!busy)onClose()}}>
     <div className="ci-head"><h2 id="ci-title">{stage==='ask'?'收款成功，是否开发票？':stage==='edit'?'电子发票（普通发票）':'开票结果'}</h2></div>
@@ -180,8 +199,8 @@ export default function CashierInvoice({id,scope,onClose}:{id:number;scope:strin
         {info.note&&<p className="ci-note"><span>备注</span>　<b>{info.note}</b></p>}
       </section>
       <fieldset><legend>发票推送</legend><div className="ci-grid">{input('phone','手机',11)}{input('email','邮箱',85)}</div></fieldset></>:!message&&<p>正在读取收费记录…</p>}
-      <p role="status">{message}</p></main><footer><button className="btn" onClick={onClose}>取消</button>{message&&<button className="btn" onClick={()=>setRetry(v=>v+1)}>重新读取</button>}
+      <p role="status">{message}</p>{message&&loginPanel}</main><footer><button className="btn" onClick={onClose}>取消</button>{message&&<button className="btn" onClick={()=>setRetry(v=>v+1)}>重新读取</button>}
       <label className="ci-check"><input type="checkbox" checked={print} onChange={e=>setPrint(e.target.checked)}/>打印</label><button className="btn p" disabled={!info||busy||(!draft&&!Object.keys(validate(buyer)).length)} onClick={()=>void run(true)}>确认开票</button></footer></>:
-    <><main>{issued&&<p>发票号码　<b>{issued}</b></p>}<p role="status">{message}</p>{pdf&&<a href={pdf} target="_blank" rel="noreferrer">查看原票 PDF</a>}</main><footer>{!busy&&!finished&&<button className="btn p" onClick={()=>void run(false)}>继续办理原单</button>}<button className="btn" disabled={busy} onClick={onClose}>关闭</button></footer></>}
+    <><main>{issued&&<p>发票号码　<b>{issued}</b></p>}<p role="status">{message}</p>{!busy&&!finished&&loginPanel}{pdf&&<a href={pdf} target="_blank" rel="noreferrer">查看原票 PDF</a>}</main><footer>{!busy&&!finished&&<button className="btn p" onClick={()=>void run(false)}>继续办理原单</button>}<button className="btn" disabled={busy} onClick={onClose}>关闭</button></footer></>}
   </dialog>;
 }

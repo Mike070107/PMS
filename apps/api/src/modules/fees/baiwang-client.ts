@@ -10,6 +10,10 @@ export class BaiwangClient {
   private readonly active = new Map<number,Session>();
   private readonly pending = new Map<number,{phone:string; userId:number; jar:Session; since:number; ready:boolean}>();
 
+  enabled(tenant:number) {
+    try { return this.settings(tenant).issuingEnabled===true; }
+    catch { return false; }
+  }
   settings(tenant: number): Settings {
     const config = JSON.parse(process.env.BAIWANG_TENANTS || '{}')[tenant];
     if (!config?.sellerTaxId || !/^1\d{10}$/.test(config.loginPhone) || !config.catalog)
