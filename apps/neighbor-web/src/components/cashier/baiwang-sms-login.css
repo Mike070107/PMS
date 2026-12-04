@@ -1,0 +1,8 @@
+.bw-sms { margin-top:8px; }
+.bw-sms p { margin:6px 0; font-size:13px; color:var(--muted,#506360); }
+.bw-sms p[role=alert] { color:var(--danger,#ae312b); }
+.bw-sms-controls { display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; margin-top:8px; }
+.bw-sms-controls .btn,.bw-sms-controls input { min-height:40px; }
+.bw-sms-controls label { display:inline-flex; align-items:center; gap:8px; font-size:13px; }
+.bw-sms-controls input { width:8em; max-width:100%; padding:6px 10px; box-sizing:border-box; border:1px solid var(--line,#b9caca); border-radius:6px; background:var(--card,#fff); color:inherit; font:inherit; }
+.bw-sms-controls :disabled { cursor:default; opacity:.6; }

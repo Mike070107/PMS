@@ -4,7 +4,7 @@ import {request} from '@pms/api-client';
 import {can} from '@/lib/perm';
 import {useSession} from '@/lib/auth';
 import BaiwangProductPicker,{type ListedProduct} from '@/components/cashier/BaiwangProductPicker';
-import {BaiwangLogin} from '@/components/cashier/CashierInvoice';
+import BaiwangSmsLogin from '@/components/cashier/BaiwangSmsLogin';
 import './invoice-account.css';
 
 const url='/fees/baiwang/account';
@@ -69,15 +69,22 @@ function AccountForm({editable}:{editable:boolean}){
   const field=(key:string,label:string,max:number,mode?:'numeric'|'decimal'|'tel')=><label className="ia-field" htmlFor={'ia-'+key}>
     <span>{label}</span><input id={'ia-'+key} value={fields[key]||''} onChange={e=>edit(key,e.target.value)} maxLength={max} inputMode={mode}
     aria-invalid={!!errors[key]} aria-describedby={errors[key]?'ia-error-'+key:undefined}/>{errors[key]&&<small id={'ia-error-'+key}>{errors[key]}</small>}</label>;
+  const identityChanged=!!record&&(fields.phone!==record.account.loginPhone||fields.tax!==record.account.sellerTaxId);
+  const loginHint=!editable?'需要开票账号配置编辑权限才能重新登录。':
+    (!record?.account.loginPhone||!record.account.sellerTaxId||identityChanged)?'请先填写百旺登录手机号和销方税号，点击「保存配置」后即可获取验证码。':'';
   return <div className="invoice-account"><header className="ph"><div><h1>开票账号配置</h1>{record&&<span>{record.tenantName}</span>}</div>
     {record&&<strong className={'tag '+(record.account.issuingEnabled?'ok':'mute')}>{record.account.issuingEnabled?'正式开票已启用':'正式开票未启用'}</strong>}</header>
     {!record?<div className="card ia-block" role="status">{note||'正在读取账号配置…'} {failed&&<button className="btn" onClick={()=>setReload(n=>n+1)}>重新读取</button>}</div>:
     <form ref={form} onSubmit={e=>{e.preventDefault();void save()}}>
       <fieldset className="card ia-block" disabled={!editable||saving}><legend>百旺登录与销方</legend>
         <div className="ia-identity">{field('phone','百旺登录手机号',11,'tel')}{field('tax','销售方纳税人识别号',20)}</div>
-        <div className="ia-connect"><span>{record.connected?'PMS 后台已连接百旺':'百旺尚未连接'}</span></div>
       </fieldset>
-      {editable&&record.account.loginPhone&&record.account.sellerTaxId&&!dirty&&<div className="card ia-auth"><BaiwangLogin onConnected={()=>setReload(n=>n+1)}/></div>}
+      <fieldset className="card ia-block ia-auth"><legend>百旺短信登录</legend>
+        <p className="ia-connect">{record.connected?'PMS 后台已连接百旺':'百旺尚未连接'}</p>
+        <BaiwangSmsLogin key={JSON.stringify([record.account.loginPhone,record.account.sellerTaxId,identityChanged])}
+          connected={record.connected} disabledReason={loginHint} disabled={saving}
+          onConnected={()=>setRecord(v=>v?{...v,connected:true}:v)}/>
+      </fieldset>
       <fieldset className="card ia-block" disabled={!editable||saving}><legend>收费项目对应的百旺商品</legend>
         {projects.map(([key,label])=><div key={key} className="ia-row" role="group" aria-label={label}><b>{label}</b>
           <BaiwangProductPicker url={url+'/products'} label={label+'对应的百旺商品'} current={choices[key]?.spmcJc||fields[key+'-name']} invalid={!!errors[key+'-name']} disabled={!record.connected||fields.phone!==record.account.loginPhone||fields.tax!==record.account.sellerTaxId}

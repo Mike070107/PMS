@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {request} from '@pms/api-client';
 import {can} from '@/lib/perm';
 import BaiwangProductPicker, {type ListedProduct} from './BaiwangProductPicker';
+import BaiwangSmsLogin from './BaiwangSmsLogin';
 import InvoicePickup from './InvoicePickup';
 import './cashier-invoice.css';
 
@@ -37,23 +38,6 @@ function validate(b:Buyer){
   return errors;
 }
 
-export function BaiwangLogin({onConnected}:{onConnected:()=>void}) {
-  const [sent,setSent]=useState(false),[code,setCode]=useState(''),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
-  async function connect(login:boolean) {
-    setBusy(true);
-    try {
-      await request({method:'POST',url:'/fees/baiwang/connection/'+(login?'login':'sms'),data:login?{code}:{}});
-      if(login){setCode('');setMessage('百旺已连接');onConnected()}
-      else{setSent(true);setMessage('验证码已发往本租户的百旺登录手机')}
-    }catch(e){setMessage(errorText(e))}finally{setBusy(false)}
-  }
-  return <details><summary>百旺短信认证</summary><fieldset>
-    <p>请用已保存的百旺登录手机号接收验证码。本公司各收款电脑共用后台登录，登录失效后在这里重新认证。</p>
-    <button type="button" className="btn" disabled={busy} onClick={()=>void connect(false)}>获取登录验证码</button>
-    {sent&&<><label>短信验证码 <input autoComplete="one-time-code" inputMode="numeric" maxLength={8} value={code} onChange={e=>setCode(e.target.value)}/></label>
-      <button type="button" className="btn" disabled={busy||!/^\d{4,8}$/.test(code)} onClick={()=>void connect(true)}>连接百旺</button></>}
-    <p role="status">{message}</p></fieldset></details>
-}
 
 export default function CashierInvoice({id,scope,onClose}:{id:number;scope:string;onClose:()=>void}){
   const base='/fees/baiwang/cashier/'+id,dialog=useRef<HTMLDialogElement>(null);
@@ -176,7 +160,7 @@ export default function CashierInvoice({id,scope,onClose}:{id:number;scope:strin
     finally{running.current=false;if(alive.current)setBusy(false)}
   }
   useEffect(()=>{if(stage==='result'&&pending.current&&!running.current)void run(false)},[stage]);
-  const loginPanel=can('settings','edit')?<BaiwangLogin onConnected={()=>{if(stage==='result')void run(false);else setRetry(v=>v+1)}}/>:null;
+  const loginPanel=can('settings','edit')?<details><summary>百旺短信认证</summary><BaiwangSmsLogin onConnected={()=>{if(stage==='result')void run(false);else setRetry(v=>v+1)}}/></details>:null;
   const input=(key:Exclude<keyof Buyer,'kind'|'name'>,label:string,max:number)=><label htmlFor={'ci-'+key}>{label}<input id={'ci-'+key} value={buyer[key]} maxLength={max} aria-invalid={!!errors[key]} aria-describedby={'ci-err-'+key} onChange={e=>edit(key,e.target.value)}/><small id={'ci-err-'+key}>{errors[key]}</small></label>;
   return <dialog ref={dialog} className={'cashier-invoice '+(stage==='ask'?' ci-ask':'')} aria-labelledby="ci-title" onCancel={e=>{e.preventDefault();if(!busy)onClose()}}>
     <div className="ci-head"><h2 id="ci-title">{stage==='ask'?'收款成功，是否开发票？':stage==='edit'?'电子发票（普通发票）':'开票结果'}</h2></div>
