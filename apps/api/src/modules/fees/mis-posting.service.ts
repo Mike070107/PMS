@@ -4,7 +4,7 @@ import {InjectRepository} from '@nestjs/typeorm';import {Equal,Repository} from 
 import {BusinessTransaction} from '../../entities/business-transaction.entity';import {BusinessServiceType,BusinessTransactionStatus} from '../../common/enums';
 import {AuthUser} from '../../common/current-user.decorator';import {ResolvedAccess} from '../access/access.service';import {scopeCommunityIds} from '../access/scope.util';
 import {MisFeesService} from './mis-fees.service';import {resolveMisCollector} from './mis-collector.util';import {MisPostingCommand,validateMisPosting} from './mis-posting.util';
-export interface MisPostingContext {houseId:number;communityId:number;address:string;ownerId:string;officeCodes:string[];bills:MisPostingCommand['bills'];}
+export interface MisPostingContext {houseId:number;communityId:number;address:string;ownerId:string;ownerName?:string;officeCodes:string[];bills:MisPostingCommand['bills'];}
 export interface CreateMisPosting {houseId:number;billIds:string[];amountCents:number;paymentMethod:string;confirmed:boolean;idempotencyKey:string;}
 @Injectable()
 export class MisPostingService{
@@ -87,7 +87,7 @@ export class MisPostingService{
   const amount=validateMisPosting(command);if(amount!==dto.amountCents||context.bills.length!==dto.billIds.length||context.bills.some(b=>!dto.billIds.includes(b.id)))throw new ConflictException('MIS金额或账单已变化，请重新核对，未登记收款');
   let preflight:any;try{preflight=await this.connector.inspect(command);}catch{throw new ConflictException('MIS账单、本人映射或财务封帐核验未通过，请核实后再收款；未登记收款');}
   if(preflight?.state!=='unpaid')throw new ConflictException('原MIS凭证已有销账结果或核验未完成，请核实原办理单；未登记新收款');
-  const row=this.repo.create({tenantId:user.tenantId!,txnNo,serviceType:(context.bills[0].feeCode==='01'?'mis_property':'mis_berth') as BusinessServiceType,status:BusinessTransactionStatus.PAID,ruleId:null,communityId:context.communityId,houseId:context.houseId,ownerId:null,targetType:'mis_owner',targetId:null,quantity:context.bills.length,startDate:null,endDate:null,amountCents:amount,paymentMethod:dto.paymentMethod,externalSyncStatus:'mis_queued',invoiceStatus:'not_required',remark:null,snapshot:{house:{id:context.houseId,address:context.address},mis:{fingerprint,command,attempts:0}},createdBy:user.id,updatedBy:user.id});
+  const row=this.repo.create({tenantId:user.tenantId!,txnNo,serviceType:(context.bills[0].feeCode==='01'?'mis_property':'mis_berth') as BusinessServiceType,status:BusinessTransactionStatus.PAID,ruleId:null,communityId:context.communityId,houseId:context.houseId,ownerId:null,targetType:'mis_owner',targetId:null,quantity:context.bills.length,startDate:null,endDate:null,amountCents:amount,paymentMethod:dto.paymentMethod,externalSyncStatus:'mis_queued',invoiceStatus:'not_required',remark:null,snapshot:{house:{id:context.houseId,address:context.address,...(context.ownerName&&{ownerName:context.ownerName})},mis:{fingerprint,command,attempts:0}},createdBy:user.id,updatedBy:user.id});
   try{return await this.repo.manager.transaction(async manager=>{
    // Sorted, transaction-scoped database locks serialize competing receipts across API processes.
    for(const id of [...dto.billIds].sort())await manager.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`mis:${user.tenantId}:${id}`]);

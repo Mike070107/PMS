@@ -12,6 +12,8 @@ import { invoicePrintHtml } from './baiwang-original';
 import { BaiwangInvoiceService, invoiceTenant } from './baiwang-invoice.service';
 
 class BuyerDto implements InvoiceBuyer {
+  @IsOptional() @Matches(/^[\w-]{1,80}$/) productId?: string;
+  @IsOptional() @IsString() @MaxLength(100) productTerm?: string;
   @IsOptional() @IsString() @MaxLength(100) address?: string;
   @IsOptional() @IsString() @MaxLength(30) telephone?: string;
   @IsOptional() @IsString() @MaxLength(100) bank?: string;
@@ -37,6 +39,10 @@ export class BaiwangInvoiceController {
   @Get('cashier/:id') @RequirePermission(['fees','business'],'edit')
   defaults(@Param('id',ParseIntPipe) id:number,@CurrentUser() u:AuthUser,@CurrentAccess() a:ResolvedAccess){
     return this.invoices.defaults(id,u,a);
+  }
+  @Get('cashier/:id/products') @RequirePermission(['fees','business'],'edit')
+  products(@Param('id',ParseIntPipe) id:number,@Query('term') term:string,@CurrentUser() u:AuthUser,@CurrentAccess() a:ResolvedAccess){
+    return this.invoices.products(id,term??'',u,a);
   }
   @Get('cashier/:id/customers') @RequirePermission(['fees','business'],'edit')
   customers(@Param('id',ParseIntPipe) id:number,@Query('name') name:string,@CurrentUser() u:AuthUser,@CurrentAccess() a:ResolvedAccess){

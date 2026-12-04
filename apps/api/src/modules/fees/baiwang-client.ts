@@ -2,6 +2,8 @@ import { BadRequestException, BadGatewayException, Injectable, Optional, Service
 import { BaiwangAccounts, BaiwangSettings, environmentAccount } from './baiwang-accounts';
 import { buildOrdinaryInvoice, ExpectedInvoice, Seller, TaxItem, verifyInvoiceRecord } from './baiwang-invoice';
 
+import { catalogRows, productTerm } from './baiwang-products';
+
 type Session = Map<string,string>;
 const origin = 'https://yun.baiwangjs.com';
 const unavailable = () => new BadGatewayException('百旺未返回可核验的回执，请核对后台连接');
@@ -27,6 +29,12 @@ export class BaiwangClient {
     headers.set('Referer',origin + (path.startsWith('/portal/manage/') ? '/portal/manage/loginYp.html' : '/portal/manage/mainYp.html'));
     headers.set('Cookie',Array.from(jar, ([key,value]) => key + '=' + value).join('; '));
     const response = await fetch(origin + path, {...options, headers, redirect:'manual',signal:AbortSignal.timeout(12000)});
+    const location=response.headers.get('location');
+    if (path.startsWith('/ykp/') && (response.status===401 ||
+        (response.status>=300 && response.status<400 && location && /(?:^|\/)loginYp\.html(?:[?#]|$)/i.test(location)))) {
+      for(const [tenant,session] of this.active) if(session.jar===jar)this.active.delete(tenant);
+      throw new ServiceUnavailableException('百旺登录已失效，请在开票账号配置中重新进行短信认证');
+    }
     if (!response.ok) throw unavailable();
     for (const cookie of response.headers.getSetCookie()) {
       const pair = cookie.split(';',1)[0], index = pair.indexOf('=');
@@ -40,7 +48,7 @@ export class BaiwangClient {
     try { return await response.json() as Record<string,any>; } catch { throw unavailable(); }
   }
   async connected(tenant:number) {
-    try { await this.session(tenant);return true } catch { return false }
+    try { await this.seller(tenant);return true } catch { return false }
   }
   private async session(tenant:number) {
     const settings=await this.settings(tenant),session=this.active.get(tenant);
@@ -92,6 +100,13 @@ export class BaiwangClient {
     if (r.code !== 0 || !['number','string'].includes(typeof r.data) || !/^[\w-]{1,80}$/.test(String(r.data)) ||
         (typeof r.data === 'number' && !Number.isSafeInteger(r.data))) throw unavailable();
     return String(r.data);
+  }
+  async products(tenant: number, term: string) {
+    const params=new URLSearchParams({tspz:'00',fplxdm:'02',term:productTerm(term)});
+    // 同百旺数电普票项目栏，jQuery autocomplete 发起带 term 的 GET。
+    const jar=await this.session(tenant);
+    const result=await this.json(jar,'/ykp/order/autoCompleteProductInfo.do?'+params.toString());
+    return catalogRows(result);
   }
   async customers(tenant:number,name:string):Promise<{name:string;taxId:string}[]> {
     await this.seller(tenant);

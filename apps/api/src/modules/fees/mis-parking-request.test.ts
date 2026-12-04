@@ -30,9 +30,12 @@ test('04普通与14特批，隔离数据库验证审批、通知和实收后回�
   await new ParkingBindings1797300000000().up(m as any);await new ParkingRequests1797300100000().up(m as any);
   await db.exec(`CREATE TABLE communities(id int,tenant_id int,office_id int); INSERT INTO communities VALUES(5,1,11);
     CREATE TABLE houses(id int,tenant_id int,building_id int,unit_id int,room_no text);
+    ALTER TABLE houses ADD COLUMN full_address text, ADD COLUMN road_name text;
+    CREATE TABLE users(id int,tenant_id int,house_id int,role text,status text,name text);
+    CREATE TABLE owner_property_links(tenant_id int,house_id int,owner_id int);
     CREATE TABLE buildings(id int,tenant_id int,lane text,building_no text);
     CREATE TABLE units(id int,tenant_id int,unit_no text);
-    INSERT INTO houses VALUES(2,1,8,NULL,'403');INSERT INTO buildings VALUES(8,1,'5511','332');
+    INSERT INTO houses(id,tenant_id,building_id,unit_id,room_no) VALUES(2,1,8,NULL,'403');INSERT INTO buildings VALUES(8,1,'5511','332');
     CREATE TABLE notifications(tenant_id int,receiver_id int,channel text,event_key text,title text,payload jsonb,status text);
     CREATE TABLE business_transactions(id serial PRIMARY KEY,tenant_id int NOT NULL,created_at timestamptz DEFAULT now(),updated_at timestamptz DEFAULT now(),created_by int,updated_by int,txn_no varchar(40) NOT NULL,service_type varchar(40) NOT NULL,status varchar(20) NOT NULL,rule_id int,community_id int,house_id int,owner_id int,target_type varchar(30),target_id int,quantity int,start_date date,end_date date,amount_cents int,payment_method varchar(30),external_sync_status varchar(20),invoice_status varchar(20),remark varchar(500),snapshot jsonb NOT NULL DEFAULT '{}',UNIQUE(tenant_id,txn_no));
     INSERT INTO mis_parking_bindings(tenant_id,house_id,registration_id,plate,operator_id) VALUES(1,2,'10','沪A12345',7),(1,2,'11','沪A12345',7);`);
@@ -76,6 +79,7 @@ test('04普通与14特批，隔离数据库验证审批、通知和实收后回�
     assert.equal((await posting.create(payment,user,access)).id,receipt.id);
     const project=special?'车库管理费':'泊位费';
     const invoices=new BaiwangInvoiceService(null as any,{
+      products:async()=>[{id:feeCode,spmc:project,spmcJc:'*现代服务*'+project,spbm:'3079900000000000000',rateBps:600}],
       settings:()=>({issuingEnabled:true,catalog:{[feeCode]:{spmc:project,spmcJc:'*现代服务*'+project,spbm:'3079900000000000000',rateBps:600}}}),
       seller:async()=>({xsfMc:'隔离销方',xsfNsrsbh:'SANDBOX',qyId:'t',sksbh:'t'}),
       orderId:async()=>{if(special)await wait();return 'order-'+feeCode},
@@ -103,22 +107,23 @@ test('04普通与14特批，隔离数据库验证审批、通知和实收后回�
     assert.equal((await service.visible(user,access,ready.id))[0].state,'synced');
   }
   const bills=Array.from({length:12},(_,i)=>({id:String(81000+i),feeCode:'01',period:'2026'+String(i+1).padStart(2,'0'),amountCents:250}));
-  const posting=new MisPostingService(ds.getRepository(BusinessTransaction),{postingContext:async()=>({houseId:2,communityId:5,address:'测试房号',ownerId:'3',officeCodes:['01'],bills})},{inspect:async()=>({state:'unpaid'}),post:async()=>({state:'synced'})});
+  const posting=new MisPostingService(ds.getRepository(BusinessTransaction),{postingContext:async()=>({houseId:2,communityId:5,address:'隔离路5511弄332号403室',ownerId:'3',ownerName:'测试住户',officeCodes:['01'],bills})},{inspect:async()=>({state:'unpaid'}),post:async()=>({state:'synced'})});
   const payment={houseId:2,billIds:bills.map(b=>b.id),amountCents:3000,paymentMethod:'cash',confirmed:true,idempotencyKey:crypto.randomUUID()};
   const receipt=await posting.create(payment,user,access);
   assert.equal((await posting.create(payment,user,access)).id,receipt.id);
   let issuedCount=0;
   const invoices=new BaiwangInvoiceService(null as any,{
+    products:async()=>[{id:'01',spmc:'物业管理费',spmcJc:'*测试*物业管理费',spbm:'1000000000000000000',rateBps:100}],
     enabled:async()=>true,settings:async()=>({issuingEnabled:true,catalog:{'01':{spmc:'物业管理费',spmcJc:'*测试*物业管理费',spbm:'1000000000000000000',rateBps:100}}}),
     seller:async()=>({xsfMc:'隔离销方',xsfNsrsbh:'SANDBOX',qyId:'t',sksbh:'t'}),orderId:async()=>'property12',
     submit:async()=>{issuedCount++;return true},result:async()=>({number:'99000000000000000001',day:'2026-12-03'}),record:async()=>({})
   } as any,ds);
   await Promise.all([posting.runOne(receipt.id),invoices.prepareAfterPayment(receipt.id,user,access)]);
   const preview=await invoices.defaults(receipt.id,user,access);
-  assert.equal(issuedCount,0);assert.equal(preview.note,'202601-202612');assert.equal(preview.prepared.invoice.gmfMc,'5511-332-403');assert.equal(Number(preview.prepared.invoice.jshj),30);
+  assert.equal(issuedCount,0);assert.equal(preview.note,'202601-202612');assert.equal(preview.prepared.invoice.gmfMc,'隔离路5511弄332号403室 测试住户');assert.equal(Number(preview.prepared.invoice.jshj),30);
   const detail=await posting.detail(receipt.id,user,access);
   assert.equal(detail.bills.length,12);assert.equal(detail.externalSyncStatus,'synced');assert.ok(detail.execution.startedAt&&detail.execution.finishedAt);
-  await invoices.confirm(receipt.id,{kind:'person',name:preview.room},preview.prepared.hash,user,access);
+  await invoices.confirm(receipt.id,{kind:'person',name:preview.personTitle},preview.prepared.hash,user,access);
   await invoices.reconcile(receipt.id,user,access);
   const [history]=await m.query("SELECT submit_started_at,submit_finished_at,submit_outcome,state FROM baiwang_invoice_orders WHERE tenant_id=1 AND receipt_no=$1",['@cashier:'+receipt.id]);
   assert.equal(issuedCount,1);assert.equal(history.submit_outcome,'accepted');assert.equal(history.state,'issued');assert.ok(history.submit_started_at&&history.submit_finished_at);

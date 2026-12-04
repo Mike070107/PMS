@@ -7,6 +7,7 @@ import { FeesService } from './fees.service';
 import { BaiwangClient } from './baiwang-client';
 import { buildOrdinaryInvoice, InvoiceBuyer, Seller } from './baiwang-invoice';
 import { issuePickup, readPickup } from './invoice-pickup';
+import { naturalPersonTitle, resolveProduct } from './baiwang-products';
 import { fetchOriginal } from './baiwang-original';
 import { BusinessTransaction } from '../../entities/business-transaction.entity';
 import { scopeCommunityIds } from '../access/scope.util';
@@ -52,13 +53,22 @@ export class BaiwangInvoiceService {
   async defaults(id:number,user:AuthUser,access:ResolvedAccess){
     const tenant=invoiceTenant(user),row=await this.transaction(id,tenant,access);
     const charge=cashierCharge(row);
-    const [house]=await this.db.query(`SELECT h.room_no,b.lane,b.building_no,u.unit_no FROM houses h
+    const [house]=await this.db.query(`SELECT h.room_no,h.full_address,h.road_name,b.lane,b.building_no,u.unit_no,
+      (SELECT CASE WHEN count(*)=1 THEN min(person.name) END FROM users person
+        WHERE person.tenant_id=h.tenant_id AND person.role='owner' AND person.status='active'
+        AND (($3::int IS NOT NULL AND person.id=$3) OR ($3::int IS NULL AND (person.house_id=h.id OR EXISTS
+          (SELECT 1 FROM owner_property_links l WHERE l.tenant_id=h.tenant_id AND l.house_id=h.id AND l.owner_id=person.id))))) AS owner_name
+      FROM houses h
       JOIN buildings b ON b.id=h.building_id AND b.tenant_id=h.tenant_id LEFT JOIN units u ON u.id=h.unit_id AND u.tenant_id=h.tenant_id
-      WHERE h.id=$1 AND h.tenant_id=$2`,[row.houseId,tenant]);
+      WHERE h.id=$1 AND h.tenant_id=$2`,[row.houseId,tenant,row.ownerId??null]);
     const room=house?[house.lane,house.building_no,house.unit_no,house.room_no].filter(Boolean).join('-'):'';
+    const savedHouse=row.snapshot?.house as {address?:string;ownerName?:string}|undefined;
+    const address=house?.full_address?.trim() || savedHouse?.address?.trim() ||
+      (house?.road_name ? [house.road_name,house.lane&&house.lane+'弄',house.building_no&&house.building_no+'号',house.unit_no&&house.unit_no+'单元',house.room_no].filter(Boolean).join('') : room);
+    const personTitle=naturalPersonTitle(address,house?.room_no||'',savedHouse?.ownerName||house?.owner_name||'');
     const order=await this.row(tenant,receiptKey(id));
     const [cached]=await this.db.query('SELECT default_draft FROM baiwang_cashier_previews WHERE tenant_id=$1 AND txn_id=$2',[tenant,id]);
-    return {prepared:cached?.default_draft??null,room,project:charge.project,note:charge.note,amountCents:row.amountCents,txnNo:row.txnNo,order:order?status(order):null};
+    return {prepared:cached?.default_draft??null,room,personTitle,project:charge.project,note:charge.note,amountCents:row.amountCents,txnNo:row.txnNo,order:order?status(order):null};
   }
   async prepareAfterPayment(id:number,user:AuthUser,access:ResolvedAccess) {
     const tenant=invoiceTenant(user);
@@ -66,8 +76,8 @@ export class BaiwangInvoiceService {
     try{
       const data=await this.defaults(id,user,access);
       if(data.order||data.prepared)return;
-      if(!data.room)throw Error('缺少房号');
-      const buyer:InvoiceBuyer={kind:'person',name:data.room};
+      if(!data.personTitle)throw Error('缺少自然人抬头');
+      const buyer:InvoiceBuyer={kind:'person',name:data.personTitle};
       const draft=await this.preview(id,buyer,user,access);
       await this.db.query(`INSERT INTO baiwang_cashier_previews(tenant_id,txn_id,prepared_at,default_draft) VALUES($1,$2,now(),$3)
         ON CONFLICT(tenant_id,txn_id) DO UPDATE SET default_draft=EXCLUDED.default_draft`,[tenant,id,JSON.stringify(draft)]);
@@ -102,11 +112,36 @@ export class BaiwangInvoiceService {
     const hash = createHash('sha256').update(JSON.stringify([tenant,receipt,bills.map(b=>b.id),invoice])).digest('hex');
     return {invoice,hash};
   }
+  async products(id:number, term:string, user:AuthUser, access:ResolvedAccess) {
+    const tenant=invoiceTenant(user);
+    await this.transaction(id,tenant,access);
+    await this.client.seller(tenant);
+    return this.client.products(tenant,term);
+  }
+
+  private async verifiedCatalog(source:Source,buyer:InvoiceBuyer,tenant:number,access:ResolvedAccess,catalog:Record<string,TaxItem>) {
+    if(typeof source!=='number')return catalog;
+    const charge=cashierCharge(await this.transaction(source,tenant,access));
+    const verified:Record<string,TaxItem>={};
+    if (buyer.productId) {
+      const current=resolveProduct(await this.client.products(tenant,buyer.productTerm??''),buyer);
+      for(const line of charge.items)verified[line.feeCode]=current;
+    } else {
+      for(const line of charge.items){
+        const configured=catalog[line.feeCode];
+        if(!configured?.spmc)throw new BadRequestException('该收费项目尚未绑定商品，请从百旺列表选择');
+        verified[line.feeCode]=resolveProduct(await this.client.products(tenant,configured.spmc),{},configured);
+      }
+    }
+    return verified;
+  }
+
   async preview(receipt: Source,buyer: InvoiceBuyer,user: AuthUser,access: ResolvedAccess) {
     const tenant = invoiceTenant(user);
     await this.accessSource(receipt,tenant,access);
     const seller = await this.client.seller(tenant);
-    const draft=await this.draft(receipt,buyer,tenant,access,seller,(await this.client.settings(tenant)).catalog);
+    const catalog=await this.verifiedCatalog(receipt,buyer,tenant,access,(await this.client.settings(tenant)).catalog);
+    const draft=await this.draft(receipt,buyer,tenant,access,seller,catalog);
     if(typeof receipt==='number')await this.db.query(`INSERT INTO baiwang_cashier_previews(tenant_id,txn_id,prepared_at) VALUES($1,$2,now())
       ON CONFLICT(tenant_id,txn_id) DO UPDATE SET prepared_at=COALESCE(baiwang_cashier_previews.prepared_at,now()),failed_at=NULL
       WHERE baiwang_cashier_previews.prepared_at IS NULL`,[tenant,receipt]);
@@ -130,14 +165,15 @@ export class BaiwangInvoiceService {
     const seller = await this.client.seller(tenant);
     // 百旺可能数秒后才返回取号结果。收银单只在本地复核和保存时加锁。
     // 并发请求可取得未使用的申请号，只有成功占用原单的一方可以提交开票。
+    const catalog=await this.verifiedCatalog(source,buyer,tenant,access,settings.catalog);
     let cashierOrderId: string | undefined;
     if (typeof source === 'number') {
-      const preview = await this.draft(source,buyer,tenant,access,seller,settings.catalog);
+      const preview = await this.draft(source,buyer,tenant,access,seller,catalog);
       if (preview.hash !== hash) throw new ConflictException('预览或收费内容已变化，请重新核对');
       cashierOrderId = await this.client.orderId(tenant);
     }
     const reservation = await this.db.transaction(async em => {
-      const draft = await this.draft(source,buyer,tenant,access,seller,settings.catalog,em);
+      const draft = await this.draft(source,buyer,tenant,access,seller,catalog,em);
       if (hash !== draft.hash) throw new ConflictException('预览或收费内容已变化，请重新核对');
       const current = await this.row(tenant,receipt,em);
       if (current) return {previous:existing(current)};

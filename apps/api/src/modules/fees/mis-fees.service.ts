@@ -736,10 +736,10 @@ export class MisFeesService implements OnModuleDestroy {
   const {community,house}=await this.resolveParkingHouse(houseId,user,communities);
   const built=buildMisFeeFilter({status:'unpaid'},community.offices,house);
   const ids=billIds.map((id,i)=>{built.params['postingBill'+i]=id;return '@postingBill'+i}).join(',');
-  const result=await this.read(`SELECT CONVERT(varchar(30),w.ZJ_ID) AS id,CONVERT(varchar(30),w.ZH_ID) AS ownerId,l.管理处 AS officeCode,w.ZJ_LX AS feeCode,w.ZJ_CNY AS period,CONVERT(varchar(50),w.ZJ_JE,2) AS amount ${built.from} AND w.ZJ_ID IN (${ids}) AND s.房屋性质 IN (N'01',N'04') AND w.ZL_ID IS NULL ORDER BY w.ZJ_ID`,built.params);
+  const result=await this.read(`SELECT CONVERT(varchar(30),w.ZJ_ID) AS id,CONVERT(varchar(30),w.ZH_ID) AS ownerId,z.姓名 AS ownerName,l.管理处 AS officeCode,w.ZJ_LX AS feeCode,w.ZJ_CNY AS period,CONVERT(varchar(50),w.ZJ_JE,2) AS amount ${built.from} AND w.ZJ_ID IN (${ids}) AND s.房屋性质 IN (N'01',N'04') AND w.ZL_ID IS NULL ORDER BY w.ZJ_ID`,built.params);
   const rows=result.recordset||[];if(rows.length!==billIds.length||new Set(rows.map((r:any)=>r.id)).size!==billIds.length||new Set(rows.map((r:any)=>r.ownerId)).size!==1)throw new ConflictException('账单已收、已变更或不属于同一MIS住户，请重新核对，未登记收款');
   const bills=rows.map((r:any)=>{if(!/^\d+\.\d{2}00$/.test(r.amount))throw new BadRequestException('源库金额不是可收整分金额，请先在MIS核实');return{id:String(r.id),feeCode:r.feeCode,period:r.period,amountCents:misMoneyToCents(r.amount)}});
-  return {houseId,communityId:community.id,address:`${community.name}/${house.lane?house.lane+'弄':''}${house.buildingNo}号${house.roomNo}`,ownerId:String(rows[0].ownerId),officeCodes:community.offices,bills};
+  return {houseId,communityId:community.id,address:`${community.name}/${house.lane?house.lane+'弄':''}${house.buildingNo}号${house.roomNo}`,ownerId:String(rows[0].ownerId),ownerName:String(rows[0].ownerName??'').trim(),officeCodes:community.offices,bills};
  }
  async registerCollectionPrint(id:number,dto:{paper:'A5'|'A4';pageCount:number;requestKey:string;rowsPerPage?:8|12},user:AuthUser,access?:ResolvedAccess){
   const batch=await this.collectionDetail(id,user,access);if(batch.purpose!=='print')throw new BadRequestException('仅纸质通知批次可登记打印');

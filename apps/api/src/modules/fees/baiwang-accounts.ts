@@ -43,7 +43,7 @@ export class BaiwangAccounts {
       if((spbm&&!/^\d{19}$/.test(spbm))||!Number.isInteger(rateBps)||rateBps<0||rateBps>10000||enabled&&(!spbm||!spmcJc||!rateBps))throw new BadRequestException('请核对'+spmc+'的百旺商品简称、19 位编码及税率');
       const catalogName=text(row.spmc??before.account.catalog[code]?.spmc??spmc,100);
       if(!catalogName)throw new BadRequestException('请核对'+spmc+'的百旺商品档案名称');
-      catalog[code]={spmc:catalogName,spmcJc,spbm,rateBps};
+      catalog[code]={...(row.id?{id:text(row.id,80)}:{}),spmc:catalogName,spmcJc,spbm,rateBps};
     }
     catalog['16']={...catalog['04']};
     const account={loginPhone,sellerTaxId,catalog,issuingEnabled:enabled};

@@ -1,0 +1,7 @@
+.bw-picker{min-width:0;max-width:100%;text-align:left;white-space:normal}
+.bw-picker-trigger{display:flex;align-items:center;justify-content:space-between;gap:.5rem;width:100%;min-height:36px;padding:5px 10px;border:1px solid #a9bfbc;border-radius:5px;background:#fff;color:#164f4b;text-align:left;overflow-wrap:anywhere;font:inherit;cursor:pointer}
+.bw-picker-trigger[aria-invalid=true]{border-color:#b2382b}.bw-picker button:focus-visible,.bw-picker input:focus-visible{outline:2px solid #147a76;outline-offset:1px}
+.bw-picker-panel{min-width:min(220px,70vw);border:1px solid #c6d7d5;border-radius:6px;background:white;padding:8px;margin-top:4px}
+.bw-picker-panel input{width:100%;box-sizing:border-box;min-height:34px}.bw-picker-panel ul{list-style:none;margin:4px 0;padding:0;max-height:min(210px,35vh);overflow:auto}
+.bw-picker-panel li button{width:100%;display:block;border:0;border-bottom:1px solid #e1e9e7;background:white;text-align:left;padding:7px;color:#203d3a;font:inherit;cursor:pointer;white-space:normal}
+.bw-picker-panel li button:hover{background:#eff8f6}.bw-picker-panel small{display:block;color:#536965;overflow-wrap:anywhere}.bw-picker-panel p{font-size:13px}

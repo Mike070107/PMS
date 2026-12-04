@@ -37,9 +37,9 @@ async function makeOriginal(number:string, doc:any) {
   try {
     const page = await browser.newPage();
     await page.setContent('<meta charset="utf-8"><style>@page{size:190mm 115mm;margin:8mm}body{font:16px sans-serif}.row{margin:12px 0;display:grid;grid-template-columns:1fr 1fr}</style>'+
-      '<h2>开票联调测试件</h2><p>模拟百旺回执 · 无税务效力</p><div class="row"><span>'+number+'</span><span>SANDBOX-SELLER</span></div>'+
+      '<h2>开票联调测试件</h2><p>模拟百旺回执 · 无税务效力</p><div class="row"><span>'+number+'</span><span>'+escape(doc.xsfNsrsbh)+'</span></div>'+
       '<div class="row"><span>'+escape(doc.gmfMc)+'</span><span>'+escape(doc.gmfNsrsbh)+'</span></div>'+
-      '<div class="row"><span>'+escape(doc.detailParam.map((item:any)=>item.spmc).join('、'))+'</span><span>'+escape(doc.jshj)+'</span></div><div class="row"><span>价税合计（大写）</span><span>（小写）</span></div>'+
+      '<div class="row"><span>'+escape(doc.detailParam.map((item:any)=>item.spmcJc||item.spmc).join('、'))+'</span><span>'+escape(doc.jshj)+'</span></div><div class="row"><span>价税合计（大写）</span><span>（小写）</span></div>'+
       '<div class="row"><span>叁拾柒圆陆角整</span><span>¥37.60</span></div>');
     return await page.pdf({preferCSSPageSize:true});
   } finally { await browser.close(); }
@@ -82,8 +82,15 @@ async function main() {
   await db.exec(`CREATE TABLE IF NOT EXISTS houses(id integer PRIMARY KEY,tenant_id integer,building_id integer,unit_id integer,room_no text);
     CREATE TABLE IF NOT EXISTS buildings(id integer PRIMARY KEY,tenant_id integer,lane text,building_no text);
     CREATE TABLE IF NOT EXISTS units(id integer PRIMARY KEY,tenant_id integer,unit_no text);
+    ALTER TABLE houses ADD COLUMN IF NOT EXISTS full_address text, ADD COLUMN IF NOT EXISTS road_name text;
+    CREATE TABLE IF NOT EXISTS users(id int primary key,tenant_id int,house_id int,name text,role text,status text);
+    CREATE TABLE IF NOT EXISTS owner_property_links(tenant_id int,house_id int,owner_id int);
     INSERT INTO buildings VALUES(1,1,'88','6') ON CONFLICT DO NOTHING;
-    INSERT INTO houses VALUES(1,1,1,NULL,'301') ON CONFLICT DO NOTHING;`);
+    INSERT INTO houses(id,tenant_id,building_id,unit_id,room_no) VALUES(1,1,1,NULL,'301') ON CONFLICT DO NOTHING;`);
+  if(process.env.BAIWANG_EMPTY_TEST_ACCOUNT==='1'){
+    await db.query("UPDATE houses SET full_address='测试路88弄6号301室' WHERE id=1");
+    await db.query("INSERT INTO users VALUES(1,1,1,'测试住户','owner','active') ON CONFLICT DO NOTHING");
+  }
   const projects:Record<string,string>={'01':'物业管理费','14':'车辆管理费','04':'泊位费','16':'泊位费',access_card:'IC卡',repair:'维修费'};
   const seed=async(r:string)=>query("INSERT INTO fee_bills (tenant_id,community_id,house_id,fee_code,fee_name,period,amount_cents,quantity,unit_price_cents,unit,status,paid_at,receipt_no,source,created_by,updated_by) VALUES(1,1,1,'repair','维修费',to_char(current_date,'YYYYMM'),3760,2,1880,'次','paid',now(),$1,'manual',1,1) ON CONFLICT (tenant_id,receipt_no) DO NOTHING",[r]);
   for(const row of await query('SELECT receipt_no FROM baiwang_invoice_orders WHERE tenant_id=1')){
@@ -130,6 +137,12 @@ async function main() {
     if (u.pathname.endsWith('/login.do')) return json({code:1,data:{USERID:'sandbox'}});
     const body=options?.body ? JSON.parse(String(options.body)) : {};
     switch(u.pathname) {
+      case '/ykp/order/autoCompleteProductInfo.do': {
+        const regular=Object.entries(projects).map(([id,name])=>({id:'builtin-'+id,spmc:name,spmcJc:'*测试服务*'+name,spbm:'1000000000000000000',slv:'0.01'})).filter(r=>r.id!=='builtin-16');
+        const originals=[['145','物业管理','物业费'],['159','车库管理费','车库管理费'],['143','泊位费','泊位费'],['130','IC卡','IC卡'],['999','其他测试商品','其他测试商品']].map(([id,spmc,name])=>({id:'demo-'+id,spmc,spmcJc:'*现代服务*'+name,spbm:'3079900000000000000',slv:id==='999'?'0.03':'0.06'}));
+        const term=u.searchParams.get('term')??'';
+        return json([...regular,...originals].filter(row=>row.spmc.includes(term)||row.spmcJc.includes(term)));
+      }
       case '/ykp/khgl/queryKhList.do': return json({code:0,data:{data:[
         {khmc:'上海联调物业有限公司',nsrsbh:'913100000000000001'},
         {khmc:'上海联调设备有限公司',nsrsbh:'913100000000000002'}

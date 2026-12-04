@@ -1,7 +1,9 @@
 import {useEffect,useRef,useState} from 'react';
+import {flushSync} from 'react-dom';
 import {request} from '@pms/api-client';
 import {can} from '@/lib/perm';
 import {useSession} from '@/lib/auth';
+import BaiwangProductPicker,{type ListedProduct} from '@/components/cashier/BaiwangProductPicker';
 import {BaiwangLogin} from '@/components/cashier/CashierInvoice';
 import './invoice-account.css';
 
@@ -26,13 +28,14 @@ export default function InvoiceAccount(){
   return <AccountForm key={JSON.stringify([session.generation,session.actingTenant?.id,session.user?.tenantId])} editable={can('settings','edit')}/>;
 }
 function AccountForm({editable}:{editable:boolean}){
+  const [choices,setChoices]=useState<Record<string,ListedProduct>>({});
   const [record,setRecord]=useState<RecordView|null>(null),[fields,setFields]=useState<Fields>({});
   const [enabled,setEnabled]=useState(false),[dirty,setDirty]=useState(false),[saving,setSaving]=useState(false);
   const [errors,setErrors]=useState<Fields>({}),[note,setNote]=useState(''),[failed,setFailed]=useState(false);
   const [reload,setReload]=useState(0);
   const alive=useRef(true),form=useRef<HTMLFormElement>(null),submitting=useRef(false);
   function accept(v:RecordView){
-    setRecord(v);setFields(hydrate(v.account));setEnabled(!!v.account.issuingEnabled);setDirty(false);setErrors({});
+    setChoices({});setRecord(v);setFields(hydrate(v.account));setEnabled(!!v.account.issuingEnabled);setDirty(false);setErrors({});
   }
   useEffect(()=>{
     alive.current=true;let current=true;
@@ -45,21 +48,20 @@ function AccountForm({editable}:{editable:boolean}){
   }
   async function save(){
     if(!record||submitting.current||!editable)return;
-    const invalid:Fields={},catalog:Account['catalog']={};
+    const invalid:Fields={};
     if((enabled||fields.phone)&&!/^1\d{10}$/.test(fields.phone))invalid.phone='请输入 11 位登录手机号';
     if((enabled||fields.tax)&&!/^(?:[0-9A-Z]{15}|[0-9A-Z]{17,18}|[0-9A-Z]{20})$/i.test(fields.tax))invalid.tax='请核对销方税号';
     for(const [key] of projects){
-      const name=fields[key+'-name'].trim(),code=fields[key+'-code'].trim(),rate=fields[key+'-rate'].trim();
-      if(enabled&&!name)invalid[key+'-name']='请填写百旺带分类简称的商品名';
-      if((enabled||code)&&!/^\d{19}$/.test(code))invalid[key+'-code']='请输入 19 位税收分类编码';
-      if((enabled||rate)&&(!/^\d{1,3}(\.\d{1,2})?$/.test(rate)||Number(rate)<=0||Number(rate)>100))invalid[key+'-rate']='请输入大于 0 且不超过 100 的税率';
-      catalog[key]={spmcJc:name,spbm:code,rateBps:Math.round(Number(rate)*100)};
+      if(enabled&&!choices[key]&&!record.account.catalog[key]?.spbm)invalid[key+'-name']='请选择百旺商品';
     }
-    setErrors(invalid);
-    if(Object.keys(invalid).length){form.current?.querySelector<HTMLInputElement>('#ia-'+Object.keys(invalid)[0])?.focus();return}
+    if(Object.keys(invalid).length){
+      flushSync(()=>setErrors(invalid));
+      form.current?.querySelector<HTMLElement>('[aria-invalid=true]:not(:disabled)')?.focus();return;
+    }
+    setErrors({});
     submitting.current=true;setSaving(true);setNote('');
     try{
-      const v=await request<RecordView>({url,method:'PUT',data:{revision:record.revision,loginPhone:fields.phone,sellerTaxId:fields.tax.toUpperCase(),issuingEnabled:enabled,catalog}});
+      const v=await request<RecordView>({url,method:'PUT',data:{revision:record.revision,loginPhone:fields.phone,sellerTaxId:fields.tax.toUpperCase(),issuingEnabled:enabled,selections:Object.fromEntries(Object.entries(choices).map(([key,row])=>[key,{id:row.id,term:row.spmc}]))}});
       if(alive.current){accept(v);setNote(v.account.issuingEnabled?'配置已保存，正式开票已启用':'配置已保存，正式开票已关闭');setFailed(false)}
     }catch(e){if(alive.current){setNote(errorText(e));setFailed(true)}}
     finally{submitting.current=false;if(alive.current)setSaving(false)}
@@ -78,7 +80,9 @@ function AccountForm({editable}:{editable:boolean}){
       {editable&&record.account.loginPhone&&record.account.sellerTaxId&&!dirty&&<div className="card ia-auth"><BaiwangLogin onConnected={()=>setReload(n=>n+1)}/></div>}
       <fieldset className="card ia-block" disabled={!editable||saving}><legend>收费项目对应的百旺商品</legend>
         {projects.map(([key,label])=><div key={key} className="ia-row" role="group" aria-label={label}><b>{label}</b>
-          {field(key+'-name','带分类简称的商品名称',100)}{field(key+'-code','税收分类编码',19,'numeric')}{field(key+'-rate','税率（%）',6,'decimal')}</div>)}
+          <BaiwangProductPicker url={url+'/products'} label={label+'对应的百旺商品'} current={choices[key]?.spmcJc||fields[key+'-name']} invalid={!!errors[key+'-name']} disabled={!record.connected||fields.phone!==record.account.loginPhone||fields.tax!==record.account.sellerTaxId}
+            onSelect={item=>{setChoices(v=>({...v,[key]:item}));setDirty(true);setNote('');setErrors(v=>({...v,[key+'-name']:''}))}}/>
+          <div>税收分类编码<small>{choices[key]?.spbm||fields[key+'-code']||'—'}</small></div><div>税率<small>{choices[key]?choices[key].rateBps/100+'%':fields[key+'-rate']?fields[key+'-rate']+'%':'—'}</small></div></div>)}
       </fieldset>
       <div className="card ia-actions"><div><label className="ia-enable"><input type="checkbox" checked={enabled} disabled={!editable||saving} onChange={e=>{setEnabled(e.target.checked);setDirty(true);setNote('')}}/>启用正式开票</label>
         <p>关闭时可保存草稿。启用后，收款成功会提示开票。</p></div>

@@ -48,7 +48,7 @@ async function main(){
         }
         res.statusCode=r.status;return res.end(Buffer.from(await r.arrayBuffer()));
       }
-      if(['/fees/baiwang/account','/fees/baiwang/connection/sms','/fees/baiwang/connection/login','/fees/baiwang/availability'].includes(p)||/^\/fees\/baiwang\/cashier\/\d+(\/(preview|confirm|reconcile|original\.pdf|customers|pickup))?$/.test(p)){
+      if(['/fees/baiwang/account','/fees/baiwang/account/products','/fees/baiwang/connection/sms','/fees/baiwang/connection/login','/fees/baiwang/availability'].includes(p)||/^\/fees\/baiwang\/cashier\/\d+(\/(preview|confirm|reconcile|original\.pdf|customers|products|pickup))?$/.test(p)){
         const r=await backend(p+u.search,req.method,body||undefined);
         res.writeHead(r.status,{'Content-Type':r.headers.get('Content-Type'),'Cache-Control':'no-store'});return res.end(Buffer.from(await r.arrayBuffer()));
       }

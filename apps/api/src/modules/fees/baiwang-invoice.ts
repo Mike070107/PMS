@@ -1,6 +1,8 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 
 export interface InvoiceBuyer {
+  productId?: string;
+  productTerm?: string;
   address?: string;
   telephone?: string;
   bank?: string;
@@ -26,6 +28,7 @@ export interface InvoiceItem {
   amountCents: number;
 }
 export interface TaxItem {
+  id?: string;
   spmc: string;
   spmcJc: string;
   spbm: string;
