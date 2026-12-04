@@ -89,7 +89,6 @@ export class BaiwangInvoiceService {
     const receipt=receiptKey(source);
     if(typeof source==='number'){
       const row=await this.transaction(source,tenant,access,em),charge=cashierCharge(row);
-      if(charge.items.some(i=>catalog[i.feeCode]?.spmc!==charge.project))throw new BadRequestException('请核对百旺商品映射：'+charge.project);
       const invoice=buildOrdinaryInvoice(charge.items,{...buyer,note:charge.note},seller,catalog);
       const hash=createHash('sha256').update(JSON.stringify([tenant,receipt,row.txnNo,invoice])).digest('hex');
       return {invoice,hash};

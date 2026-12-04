@@ -74,9 +74,9 @@ test('04普通与14特批，隔离数据库验证审批、通知和实收后回�
     const payment={houseId:2,billIds:bills.map(b=>b.id),amountCents:dto.amountCents,paymentMethod:'cash',confirmed:true,idempotencyKey:crypto.randomUUID()};
     const receipt=await posting.create(payment,user,access);
     assert.equal((await posting.create(payment,user,access)).id,receipt.id);
-    const project=special?'车辆管理费':'泊位费';
+    const project=special?'车库管理费':'泊位费';
     const invoices=new BaiwangInvoiceService(null as any,{
-      settings:()=>({issuingEnabled:true,catalog:{[feeCode]:{spmc:project,spmcJc:'*联调*'+project,spbm:'1000000000000000000',rateBps:100}}}),
+      settings:()=>({issuingEnabled:true,catalog:{[feeCode]:{spmc:project,spmcJc:'*现代服务*'+project,spbm:'3079900000000000000',rateBps:600}}}),
       seller:async()=>({xsfMc:'隔离销方',xsfNsrsbh:'SANDBOX',qyId:'t',sksbh:'t'}),
       orderId:async()=>{if(special)await wait();return 'order-'+feeCode},
       submit:async()=>{if(special)throw Error('模拟百旺失联');return true},
@@ -84,6 +84,7 @@ test('04普通与14特批，隔离数据库验证审批、通知和实收后回�
     } as any,ds);
     const buyer={kind:'person' as const,name:'隔离房号'};
     const preview=await invoices.preview(receipt.id,buyer,user,access);
+    assert.equal(preview.invoice.detailParam[0].spmcJc,'*现代服务*'+project);
     const issue=()=>invoices.confirm(receipt.id,buyer,preview.hash,user,access);
     const finishParking=async()=>{await posting.runOne(receipt.id);for(let i=0;i<4;i++)await service.sweep()};
     const first=special?issue():finishParking();
