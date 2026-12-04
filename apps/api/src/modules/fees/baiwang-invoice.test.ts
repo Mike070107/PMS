@@ -1,3 +1,4 @@
+import { BaiwangAccounts } from './baiwang-accounts';
 import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -48,4 +49,17 @@ test('含税拆分在半分时先舍入税额，抬头遵循百旺长度规则',
   assert.deepEqual([doc.hjje,doc.hjse],['0.12','0.02']);
   assert.throws(()=>buildOrdinaryInvoice(bills,{kind:'person',name:'王'},seller,catalog));
   assert.throws(()=>buildOrdinaryInvoice(bills,{kind:'company',name:'模拟购方',taxId:'A'.repeat(16)},seller,catalog));
+});
+
+test('同一租户保存账号时保留百旺档案原名，允许单独校正档案名',async()=>{
+  const product={spmc:'物业管理',spmcJc:'*现代服务*物业费',spbm:'3079900000000000000',rateBps:600};
+  let value={loginPhone:'',sellerTaxId:'',issuingEnabled:false,catalog:{'01':product}};
+  const repo={findOne:async()=>({value}),query:async(_sql:string,params:any[])=>{value=JSON.parse(params[2]);return [[{id:1}],1]}};
+  const service=new BaiwangAccounts(repo as any);
+  const {spmc,...visible}=product;
+  const draft={loginPhone:'',sellerTaxId:'',issuingEnabled:false,catalog:{'01':visible}};
+  await service.save(1,1,{...draft,revision:(await service.read(1)).revision});
+  assert.deepEqual(value.catalog['01'],product);
+  await service.save(1,1,{...draft,catalog:{'01':{...visible,spmc:'新档案名'}},revision:(await service.read(1)).revision});
+  assert.equal(value.catalog['01'].spmc,'新档案名');
 });
