@@ -8616,3 +8616,11 @@
 - 自上次（9ff42abd）以来上线的相关提交：
   - d5057de6 feat: let invoice recipients scan to download the verified original
 
+## 2026-12-04 14:16 · web · 6195d85c
+
+- 包：`pms-web-20261204-140350.tar.gz`
+- 提交：6195d85c fix: share the API base without loading cashier login configuration
+- 自上次（9ff42abd）以来上线的相关提交：
+  - 6195d85c fix: share the API base without loading cashier login configuration
+  - d5057de6 feat: let invoice recipients scan to download the verified original
+
