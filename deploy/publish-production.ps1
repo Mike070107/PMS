@@ -1,7 +1,8 @@
 ﻿param(
     [ValidateSet('auto', 'api', 'web', 'assistant')]
     [string] $Target = 'auto',
-    [switch] $NoFetch
+    [switch] $NoFetch,
+    [string] $WindowsRunId = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -205,7 +206,7 @@ try {
         }
         Run "$targetName 源码与相关回归" { node deploy/release-check.mjs check $targetName $SourceCommit }
         if ($targetName -eq 'assistant') {
-            Run '发布数据同步助手' { & (Join-Path $RepoRoot 'tools/data-sync-assistant-v2/publish-update.ps1') -Upload -SourceCommit $SourceCommit }
+            Run '发布数据同步助手' { & (Join-Path $RepoRoot 'tools/data-sync-assistant-v2/publish-update.ps1') -Upload -SourceCommit $SourceCommit -WindowsRunId $WindowsRunId }
             Run '标记助手已发布（不代表现场已安装）' { node deploy/mark-deployed.mjs assistant --commit $SourceCommit }
             continue
         }

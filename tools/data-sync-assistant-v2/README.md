@@ -91,6 +91,8 @@
 
 ## 发布新版
 
+也可在 GitHub 的 Verify Windows assistant 工作流选择 main 手动运行。托管 Windows 运行离线自检、真实服务安装与失败回退，成功后归档同一 EXE 和回执。生产端在本机执行 `deploy/publish-production.ps1 -Target assistant -WindowsRunId <运行编号>`。本机校验工作流、主线提交、安装包版本与回执 SHA-256，再上传该文件。生产 SSH 密钥仅在本机使用。
+
 `publish-update.ps1` 会从 Release x86 重新构建，运行自检，然后生成带 SHA-256 的 `release/latest.json` 和版本目录。默认只在本地生成；只有明确要求发布生产时才使用：
 
 ```powershell

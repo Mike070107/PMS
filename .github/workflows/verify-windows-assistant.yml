@@ -1,0 +1,38 @@
+name: Verify Windows assistant
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PMS_SELFTEST_OFFLINE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build x86 and run offline self-tests
+        run: ./tools/data-sync-assistant-v2/publish-update.ps1
+      - name: Verify actual Windows service installation and rollback
+        run: |
+          $dir = './tools/data-sync-assistant-v2'
+          try {
+            & "$dir/verify-installation.ps1" -EvidenceDirectory ./candidate
+          } catch {
+            Get-ChildItem "$dir/obj/self-test-temp/PmsAssistantScmTest-*/scm-test-error.txt" | Get-Content
+            throw
+          }
+          Copy-Item "$dir/bin/Release/Pms.DataSyncAssistant.V2.exe" ./candidate
+          Copy-Item "$dir/obj/self-test-temp/PmsDataSyncAssistant-self-test.log" ./candidate/assistant-self-test.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: assistant-${{ github.sha }}-${{ github.run_attempt }}
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 7
