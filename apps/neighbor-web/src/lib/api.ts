@@ -1,10 +1,11 @@
 import { configure, request, ApiError } from '@pms/api-client';
 import { auth } from './auth';
+import { apiBaseURL } from './api-base';
 
 /** 与正式后台同一个后端、同一套接口；只是界面换了。 */
 export function configureApi() {
   configure({
-    baseURL: import.meta.env.VITE_API_BASE_URL || '/api/v1',
+    baseURL: apiBaseURL,
     getToken: () => auth.getToken(),
     getExtraHeaders: (): Record<string, string> => {
       const headers: Record<string, string> = { 'x-client-source': 'admin-web' };
@@ -24,7 +25,4 @@ export function configureApi() {
   });
 }
 
-/** 与 configure() 同一来源的 API 根地址；供 CSV 等需要 fetch 原始响应的下载接口复用。 */
-export const apiBaseURL = import.meta.env.VITE_API_BASE_URL || '/api/v1';
-
-export { request, ApiError };
+export { apiBaseURL, request, ApiError };

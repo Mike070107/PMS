@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import QRCode from 'antd/es/qr-code';
 import { request } from '@pms/api-client';
-import { apiBaseURL } from '@/lib/api';
+import { apiBaseURL } from '@/lib/api-base';
 import './invoice-pickup.css';
 
 interface Pickup { number: string; buyer: string; amountCents: number; token: string; expiresAt: number }
