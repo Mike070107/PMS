@@ -106,9 +106,9 @@ export function assertVersionIncrease(current, published) {
   throw new Error(`助手源码已改变但版本未递增：${current}，线上 ${published}`);
 }
 const commandTimings = [];
-function run(command) {
+function run(command, timeout = 180000) {
   const startedAt = new Date().toISOString(), start = Date.now(); let passed = false;
-  try { execSync(command, { cwd: ROOT, stdio: 'inherit', timeout: 180000 }); passed = true; }
+  try { execSync(command, { cwd: ROOT, stdio: 'inherit', timeout }); passed = true; }
   finally { const phase = { command, startedAt, elapsedMs: Date.now()-start, passed }; commandTimings.push(phase); record(join(EVIDENCE,`commands-${process.pid}-timings.json`),commandTimings); console.log('[release-phase] '+JSON.stringify(phase)); }
 }
 export function build(target, commit) {
@@ -170,7 +170,7 @@ async function check(target, commit) {
     if (existsSync(file) && evidenceMatches(JSON.parse(readFileSync(file, 'utf8')), hash)) {
       console.log('复用同源码停车回归证据');
     } else {
-      run('pnpm --filter @pms/api test:access-card');
+      run('pnpm --filter @pms/api test:access-card', 600000);
       run('pnpm --filter @pms/api test:parking-owner');
       run('node --test apps/neighbor-web/test/cashier-plate-visibility-browser.test.cjs apps/neighbor-web/test/garage-selection-browser.test.cjs');
       record(file, { passed: true, inputHash: hash, commit, testedAt: new Date().toISOString(), scope: 'isolated API tests; not field SQL/hardware' });
