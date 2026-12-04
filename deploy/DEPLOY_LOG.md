@@ -8654,3 +8654,10 @@
   - ce922245 Merge remote-tracking branch 'origin/main' into codex/invoice-download-qr
   - 446a0754 feat: 从百旺商品档案开票并预填收费人抬头
 
+## 2026-12-04 15:48 · web · 840dbe82
+
+- 包：`pms-web-20261204-154321.tar.gz`
+- 提交：840dbe82 feat(web): 在开票账号配置保留百旺短信重新登录入口
+- 自上次（05a6ea31）以来上线的相关提交：
+  - 840dbe82 feat(web): 在开票账号配置保留百旺短信重新登录入口
+
