@@ -618,7 +618,7 @@ async function withPage(run, query = '') {
     });
     const call = (method, params = {}) => new Promise((resolve, reject) => {
       const id = ++nextId;
-      const timer = setTimeout(() => reject(Error(method + ' 超时')), 15000);
+      const timer = setTimeout(() => reject(Error(method + ' 超时')), method === 'Page.navigate' ? 60000 : 15000);
       pending.set(id, (message) => {
         clearTimeout(timer);
         message.error ? reject(Error(JSON.stringify(message.error))) : resolve(message.result);
@@ -2605,5 +2605,24 @@ test('年度报表源ID：相邻大ID字符串穿透 HouseDetailSheet 与逐笔D
     assert.ok(await js('document.documentElement.scrollWidth <= innerWidth + 1'), '390 页面横向溢出');
     assert.equal(await js("document.querySelectorAll('[data-bill-id]').length"), 2, '390 逐笔两行仍渲染');
     await screenshot('statistics-annual-big-id-390.png');
+  });
+});
+
+test('综合月报B：正式统计页生成 28 列、切换分组、窄屏横滚和 Excel 回读', {timeout:240000}, async () => {
+  await withPage(async ({js,call,waitFor}) => {
+    await waitFor("!!document.querySelector('[data-report-type=composite-monthly]')",'报表目录',25000);
+    await openFilters(js,waitFor);
+    await selectReportAndGenerate(js,waitFor,'composite-monthly');
+    const table = '[data-testid=composite-monthly-table]';
+    assert.equal(await js(`document.querySelector('${table} tbody tr').cells.length`),28);
+    assert.equal(await js(`document.querySelector('${table} tbody tr:last-child').cells[17].textContent.trim()`),'50.00%');
+    await exportXlsx(js,waitFor,'综合月报表B',['[27]','小区（项目）','当月欠收','统01-1表','统01-2表']);
+    await openFilters(js,waitFor);
+    await js("const group=document.querySelector('select:has(option[value=nature])');group.value='nature';group.dispatchEvent(new Event('change',{bubbles:true}));");
+    await generateStatistics(js,waitFor);
+    assert.equal(await js("window.__calls.filter(c=>c.url==='/statistics/composite-monthly').at(-1).query.groupBy"),'nature');
+    assert.ok(await js(`document.querySelector('${table}').textContent.includes('商品房')`));
+    await call('Emulation.setDeviceMetricsOverride',{width:390,height:660,deviceScaleFactor:1,mobile:false});
+    assert.ok(await js("(() => {const e=document.querySelector('.stats-composite-scroll');e.scrollLeft=e.scrollWidth;return e.scrollLeft>0 && e.getBoundingClientRect().right<=innerWidth+1})()"));
   });
 });

@@ -24,6 +24,7 @@ import {
   CollectionMonthlyQueryDto,
   CollectionSummaryQueryDto,
   MonthlyReportQueryDto,
+  CompositeMonthlyQueryDto,
   BuildingLedgerQueryDto,
   OwnerLedgerQueryDto,
   PropertySummaryQueryDto,
@@ -186,6 +187,12 @@ export class StatisticsController {
   }
 
   /** 收费月报表（核心 9 指标；其余列 pendingColumns 标待截图）。 */
+  @Get('composite-monthly')
+  @RequirePermission('business', 'view')
+  compositeMonthly(@Query() query: CompositeMonthlyQueryDto, @CurrentUser() user: AuthUser, @CurrentAccess() access: ResolvedAccess) {
+    return this.analysisService.compositeMonthly(query, user, access);
+  }
+
   @Get('monthly-report')
   @RequirePermission('business', 'view')
   monthlyReport(

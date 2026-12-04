@@ -1,3 +1,5 @@
+import CompositeMonthlyTable from '@/components/statistics/CompositeMonthlyTable';
+import type { CompositeMonthlyResponse } from '@/lib/statistics';
 import { formatBeijingDateTime } from '@pms/shared-types';
 import { useEffect, useRef, useState } from 'react';
 import { request } from '@pms/api-client';
@@ -81,16 +83,25 @@ function rememberFiltersCollapsed(collapsed: boolean) {
   try { window.localStorage.setItem(FILTERS_COLLAPSED_KEY, collapsed ? '1' : '0'); } catch { /* 忽略存储失败 */ }
 }
 
+function compositeFormNumbers() {
+  const defaults = { dueFormNo: '统01-1表', paidFormNo: '统01-2表' };
+  try {
+    const saved = JSON.parse(localStorage.getItem('statistics.compositeFormNumbers') || '{}');
+    return { dueFormNo: String(saved.dueFormNo || defaults.dueFormNo), paidFormNo: String(saved.paidFormNo || defaults.paidFormNo) };
+  } catch { return defaults; }
+}
+
 function defaultDraft(reportType: StatisticsReportType): FilterDraft {
   const range = defaultDateRange(reportType);
   const today = dayjs();
   return {
+    ...compositeFormNumbers(),
     officeCodes: [],
     feeCodes: [],
     natures: [],
     paidDateFrom: reportType === 'ticket-items' ? '' : range.from,
     paidDateTo: reportType === 'ticket-items' ? '' : reportType === 'arrears-prepaid' || reportType === 'assessment' ? today.format('YYYY-MM-DD') : range.to,
-    asOfPeriod: reportType === 'arrears-prepaid' || reportType === 'collection-analysis' || reportType === 'monthly-report'
+    asOfPeriod: reportType === 'arrears-prepaid' || reportType === 'collection-analysis' || reportType === 'monthly-report' || reportType === 'composite-monthly'
       ? `${today.year()}${String(today.month() + 1).padStart(2, '0')}`
       : `${dayjs().year()}12`,
     paymentMethods: [],
@@ -172,6 +183,11 @@ function buildQuery(type: StatisticsReportType, draft: FilterDraft, options: Sta
       sort: draft.analysisSort,
     };
     return query;
+  }
+  if (type === 'composite-monthly') {
+    return { type, asOfPeriod: draft.asOfPeriod, groupBy: draft.compositeGroup ?? 'office',
+      dueFormNo: draft.dueFormNo || '统01-1表', paidFormNo: draft.paidFormNo || '统01-2表',
+      officeCodes: [...draft.officeCodes], feeCodes: [...draft.feeCodes], natures: [...draft.natures] };
   }
   if (type === 'monthly-report') {
     const query: MonthlyReportQuery = {
@@ -285,7 +301,7 @@ function activeFilterCount(type: StatisticsReportType, draft: FilterDraft): numb
   if ((type === 'fee-nature' || type === 'ticket-summary') && draft.paymentMethods.length) count += 1;
   const usesDates = ['fee-nature', 'daily', 'daily-fees', 'collection-analysis', 'relief', 'signoffs', 'ticket-summary', 'tickets', 'ticket-items'].includes(type);
   if (usesDates && (draft.paidDateFrom || draft.paidDateTo)) count += 1;
-  const usesPeriod = ['arrears', 'arrears-prepaid', 'collection-analysis', 'monthly-report'].includes(type);
+  const usesPeriod = ['arrears', 'arrears-prepaid', 'collection-analysis', 'monthly-report', 'composite-monthly'].includes(type);
   if (usesPeriod && draft.asOfPeriod) count += 1;
   const usesKeyword = ['owner-ledger', 'building-ledger', 'relief', 'signoffs', 'tickets'].includes(type);
   if (usesKeyword && draft.ledgerKeyword.trim()) count += 1;
@@ -337,6 +353,7 @@ export default function Statistics() {
   const [analysisError, setAnalysisError] = useState('');
   const [analysisTarget, setAnalysisTarget] = useState<AnalysisDetailTarget | null>(null);
   const [analysisDetailOpen, setAnalysisDetailOpen] = useState(false);
+  const [composite, setComposite] = useState<CompositeMonthlyResponse | null>(null);
   const [monthlyReport, setMonthlyReport] = useState<MonthlyReportResponse | null>(null);
   const [monthlyLoading, setMonthlyLoading] = useState(false);
   const [monthlyError, setMonthlyError] = useState('');
@@ -489,6 +506,12 @@ export default function Statistics() {
         .then((response) => { if (!cancelled) setAnalysis(response); })
         .catch((error) => { if (!cancelled) setAnalysisError(error instanceof Error && error.message ? error.message : '收款分析读取失败'); })
         .finally(() => { finish(); if (!cancelled) setAnalysisLoading(false); });
+    } else if (applied.type === 'composite-monthly') {
+      setMonthlyLoading(true); setMonthlyError(''); setComposite(null);
+      request<CompositeMonthlyResponse>({ url: '/statistics/composite-monthly', query: monthlyReportParams(applied) })
+        .then(response => { if (!cancelled) setComposite(response); })
+        .catch(error => { if (!cancelled) setMonthlyError(error instanceof Error ? error.message : '综合月报表 B 读取失败'); })
+        .finally(() => { finish(); if (!cancelled) setMonthlyLoading(false); });
     } else if (applied.type === 'monthly-report') {
       setMonthlyLoading(true); setMonthlyError('');
       request<MonthlyReportResponse>({ url: '/statistics/monthly-report', query: monthlyReportParams(applied as MonthlyReportQuery) })
@@ -559,7 +582,7 @@ export default function Statistics() {
     && (!isDateRequired(reportType) || datesFilled)
     && (reportType !== 'arrears-prepaid' || (!!draft.asOfPeriod && !!draft.paidDateTo))
     && (reportType !== 'assessment' || !!draft.assessmentYear)
-    && (reportType !== 'monthly-report' || !!draft.asOfPeriod)
+    && ((reportType !== 'monthly-report' && reportType !== 'composite-monthly') || !!draft.asOfPeriod)
     && (reportType !== 'fee-nature' || draft.paymentMethods.length > 0);
 
   const resetDraft = () => {
@@ -640,7 +663,7 @@ export default function Statistics() {
       if (!nextDraft.assessmentYear) nextDraft.assessmentYear = String(dayjs().year());
       if (!nextDraft.paidDateTo) nextDraft.paidDateTo = dayjs().format('YYYY-MM-DD');
     }
-    if (type === 'collection-analysis' || type === 'monthly-report') {
+    if (type === 'collection-analysis' || type === 'monthly-report' || type === 'composite-monthly') {
       const today = dayjs();
       const previousDefaultPeriod = defaultDraft(reportType).asOfPeriod;
       if (!nextDraft.asOfPeriod || nextDraft.asOfPeriod === previousDefaultPeriod) {
@@ -827,9 +850,9 @@ export default function Statistics() {
         yearFrom: '起始年度', yearTo: '截止年度', year: '统计年度', asOfPeriod: '统计年月',
         paidDateFrom: '收款起日', paidDateTo: '收款截止日', dateFrom: '开始日期', dateTo: '结束日期',
         subjectYearFrom: '所属起始年度', subjectYearTo: '所属截止年度', keyword: '关键词',
-        cashier: '收款人', paymentMethods: '收款方式', types: '签报类型', status: '状态', sort: '排序', tab: '明细类别',
+        cashier: '收款人', paymentMethods: '收款方式', types: '签报类型', status: '状态', sort: '排序', groupBy: '分组', dueFormNo: '应收表编号', paidFormNo: '实收表编号', tab: '明细类别',
       };
-      const valueLabels: Record<string, string> = { all: '全部', effective: '生效', voided: '作废', open: '未结束', issued: '已开', pre_issue: '预开', written_off: '已核销', currentArrears: '当年欠收', historyArrears: '历年欠收', address: '地址', arrears: '欠收统计', prepaid: '溢收统计' };
+      const valueLabels: Record<string, string> = { office: '按管理处', nature: '按性质', fee: '按项目', all: '全部', effective: '生效', voided: '作废', open: '未结束', issued: '已开', pre_issue: '预开', written_off: '已核销', currentArrears: '当年欠收', historyArrears: '历年欠收', address: '地址', arrears: '欠收统计', prepaid: '溢收统计' };
       const subtitles = [
         `管理处：${names(query.officeCodes, (options?.offices ?? []).map(o => ({ code: o.officeCode, name: o.name })))}`,
         'feeCodes' in query ? `收费项目：${names(query.feeCodes, options?.feeItems ?? [])}` : '',
@@ -867,6 +890,7 @@ export default function Statistics() {
           ? !!assessment
           : applied?.type === 'collection-analysis'
             ? !!analysis
+            : applied?.type === 'composite-monthly' ? !!composite?.rows.length
             : applied?.type === 'monthly-report'
               ? !!monthlyReport
               : applied?.type === 'property-summary'
@@ -894,7 +918,7 @@ export default function Statistics() {
           ? assessmentLoading
           : applied?.type === 'collection-analysis'
             ? analysisLoading
-            : applied?.type === 'monthly-report'
+            : (applied?.type === 'monthly-report' || applied?.type === 'composite-monthly')
               ? monthlyLoading
               : applied?.type === 'property-summary'
                 ? propertyLoading
@@ -921,7 +945,7 @@ export default function Statistics() {
           ? assessmentError
           : applied?.type === 'collection-analysis'
             ? analysisError
-            : applied?.type === 'monthly-report'
+            : (applied?.type === 'monthly-report' || applied?.type === 'composite-monthly')
               ? monthlyError
               : applied?.type === 'property-summary'
                 ? propertyError
@@ -948,6 +972,7 @@ export default function Statistics() {
           ? assessment?.dataAsOf
           : applied?.type === 'collection-analysis'
             ? analysis?.dataAsOf
+            : applied?.type === 'composite-monthly' ? composite?.dataAsOf
             : applied?.type === 'monthly-report'
               ? monthlyReport?.dataAsOf
               : applied?.type === 'property-summary'
@@ -977,6 +1002,7 @@ export default function Statistics() {
           ? assessment?.available
           : applied?.type === 'collection-analysis'
             ? analysis?.available
+            : applied?.type === 'composite-monthly' ? composite?.available
             : applied?.type === 'monthly-report'
               ? monthlyReport?.available
               : applied?.type === 'property-summary'
@@ -1004,6 +1030,7 @@ export default function Statistics() {
           ? assessment?.message
           : applied?.type === 'collection-analysis'
             ? analysis?.message
+            : applied?.type === 'composite-monthly' ? composite?.message
             : applied?.type === 'monthly-report'
               ? monthlyReport?.message
               : applied?.type === 'property-summary'
@@ -1030,7 +1057,7 @@ export default function Statistics() {
       ? `统计年份 ${applied.year}${applied.paidDateTo ? ` · 收款截止 ${applied.paidDateTo}` : ''}`
       : applied?.type === 'collection-analysis'
         ? `统计年月 ${applied.asOfPeriod} · 收款日期 ${[applied.dateFrom, applied.dateTo].filter(Boolean).join(' 至 ')}`
-        : applied?.type === 'monthly-report'
+        : (applied?.type === 'monthly-report' || applied?.type === 'composite-monthly')
           ? `统计年月 ${applied.asOfPeriod}`
           : applied && 'dateFrom' in applied
             ? [applied.dateFrom, applied.dateTo].filter(Boolean).join(' 至 ')
@@ -1391,6 +1418,8 @@ export default function Statistics() {
                     </>
                   ) : <div className="empty">{analysis.message || '当前筛选没有收款分析数据'}</div>
                 ) : null
+              ) : applied?.type === 'composite-monthly' ? (
+                composite ? <CompositeMonthlyTable report={composite} /> : null
               ) : applied?.type === 'monthly-report' ? (
                 monthlyReport ? (
                   monthlyReport.available === false ? (

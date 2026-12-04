@@ -3,7 +3,7 @@
  * 金额一律是整数分；页面显示统一 ¥x,xxx.xx，CSV 用纯数字便于 Excel 计算。
  */
 
-export type StatisticsReportType = 'received' | 'arrears' | 'fee-nature' | 'daily' | 'daily-fees' | 'arrears-prepaid' | 'assessment' | 'collection-analysis' | 'monthly-report' | 'property-summary' | 'owner-ledger' | 'building-ledger' | 'relief' | 'signoffs' | 'ticket-summary' | 'tickets' | 'ticket-items';
+export type StatisticsReportType = 'received' | 'arrears' | 'fee-nature' | 'daily' | 'daily-fees' | 'arrears-prepaid' | 'assessment' | 'collection-analysis' | 'monthly-report' | 'composite-monthly' | 'property-summary' | 'owner-ledger' | 'building-ledger' | 'relief' | 'signoffs' | 'ticket-summary' | 'tickets' | 'ticket-items';
 /** P1 年度报表：共用应收截止年月/收款日期等筛选。 */
 export type AnnualReportType = 'received' | 'arrears';
 
@@ -219,6 +219,27 @@ export interface MonthlyReportQuery {
   asOfPeriod: string;
 }
 
+export type CompositeGroup = 'office' | 'nature' | 'fee';
+export interface CompositeMonthlyQuery extends Omit<MonthlyReportQuery, 'type'> {
+  type: 'composite-monthly';
+  groupBy: CompositeGroup;
+  dueFormNo: string;
+  paidFormNo: string;
+}
+export type CompositeMonthlyMetrics = Record<
+  'monthDue' | 'adjustment' | 'yearDue' | 'openingArrears' | 'totalDue' |
+  'paidCurrent' | 'paidYear' | 'paidOld' | 'prepaid' | 'collected' | 'transferred' | 'prepaidBalance' |
+  'yearCollected' | 'oldCollected' | 'oldRefunds' | 'monthRate' | 'yearRate' | 'oldRate' | 'totalRate' |
+  'yearArrears' | 'oldArrears' | 'totalArrears' | 'bookCollected' | 'overpaid' | 'recovered' | 'monthArrears', number>;
+export interface CompositeMonthlyResponse {
+  groupBy: CompositeGroup;
+  rows: (CompositeMonthlyMetrics & { key: string; label: string })[];
+  totals: CompositeMonthlyMetrics | null;
+  available: boolean;
+  dataAsOf?: string | null;
+  message?: string | null;
+}
+
 /** P3-A 房产汇总：按管理处统计楼栋/房屋/业主/面积与各房屋性质房屋数。 */
 export interface PropertySummaryQuery {
   type: 'property-summary';
@@ -279,7 +300,7 @@ export interface TicketListQuery {
   dateTo: string;
 }
 
-export type ReportQuery = AnnualQuery | CollectionQuery | DailyQuery | ArrearsPrepaidQuery | AssessmentQuery | CollectionAnalysisQuery | MonthlyReportQuery | PropertySummaryQuery | OwnerLedgerQuery | BuildingLedgerQuery | ReliefQuery | SignoffsQuery | TicketSummaryQuery | TicketListQuery | TicketItemsQuery;
+export type ReportQuery = AnnualQuery | CollectionQuery | DailyQuery | ArrearsPrepaidQuery | AssessmentQuery | CollectionAnalysisQuery | MonthlyReportQuery | CompositeMonthlyQuery | PropertySummaryQuery | OwnerLedgerQuery | BuildingLedgerQuery | ReliefQuery | SignoffsQuery | TicketSummaryQuery | TicketListQuery | TicketItemsQuery;
 
 export interface TicketItemsQuery {
   type: 'ticket-items';
@@ -358,6 +379,9 @@ export function ticketItemDetailsCsv(report: TicketItemsDetailResponse, scope: s
 }
 
 export interface FilterDraft {
+  compositeGroup?: CompositeGroup;
+  dueFormNo?: string;
+  paidFormNo?: string;
   officeCodes: string[];
   feeCodes: string[];
   natures: string[];
@@ -394,6 +418,7 @@ export const REPORTS: Array<{ type: StatisticsReportType; name: string; hint: st
   { type: 'arrears-prepaid', name: '欠收与溢收汇总', hint: '按统计年月区分欠收/溢收（预收）明细；查看逐笔、可按管理处小计' },
   { type: 'assessment', name: '收缴考核', hint: '按年份 1–12 月应收/收款考核房屋收缴率；含按金额/按户数指标' },
   { type: 'collection-analysis', name: '收款分析', hint: '按户查看历年欠收/当年欠收/当月应收/预缴/区间实收；点行看逐笔' },
+  { type: 'composite-monthly', name: '综合月报表B', hint: '日常收费按管理处、房屋性质或收费项目汇总，应收、实收、预收、退款与回收率共 28 列' },
   { type: 'monthly-report', name: '收费月报表（核心指标）', hint: '按管理处 11 项核心指标（月应收/实收/欠收/预收/回收率）；其余列待旧系统截图确认' },
   { type: 'property-summary', name: '房产汇总', hint: '按管理处统计楼栋/房屋/业主/建筑面积及各房屋性质房屋数' },
   { type: 'owner-ledger', name: '住户台账', hint: '按管理处/房屋性质与关键词查住户（地址/房号/业主/电话）；分页导出' },
@@ -411,7 +436,7 @@ export const PENDING_REPORTS = [
   '物业收款汇总',
   '收退款明细统计',
   '月报表',
-  '综合月报表 B/C',
+  '综合月报表 C',
   '分等综合月报表',
   '空房情况统计',
   '能耗环比分析图表',
@@ -986,13 +1011,13 @@ export function collectionAnalysisDetailParams(query: CollectionAnalysisQuery, s
   };
 }
 
-export function monthlyReportParams(query: MonthlyReportQuery) {
+export function monthlyReportParams(query: MonthlyReportQuery | CompositeMonthlyQuery) {
   return {
     asOfPeriod: query.asOfPeriod || undefined,
     officeCodes: query.officeCodes.join(','),
     feeCodes: query.feeCodes.join(','),
     natures: query.natures.join(','),
-    groupBy: 'office',
+    groupBy: query.type === 'composite-monthly' ? query.groupBy : 'office',
   };
 }
 

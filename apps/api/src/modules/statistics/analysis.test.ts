@@ -7,6 +7,8 @@ import { PGlite } from '@electric-sql/pglite';
 import { PERMISSION_KEY } from '../../common/require-permission.decorator';
 import { MisMirror1794500000000 } from '../../migrations/1794500000000-MisMirror';
 import { MisMirrorBillNature1795300000000 } from '../../migrations/1795300000000-MisMirrorBillNature';
+import { addCompositeHistory, compositeMetrics, emptyCompositeAmounts } from './composite-monthly';
+import { MisMirrorBillAuditDates1795800000000 } from '../../migrations/1795800000000-MisMirrorBillAuditDates';
 import { AnalysisStatisticsService } from './analysis.service';
 import { MONTHLY_REPORT_PENDING_COLUMNS, periodMonthBounds } from './analysis.util';
 import { roundRatePct } from './arrears.util';
@@ -397,6 +399,9 @@ test('未镜像：两张报表 available:false + null 聚合', async () => {
     assert.equal(monthly.available, false);
     assert.equal(monthly.totals, null);
     assert.deepEqual(monthly.rows, []);
+    const composite = await service.compositeMonthly({ asOfPeriod: ASOF }, user, scopeAll);
+    assert.equal(composite.available, false);
+    assert.equal(composite.totals, null);
     assert.deepEqual(monthly.pendingColumns, MONTHLY_REPORT_PENDING_COLUMNS);
     assert.match(monthly.message, /镜像/);
   } finally {
@@ -406,7 +411,7 @@ test('未镜像：两张报表 available:false + null 聚合', async () => {
 
 test('P2-D 接口复用 business:view，GET 路由正确', () => {
   const handlers = StatisticsController.prototype as unknown as Record<string, any>;
-  for (const key of ['collectionAnalysis', 'collectionAnalysisDetail', 'monthlyReport']) {
+  for (const key of ['collectionAnalysis', 'collectionAnalysisDetail', 'monthlyReport', 'compositeMonthly']) {
     assert.deepEqual(Reflect.getMetadata(PERMISSION_KEY, handlers[key]), {
       items: [{ pageKey: 'business', action: 'view' }],
     });
@@ -415,4 +420,66 @@ test('P2-D 接口复用 business:view，GET 路由正确', () => {
   assert.equal(Reflect.getMetadata(PATH_METADATA, handlers.collectionAnalysis), 'collection-analysis');
   assert.equal(Reflect.getMetadata(PATH_METADATA, handlers.collectionAnalysisDetail), 'collection-analysis/detail');
   assert.equal(Reflect.getMetadata(PATH_METADATA, handlers.monthlyReport), 'monthly-report');
+  assert.equal(Reflect.getMetadata(PATH_METADATA, handlers.compositeMonthly), 'composite-monthly');
+});
+
+test('综合月报B：三个管理处的旧 MIS 截图校验派生列及加权合计', () => {
+  // 202612, offices 01/02/03, all fee items, 商品房 + 商铺. Integers are cents.
+  const inputs = [
+    [9485330,132688960,22355590,107840,897400,15000,5348710,86175750,12216180],
+    [11217610,152308070,13822830,165540,1872840,261360,6801460,102662930,4385960],
+    [14311080,186701960,14113090,210650,2317150,0,7855930,113113420,6703140],
+  ];
+  const sum = emptyCompositeAmounts();
+  const percentages: number[] = [];
+  for (const [monthDue,yearDue,openingArrears,paidCurrent,paidYear,prepaid,transferred,yearCollected,oldCollected] of inputs) {
+    const row = { ...emptyCompositeAmounts(), monthDue,yearDue,openingArrears,paidCurrent,paidYear,prepaid,transferred,yearCollected,oldCollected };
+    percentages.push(compositeMetrics(row).monthRate);
+    for (const key of Object.keys(sum) as (keyof typeof sum)[]) sum[key] += row[key];
+  }
+  assert.deepEqual(percentages, [57.53,62.11,56.37]);
+  const r = compositeMetrics(sum);
+  assert.deepEqual([r.totalDue,r.collected,r.recovered,r.monthArrears,r.totalArrears], [521990500,5847780,5087390,14523890,196733120]);
+  assert.deepEqual([r.monthRate,r.yearRate,r.oldRate,r.totalRate], [58.52,64.01,46.34,62.31]);
+});
+
+test('综合月报B：按月收退、跨年预收和欠款，按权限/收费时性质/项目筛选', async () => {
+  const pg = await makeDatabase();
+  try {
+    await new MisMirrorBillAuditDates1795800000000().up({query: (sql: string) => pg.query(sql)} as any);
+    await baseSetup(pg);
+    const insert = billInserter(pg);
+    const base = { officeCode:'02', sId:2, feeCode:'01', natureCode:'01', period:'202610', amountCents:10000 };
+    await insert({ ...base, paidDate:'2026-09-30', refundDate:'2026-11-01' });
+    await insert({ ...base, period:'202512', paidDate:'2026-10-31', amountCents:700 });
+    await insert({ ...base, period:'202701', paidDate:'2026-10-01', amountCents:400 });
+    await insert({ ...base, paidDate:'2026-11-01', amountCents:15000 });
+    await insert({ ...base, officeCode:'01', amountCents:99999 }); // outside access
+    await insert({ ...base, natureCode:'06', amountCents:99999 });
+    await insert({ ...base, feeCode:'04', amountCents:99999 });
+    const service = serviceFor(pg);
+    for (const groupBy of ['office','nature','fee'] as const) {
+      const result = await service.compositeMonthly({ groupBy, asOfPeriod:'202610', officeCodes:['01','02'], feeCodes:['01'], natures:['01'] },user,scopeCommunityTwo);
+      assert.equal(result.rows.length,1);
+      const row = result.rows[0];
+      assert.equal(row.key,groupBy === 'office' ? '02' : '01');
+      assert.deepEqual([row.monthDue,row.openingArrears,row.paidOld,row.prepaid,row.collected,row.transferred,row.monthArrears], [25000,700,700,400,1100,10000,15000]);
+      assert.equal(result.totals?.monthRate,40);
+    }
+    const a=emptyCompositeAmounts();
+    addCompositeHistory(a,{key:'02', period:'202610', paid:'202609', refund:'202611', changed:null, booked:null, adjusted:null, cents:10000},'202611');
+    assert.equal(a.paidYear,-10000);
+    assert.equal(a.yearCollected,0);
+    assert.equal(a.bookCollected,0);
+  } finally { await pg.close(); }
+});
+
+test('综合月报B：历史欠费本月退款和本月变动按各自日期入列', () => {
+  const amounts = emptyCompositeAmounts();
+  const base = { key:'02', period:'202512', paid:'202603', refund:'202610', booked:null, adjusted:null, changed:null, cents:5000 };
+  addCompositeHistory(amounts,base,'202610');
+  addCompositeHistory(amounts,{ ...base, period:'202609', paid:null, refund:null, changed:'202610', cents:-300 },'202610');
+  const result = compositeMetrics(amounts);
+  assert.deepEqual([result.paidOld,result.oldRefunds,result.collected,result.bookCollected], [-5000,5000,-5000,0]);
+  assert.deepEqual([result.monthDue,result.adjustment,result.yearDue,result.openingArrears], [0,-300,-300,5000]);
 });

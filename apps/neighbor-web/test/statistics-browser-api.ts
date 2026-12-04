@@ -744,6 +744,18 @@ async function requestFixture<T>(options: any): Promise<T> {
     return collectionAnalysisDetailResponse(options.query) as T;
   }
 
+  if (options.url === '/statistics/composite-monthly') {
+    const groupBy = String(options.query?.groupBy || 'office');
+    const label = groupBy === 'office' ? '[01] 合成小区' : groupBy === 'nature' ? '[01] 商品房' : '[01] 管理费';
+    const totals = {
+      monthDue:10000,adjustment:0,yearDue:10000,openingArrears:0,totalDue:10000,
+      paidCurrent:4000,paidYear:0,paidOld:0,prepaid:0,collected:4000,transferred:1000,prepaidBalance:0,
+      yearCollected:5000,oldCollected:0,oldRefunds:0,monthRate:50,yearRate:50,oldRate:0,totalRate:50,
+      yearArrears:5000,oldArrears:0,totalArrears:5000,bookCollected:4000,overpaid:0,recovered:0,monthArrears:5000,
+    };
+    return {groupBy, available:true, totals, rows:[{key:'01',label,...totals}]} as T;
+  }
+
   if (options.url === '/statistics/monthly-report') {
     return monthlyReportResponse() as T;
   }

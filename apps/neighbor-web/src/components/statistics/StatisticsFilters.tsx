@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import Icon from '@/components/Icon';
+import { toast } from '@/components/ui';
 import DateInput from '@/components/DateInput';
 import { dayjs } from '@/lib/format';
 import { groupFeeItems, reportName, type TicketItemsGroup, type ArrearsPrepaidQuery, type FeeCategoryGroup, type FilterDraft, type StatisticsFeeItem, type StatisticsOptions, type StatisticsReportType } from '@/lib/statistics';
@@ -128,7 +129,7 @@ export default function StatisticsFilters({
     && (!dateRequired || (!!draft.paidDateFrom && !!draft.paidDateTo))
     && (reportType !== 'arrears-prepaid' || (!!draft.asOfPeriod && !!draft.paidDateTo))
     && (reportType !== 'assessment' || !!draft.assessmentYear)
-    && (reportType !== 'monthly-report' || !!draft.asOfPeriod)
+    && ((reportType !== 'monthly-report' && reportType !== 'composite-monthly') || !!draft.asOfPeriod)
     && (reportType !== 'fee-nature' || draft.paymentMethods.length > 0);
   const monthValue = draft.asOfPeriod && /^\d{6}$/.test(draft.asOfPeriod)
     ? `${draft.asOfPeriod.slice(0, 4)}-${draft.asOfPeriod.slice(4)}`
@@ -278,7 +279,7 @@ export default function StatisticsFilters({
         ) : null}
 
         <div className="stats-filter-dates">
-          {reportType !== 'arrears-prepaid' && reportType !== 'assessment' && reportType !== 'monthly-report'
+          {reportType !== 'arrears-prepaid' && reportType !== 'assessment' && (reportType !== 'monthly-report' && reportType !== 'composite-monthly')
             && reportType !== 'property-summary' && reportType !== 'owner-ledger' && reportType !== 'building-ledger' ? (
             <>
           <div className="stats-date-range-label">
@@ -497,7 +498,7 @@ export default function StatisticsFilters({
               </div>
               <div className="stats-filter-hint">收款日期范围用于「区间实收」列；统计年月决定历年/当年欠收与当月应收。</div>
             </>
-          ) : reportType === 'monthly-report' ? (
+          ) : (reportType === 'monthly-report' || reportType === 'composite-monthly') ? (
             <>
               <div className="stats-date-range-label">统计条件</div>
               <div className="stats-extra-fields">
@@ -506,7 +507,22 @@ export default function StatisticsFilters({
                   <DateInput type="month" value={monthValue} onChange={(event) => onChange({ asOfPeriod: String(event.target.value || '').replace('-', '') })} />
                 </label>
               </div>
-              <div className="stats-filter-hint">按月输出核心指标；其他分项列等旧系统截图确认后补。</div>
+              {reportType === 'composite-monthly' ? <div className="stats-extra-fields"><label>日常收费统计范围
+                <select className="in" value={draft.compositeGroup ?? 'office'} onChange={e => onChange({ compositeGroup: e.target.value as FilterDraft['compositeGroup'] })}>
+                  <option value="office">按管理处（小区）</option><option value="nature">按性质</option><option value="fee">按项目</option>
+                </select>
+              </label>
+                <label>应收表编号<input className="in" maxLength={40} value={draft.dueFormNo ?? '统01-1表'} onChange={e => onChange({ dueFormNo: e.target.value })} /></label>
+                <label>实收表编号<input className="in" maxLength={40} value={draft.paidFormNo ?? '统01-2表'} onChange={e => onChange({ paidFormNo: e.target.value })} /></label>
+                <button type="button" className="btn sm" onClick={() => {
+                  const numbers = { dueFormNo: draft.dueFormNo?.trim() || '统01-1表', paidFormNo: draft.paidFormNo?.trim() || '统01-2表' };
+                  try {
+                    localStorage.setItem('statistics.compositeFormNumbers', JSON.stringify(numbers));
+                    onChange(numbers);
+                    toast('报表编号已保存到此浏览器');
+                  } catch { toast('此浏览器未能保存报表编号'); }
+                }}>保存编号</button>
+              </div> : <div className="stats-filter-hint">按月输出核心指标；其他分项列等旧系统截图确认后补。</div>}
             </>
           ) : reportType === 'property-summary' ? (
             <div className="stats-filter-hint" data-testid="property-summary-filter-hint">房产汇总只按管理处统计，无需收费项目/房屋性质/日期条件。</div>
@@ -541,7 +557,7 @@ export default function StatisticsFilters({
                 ? '请至少各选一个管理处、收费项目和房屋性质，并选择统计年份。'
                 : reportType === 'collection-analysis'
                   ? '请至少各选一个管理处、收费项目、房屋性质，并填写统计年月与收款日期范围。'
-                  : reportType === 'monthly-report'
+                  : (reportType === 'monthly-report' || reportType === 'composite-monthly')
                     ? '请至少各选一个管理处、收费项目和房屋性质，并选择统计年月。'
                     : isLedger
                       ? '请至少选择一个管理处。'

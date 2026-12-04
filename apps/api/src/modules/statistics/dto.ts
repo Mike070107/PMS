@@ -488,14 +488,10 @@ export class CollectionAnalysisDetailQueryDto {
 }
 
 /** P2-D 收费月报表（核心 9 指标版）。 */
-export class MonthlyReportQueryDto {
+class MonthlyPeriodFilters {
   @IsString({ message: 'asOfPeriod 必填' })
   @Matches(PERIOD_RE, { message: 'asOfPeriod 必须是 YYYYMM' })
   asOfPeriod!: string;
-
-  @IsOptional()
-  @IsIn(MONTHLY_REPORT_GROUP_BYS, { message: 'groupBy 必须是 office' })
-  groupBy?: MonthlyReportGroupBy;
 
   @IsOptional()
   @Transform(({ value }) => toCodeList(value))
@@ -518,6 +514,18 @@ export class MonthlyReportQueryDto {
   @Matches(CODE_RE, { each: true, message: 'natures 不合法' })
   natures?: string[];
 }
+export class MonthlyReportQueryDto extends MonthlyPeriodFilters {
+  @IsOptional()
+  @IsIn(MONTHLY_REPORT_GROUP_BYS, { message: 'groupBy 必须是 office' })
+  groupBy?: MonthlyReportGroupBy;
+}
+
+export class CompositeMonthlyQueryDto extends MonthlyPeriodFilters {
+  @IsOptional()
+  @IsIn(['office', 'nature', 'fee'])
+  groupBy?: 'office' | 'nature' | 'fee';
+}
+
 /** P3-A 房产汇总。 */
 export class PropertySummaryQueryDto {
   @IsOptional()
