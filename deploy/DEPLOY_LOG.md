@@ -8609,3 +8609,18 @@
   - 3084e4c3 feat(access-card): 初始化助手显示密钥并逐卡提示音、编号记录与失败标红
   - e93b1211 feat(access-card): 修正初始化模板并接通发卡节点、离线重试与办理记录时间线
 
+## 2026-12-04 14:10 · api · 6195d85c
+
+- 包：`pms-api-fast-20261204-140350.tar.gz`
+- 提交：6195d85c fix: share the API base without loading cashier login configuration
+- 自上次（9ff42abd）以来上线的相关提交：
+  - d5057de6 feat: let invoice recipients scan to download the verified original
+
+## 2026-12-04 14:16 · web · 6195d85c
+
+- 包：`pms-web-20261204-140350.tar.gz`
+- 提交：6195d85c fix: share the API base without loading cashier login configuration
+- 自上次（9ff42abd）以来上线的相关提交：
+  - 6195d85c fix: share the API base without loading cashier login configuration
+  - d5057de6 feat: let invoice recipients scan to download the verified original
+
