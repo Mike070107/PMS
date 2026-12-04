@@ -23,6 +23,7 @@ import { BaiwangAccounts } from '../src/modules/fees/baiwang-accounts';
 import { BaiwangAccountController } from '../src/modules/fees/baiwang-account.controller';
 import { BaiwangClient } from '../src/modules/fees/baiwang-client';
 import { BaiwangInvoiceController } from '../src/modules/fees/baiwang-invoice.controller';
+import { InvoicePickupController } from '../src/modules/fees/invoice-pickup.controller';
 import { BaiwangInvoiceService } from '../src/modules/fees/baiwang-invoice.service';
 import { CashierInvoiceHistory1797500000001 } from '../src/migrations/1797500000001-CashierInvoiceHistory';
 import { BaiwangInvoiceOrders1797500000000 } from '../src/migrations/1797500000000-BaiwangInvoiceOrders';
@@ -108,6 +109,7 @@ async function main() {
     }
   }
   const secret = randomBytes(48).toString('hex');
+  process.env.JWT_SECRET = secret;
   process.env.BAIWANG_TENANTS=JSON.stringify({1:{loginPhone:'13000000000',sellerTaxId:seller.xsfNsrsbh,issuingEnabled:true,
     catalog:Object.fromEntries(Object.entries(projects).map(([key,spmc])=>[key,{spmc,spmcJc:'*测试服务*'+spmc,spbm:'1000000000000000000',rateBps:100}]))}});
   const json = (data:any) => Response.json(data);
@@ -149,7 +151,7 @@ async function main() {
       default: throw Error('隔离百旺不支持此操作');
     }
   };
-  @Module({imports:[PassportModule],controllers:[BaiwangAccountController,BaiwangInvoiceController,SandboxReceipts],providers:[BaiwangAccounts,{provide:getRepositoryToken(TenantConfig),useValue:accountRepo},BaiwangInvoiceService,BaiwangClient,JwtStrategy,JwtAuthGuard,PermissionsGuard,
+  @Module({imports:[PassportModule],controllers:[BaiwangAccountController,BaiwangInvoiceController,InvoicePickupController,SandboxReceipts],providers:[BaiwangAccounts,{provide:getRepositoryToken(TenantConfig),useValue:accountRepo},BaiwangInvoiceService,BaiwangClient,JwtStrategy,JwtAuthGuard,PermissionsGuard,
     {provide:ConfigService,useValue:new ConfigService({JWT_SECRET:secret})},
     {provide:getRepositoryToken(User),useValue:{findOne:async({where}:any)=>where.id===1?{id:1,tenantId:1,role:'staff',status:'active'}:null}},
     {provide:getRepositoryToken(Tenant),useValue:{findOne:async()=>({enabled:true})}},

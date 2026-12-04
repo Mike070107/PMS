@@ -7,9 +7,11 @@ const {chromium}=require('playwright-core');
 
 test('办理记录按单查看原票；重试保留同一作业，成功回执在刷新后可恢复', {timeout:90000},async()=>{
   const dist=path.resolve(__dirname,'../dist');
+  const entry=await fs.readFile(path.join(dist,'index.html'),'utf8');
+  const base=entry.match(/src="([^"]*?)\/assets\//)?.[1]??'';
   const types={'.js':'application/javascript','.css':'text/css','.html':'text/html','.svg':'image/svg+xml'};
   const server=http.createServer(async(req,res)=>{
-    const pathname=new URL(req.url,'http://localhost').pathname;
+    const pathname=new URL(req.url,'http://localhost').pathname.slice(base.length);
     const file=path.join(dist,pathname.startsWith('/assets/')?pathname.slice(1):'index.html');
     try {const data=await fs.readFile(file);res.writeHead(200,{'Content-Type':types[path.extname(file)]||'application/octet-stream'});res.end(data)}
     catch{res.writeHead(404);res.end()}
@@ -22,7 +24,7 @@ test('办理记录按单查看原票；重试保留同一作业，成功回执�
     const user={id:1,tenantId:1,name:'隔离收银员'};
     const access={scopeAll:true,pages:{business:{view:true,edit:true}}};
     const token='isolated.'+Buffer.from(JSON.stringify({exp:Math.floor(Date.now()/1000)+600})).toString('base64url')+'.local';
-    const jobs=[];let writes=0,reads=0;
+    const jobs=[];let writes=0,reads=0,offers=0;
     const original=await fs.readFile(path.resolve(__dirname,'../../api/test/fixtures/baiwang-synthetic.pdf'));
     await page.route('**/*',async route=>{
       const request=route.request(),url=new URL(request.url());
@@ -48,10 +50,12 @@ test('办理记录按单查看原票；重试保留同一作业，成功回执�
         if(++reads===1)return route.fulfill({status:503,json:{message:'原票暂不可用'}});
         return route.fulfill({contentType:'application/pdf',body:original});
       }
+      if(url.pathname.endsWith('/cashier/81/pickup') && ++offers===1)return route.fulfill({status:503,json:{message:'隔离原票暂不可用'}});
+      if(url.pathname.endsWith('/cashier/81/pickup'))return route.fulfill({json:{number:'10000000000000000001',buyer:'隔离物业客户',amountCents:3000,token:'isolated',expiresAt:Date.now()+3600000}});
       if(url.pathname.includes('/fees/baiwang'))writes++;
       return route.fulfill({json:[]});
     });
-    await page.goto(origin+'/login?login=password&next=/records');
+    await page.goto(origin+base+'/login?login=password&next=/records');
     await page.getByPlaceholder('手机号 / 登录账号').fill('test');
     await page.getByPlaceholder('密码',{exact:true}).fill('test');
     await page.getByPlaceholder('密码',{exact:true}).press('Enter');
@@ -72,6 +76,16 @@ test('办理记录按单查看原票；重试保留同一作业，成功回执�
     await progress.getByText(/本次合并收款 12 笔/).waitFor();
     assert.match(await progress.innerText(),/MIS 销账开始写入/);
     assert.match(await progress.innerText(),/发起百旺开票调用/);
+    const showCode=progress.getByRole('button',{name:'展示下载二维码'});
+    await showCode.click();
+    const code=page.getByRole('dialog',{name:'发票下载二维码'});
+    await code.getByRole('alert').waitFor();
+    await code.getByRole('button',{name:'重新展码'}).click();
+    await code.getByText('隔离物业客户').waitFor();
+    assert.ok(await code.locator('canvas').isVisible());
+    assert.equal(jobs.length,0);
+    await page.keyboard.press('Escape');
+    assert.ok(await showCode.evaluate(el=>el===document.activeElement));
     await progress.getByRole('button',{name:'查看原票及补打'}).click();
     await page.getByRole('button',{name:'重新读取原票'}).click();
     const dialog=page.getByRole('dialog',{name:'发票原件'});
@@ -84,6 +98,12 @@ test('办理记录按单查看原票；重试保留同一作业，成功回执�
     const confirm=dialog.getByRole('button',{name:'确认补打一份'});
     await page.setViewportSize({width:360,height:540});
     assert.ok((await dialog.boundingBox()).width<=360);
+    await dialog.getByRole('button',{name:'展示下载二维码'}).click();
+    await code.getByText('¥ 30.00').waitFor();
+    await code.getByRole('button',{name:'保存二维码'}).scrollIntoViewIfNeeded();
+    assert.ok((await code.boundingBox()).width<=360);
+    await page.keyboard.press('Escape');
+    assert.ok(await dialog.isVisible());
     await confirm.click();
     await page.getByText(/本机打印服务未返回回执/).waitFor();
     await confirm.click();

@@ -9,6 +9,8 @@ import { PGlite } from '@electric-sql/pglite';
 import { DataSource } from 'typeorm';
 import { FeesService } from './fees.service';
 import { BaiwangClient } from './baiwang-client';
+import { readPickup, issuePickup } from './invoice-pickup';
+import { InvoicePickupController } from './invoice-pickup.controller';
 import { BaiwangInvoiceController } from './baiwang-invoice.controller';
 import { BaiwangInvoiceService } from './baiwang-invoice.service';
 import { CashierInvoiceHistory1797500000001 } from '../../migrations/1797500000001-CashierInvoiceHistory';
@@ -28,7 +30,7 @@ test('PMS HTTP 短信登录、收费预览、并发确认、断线回查、原�
   const fees = Object.assign(Object.create(FeesService.prototype),{billRepo:repo});
   const source = {query,manager:{query,findOne:async (_:unknown,{where}:any)=>where.id===81&&where.tenantId===1?{id:81,tenantId:1,communityId:10,serviceType:'mis_property'}:null},transaction:(fn: Function) => db.transaction(tx => fn({
     query:async (sql: string,p?: any[]) => (await tx.query(sql,p)).rows,getRepository:()=>repo}))};
-  @Module({controllers:[BaiwangInvoiceController],providers:[BaiwangInvoiceService,BaiwangClient,JwtAuthGuard,PermissionsGuard,
+  @Module({controllers:[BaiwangInvoiceController,InvoicePickupController],providers:[BaiwangInvoiceService,BaiwangClient,JwtAuthGuard,PermissionsGuard,
     {provide:FeesService,useValue:fees},{provide:DataSource,useValue:source},
     {provide:AccessService,useValue:{hasAnyPermission:AccessService.prototype.hasAnyPermission,hasPermission:AccessService.prototype.hasPermission}}]})
   class Suite {}
@@ -81,7 +83,11 @@ test('PMS HTTP 短信登录、收费预览、并发确认、断线回查、原�
   const post = (action: string, data: any={}, headers={}) => fetch(host+'/fees/baiwang/'+action,{
     method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(data)});
   const base = 'receipts/TEST/';
+  const oldSecret = process.env.JWT_SECRET;
+  process.env.JWT_SECRET = 'isolated-invoice-http-test-signing-secret';
   try {
+    const timed = issuePickup(1,81,number);
+    assert.equal(readPickup(timed.token,timed.expiresAt),null);
     assert.equal((await post('connection/login',{code:'123456'})).status,400);
     assert.equal((await post('connection/sms',{}, {'x-edit':'no'})).status,403);
     assert.equal((await post('connection/sms')).status,201);
@@ -137,9 +143,26 @@ test('PMS HTTP 短信登录、收费预览、并发确认、断线回查、原�
     assert.equal((await recordPdf({'x-records':'yes','x-area':'other'})).status,404);
     assert.equal((await recordPdf({'x-records':'yes','x-tenant':'2'})).status,404);
     assert.equal((await recordPdf({})).status,403);
+    const share = (headers: Record<string,string>) => post('cashier/81/pickup',{}, {'x-edit':'no',...headers});
+    assert.equal((await share({'x-records':'yes','x-area':'other'})).status,404);
+    assert.equal((await share({})).status,403);
+    assert.equal((await share({'x-records':'yes','x-tenant':'2'})).status,404);
+    const offer = await share({'x-records':'yes'});
+    assert.equal(offer.status,201);
+    const pickup = await offer.json() as {token:string; number:string; buyer:string; amountCents:number};
+    assert.deepEqual([pickup.number,pickup.buyer,pickup.amountCents],[number,buyer.name,3000]);
+    const download = (token:string) => post('pickup/pdf',{token});
+    const received = await download(pickup.token);
+    assert.equal(received.headers.get('content-type'),'application/pdf');
+    assert.match(received.headers.get('content-disposition')||'',/attachment/);
+    assert.deepEqual(Buffer.from(await received.arrayBuffer()),sample);
+    assert.equal((await download(pickup.token+'x')).status,404);
+    await query("UPDATE baiwang_invoice_orders SET invoice_no='20000000000000000002' WHERE receipt_no='@cashier:81'");
+    assert.equal((await download(pickup.token)).status,404);
     assert.equal((await post('cashier/81/confirm',body,{'x-edit':'no','x-records':'yes'})).status,403);
     assert.equal(writes,2);
   } finally {
+    if (oldSecret === undefined) delete process.env.JWT_SECRET; else process.env.JWT_SECRET = oldSecret;
     global.fetch = originalFetch;
     if (old === undefined) delete process.env.BAIWANG_TENANTS; else process.env.BAIWANG_TENANTS = old;
     await app.close();

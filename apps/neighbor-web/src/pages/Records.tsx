@@ -1,3 +1,4 @@
+import InvoicePickup from '@/components/cashier/InvoicePickup';
 import RecordInvoice from '@/components/cashier/RecordInvoice';
 import ParkingRequestRows from '@/components/cashier/ParkingRequestRows';
 import { formatBeijingDateTime } from '@pms/shared-types';
@@ -244,7 +245,7 @@ export default function Records(){
       {t.detail?.mis&&<p>本次合并收款 {t.detail.mis.bills.length} 笔 · 实收 {money(t.amountCents/100)}{t.detail.mis.receiptNo&&' · MIS 凭证 '+t.detail.mis.receiptNo}</p>}
       {t.detail?.mis&&<p>{t.detail.mis.project} MIS 销账 · {syncLabel(t.externalSyncStatus)}{t.detail.mis.error&&' · '+t.detail.mis.error}</p>}
       <ol>{recordEvents(t).map((event,i)=><li key={event.label+i}><time>{formatBeijingDateTime(event.at,'YYYY-MM-DD HH:mm:ss')}</time> · {event.label}</li>)}</ol>
-      {t.invoiceState==='issued'&&t.invoiceNumber&&<p>发票号码 {t.invoiceNumber} <button type="button" className="btn sm" onClick={()=>setInvoice({row:t,scope:key})}>查看原票及补打</button></p>}
+      {t.invoiceState==='issued'&&t.invoiceNumber&&<p>发票号码 {t.invoiceNumber} <button type="button" className="btn sm" onClick={()=>setInvoice({row:t,scope:key})}>查看原票及补打</button> <InvoicePickup id={t.id} number={t.invoiceNumber}/></p>}
       {t.invoiceState&&t.invoiceState!=='issued'&&(t.serviceType==='access_card'?session.access?.pages?.business?.edit||session.access?.isTenantAdmin||session.access?.isPlatformAdmin:canEditFees)&&<button className="btn sm" disabled={checking!==null} onClick={()=>void checkInvoice(t)}>{checking===t.id?'正在回查…':'回查百旺开票结果'}</button>}
       {t.invoiceState&&!t.invoiceSubmitAt&&<p className="muted">未记录百旺调用时间。</p>}
       {t.detail?.mis&&!t.detail.mis.startedAt&&!t.detail.mis.writeStartedAt&&<p className="muted">暂无 MIS 执行时间。</p>}
@@ -329,6 +330,7 @@ export default function Records(){
       <td className="nw"><div className="rec-actions">
        <button type="button" className="btn sm rec-detail-btn" aria-expanded={open} onClick={(e)=>{e.stopPropagation();toggle(t.id)}}>{open?'收起':'详情'}</button>
        {t.invoiceState==='issued'&&t.invoiceNumber&&<button type="button" className="btn sm" onClick={e=>{e.stopPropagation();setInvoice({row:t,scope:key})}}>查看发票</button>}
+       {t.invoiceState==='issued'&&t.invoiceNumber&&<InvoicePickup id={t.id} number={t.invoiceNumber}/>}
        {canEditFees&&t.canReverse&&<button type="button" className="btn sm rec-reverse-btn" onClick={e=>{e.stopPropagation();setReverseNotice('');setReverseTarget(t);}}>红冲</button>}
       </div></td>
      </tr>,

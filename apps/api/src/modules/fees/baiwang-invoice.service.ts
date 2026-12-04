@@ -6,6 +6,7 @@ import { ResolvedAccess } from '../access/access.service';
 import { FeesService } from './fees.service';
 import { BaiwangClient } from './baiwang-client';
 import { buildOrdinaryInvoice, InvoiceBuyer, Seller } from './baiwang-invoice';
+import { issuePickup, readPickup } from './invoice-pickup';
 import { fetchOriginal } from './baiwang-original';
 import { BusinessTransaction } from '../../entities/business-transaction.entity';
 import { scopeCommunityIds } from '../access/scope.util';
@@ -24,7 +25,7 @@ export function invoiceTenant(user: AuthUser) {
   return user.tenantId;
 }
 interface Order {
-  receipt_no: string; vendor_id: string; draft_hash: string; state: string; invoice_no: string | null;
+  archived: boolean; receipt_no: string; vendor_id: string; draft_hash: string; state: string; invoice_no: string | null;
   issue_day: string | null; amount_cents: string; buyer: string; buyer_tax_id: string; seller_tax_id: string;
 }
 function status(row: Order) {
@@ -113,7 +114,7 @@ export class BaiwangInvoiceService {
     return draft;
   }
   private async row(tenant: number,receipt: string,em = this.db.manager): Promise<Order | undefined> {
-    return (await em.query('SELECT receipt_no,vendor_id,draft_hash,state,invoice_no,issue_day,amount_cents,buyer,buyer_tax_id,seller_tax_id FROM baiwang_invoice_orders WHERE tenant_id=$1 AND receipt_no=$2',[tenant,receipt]))[0];
+    return (await em.query('SELECT (original_pdf IS NOT NULL) AS archived,receipt_no,vendor_id,draft_hash,state,invoice_no,issue_day,amount_cents,buyer,buyer_tax_id,seller_tax_id FROM baiwang_invoice_orders WHERE tenant_id=$1 AND receipt_no=$2',[tenant,receipt]))[0];
   }
   async confirm(source: Source,buyer: InvoiceBuyer,hash: string,user: AuthUser,access: ResolvedAccess) {
     const tenant = invoiceTenant(user);
@@ -186,6 +187,25 @@ export class BaiwangInvoiceService {
     });
     return status((await this.row(tenant,receipt))!);
   }
+  async pickup(id: number, user: AuthUser, access: ResolvedAccess) {
+    const {tenant,row} = await this.authorized(id,user,access,true);
+    if (row.state !== 'issued' || !row.invoice_no) throw new BadRequestException('发票尚未开具');
+    if (!row.archived) {
+      const pdf = await this.original(id,user,access);
+      if (pdf.number !== row.invoice_no) throw new ConflictException('办理单关联发票已变化');
+    }
+    return {...issuePickup(tenant,id,row.invoice_no), number:row.invoice_no, buyer:row.buyer, amountCents:Number(row.amount_cents)};
+  }
+
+  async pickupPdf(token: unknown) {
+    const claim = readPickup(token);
+    if (!claim) return null;
+    const [row] = await this.db.query(`SELECT original_pdf FROM baiwang_invoice_orders
+      WHERE tenant_id=$1 AND receipt_no=$2 AND invoice_no=$3 AND state='issued' AND original_pdf IS NOT NULL`,
+    [claim.tenant,receiptKey(claim.id),claim.number]);
+    return row ? {number:claim.number,bytes:Buffer.from(row.original_pdf)} : null;
+  }
+
   async original(receipt: Source,user: AuthUser,access: ResolvedAccess) {
     const {tenant,row} = await this.authorized(receipt,user,access,true);
     if (row.state !== 'issued' || !row.invoice_no || !row.issue_day) throw new BadRequestException('请先回查已开具的发票号码');

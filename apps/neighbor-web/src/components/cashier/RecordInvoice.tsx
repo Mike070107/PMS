@@ -1,5 +1,6 @@
 import {useEffect, useRef, useState} from 'react';
 import {request} from '@pms/api-client';
+import InvoicePickup from './InvoicePickup';
 import './record-invoice.css';
 
 type Attempt = {id:string; receipt?:string};
@@ -65,7 +66,7 @@ export default function RecordInvoice({id,txnNo,number,tenant,canPrint,onClose}:
   return <dialog className="rec-invoice" ref={dialog} aria-labelledby="rec-invoice-title"
     onCancel={e=>{e.preventDefault();if(!running.current)onClose()}}>
     <header><h2 id="rec-invoice-title">发票原件</h2><button type="button" className="btn" disabled={busy} onClick={onClose}>关闭</button></header>
-    <div className="rec-invoice-meta"><span>办理单号 {txnNo}</span><span>发票号码 {number}</span></div>
+    <div className="rec-invoice-meta"><span>办理单号 {txnNo}</span><span>发票号码 {number}</span><InvoicePickup id={id} number={number}/></div>
     {loading&&<p role="status">正在读取本单原票…</p>}
     {pdf&&<iframe src={pdf.url+'#toolbar=0'} title="发票原件 PDF"/>}
     {error&&<p role="alert">{error} {!loading&&!pdf&&<button className="btn" onClick={()=>setRetry(v=>v+1)}>重新读取原票</button>}</p>}

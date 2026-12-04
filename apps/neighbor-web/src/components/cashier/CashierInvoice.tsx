@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {request} from '@pms/api-client';
 import {can} from '@/lib/perm';
+import InvoicePickup from './InvoicePickup';
 import './cashier-invoice.css';
 
 interface Buyer {kind:'person'|'company';name:string;taxId:string;email:string;phone:string;address:string;telephone:string;bank:string;account:string}
@@ -201,6 +202,6 @@ export default function CashierInvoice({id,scope,onClose}:{id:number;scope:strin
       <fieldset><legend>发票推送</legend><div className="ci-grid">{input('phone','手机',11)}{input('email','邮箱',85)}</div></fieldset></>:!message&&<p>正在读取收费记录…</p>}
       <p role="status">{message}</p>{message&&loginPanel}</main><footer><button className="btn" onClick={onClose}>取消</button>{message&&<button className="btn" onClick={()=>setRetry(v=>v+1)}>重新读取</button>}
       <label className="ci-check"><input type="checkbox" checked={print} onChange={e=>setPrint(e.target.checked)}/>打印</label><button className="btn p" disabled={!info||busy||(!draft&&!Object.keys(validate(buyer)).length)} onClick={()=>void run(true)}>确认开票</button></footer></>:
-    <><main>{issued&&<p>发票号码　<b>{issued}</b></p>}<p role="status">{message}</p>{!busy&&!finished&&loginPanel}{pdf&&<a href={pdf} target="_blank" rel="noreferrer">查看原票 PDF</a>}</main><footer>{!busy&&!finished&&<button className="btn p" onClick={()=>void run(false)}>继续办理原单</button>}<button className="btn" disabled={busy} onClick={onClose}>关闭</button></footer></>}
+    <><main>{issued&&<><p>发票号码　<b>{issued}</b></p><InvoicePickup id={id} number={issued}/></>}<p role="status">{message}</p>{!busy&&!finished&&loginPanel}{pdf&&<a href={pdf} target="_blank" rel="noreferrer">查看原票 PDF</a>}</main><footer>{!busy&&!finished&&<button className="btn p" onClick={()=>void run(false)}>继续办理原单</button>}<button className="btn" disabled={busy} onClick={onClose}>关闭</button></footer></>}
   </dialog>;
 }

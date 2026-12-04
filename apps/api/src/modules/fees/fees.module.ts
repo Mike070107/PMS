@@ -9,6 +9,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { Building, Community, FeeBill, FeeStandard, House, TenantConfig, User } from '../../entities';
 import { FeesController } from './fees.controller';
 import { FeesService } from './fees.service';
+import { InvoicePickupController } from './invoice-pickup.controller';
 import { BaiwangInvoiceController } from './baiwang-invoice.controller';
 import { BaiwangInvoiceService } from './baiwang-invoice.service';
 import { BaiwangAccountController } from './baiwang-account.controller';
@@ -33,7 +34,7 @@ import { MisCollectionBatch } from '../../entities/mis-collection-batch.entity';
   imports: [AccessCardIssuanceModule, AccessModule, SettingsModule,
     TypeOrmModule.forFeature([MisCollectionPromise, MisCollectionHold, MisCollectionEvent, MisCollectionPrint, BusinessTransaction, MisCollectionBatch, FeeBill, FeeStandard, House, Building, Community, User, TenantConfig]),
   ],
-  controllers: [BaiwangAccountController, BaiwangInvoiceController, ParkingRequestController, ReceiptPrintersController, ReceiptPrintAgentController, ScreenSettingsController, FeesController, FeeTemplatesController, MisPostingController],
+  controllers: [InvoicePickupController, BaiwangAccountController, BaiwangInvoiceController, ParkingRequestController, ReceiptPrintersController, ReceiptPrintAgentController, ScreenSettingsController, FeesController, FeeTemplatesController, MisPostingController],
   providers: [BaiwangAccounts, BaiwangInvoiceService, BaiwangClient, ParkingRequestService, FeesService, FeeTemplatesService, MisFeesService, MisCollectionSmsService, MisPostingService, MisPostingConnector, MisMirrorService, CollectionTargetsService, ScreenSettingsService, { provide: 'MIS_POSTING_CONNECTOR', useExisting: MisPostingConnector }],
   exports: [MisMirrorService],
 })

@@ -1,0 +1,16 @@
+.invoice-pickup{box-sizing:border-box;width:min(490px,calc(100vw - 24px));max-width:none;max-height:calc(100dvh - 24px);padding:0;border:1px solid #d6e3e1;border-radius:14px;background:white;color:#223c3d;box-shadow:0 20px 70px #0a272d45;overflow:auto;overscroll-behavior:contain}
+.invoice-pickup::backdrop{background:rgba(21,44,49,.48);backdrop-filter:blur(6px)}
+.ip-head{display:flex;justify-content:space-between;align-items:center;padding:8px 12px 8px 22px;border-bottom:1px solid #e1eae8}
+.ip-head strong{font-size:16px}.ip-head button{border:0;background:white;color:#415958;font-size:24px;width:42px;height:42px;border-radius:6px;cursor:pointer}
+.ip-body{padding:16px clamp(14px,5vw,32px) 20px;text-align:center}
+.ip-body h2{margin:0 0 6px;display:flex;align-items:center;justify-content:center;gap:14px;font-size:23px;color:#087876}
+.ip-body h2::before,.ip-body h2::after{content:"";width:36px;height:2px;background:linear-gradient(90deg,transparent,#30aead)}
+.ip-body h2::after{transform:rotate(180deg)}
+.ip-code{box-sizing:border-box;width:min(100%,386px,62dvh);margin:auto;padding:8%;background:#fff;line-height:0}
+.ip-code>div{width:100%!important;height:auto!important;aspect-ratio:1;padding:0!important;border-radius:0}.ip-code canvas{width:100%!important;height:auto!important;image-rendering:pixelated}
+.ip-help{margin:0;color:#355854;font-size:15px}
+.ip-body dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 18px;border-block:1px solid #dfebe8;margin:16px 0 8px;padding:12px 0;text-align:left;font-size:14px}
+.ip-body dt{color:#576b68}.ip-body dd{margin:0;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}.ip-amount{color:#ac382e;font-weight:700}
+.ip-until{font-size:12px;color:#526964;margin:8px 0}.ip-action{border:1px solid #168582;background:#fff;color:#096c69;border-radius:6px;min-height:40px;padding:0 18px;font:inherit;cursor:pointer}
+.invoice-pickup button:focus-visible{outline:3px solid #138eaa;outline-offset:2px}
+@media(max-height:620px){.ip-body{padding-block:10px}.ip-code{width:min(100%,max(220px,48dvh));padding:18px}.ip-body dl{margin-top:10px}.ip-head button{height:36px}}

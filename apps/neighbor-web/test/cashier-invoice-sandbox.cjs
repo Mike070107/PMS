@@ -8,7 +8,7 @@ const {createInterface} = require('node:readline');
 const esbuild = require('node:module').createRequire(require.resolve('vite'))('esbuild');
 const root = path.resolve(__dirname,'../../..'), app=path.join(root,'apps/neighbor-web');
 const accountTest=process.env.BAIWANG_EMPTY_TEST_ACCOUNT==='1';
-const port=accountTest?18760:18758, origin='http://127.0.0.1:'+port;
+const port=Number(process.env.CASHIER_SANDBOX_PORT)||(accountTest?18760:18758), origin='http://127.0.0.1:'+port;
 const names={'01':'物业管理费','04':'泊位费','14':'车辆管理费'};
 const bills=Object.entries(names).flatMap(([code,name])=>Array.from({length:12},(_,i)=>({
   id:String(Number(code)*100+i+1),feeCode:code,feeName:name,period:'2026'+String(i+1).padStart(2,'0'),
@@ -21,7 +21,7 @@ async function main(){
       '@pms/shared-types':path.join(root,'packages/shared-types/src/index.ts')},
     define:{'import.meta.env':'{}','process.env.NODE_ENV':'"production"','import.meta.env.BASE_URL':'"/"','import.meta.env.VITE_API_BASE_URL':'"/api/v1"'}});
   const assets=Object.fromEntries(output.outputFiles.map(f=>['/'+path.basename(f.path),f.contents]));
-  const data=path.join(process.env.LOCALAPPDATA,'PMS','CashierInvoiceSandbox');
+  const data=process.env.BAIWANG_SANDBOX_DATA||path.join(process.env.LOCALAPPDATA,'PMS','CashierInvoiceSandbox');
   fs.mkdirSync(data,{recursive:true});
   const child=spawn(process.execPath,['-r','ts-node/register/transpile-only','test/baiwang-workbench-sandbox.ts'],{
     cwd:path.join(root,'apps/api'),env:{...process.env,BAIWANG_SANDBOX_DATA:data},stdio:['pipe','pipe','inherit'],windowsHide:true});
@@ -36,12 +36,19 @@ async function main(){
   const server=http.createServer(async(req,res)=>{
     const json=(status,obj)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(obj))};
     try{
-      if(req.headers.host!=='127.0.0.1:'+port || (['POST','PUT'].includes(req.method) && req.headers.origin!==origin))return json(403,{});
       const u=new URL(req.url,origin), p=u.pathname.replace(/^\/api\/v1/,'');
+      if(req.headers.host!=='127.0.0.1:'+port || (p!=='/fees/baiwang/pickup/pdf' && ['POST','PUT'].includes(req.method) && req.headers.origin!==origin))return json(403,{});
       if(req.method==='GET'&&assets[p]){res.setHeader('Content-Type',p.endsWith('js')?'text/javascript':'text/css');return res.end(assets[p])}
       if(req.method==='GET'&&['/','/invoice-account','/cashier'].includes(p)){res.setHeader('Content-Type','text/html;charset=utf-8');return res.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/cashier.css"><div id="root"></div><script type="module" src="/cashier.js"></script></html>')}
       let body='';for await(const buf of req){body+=buf;if(body.length>16384)return json(413,{})}
-      if(['/fees/baiwang/account','/fees/baiwang/connection/sms','/fees/baiwang/connection/login','/fees/baiwang/availability'].includes(p)||/^\/fees\/baiwang\/cashier\/\d+(\/(preview|confirm|reconcile|original\.pdf|customers))?$/.test(p)){
+      if(p==='/fees/baiwang/pickup'||p==='/fees/baiwang/pickup/pdf'){
+        const r=await fetch(api+p,{method:req.method,headers:{'Content-Type':req.headers['content-type']||'text/plain'},body:body||undefined});
+        for(const key of ['content-type','content-disposition','cache-control','content-security-policy','referrer-policy']){
+          if(r.headers.has(key))res.setHeader(key,r.headers.get(key));
+        }
+        res.statusCode=r.status;return res.end(Buffer.from(await r.arrayBuffer()));
+      }
+      if(['/fees/baiwang/account','/fees/baiwang/connection/sms','/fees/baiwang/connection/login','/fees/baiwang/availability'].includes(p)||/^\/fees\/baiwang\/cashier\/\d+(\/(preview|confirm|reconcile|original\.pdf|customers|pickup))?$/.test(p)){
         const r=await backend(p+u.search,req.method,body||undefined);
         res.writeHead(r.status,{'Content-Type':r.headers.get('Content-Type'),'Cache-Control':'no-store'});return res.end(Buffer.from(await r.arrayBuffer()));
       }
