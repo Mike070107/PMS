@@ -317,6 +317,7 @@ export default function HouseAddressPicker(props: {
       <Cascader
         id={id}
         className="house-address-picker-control"
+        transitionName=""
         popupClassName="house-address-picker-popup"
         options={options}
         value={selectedValue}

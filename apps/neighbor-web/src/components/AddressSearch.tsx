@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { addressSearchKey, type AddressCommunity } from '@pms/shared-types';
 import HouseAddressPicker, { type PickedAddress } from '@/components/HouseAddressPicker';
 
 /** List filtering is text-first; address selection uses the same production Cascader. */
-export default function AddressSearch({ communities, value, onChange, placeholder, width = 360, live = true, onTextChange }: {
+export default function AddressSearch({ communities, value, onChange, placeholder, width = 360, live = true, onTextChange, renderSubmit }: {
   communities: AddressCommunity[];
   value: string;
   onChange: (text: string) => void;
+  renderSubmit?: (submit: () => void) => ReactNode;
   placeholder?: string;
   width?: number;
   live?: boolean;
@@ -42,12 +43,13 @@ export default function AddressSearch({ communities, value, onChange, placeholde
     setEditing(false); setText(next); onTextChange?.(next); emit(next, true);
     if (!picked) setPath([]);
   };
-  return <div className="addr-search" style={{ width, maxWidth: '100%' }}>
+  const submit = () => { setOpen(false); emit(text, true); };
+  return <><div className="addr-search" style={{ width, maxWidth: '100%' }}>
     <HouseAddressPicker communities={communities} value={path} onChange={setPath}
       open={open} onOpenChange={setOpen} remoteSearchFeedback={!live}
       searchText={editing ? text : ''} displayText={text} selectionLevel="all" showCopy={false}
       placeholder={placeholder ?? '198/20、一期20号601、电话、单号…'}
       onSearchText={next => { setEditing(true); cancel(); setText(next); setPath([]); onTextChange?.(next); }}
-      onSubmitText={() => { setOpen(false); emit(text, true); }} onPicked={pick} />
-  </div>;
+      onSubmitText={submit} onPicked={pick} />
+  </div>{renderSubmit ? renderSubmit(submit) : null}</>;
 }

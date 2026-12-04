@@ -58,7 +58,6 @@ input,select,textarea{font:inherit;color:inherit}
 .pm-opt{display:flex;flex-direction:column;align-items:center;gap:9px;padding:13px 8px 10px;min-width:0;border:2px solid var(--line);border-radius:16px;background:var(--surface);cursor:pointer;transition:.12s}
 .pm-opt:hover{background:var(--sunken)}
 .pm-opt.on{border-color:var(--acc);background:var(--acc-w)}
-.pm-ic{width:52px;height:52px;border-radius:16px;display:grid;place-items:center;color:#fff;box-shadow:0 2px 7px rgba(0,0,0,.14)}
 .pm-opt b{font-size:14.5px;color:var(--ink);font-weight:600}
 .pm-opt.on b{color:var(--acc-t)}
 .pm-other{margin-top:14px;max-width:460px}

@@ -7,6 +7,13 @@ import {createPreferenceStore,DEFAULT_PREFERENCES,preferenceKey,THEMES,themeToke
 import '@/styles/ui-preferences.css';
 type UiContext=PreferenceSnapshot&{palette:typeof THEMES[number];update:(patch:Partial<UiPreferences>)=>Promise<boolean>;reload:()=>Promise<void>};
 const Context=createContext<UiContext|null>(null);
+const motionPreference = () => window.matchMedia('(prefers-reduced-motion: reduce)');
+function subscribeMotion(notify: () => void) {
+  const media = motionPreference();
+  media.addEventListener('change', notify);
+  return () => media.removeEventListener('change', notify);
+}
+const reducedMotionEnabled = () => motionPreference().matches;
 function PreferenceSession({identity,loggedIn,children}:{identity:string;loggedIn:boolean;children:ReactNode}){
  const store=useMemo(()=>{
   let storage:Storage|null=null;try{storage=window.localStorage}catch{/* 隐私模式可只使用服务器 */}
@@ -15,6 +22,7 @@ function PreferenceSession({identity,loggedIn,children}:{identity:string;loggedI
    save:patch=>request<UiPreferences>({url:'/auth/ui-preferences',method:'PATCH',data:patch}),
   });
  },[identity,loggedIn]);
+ const reduceMotion=useSyncExternalStore(subscribeMotion,reducedMotionEnabled,()=>false);
  const snapshot=useSyncExternalStore(store.subscribe,store.getSnapshot,store.getSnapshot);
  const palette=THEMES.find(t=>t.id===snapshot.preferences.theme)??THEMES[0];
  useLayoutEffect(()=>{
@@ -22,7 +30,7 @@ function PreferenceSession({identity,loggedIn,children}:{identity:string;loggedI
   for(const [key,value] of Object.entries(themeTokens(palette)))root.style.setProperty(key,value);
  },[palette]);
  useEffect(()=>{void store.start();return()=>store.dispose()},[store]);
- return <Context.Provider value={{...snapshot,palette,update:store.update,reload:store.start}}><ConfigProvider locale={zhCN} theme={{token:{colorPrimary:palette.primary,fontSize:16,controlHeight:44,borderRadius:8},components:{DatePicker:{cellWidth:38,cellHeight:36,textHeight:36,borderRadiusLG:12,zIndexPopup:2200}}}}>{children}</ConfigProvider></Context.Provider>;
+ return <Context.Provider value={{...snapshot,palette,update:store.update,reload:store.start}}><ConfigProvider locale={zhCN} theme={{token:{motion:!reduceMotion,colorPrimary:palette.primary,fontSize:16,controlHeight:44,borderRadius:8},components:{DatePicker:{cellWidth:38,cellHeight:36,textHeight:36,borderRadiusLG:12,zIndexPopup:2200}}}}>{children}</ConfigProvider></Context.Provider>;
 }
 export default function UiPreferencesProvider({children}:{children:ReactNode}){
  const session=useSession(),identity=preferenceKey(session.user);

@@ -221,9 +221,9 @@ export default function Vehicles() {
       <div className="hsearch" style={{ display: 'flex', gap: 10, marginBottom: 16 }}>
         <AddressSearch communities={communities} value={term} width={520} live={false}
           placeholder="198/20/601、一期20号601、姓名、电话、车牌，回车查询"
+          renderSubmit={submit => <Btn kind="p" size="lg" disabled={polling} onClick={submit}>{polling ? '现场库查询中…' : '查询'}</Btn>}
           onTextChange={setTerm}
           onChange={(text) => { setTerm(text); if (text) void search(text); }} />
-        <Btn kind="p" size="lg" disabled={polling} onClick={() => void search()}>{polling ? '现场库查询中…' : '查询'}</Btn>
       </div>
 
           {!query && !polling ? (

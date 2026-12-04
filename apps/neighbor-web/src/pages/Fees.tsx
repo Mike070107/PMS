@@ -1,5 +1,5 @@
 import { dedupeAddressText, formatBeijingDateTime } from '@pms/shared-types';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { request } from '@pms/api-client';
 import Icon from '@/components/Icon';
 import { Loading, Sheet, toast } from '@/components/ui';
@@ -29,7 +29,7 @@ const statusOf = (r: BillRow) => {
   return STATUS[r.status] ?? { text: r.status || '—', tone: 'mute' };
 };
 const place = (r: BillRow) => dedupeAddressText([r.communityName, r.lane ? `${r.lane}弄` : '', r.buildingNo ? `${r.buildingNo}号` : '', r.roomNo || ''].filter(Boolean).join(' '));
-const PAGE = 30;
+
 
 /**
  * 收费流水：按实收时间列出物业费/泊位费/停车/门禁的每一笔，点开看详情，
@@ -42,29 +42,44 @@ export default function Fees(){
 }
 function LocalFees() {
   const [q, setQ] = useState('');
+  const [keyword, setKeyword] = useState('');
+  const [revision, setRevision] = useState(0);
+  const refresh = () => setRevision(value => value + 1);
   const [status, setStatus] = useState<'' | 'paid' | 'unpaid' | 'refunded'>('');
+  const [pageSize, setPageSize] = useState(10);
   const [page, setPage] = useState(1);
   const [rows, setRows] = useState<BillRow[] | null>(null);
   const [total, setTotal] = useState(0);
   const [err, setErr] = useState('');
   const [active, setActive] = useState<BillRow | null>(null);
 
-  const load = useCallback(async () => {
-    setRows(null); setErr('');
-    try {
-      const r = await request<{ rows: BillRow[]; total: number }>({
-        url: '/fees/bills',
-        query: { q: q.trim() || undefined, status: status || undefined, page, pageSize: PAGE },
-      });
-      setRows(r?.rows ?? []); setTotal(r?.total ?? 0);
-    } catch (e) {
-      setRows([]); setErr(e instanceof Error ? e.message : '加载失败');
+  const submit = () => {
+    setKeyword(q.trim());
+    setPage(1);
+    refresh();
+  };
+
+  useEffect(() => {
+    let current = true;
+    async function load() {
+      setRows(null); setErr('');
+      try {
+        const r = await request<{ rows: BillRow[]; total: number }>({
+          url: '/fees/bills',
+          query: { q: keyword || undefined, status: status || undefined, page, pageSize },
+        });
+        if (!current) return;
+        setRows(r?.rows ?? []); setTotal(r?.total ?? 0);
+      } catch (e) {
+        if (!current) return;
+        setRows([]); setErr(e instanceof Error ? e.message : '加载失败');
+      }
     }
-  }, [q, status, page]);
+    void load();
+    return () => { current = false; };
+  }, [keyword, status, page, pageSize, revision]);
 
-  useEffect(() => { void load(); }, [load]);
-
-  const pages = Math.max(1, Math.ceil(total / PAGE));
+  const pages = Math.max(1, Math.ceil(total / pageSize));
   const collected = useMemo(() => (rows ?? []).filter((r) => r.status === 'paid' && !r.originalReceiptNo).reduce((s, r) => s + r.amountCents, 0), [rows]);
 
   return (
@@ -86,8 +101,8 @@ function LocalFees() {
           ))}
         </div>
         <input className="in" style={{ width: 260 }} value={q} placeholder="房号 / 业主 / 收据号，回车"
-          onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { setPage(1); void load(); } }} />
-        <button className="btn" onClick={() => { setPage(1); void load(); }}><Icon name="search" size={18} />查询</button>
+          onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') submit(); }} />
+        <button className="btn" onClick={submit}><Icon name="search" size={18} />查询</button>
       </div>
 
       {err ? <div className="note2" style={{ background: 'var(--dang-w)', color: 'var(--dang)', marginTop: 8 }}><Icon name="alert" />{err}</div> : null}
@@ -125,8 +140,11 @@ function LocalFees() {
         </div>
       )}
 
-      {pages > 1 ? (
-        <div style={{ display: 'flex', gap: 10, justifyContent: 'center', alignItems: 'center', marginTop: 16 }}>
+      {total > 0 ? (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'center', alignItems: 'center', marginTop: 16 }}>
+          <label>每页条数 <select className="in" value={pageSize} onChange={e => { setPageSize(Number(e.target.value)); setPage(1); }}>
+            {[10, 50, 100].map(size => <option value={size} key={size}>{size}</option>)}
+          </select></label>
           <button className="btn sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>上一页</button>
           <span className="muted">第 {page} / {pages} 页</span>
           <button className="btn sm" disabled={page >= pages} onClick={() => setPage((p) => p + 1)}>下一页</button>
@@ -135,7 +153,7 @@ function LocalFees() {
 
       <div className="note2" style={{ marginTop: 16 }}><Icon name="alert" />红冲不删除原单：原收据号保留、生成负数红冲单，财务报表按实收口径统计。补打会记入日志，谁补打了哪张票可追。</div>
 
-      {active ? <BillSheet row={active} onClose={() => setActive(null)} onChanged={() => { setActive(null); void load(); }} /> : null}
+      {active ? <BillSheet row={active} onClose={() => setActive(null)} onChanged={() => { setActive(null); refresh(); }} /> : null}
     </>
   );
 }
