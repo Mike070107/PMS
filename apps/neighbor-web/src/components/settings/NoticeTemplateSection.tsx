@@ -3,7 +3,7 @@ import { request } from '@pms/api-client';
 import Icon from '@/components/Icon';
 import ImagePreviewButton from '@/components/ImagePreviewButton';
 import { ErrorNote, Loading, toast } from '@/components/ui';
-import { renderNoticeDocument, type Notice, type NoticeTemplate } from '@/lib/residential-bills';
+import { fitNoticePages, renderNoticeDocument, type Notice, type NoticeTemplate } from '@/lib/residential-bills';
 import { uploadImage } from '@/lib/upload';
 import { Row, Section, Toggle, errMsg } from './parts';
 
@@ -174,7 +174,7 @@ export default function NoticeTemplateSection({ canEdit }: { canEdit: boolean })
   }
 
   /** 用当前表单里未保存的值 + 合成样例打开 A5 预览；不落库、不弹打印框。 */
-  function openPreview() {
+  async function openPreview() {
     if (!data) return;
     try {
       const template: NoticeTemplate = { ...data, notes: data.notes.map((note) => note.trim()).filter(Boolean).slice(0, MAX_NOTES) };
@@ -189,6 +189,8 @@ export default function NoticeTemplateSection({ canEdit }: { canEdit: boolean })
       win.document.open();
       win.document.write(html);
       win.document.close();
+      await win.document.fonts.ready;
+      fitNoticePages(win.document);
       win.focus();
     } catch (e) {
       toast(errMsg(e, '预览生成失败'));

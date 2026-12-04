@@ -16,8 +16,8 @@ test('一个月一行：12 个账期就是 12 行，不合并、不折叠',()=>{
  assert.match(rows(html)[0],/2026年1月/);
  assert.match(rows(html)[11],/2026年12月/);
  assert.equal((html.match(/data-notice-page=/g)||[]).length,1);
- assert.equal((html.match(/本户本次通知合计/g)||[]).length,1);
- assert.match(html,/本户本次通知合计 <b>¥1,481\.40/);
+ assert.equal((html.match(/Total amount due/g)||[]).length,1);
+ assert.match(html,/Total amount due<\/small><\/span><b>¥1,481\.40/);
  assert.equal(JSON.stringify(bills),before);
 });
 
@@ -40,26 +40,26 @@ test('非法账期原样单行且安全转义',()=>{
 test('按我的设计：不印旧提示、印批次号、带责任声明',()=>{
  for(const name of ['枫桦一期','枫桦二期','枫桦景苑一期','枫桦景苑二期']){
   const html=render([bill('202601')],{communityName:name});
-  assert.match(html,/您目前有以下物业费账单未缴纳，请及时缴纳，感谢您对我们工作的支持。/);
+  assert.match(html,/请核对房号、账期及金额后缴费。/);
   assert.doesNotMatch(html,/如果您已缴费请通知我们再次核对。/);
   assert.match(html,/编号 INTERNAL-BATCH/);
   assert.match(html,/本单为欠费提醒，不作为收款凭证/);
   assert.match(html,/线上缴费已开通/);
   assert.match(html,/枫桦景苑物业管理处/);
-  assert.match(html,/打印日期：2027-01-01/);
-  assert.match(html,/<h1>物业服务费用缴费通知单<\/h1>/);
+  assert.match(html,/开单日期 \/ Issue date<b>2027-01-01/);
+  assert.match(html,/<h1>物业费催缴通知单<\/h1>/);
   assert.doesNotMatch(html,/MIS|逾期|核销|2000-01-01/);
  }
  assert.match(render([bill('202601')],{communityName:'真实小区<&>'}),/真实小区&lt;&amp;&gt;物业管理处/);
 });
 
-test('8 条展示行续页，A4 每纸两联，各户合计与落款各自保留',()=>{
+test('12 条展示行续页，A4 每纸两联，各户合计与落款各自保留',()=>{
  const a=notice(Array.from({length:13},(_,i)=>bill('bad-'+i))),b=notice([bill('202601')],{houseKey:'b',address:'第二户'});
  const html=h.renderNoticeDocument([a,b],{...options,paper:'A4'});
  assert.equal((html.match(/data-notice-page=/g)||[]).length,3);
  assert.equal((html.match(/class="paper"/g)||[]).length,2);
  assert.deepEqual([...html.matchAll(/<tbody>([\s\S]*?)<\/tbody>/g)].map(m=>(m[1].match(/<tr>/g)||[]).length),[12,1,1]);
- assert.equal((html.match(/本户本次通知合计/g)||[]).length,2);
+ assert.equal((html.match(/Total amount due/g)||[]).length,2);
  assert.equal((html.match(/class="signature"/g)||[]).length,2);
  assert.match(html,/续页/);assert.match(html,/第二户/);
 });
@@ -86,13 +86,13 @@ test('有二维码：渲染 img.qr 且 URL 经 HTML 转义，注入串不得落�
  assert.doesNotMatch(html,/线上缴费已开通/,'有图时不再渲染重复的线上缴费 callout');
  assert.doesNotMatch(html,/微信扫码进入缴费页/,'callout 正文同样不渲染');
 });
-test('无二维码（含旧快照无 noticeTemplate）：无 img，保留文字占位，并回退 DEFAULT 模板渲染线上缴费说明',()=>{
+test('无二维码（含旧快照无 noticeTemplate）：无 img，使用配置说明，并回退 DEFAULT 模板渲染线上缴费说明',()=>{
  // 旧批次快照没有 noticeTemplate 字段 → 打印端传 template undefined，renderNoticeDocument 合并 DEFAULT_NOTICE_TEMPLATE。
  const legacySnapshot={queriedAt:'2000-01-01',batchNo:'OLD-BATCH',notices:[]};
  const html=h.renderNoticeDocument([notice([bill('202601')])],{...options,template:legacySnapshot.noticeTemplate});
  assert.equal(h.DEFAULT_NOTICE_TEMPLATE.qrImageUrl,'','默认模板二维码为空');
  assert.doesNotMatch(html,/<img class="qr"/,'无图时不能输出 img');
- assert.match(html,/小程序缴费码/,'无图时保留文字占位');
+ assert.doesNotMatch(html,/小程序缴费码/,'无图时使用配置的文字说明');
  assert.match(html,/线上缴费已开通/,'回退 DEFAULT 模板后渲染线上缴费 callout');
  assert.match(html,/微信扫码进入缴费页/,'回退 DEFAULT 模板的说明文字');
 });
@@ -104,5 +104,13 @@ test('12 期 + 二维码仍然只有 1 页：data-notice-page 1 个、无「续�
  assert.equal((html.match(/class="paper"/g)||[]).length,1);
  assert.doesNotMatch(html,/续页/);
  assert.match(html,/<img class="qr"/);
- assert.equal((html.match(/本户本次通知合计/g)||[]).length,1);
+ assert.equal((html.match(/Total amount due/g)||[]).length,1);
+});
+
+test('黑白双语通知单完整打印批次快照中的收款账号',()=>{
+ const html=h.renderNoticeDocument([notice([bill('202601')])],{...options,template:{bankHolder:'示例物业',bankName:'示例支行',bankAccount:'01234567890123456789'}});
+ assert.ok(html.includes('Property Fee Payment Reminder'));
+ for (const label of ['Billing period','Amount','Service centre','Bank transfer','Payee','Account']) assert.ok(html.includes(label),label);
+ assert.match(html,/<strong class="account">01234567890123456789<\/strong>/);
+ assert.doesNotMatch(html,/#2d4e73/i);
 });
