@@ -8639,3 +8639,10 @@
 - 自上次（6195d85c）以来上线的相关提交：
   - be03d0f6 feat(web): 打印 A5 黑白双语物业费催缴通知单
 
+## 2026-12-04 14:47 · api · 05a6ea31
+
+- 包：`pms-api-fast-20261204-144349.tar.gz`
+- 提交：05a6ea31 Merge remote-tracking branch 'origin/main' into codex/invoice-download-qr
+- 自上次（91bb7974）以来上线的相关提交：
+  - 446a0754 feat: 从百旺商品档案开票并预填收费人抬头
+
