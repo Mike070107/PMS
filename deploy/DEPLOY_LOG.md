@@ -8646,3 +8646,11 @@
 - 自上次（91bb7974）以来上线的相关提交：
   - 446a0754 feat: 从百旺商品档案开票并预填收费人抬头
 
+## 2026-12-04 14:53 · web · 05a6ea31
+
+- 包：`pms-web-20261204-144349.tar.gz`
+- 提交：05a6ea31 Merge remote-tracking branch 'origin/main' into codex/invoice-download-qr
+- 自上次（be03d0f6）以来上线的相关提交：
+  - ce922245 Merge remote-tracking branch 'origin/main' into codex/invoice-download-qr
+  - 446a0754 feat: 从百旺商品档案开票并预填收费人抬头
+
