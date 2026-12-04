@@ -8632,3 +8632,10 @@
   - 84988529 fix: resolve cashier invoice products by tenant and fee code
   - 237f7e4a fix: preserve tenant-specific Baiwang product names when saving accounts
 
+## 2026-12-04 14:42 · web · be03d0f6
+
+- 包：`pms-web-20261204-144108.tar.gz`
+- 提交：be03d0f6 feat(web): 打印 A5 黑白双语物业费催缴通知单
+- 自上次（6195d85c）以来上线的相关提交：
+  - be03d0f6 feat(web): 打印 A5 黑白双语物业费催缴通知单
+
