@@ -18,3 +18,4 @@ export async function request<T>(o:any):Promise<T>{w.__calls.push(JSON.parse(JSO
  if(o.url==='/fees/mis/collections/1'||o.url==='/fees/mis/collections/2')return batch(o.url.endsWith('/2')?2:1) as T;
  throw Error('unhandled isolated fixture endpoint');
 }
+export function configure() {}

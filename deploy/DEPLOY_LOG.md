@@ -8624,3 +8624,11 @@
   - 6195d85c fix: share the API base without loading cashier login configuration
   - d5057de6 feat: let invoice recipients scan to download the verified original
 
+## 2026-12-04 14:21 · api · 91bb7974
+
+- 包：`pms-api-fast-20261204-141735.tar.gz`
+- 提交：91bb7974 Merge remote-tracking branch 'origin/main' into codex/invoice-download-qr
+- 自上次（6195d85c）以来上线的相关提交：
+  - 84988529 fix: resolve cashier invoice products by tenant and fee code
+  - 237f7e4a fix: preserve tenant-specific Baiwang product names when saving accounts
+

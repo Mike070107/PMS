@@ -63,15 +63,77 @@ export function renderNoticeDocument(notices:Notice[],options:{queriedAt:string;
   if(!Number.isSafeInteger(n.amountCents)||n.bills.some(b=>!Number.isSafeInteger(b.amountCents))||!Number.isSafeInteger(n.bills.reduce((s,b)=>s+b.amountCents,0)))throw new Error('金额超出安全范围');
   const displayRows=[...n.bills].sort((a,b)=>String(a.period).localeCompare(String(b.period)));
   const count=Math.max(1,Math.ceil(displayRows.length/12));
-  const periodFrom=displayRows.length?periodCell(displayRows[0].period):'',periodTo=displayRows.length?periodCell(displayRows[displayRows.length-1].period):'';
   for(let page=0;page<count;page++){
    const rows=displayRows.slice(page*12,(page+1)*12),last=page===count-1;
    const community=n.communityName||'',office=/^枫桦(?:景苑)?(?:一期|二期)?$/.test(community)?'枫桦景苑':community;
-   pages.push(`<article class="notice" data-notice-page="${page+1}"><header class="hd"><div class="org"><b>${esc(office)}${esc(t.orgSuffix)}</b><small>请核对房号、账期与金额，如有疑问请联系服务中心</small></div><div class="doc"><span>缴费通知单</span>${t.showBatchNo?`<small>编号 ${esc(options.batchNo)}</small>`:''}<small>开单 ${esc(printedDate)}</small></div></header><div class="rule"></div><div class="title"><h1>物业服务费用缴费通知单</h1><div class="sub">所属账期 <b>${esc(periodFrom)}${periodTo&&periodTo!==periodFrom?' — '+esc(periodTo):''}</b><br>共 ${count} 页 · 第 ${page+1} 页${last?'':' · 续页'}</div></div><section class="facts"><div><span>房号</span><b>${esc(n.address)}</b></div><div><span>业主</span><b>${esc(n.ownerName||'住户')}</b></div><div><span>联系电话</span><b>${t.showPhone?esc(n.phoneMasked||'—'):'—'}</b></div><div><span>待缴笔数</span><b>${n.bills.length} 笔</b></div></section><p class="lead">您目前有以下物业费账单未缴纳，请及时缴纳，感谢您对我们工作的支持。</p><table><thead><tr><th style="width:36%">所属账期</th><th>收费项目</th><th class="money" style="width:22%">待缴金额（元）</th></tr></thead><tbody>${rows.map(b=>`<tr><td>${esc(periodCell(b.period))}</td><td>${esc(b.feeName)}</td><td class="money">${cents(b.amountCents)}</td></tr>`).join('')}</tbody></table>${last?`<div class="total">本户本次通知合计 <b>¥${cents(n.amountCents)}</b></div><div class="upper">人民币大写：<b>${cn(n.amountCents)}</b></div><div class="pay"><div><b>扫码缴费</b><small>${t.qrImageUrl?`<img class="qr" src="${esc(t.qrImageUrl)}" alt="缴费二维码">`:'小程序缴费码<br>扫码 → 选房号 → 勾账期'}</small></div><div><b>银行转账</b><small>${esc(t.bankHolder||'以服务中心公布为准')}${t.bankName?'<br>'+esc(t.bankName):''}${t.bankAccount?'<br>'+esc(t.bankAccount):''}<br>备注：房号 + 账期</small></div><div><b>服务中心</b><small>${esc(t.serviceHours)}${t.phone?'<br>电话 '+esc(t.phone):''}<br>${esc(t.payMethods)}</small></div></div>${t.qrImageUrl?'':`<div class="callout"><b>${esc(t.onlineTitle)}</b><p>${esc(t.onlineText)}</p></div>`}<div class="notes">${t.notes.map(x=>`<p>· ${esc(x)}</p>`).join('')}</div><footer><div class="foot-note">${esc(t.liability)}${t.address?'<br>'+esc(t.address):''}</div><div class="signature">${esc(office)}物业管理处<br>打印日期：${esc(printedDate)}</div></footer>`:`<p class="continue">明细续下页，本页不重复计合计。</p>`}</article>`);
+   const footer = last ? `
+    <div class="total"><span>待缴合计<small>Total amount due</small></span><b>¥${cents(n.amountCents)}</b></div>
+    <div class="upper">人民币大写　${cn(n.amountCents)}</div>
+    <section class="payment"><h2>缴费方式 <small>Payment options</small></h2>
+     <div class="method"><b>服务中心<small>Service centre</small></b><div>${[t.address,t.phone,t.serviceHours,t.payMethods].filter(Boolean).map(esc).join('　')}</div></div>
+     <div class="method"><b>银行转账<small>Bank transfer</small></b><div>
+      ${t.bankHolder?`<div>户名 / Payee　${esc(t.bankHolder)}</div>`:''}
+      ${t.bankName?`<div>开户行 / Bank　${esc(t.bankName)}</div>`:''}
+      ${t.bankAccount?`<div>账号 / Account　<strong class="account">${esc(t.bankAccount)}</strong></div>`:'收款账号请向服务中心核实。 / Contact the service centre for account details.'}
+     </div></div>
+     <aside>转账请注明楼号、室号及账期。<small>Include your building, unit and billing period in the transfer reference.</small></aside>
+     <div class="online">${t.qrImageUrl?`<img class="qr" src="${esc(t.qrImageUrl)}" alt="缴费二维码"><div><b>扫码缴费 / Scan to pay</b><small>请先核对房号与账期。</small></div>`:`<div><b>${esc(t.onlineTitle)}</b> ${esc(t.onlineText)}</div>`}</div>
+     <div class="notes">${t.notes.map(note=>`<div>${esc(note)}</div>`).join('')}</div>
+    </section><footer><div>${esc(t.liability)}</div><div class="signature">${esc(office)}${esc(t.signatureSuffix)}</div></footer>`
+    : '<p class="continue">续页 / 明细见下页 / Continued on the next page</p>';
+   pages.push(`<article class="notice" data-notice-page="${page+1}" data-density="${rows.length>4?'compact':'normal'}">
+    <header><b>${esc(t.bankHolder||office+t.orgSuffix)}</b><span>${esc(community)}</span></header>
+    <div class="title"><div><h1>物业费催缴通知单</h1><small>Property Fee Payment Reminder</small></div>
+     <div class="meta">开单日期 / Issue date<b>${esc(printedDate)}</b>${t.showBatchNo?'编号 '+esc(options.batchNo):''}</div></div>
+    <section class="facts"><div>业主 / Owner<b>${esc(n.ownerName||'住户')}</b></div><div>物业地址 / Property address<b>${esc(n.address)}</b></div>
+     ${t.showPhone&&n.phoneMasked?`<div>电话 / Phone<b>${esc(n.phoneMasked)}</b></div>`:''}</section>
+    <p class="lead">尊敬的业主，以下物业服务费尚待缴纳。请核对房号、账期及金额后缴费。<small>Dear homeowner, please check the property, billing period and amount below before making your payment.</small></p>
+    <table><thead><tr><th>收费项目 / Item</th><th>账期 / Billing period</th><th>金额 / Amount (CNY)</th></tr></thead>
+    <tbody>${rows.map(b=>`<tr><td>${esc(b.feeName)}</td><td>${esc(periodCell(b.period))}</td><td>${cents(b.amountCents)}</td></tr>`).join('')}</tbody></table>
+    ${footer}<div class="pages">第 ${page+1} / ${count} 页</div></article>`);
   }
  }
- const sheets:string[]=[];for(let i=0;i<pages.length;i+=options.paper==='A4'?2:1)sheets.push(`<section class="paper">${pages.slice(i,i+(options.paper==='A4'?2:1)).join('')}</section>`);
- return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>缴费通知单</title><style>@page {size:${options.paper==='A4'?'A4 landscape':'A5 portrait'};margin:0}*{box-sizing:border-box}body{margin:0;background:white;color:#172033;font:8.6pt/1.45 'Microsoft YaHei','PingFang SC',sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}.paper{width:${options.paper==='A4'?'297':'148'}mm;height:210mm;padding:9mm;break-after:page;overflow:hidden;display:flex;flex-direction:column;${options.paper==='A4'?'display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10mm;':''}}.paper:last-child{break-after:auto}.notice{min-width:0;flex:1;min-height:0;display:flex;flex-direction:column;break-inside:avoid}.hd{display:flex;align-items:flex-start;justify-content:space-between;gap:6px}.hd .org b{font-size:12pt;letter-spacing:.02em}.hd .org small{display:block;font-size:6.6pt;color:#9099ad;margin-top:1mm}.hd .doc{text-align:right;font-size:6.8pt;color:#55607a;line-height:1.5}.hd .doc span{display:inline-block;font-size:8pt;color:#2d4e73;border:1px solid #cfdcec;background:#eef3f9;border-radius:3px;padding:.6mm 2mm;letter-spacing:.08em}.hd .doc small{display:block;margin-top:.8mm}.rule{height:1.6pt;background:#2d4e73;margin-top:2mm}.title{display:flex;align-items:flex-end;justify-content:space-between;gap:8px;margin-top:1.2mm}.title h1{font-size:11.6pt;letter-spacing:.08em;margin:0;white-space:nowrap}.title .sub{font-size:7pt;color:#55607a;text-align:right;line-height:1.5}.title .sub b{color:#172033}.facts{display:grid;grid-template-columns:1.6fr 1fr 1fr 1fr;border:1px solid #e4e8ef;border-radius:3px;margin-top:1.4mm}.facts div{padding:1.2mm 2mm;border-right:1px solid #eef1f6}.facts div:last-child{border-right:0}.facts span{display:block;font-size:6.4pt;color:#9099ad}.facts b{display:block;font-size:8.6pt;margin-top:.4mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.lead{margin:1mm 0 0;font-size:7.4pt;color:#55607a}table{width:100%;border-collapse:collapse;margin-top:1.6mm}th,td{padding:0.55mm 2mm;border-bottom:1px solid #eef1f6;text-align:left;font-size:8.2pt}th{font-size:6.8pt;color:#55607a;background:#f4f7fb;border-top:1.2pt solid #172033;border-bottom:1px solid #e4e8ef}.money{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.total{display:flex;align-items:baseline;justify-content:space-between;margin-top:1.4mm;padding:1.6mm 2mm;background:#eef3f9;border-top:1.4pt solid #2d4e73;font-size:8.6pt}.total b{font-size:14pt;color:#2d4e73}.upper{margin-top:1.2mm;font-size:6.8pt;color:#9099ad}.upper b{color:#172033;font-size:8pt;letter-spacing:.04em}.pay{display:grid;grid-template-columns:repeat(3,1fr);gap:1.6mm;margin-top:1.2mm}.pay div{border:1px solid #e4e8ef;border-radius:3px;padding:1.4mm 1.8mm}.pay b{display:block;font-size:7.4pt;color:#3a648f;margin-bottom:.8mm}.pay small{font-size:6.4pt;color:#55607a;line-height:1.5}.pay .qr{display:block;width:100%;max-width:24mm;aspect-ratio:1;height:auto;object-fit:contain;background:#fff;padding:1mm;margin:1.4mm auto 0;border-radius:1mm}.callout{margin-top:1.2mm;border-left:2pt solid #2d4e73;background:#eef3f9;padding:1.4mm 2mm;border-radius:0 3px 3px 0}.callout b{font-size:7.2pt;color:#2d4e73;letter-spacing:.08em}.callout p{margin:.4mm 0 0;font-size:6.8pt;color:#55607a}.notes{margin-top:0.8mm;font-size:6.1pt;color:#9099ad}.notes p{margin:.4mm 0}.continue{font-size:7pt;color:#9099ad}footer{margin-top:auto;padding-top:1.4mm;border-top:1px solid #e4e8ef;display:flex;justify-content:space-between;gap:6mm;font-size:6.2pt;color:#9099ad}.signature{text-align:right}.paper{position:relative}@media screen{body{background:#eee;padding:16px}.paper{margin:0 auto 16px;background:white;box-shadow:0 1px 6px #0002}}</style></head><body>${sheets.join('')}</body></html>`;
+ const sheets:string[]=[];
+ const perSheet=options.paper==='A4'?2:1;
+ for(let i=0;i<pages.length;i+=perSheet)sheets.push(`<section class="paper">${pages.slice(i,i+perSheet).join('')}</section>`);
+ return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>缴费通知单</title><style>
+ @page {size:${perSheet===2?'A4 landscape':'A5 portrait'};margin:0}
+ *{box-sizing:border-box}body{margin:0;background:white;color:black;font:9pt/1.38 "Microsoft YaHei",sans-serif}
+ .paper{width:${perSheet===2?'297':'148'}mm;height:210mm;padding:9mm;break-after:page;display:grid;${perSheet===2?'grid-template-columns:repeat(2,minmax(0,1fr));gap:18mm;':'grid-template-columns:minmax(0,1fr);'}}
+ .paper:last-child{break-after:auto}.notice{min-width:0;overflow-wrap:anywhere;display:flex;flex-direction:column;align-self:start}
+ header,.title,.total,footer{display:flex;justify-content:space-between;align-items:baseline;gap:3mm}
+ header{border-bottom:1.25pt solid;padding-bottom:2mm}header b{border-left:3pt solid;padding-left:2mm}
+ .title{margin:4mm 0 2mm}.title h1{font:20pt/1.2 SimSun,serif;margin:0}small{display:block;font:8pt/1.3 Arial,"Microsoft YaHei",sans-serif}
+ .title small{font-size:10pt}.meta{text-align:right;font-size:7pt}.meta b,.facts b{display:block;font-size:9pt}
+ .facts{display:flex;gap:6mm;border-top:.5pt solid;padding-top:2mm;font-size:8pt}
+ .lead{margin:3mm 0}.lead small{margin-top:1mm}table{border-collapse:collapse;width:100%;table-layout:fixed}
+ th,td{text-align:left;padding:1.6mm 1mm}th{font-size:8pt;border-top:.8pt solid;border-bottom:.5pt solid}td{border-bottom:.4pt solid #999}
+ th:last-child,td:last-child{text-align:right;width:30%;font-variant-numeric:tabular-nums}
+ .total{border-top:1pt solid;padding-top:2mm;font-weight:700;font-size:12pt}.total b{font:700 21pt Arial}.upper{text-align:right;font-size:8pt;margin:1mm 0 3mm}
+ .payment{border-top:.6pt solid}.payment h2{font-size:12pt;margin:2mm 0}.payment h2 small{display:inline;font-size:9pt}
+ .method{display:grid;grid-template-columns:30mm 1fr;gap:2mm;padding:1.6mm 0;border-bottom:.45pt solid;font-size:8pt}
+ .account{font:700 11pt Arial;word-break:break-all}.payment aside{margin:2mm 0;border-left:1.8pt solid;padding-left:2mm;font-weight:700}
+ .online{display:flex;align-items:center;gap:2mm;font-size:8pt}.qr{width:18mm;height:18mm;object-fit:contain;filter:grayscale(1)}
+ .notes,footer,.pages{font-size:7pt}.notes{margin-top:1mm}footer{border-top:.5pt solid;margin-top:2mm;padding-top:1mm}.signature{text-align:right}
+ .pages{text-align:right}.continue{border-top:1pt solid;padding-top:2mm}
+ [data-density=compact]{font-size:8pt;line-height:1.25}[data-density=compact] .payment{display:flow-root}[data-density=compact] .online:has(.qr){float:right;flex-direction:row-reverse;margin:1mm 0 0 2mm}[data-density=compact] .payment aside{margin:1mm 0}[data-density=compact] .method{padding:.8mm 0}[data-density=compact] .upper,[data-density=compact] .payment h2{margin:1mm 0}[data-density=compact] .title small{font-size:8pt}[data-density=compact] .lead small{margin-top:0}[data-density=compact] .total{padding:0}[data-density=compact] td{padding:.45mm 1mm}
+ [data-density=compact] .title{margin:1.8mm 0}[data-density=compact] h1{font-size:16pt}[data-density=compact] .lead{margin:1.4mm 0}
+ @media screen{body{background:#eee;padding:12px}.paper{background:white;margin:0 auto 12px}}
+ </style></head><body>${sheets.join('')}</body></html>`;
+}
+/** Both the preview window and print iframe use the same A5 printable area. */
+export function fitNoticePages(doc: Document) {
+ for (const notice of doc.querySelectorAll<HTMLElement>('article.notice')) {
+  const sheet = notice.parentElement!;
+  const available = sheet.getBoundingClientRect().height - 18 * 96 / 25.4;
+  for (const scale of [1, .96, .92, .88, .84, .80]) {
+   notice.style.setProperty('zoom', String(scale));
+   if (notice.getBoundingClientRect().height <= available + .5) break;
+  }
+  if (notice.getBoundingClientRect().height > available + .5) {
+   throw new Error('通知单内容超出纸面，请缩短模板说明后重试');
+  }
+ }
 }
 export async function printNotices(notices:Notice[],options:{queriedAt:string;batchNo:string;paper:'A5'|'A4';template?:Partial<NoticeTemplate>},isCurrent:()=>boolean=()=>true,beforePrint?:(pageCount:number)=>Promise<unknown>){
  if(!isCurrent())return;
@@ -79,7 +141,7 @@ export async function printNotices(notices:Notice[],options:{queriedAt:string;ba
  const doc=frame.contentDocument;if(!doc){frame.remove();throw new Error('打印文档未能打开，请重试')}
  doc.open();doc.write(renderNoticeDocument(notices,options));doc.close();await doc.fonts.ready;await new Promise(r=>setTimeout(r,250));
  if(!isCurrent()){frame.remove();return}
- try{if(beforePrint)await beforePrint(doc.querySelectorAll('section.paper').length)}catch(e){frame.remove();throw e}
+ try{fitNoticePages(doc);if(beforePrint)await beforePrint(doc.querySelectorAll('section.paper').length)}catch(e){frame.remove();throw e}
  if(!isCurrent()){frame.remove();return}
  const close=()=>{frame.remove();window.removeEventListener('afterprint',close)};frame.contentWindow!.addEventListener('afterprint',close,{once:true});setTimeout(()=>{if(frame.isConnected)frame.remove()},300000);frame.contentWindow!.focus();frame.contentWindow!.print();
 }
