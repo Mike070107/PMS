@@ -8706,3 +8706,10 @@
 - 自上次（c8e5736a）以来上线的相关提交：
   - a107900d fix(web): distinguish cash change from electronic collections
 
+## 2026-12-06 22:14 · web · 441bbc6f
+
+- 包：`pms-web-20261206-221109.tar.gz`
+- 提交：441bbc6f fix(web): show layered banknotes for cash payments
+- 自上次（a107900d）以来上线的相关提交：
+  - 441bbc6f fix(web): show layered banknotes for cash payments
+
