@@ -19,6 +19,7 @@ test('真实MIS收款组件：提示/金额/按钮不被商品区裁切，账单
   assert.ok(g.paddingLeft>=16&&g.paddingRight>=16,'MIS办理区必须有独立水平内边距：'+JSON.stringify(g));assert.equal(g.maxHeight,'none','收款提示和确认按钮不能沿用商品区280px上限');assert.ok(g.bodyScroll<=g.bodyClient+1,'整个办理区不应内部滚动/裁切');assert.ok(g.footerBottom<=g.bodyBottom+1,'底部业务提示必须在办理区内完整可达');assert.ok(g.pageWidth<=width+1,'不能撑宽页面');assert.equal(g.parkingMaxHeight,'280px','不得修改停车卡片的共用样式');
   const confirm=page.getByRole('button',{name:/确认(?:实收|收款)/});assert.equal(await confirm.isEnabled(),['enabled','many'].includes(scenario),'足额现金默认就绪，员工映射和只读权限仍须满足');
   if(scenario==='enabled'){
+    assert.equal(await page.getByRole('button',{name:'现金',exact:true}).locator('svg ellipse').count(),1);
     const cash=page.getByLabel('收款（元）');
     assert.equal(await cash.inputValue(),'100.00');
     await cash.fill('99.99');

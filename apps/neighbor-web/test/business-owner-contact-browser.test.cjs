@@ -92,7 +92,8 @@ test('新车登记业主信息只读；正式收银/公寓/已存车牌/续费�
    for(const name of ['微信','支付宝','现金']){
      const button=page.locator('.pm-grid').getByRole('button',{name,exact:true});
      const tile=button.locator('.pm-tile');
-     assert.equal(await tile.locator('svg path').getAttribute('fill'),'white');
+     if(name==='现金') assert.equal(await tile.locator('svg ellipse').count(),1,'纸币中央圆章');
+     else assert.equal(await tile.locator('svg path').getAttribute('fill'),'white');
      assert.notEqual(await tile.evaluate(el=>getComputedStyle(el).boxShadow),'none');
      await button.click();
      assert.equal(await button.getAttribute('aria-pressed'),'true');
