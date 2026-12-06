@@ -5,7 +5,7 @@ export { address, notifications, accessCardIssuance } from './access-browser-api
 const w = window as any;
 export const configure = () => undefined;
 export class ApiError extends Error {}
-export const repairs = { list: async () => { if (w.__erpFailOrders) throw Error('synthetic'); return []; } };
+export const repairs = { badgeCounts: async () => ({dispatch:0,pool:0}), list: async () => { if (w.__erpFailOrders) throw Error('synthetic'); return []; } };
 
 const REPORT_DETAIL_ROWS = [
   { id: 1, source: 'pms', occurredAt: '2026-11-01T10:20:00+08:00', officeCode: '02', officeName: '锦川公寓', communityId: 1, communityName: '锦川公寓', address: '198/6/502', ownerName: '合成业主甲', feeCode: 'rent', feeName: '合成租金', amountCents: 500000, method: 'cash', cashier: '合成员工', receiptNo: 'PJ20261101001' },

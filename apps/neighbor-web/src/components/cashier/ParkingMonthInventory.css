@@ -1,0 +1,32 @@
+.parking-ledger {margin-block:12px;container-type:inline-size;color:#192e45}
+.parking-ledger .pl-panel {display:grid;gap:14px;padding:clamp(14px,2.5cqi,26px);margin-top:8px}
+:where(.parking-ledger) .pl-panel h3,:where(.parking-ledger) .pl-panel h4 {margin:0}
+:where(.parking-ledger) .pl-panel h3 {font-size:20px}
+:where(.parking-ledger) .pl-panel h4 {border-top:1px solid #dce4ed;padding-top:16px;font-size:16px}
+:where(.parking-ledger) .pl-fields,:where(.parking-ledger) .pl-term {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 18px}
+:where(.parking-ledger) .pl-fields label,:where(.parking-ledger) .pl-term label {display:grid;gap:5px;min-width:0;color:#405570;font-weight:600;font-size:14px}
+:where(.parking-ledger) .pl-panel :is(select,input:not([type=checkbox])) {box-sizing:border-box;min-width:0;max-width:100%;border:1px solid #bccbda;border-radius:7px;background:white;color:#182e45;padding:8px;font:inherit;min-height:38px}
+:where(.parking-ledger) .pl-presets,:where(.parking-ledger) .pl-options,:where(.parking-ledger) .pl-pager {display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+:where(.parking-ledger) .pl-presets {align-self:end}
+:where(.parking-ledger) .pl-presets [aria-pressed=true] {background:#294f72;color:white}
+:where(.parking-ledger) .pl-options {gap:12px;background:#f3f6fa;border-radius:8px;padding:10px}
+:where(.parking-ledger) .pl-options label {display:inline-flex;align-items:center;gap:6px}
+:where(.parking-ledger) .pl-options input[type=number] {width:6em}
+:where(.parking-ledger) .pl-table {width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+:where(.parking-ledger) .pl-table :is(td,th) {text-align:left;padding:8px 12px;border-bottom:1px solid #e0e7ee}
+:where(.parking-ledger) .pl-table th {color:#405570;background:#eef3f7;font-size:13px}
+:where(.parking-ledger) .pl-table :is(td,th):last-child {text-align:right;white-space:nowrap}
+:where(.parking-ledger) .pl-status {display:inline-block;padding:2px 8px;border-radius:5px;font-size:13px;background:#eef2f6;color:#455569}
+:where(.parking-ledger) .pl-reuse {background:#e6eff9;color:#255482}
+:where(.parking-ledger) .pl-create {background:#fff1d8;color:#805215}
+:where(.parking-ledger) .pl-pager {justify-content:flex-end}
+:where(.parking-ledger) .pl-total {display:flex;align-items:center;flex-wrap:wrap;gap:12px 26px;padding:14px;background:#eff5fa;border-radius:9px}
+:where(.parking-ledger) .pl-total small,:where(.parking-ledger) .pl-total strong,:where(.parking-ledger) .pl-total b {display:block}
+:where(.parking-ledger) .pl-total small {color:#4b627a}
+:where(.parking-ledger) .pl-total strong {font-size:24px;font-variant-numeric:tabular-nums}
+:where(.parking-ledger) .pl-total button {margin-left:auto}
+@container (max-width:540px) {
+  :where(.parking-ledger) .pl-fields,:where(.parking-ledger) .pl-term {grid-template-columns:minmax(0,1fr)}
+  :where(.parking-ledger) .pl-total button {width:100%}
+  :where(.parking-ledger) .pl-table :is(td,th) {padding:7px 5px}
+}

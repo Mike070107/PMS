@@ -27,10 +27,11 @@ test('operational layer preserves print, brand, status and responsive interactio
   let parent=rule.parent,screen=false;
   while(parent){if(parent.type==='atrule'&&parent.name==='media'&&/screen/.test(parent.params))screen=true;parent=parent.parent;}
   assert.ok(screen,`screen-only rule: ${rule.selector}`);
-  for(const selector of rule.selector.split(','))assert.match(selector.trim(),/^(?:#web(?:\s|$)|\.(?:ant-modal|ant-drawer|ant-select-dropdown|ant-picker-dropdown|ant-dropdown|ant-cascader-dropdown|appearance-panel)(?:\s|$|\.|:))/,'explicit app or operational portal scope');
+  for(const selector of rule.selector.split(','))assert.match(selector.trim(),/^(?:#web(?:\s|[.:]|$)|\.(?:ant-modal|ant-drawer|ant-select-dropdown|ant-picker-dropdown|ant-dropdown|ant-cascader-dropdown|appearance-panel)(?:\s|$|\.|:))/,'explicit app or operational portal scope');
  });
  ast.walkDecls(d=>assert.ok(!/^--(?:acc(?:-|$)|ok(?:-|$)|warn(?:-|$)|dang(?:-|$)|info(?:-|$)|sidebar-bg)/.test(d.prop),`leave semantic and personal theme token intact: ${d.prop}`));
- assert.doesNotMatch(css,/!important|\[data-style|display:\s*none|visibility:\s*hidden/);
+ assert.doesNotMatch(css,/!important|\[data-style|visibility:\s*hidden/);
+ ast.walkDecls('display',d=>{if(d.value==='none')assert.equal(d.parent.selector,'#web.sidebar-compact:not(.menu-open) .side .nav .navGroupItems::before','only the decorative group line may disappear');});
  assert.doesNotMatch(css,/\.(?:pm-ic|pays|cashier-payment|s-pend|s-work|s-done|ant-tag-|ant-btn-dangerous)\b/);
  assert.ok(rules.some(r=>r.selector.includes('#web .btn.p')&&r.toString().includes('var(--acc)')),'primary action follows preference');
  assert.ok(rules.some(r=>r.selector.includes('#web .top > .ib')&&r.toString().includes('44px')),'mobile top icons retain 44px targets');

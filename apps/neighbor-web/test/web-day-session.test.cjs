@@ -23,10 +23,10 @@ function load(store=memory(), initial=Date.parse('2026-11-05T12:00:00+08:00'), n
 const exp=Date.parse('2026-11-06T00:00:00+08:00')/1000;
 const login=(h,id=1,expires=exp)=>h.auth.setLogin({accessToken:token(expires,id),user:{id,tenantId:3,name:'fixture'}});
 
-for(const navigation of ['navigate','back_forward',null])test(`新文档${navigation}不得恢复旧凭据；只有刷新可续用`,()=>{
+for(const navigation of ['navigate','back_forward',null])test(`同一标签页 ${navigation} 在当日会话有效期内保留登录`,()=>{
  const h=load();login(h);const resumed=load(h.store,Date.parse('2026-11-05T12:01:00+08:00'),navigation);
- assert.equal(resumed.auth.getToken(),undefined);assert.equal(resumed.auth.getUser(),null);
- login(resumed);assert.ok(resumed.auth.getToken(),'新文档完成新登录后可正常使用');
+ assert.equal(resumed.auth.getToken(),h.auth.getToken());assert.equal(resumed.auth.getUser().id,1);
+ const fresh=load(memory(),Date.parse('2026-11-05T12:01:00+08:00'),navigation);assert.equal(fresh.auth.getToken(),undefined);
 });
 
 test('无活动不退出；北京时间零点真实清理存储并通知UI，无需发请求',()=>{

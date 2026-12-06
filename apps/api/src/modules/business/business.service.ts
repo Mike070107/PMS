@@ -768,6 +768,30 @@ export class BusinessService {
         });
         return service.completePayment(dto, user, access, manager);
       })
+      : dto.serviceType === BusinessServiceType.PARKING_MONTHLY && dto.houseId && dto.parkingPaymentKey
+      ? await this.txnRepo.manager.transaction(async manager => {
+        const tenantId = this.requireTenant(user);
+        const digest = createHash('sha256').update(JSON.stringify([tenantId, user.id, dto.parkingPaymentKey])).digest('hex');
+        const txnNo = 'PK' + digest.slice(0, 32);
+        const targets = dto.parkingSystems?.map(s => JSON.stringify([s.kind, s.database, s.sourceRecordId, s.park, s.targetKey, s.previousEndDate])).sort();
+        const signature = JSON.stringify([dto.houseId, dto.ownerId, normPlate(dto.plateNo || ''), dto.ruleId,
+          dto.months, dto.currentEndDate, dto.startDate, dto.endDate, dto.manualAmountCents, dto.customReason,
+          dto.expectedAmountCents, dto.collectionDate, dto.paymentMethod, dto.remark, dto.legacyStartDate,
+          dto.confirmedVehicleClass, dto.mainSpaceNo, dto.civilSpaceNo, targets]);
+        await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [txnNo]);
+        const repo = manager.getRepository(BusinessTransaction);
+        const prior = await repo.findOneBy({ tenantId, txnNo });
+        if (prior) {
+          const allowed = scopeCommunityIds(access);
+          if (allowed && !allowed.includes(prior.communityId!)) throw new ForbiddenException('无权查看此小区的收款记录');
+          if (prior.snapshot.parkingPaymentSignature !== signature || prior.status !== BusinessTransactionStatus.PAID)
+            throw new BadRequestException('原收款资料或状态已变化，请核对办理记录 ' + txnNo);
+          existing = true;
+          return prior;
+        }
+        const scoped: BusinessService = Object.assign(Object.create(this), { txnRepo: repo, logRepo: manager.getRepository(BusinessLog) });
+        return scoped.completePayment(dto, user, access, manager, undefined, undefined, { txnNo, signature });
+      })
       : await this.completePayment(dto, user, access);
     if (existing) return txn;
     // External execution must not observe or act on uncommitted money/attachment.
@@ -934,7 +958,8 @@ export class BusinessService {
 
   private async completePayment(dto: CompleteBusinessDto, user: AuthUser, access?: ResolvedAccess, manager?: EntityManager,
     plateRenewal?: { communityId: number; txnNo: string; signature: string },
-    cardPayment?: { txnNo: string; signature: string }) {
+    cardPayment?: { txnNo: string; signature: string },
+    parkingPayment?: { txnNo: string; signature: string }) {
     const tenantId = this.requireTenant(user);
     // 新办车牌：车牌由业主扫码或办公室填写，登记期限以登记单为准，服务端重新报价。
     const intake = dto.intakeId && dto.serviceType === BusinessServiceType.PARKING_MONTHLY
@@ -1000,6 +1025,7 @@ export class BusinessService {
     let targetId: number | null = null;
     const snapshot: Record<string, unknown> = { estimate, ruleName: rule.name };
     if (dto.collectionDate) snapshot.collectionDate = dto.collectionDate;
+    if (parkingPayment) snapshot.parkingPaymentSignature = parkingPayment.signature;
     if (plateRenewal) snapshot.plateRenewalSignature = plateRenewal.signature;
     if (!plateRenewal && ['产权车','产权车位'].includes(selectedParkingClass)) {
       if (!communityId) throw new BadRequestException('产权车流水需要明确房屋所属小区');
@@ -1094,7 +1120,7 @@ export class BusinessService {
 
     const record = this.txnRepo.create({
         tenantId,
-        txnNo: cardPayment?.txnNo ?? plateRenewal?.txnNo ?? this.makeTxnNo(dto.serviceType),
+        txnNo: parkingPayment?.txnNo ?? cardPayment?.txnNo ?? plateRenewal?.txnNo ?? this.makeTxnNo(dto.serviceType),
         serviceType: dto.serviceType,
         status: BusinessTransactionStatus.PAID,
         ruleId: rule.id,

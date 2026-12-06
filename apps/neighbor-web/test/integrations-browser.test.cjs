@@ -38,7 +38,7 @@ async function withPage(run) {
     const input = (selector, value) => js(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, ${JSON.stringify(value)}); e.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     const screen = async name => { const r = await call('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true }); fs.writeFileSync(path.join(evidence, name), Buffer.from(r.data, 'base64')); };
     const viewport = width => call('Emulation.setDeviceMetricsOverride', { width, height: 1000, deviceScaleFactor: 1, mobile: width < 500 });
-    await viewport(1280); await wait("!!document.querySelector('form input') && document.body.textContent.includes('现有工作站')");
+    await viewport(1280); await wait("!!document.querySelector('form input') && !!document.querySelector('section[aria-label=接入注册与管理] form button[type=submit]')");
     await run({ js, wait, click, textClick, input, screen, viewport });
   } finally { socket?.close(); child.kill(); await new Promise(resolve => server.close(resolve)); }
 }

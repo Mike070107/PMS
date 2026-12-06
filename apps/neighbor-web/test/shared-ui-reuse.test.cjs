@@ -71,7 +71,11 @@ test('模板共用视图保持新版 settings 权限；无编辑权限时不得�
 test('共用样式只引用原有规范，迁移层不得继续复制整份样式', () => {
   for (const file of ['legacy/pages/FeesReportShell.css', 'legacy/pages/MeterManagementPage.css', 'legacy/pages/FeeTemplateSettings.css', 'components/HouseAddressPicker.css']) {
     const css = source(file).trim();
-    assert.match(css, /^@import\s+['"][^'"]+['"];$/);
+    if(file==='components/HouseAddressPicker.css') {
+      const ast=require('postcss').parse(css);
+      assert.equal(ast.nodes[0].name,'import');
+      ast.walkRules(rule=>assert.match(rule.selector,/^\.house-address-picker-popup[ .:]/,'地址浮层例外必须限定在本控件'));
+    } else assert.match(css, /^@import\s+['"][^'"]+['"];$/);
     const target = css.match(/['"]([^'"]+)['"]/)[1];
     assert.ok(fs.existsSync(path.resolve(root, path.dirname(file), target)), file);
   }

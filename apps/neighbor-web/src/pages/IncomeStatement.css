@@ -1,0 +1,18 @@
+.statement-tables {margin-top:16px;padding:16px;overflow-x:auto;scroll-margin-top:72px}
+.statement-tables .t {width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.statement-tables .t caption {padding:12px 0;text-align:left;font-weight:700}
+.statement-tables .t th,.statement-tables .t td {padding:10px 14px;border-bottom:1px solid #dce4ec;white-space:nowrap}
+.statement-tables .t thead th,.statement-tables .t tfoot th {background:#edf2f7;color:#33465c}
+.statement-tables .t tbody tr:nth-child(even) {background:#f8fafc}
+.statement-tables .statement-summary :is(td,th):not(:first-child),.statement-tables .statement-money {text-align:right}
+.statement-tables .statement-summary th:first-child {text-align:left}
+.statement-tables a {color:#215e96;text-decoration:underline;text-underline-offset:3px;padding-block:5px}
+.statement-tables a:hover {color:#123f72}
+.statement-tables .statement-difference {color:#a23820;font-weight:700}
+.statement-pager {display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin-top:14px;font-variant-numeric:tabular-nums}
+
+.statement-purchases :is(th,td):first-child {text-align:left}
+.statement-purchases tbody td:first-child {width:4em;color:#526579}
+.statement-purchases tbody td:nth-child(2) {font-weight:600}
+.statement-purchases thead th:nth-child(4) {text-align:right}
+.statement-purchases tfoot th {border-top:2px solid #b8c9d8;font-weight:700}

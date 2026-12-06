@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const ts = require('typescript');
 const root = path.resolve(__dirname, '../src');
 let slots=[], cursor=0, effects=[];
-const react={useState(init){const i=cursor++;if(!(i in slots))slots[i]=typeof init==='function'?init():init;return [slots[i],v=>slots[i]=typeof v==='function'?v(slots[i]):v]},useEffect(fn){effects.push(fn)}};
+const react={useId(){return "month-error-"+cursor++},useRef(value){const i=cursor++;return slots[i]??(slots[i]={current:value})},useState(init){const i=cursor++;if(!(i in slots))slots[i]=typeof init==='function'?init():init;return [slots[i],v=>slots[i]=typeof v==='function'?v(slots[i]):v]},useEffect(fn){effects.push(fn)}};
 function load(file) {
   const module = { exports: {} };
   const code = ts.transpileModule(fs.readFileSync(path.join(root, file), 'utf8'), {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
@@ -58,10 +58,10 @@ test('manual month input permits empty draft but blocks invalid collection until
   const render=()=>nodes(Picker({value,onChange:n=>value=n,onValidityChange:v=>valid.push(v)}));
   const input=()=>render().find(n=>n.type==='input');
   assert.ok(input(),'custom month input is required');
-  input().props.onChange({target:{value:''}});assert.equal(input().props.value,'');assert.equal(valid.at(-1),false);
+  input().props.onChange({target:{setCustomValidity(){},value:''}});assert.equal(input().props.value,'');assert.equal(valid.at(-1),false);
   input().props.onBlur();assert.equal(input().props['aria-invalid'],true);assert.equal(value,6);
-  for(const text of ['0','-1','1.5','1e1','abc','61']){input().props.onChange({target:{value:text}});input().props.onBlur();assert.equal(valid.at(-1),false,text);assert.equal(value,6,text)}
-  input().props.onChange({target:{value:'17'}});assert.equal(value,17);assert.equal(valid.at(-1),true);
+  for(const text of ['0','-1','1.5','1e1','abc','61']){input().props.onChange({target:{setCustomValidity(){},value:text}});input().props.onBlur();assert.equal(valid.at(-1),false,text);assert.equal(value,6,text)}
+  input().props.onChange({target:{setCustomValidity(){},value:'17'}});assert.equal(value,17);assert.equal(valid.at(-1),true);
 });
 test('browser preview preserves exact table prices and uses only same-group monthly price for gaps',()=>{
   const {priceRule}=load('lib/parking-pricing.ts');

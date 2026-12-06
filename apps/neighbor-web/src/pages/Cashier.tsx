@@ -627,15 +627,22 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
                 setConfirmed(false); throw new Error('本次登记状态已变化（已收款 / 已撤销 / 已转亲情车或房屋不匹配），请查看登记详情，不要重复收费');
               }
             }
+            const storageKey = house && !c.intakeId ? 'pms.parking-payment.' + JSON.stringify([invoiceScope, house.id, c.plate]) : null;
+            const parkingPaymentKey = storageKey ? sessionStorage.getItem(storageKey) || crypto.randomUUID() : undefined;
+            if (storageKey && parkingPaymentKey) sessionStorage.setItem(storageKey, parkingPaymentKey);
             const txn = await request<{ id: number; txnNo: string; externalSyncStatus: string }>({ method: 'POST', url: '/business/complete', data: {
               serviceType: 'parking_monthly', ruleId: c.rule.id, houseId: house?.id, ownerId: house?.owner?.id, plateNo: c.plate,
               ...(businessShop ? { shopBuildingId: businessShop.shopBuildingId } : {}),
               ...(c.custom
                 ? { startDate: c.custom.startDate, endDate: c.custom.endDate, manualAmountCents: c.custom.manualAmountCents, customReason: c.custom.reason }
                 : { months: c.months, currentEndDate: c.currentEndDate || undefined }),
-              parkingSystems: c.systems, mainSpaceNo: c.mainSpaceNo, civilSpaceNo: c.civilSpaceNo, confirmedVehicleClass: c.rule.config?.vehicleClass || undefined, ...(c.legacyStartDate ? { legacyStartDate: c.legacyStartDate } : {}), ...(c.intakeId ? { intakeId: c.intakeId } : {}), ...(c.intakeId || plateOnly ? { expectedAmountCents: c.estimate.amountCents } : {}), paymentMethod: payCode(pay), remark: payCode(pay) === 'other' ? `收款方式：${pay}` : undefined,
+              parkingSystems: c.systems, mainSpaceNo: c.mainSpaceNo, civilSpaceNo: c.civilSpaceNo, confirmedVehicleClass: c.rule.config?.vehicleClass || undefined, ...(c.legacyStartDate ? { legacyStartDate: c.legacyStartDate } : {}), ...(c.intakeId ? { intakeId: c.intakeId } : {}), expectedAmountCents: c.estimate.amountCents, parkingPaymentKey, paymentMethod: payCode(pay), remark: payCode(pay) === 'other' ? `收款方式：${pay}` : undefined,
               collectionDate: c.collectionDate,
-            } });
+            } }).catch(error => {
+              if (error?.httpStatus === 400 && storageKey) sessionStorage.removeItem(storageKey);
+              throw error;
+            });
+            if (storageKey) sessionStorage.removeItem(storageKey);
             if (revision !== navigationRevision.current) return;
             okList.push({ c, txn });
             if (c.intakeId && intakeParam === String(c.intakeId)) {
@@ -643,7 +650,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
                 if (revision === navigationRevision.current) setDeep({ query: intakeParam, row });
               }).catch(() => undefined); // Payment succeeded; refresh failure must never invite a second charge.
             }
-          } catch (e) { if (revision !== navigationRevision.current) return; failMsg = `${c.plate} 未登记：${e instanceof Error ? e.message : '提交失败'}`; break; }
+          } catch (e) { if (revision !== navigationRevision.current) return; failMsg = `${c.plate} 收款未取得成功回执，请核对办理记录：${e instanceof Error ? e.message : '提交失败'}`; break; }
         }
         if (!okList.length) throw new Error(failMsg || '收款失败');
         const amt = okList.reduce((t, x) => t + x.c.estimate.amountCents, 0);
@@ -653,7 +660,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
               : x.txn.externalSyncStatus === 'awaiting_docs' ? '新办车牌：款已收，等业主扫码填车牌、上传资料并审核通过后自动办理，进度在「车牌登记审核」'
               : syncNote(x.txn.externalSyncStatus), state: resultState(x.txn.externalSyncStatus) })) });
         okList.filter((x) => !['review', 'awaiting_docs'].includes(x.txn.externalSyncStatus)).forEach((x) => watchSync(x.txn.id, `续期 ${x.c.systemsLabel} · ${x.c.plate} 至 ${x.c.estimate.endDate}`));
-        if (failMsg) toast(`${failMsg}；已登记的 ${okList.length} 辆不受影响，没登记的请重新办理`);
+        if (failMsg) toast(`${failMsg}；已登记 ${okList.length} 辆，请按车牌核对其余记录`);
       } else if (tab === 'ac' && cardRule && house && station) {
         const data = {serviceType:'access_card', ruleId:cardRule.id, houseId:house.id, ownerId:house.owner?.id,
           quantity:cardQty, free:cardFree, paymentMethod:payCode(pay), workstationId:station.id, standardResourceId:station.resourceId,expectedAmountCents:cartTotal,remark:cardFree ? giftReason.trim() : undefined};
@@ -866,7 +873,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
                           <div className="ck"><Icon name="check" /></div>
                           <b className="cashier-fee-name">{tab === 'garage' ? billLabel : b.feeName}</b>
                           <span className="cashier-period">{b.period?.replace(/^(\d{4})(\d{2})$/, '$1年$2月') || '账期未记录'}</span>
-                          <span className="cashier-bill-note" aria-label="备注">{parkingBillPlates[b.id]?parkingBillPlates[b.id]+' · 当前截止 '+(housePlates?.plates.find(v=>v.plateNo===parkingBillPlates[b.id])?.validUntil||'待核对'):b.remark?.trim()||null}</span>
+                          <span className="cashier-bill-note" aria-label="备注">{parkingBillPlates[b.id]?parkingBillPlates[b.id]+' · 当前截止 '+(housePlates?.plates.find(v=>v.plateNo===parkingBillPlates[b.id])?.validUntil||'待核对'):b.remark?.trim() ? b.remark : null}</span>
                           <div className="ba money">{money(b.amountCents / 100)}</div>
                         </button>
                       );

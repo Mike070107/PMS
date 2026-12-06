@@ -17,6 +17,7 @@ export async function request(input: any) {
   fixture.calls.push(structuredClone(input));
   if (input.url.endsWith('/parking/deregistrations')) return {verified:true};
   if (input.url.endsWith('/parking-spaces') || input.url.endsWith('/space-choices')) {
+    if (scenario === 'malformed' && !fixture.retries++) return {};
     if (scenario === 'loadError' && !fixture.retries++) throw new Error('受控读取失败');
     if (scenario === 'loading') while (!fixture.choicesReleased) await new Promise(r => setTimeout(r, 40));
     return { rows: scenario === 'empty' ? [] : choices };

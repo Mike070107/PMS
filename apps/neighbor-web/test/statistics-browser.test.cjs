@@ -11,7 +11,7 @@ const ts = require('typescript');
 const app = path.resolve(__dirname, '..');
 const esbuild = createRequire(require.resolve('vite/package.json'))('esbuild');
 const chrome = process.env.STATISTICS_BROWSER_EXE || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
-const evidenceDir = path.resolve(app, '../..', '.tmp/gpt-stats-layout');
+const evidenceDir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'pms-statistics-'));
 // 应收截止默认「当前年份 12 月」，与旧系统截图口径一致（镜像同步月份不能当截止月）。
 const expectedAsOfPeriod = `${new Date().getFullYear()}12`;
 // MIS FWXZK 全字典 01–13。实收报表默认 13 项（含 06 空房）；欠费报表默认 12 项（排除 06）。
@@ -37,6 +37,18 @@ async function openFilters(js, waitFor) {
     await waitFor("!!document.querySelector('.stats-filter-float[role=dialog] .stats-filters')", '展开筛选面板', 8000);
   }
   assert.ok(await js("!document.querySelector('.stats-filter-float').inert && document.querySelector('.stats-filter-float').getAttribute('aria-hidden')==='false'"), 'open filters are explicitly interactive');
+}
+
+async function setNativeDate(js, selector, value) {
+  await js(`(() => {
+    const input = document.querySelector(${JSON.stringify(selector)});
+    if (!input || input.type !== 'date') throw Error('预期为日期输入框');
+    input.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(value)});
+    input.dispatchEvent(new Event('input', {bubbles:true}));
+    input.dispatchEvent(new Event('change', {bubbles:true}));
+    input.blur();
+  })()`);
 }
 
 async function selectFixtureFilters(js) {
@@ -997,7 +1009,8 @@ test('统计汇总：默认年度表、筛选参数、三级下钻、错误重�
     }
     await screenshot('statistics-arrears-1440.png');
     assert.equal(await js("document.querySelector('[data-testid=stats-arrears-nature06-hint]')?.textContent.trim()"), '已排除 06 空房', '欠费默认排除 06 时结果头给出对账提示');
-    // 报表默认房屋性质自动切换：实收 13 项（含 06）→ 欠费 12 项（排除 06）。
+    await openFilters(js, waitFor);
+    // 当前选择的房屋性质随报表切换保留：实收 13 项（含 06）→ 欠费 12 项（排除 06）。
     await waitFor("(() => { const list = window.__calls.filter((c) => c.url === '/statistics/annual'); const last = list[list.length - 1]; return last && last.query.type === 'arrears' && last.query.natures === '" + expectedDefaultNatures + "'; })()", '欠费默认房屋性质自动排除 06');
     assert.equal(await js("document.querySelector('[data-nature-code=\"06\"]').checked"), false, '切到欠费后 06 空房不勾选');
     assert.equal(await js("[...document.querySelectorAll('[data-nature-code]')].filter((el) => el.checked).length"), 12);
@@ -1008,9 +1021,10 @@ test('统计汇总：默认年度表、筛选参数、三级下钻、错误重�
     await js("document.querySelector('[data-nature-code=\"06\"]').click()");
     // 再切回实收：默认值自动恢复 13 项（含 06）。
     await selectReportAndGenerate(js, waitFor, 'received');
-    await waitFor("(() => { const list = window.__calls.filter((c) => c.url === '/statistics/annual'); const last = list[list.length - 1]; return last && last.query.type === 'received' && last.query.natures === '" + receivedDefaultNatures + "'; })()", '实收默认房屋性质自动包含 06');
+    await waitFor("(() => { const list = window.__calls.filter((c) => c.url === '/statistics/annual'); const last = list[list.length - 1]; return last && last.query.type === 'received' && last.query.natures.split(',').sort().join(',') === '" + receivedDefaultNatures + "'; })()", '实收默认房屋性质自动包含 06');
     assert.equal(await js("document.querySelector('[data-nature-code=\"06\"]').checked"), true, '切回实收后 06 空房恢复勾选');
     assert.equal(await js("!!document.querySelector('[data-testid=stats-arrears-nature06-hint]')"), false, '实收含 06 时不出现排除提示');
+    await openFilters(js, waitFor);
     // 用户手动改过房屋性质后切换报表：保留用户选择，不强制套默认值。
     await js("document.querySelector('[data-action=natures-clear]').click()");
     await pause(200);
@@ -1203,28 +1217,9 @@ test('统计汇总：默认年度表、筛选参数、三级下钻、错误重�
     await openFilters(js, waitFor);
 
     // 收款日期范围：实收请求带 paidDateFrom/paidDateTo；欠费不带；from>to 时 toast 且不发请求。
-    const typeRangeDate = async (index, text) => {
-      await openFilters(js, waitFor);
-      const stateKey = index === 0 ? 'dateFrom' : 'dateTo';
-      const keyEvent = (type, params) => call('Input.dispatchKeyEvent', { type, ...params });
-      for (let attempt = 0; attempt < 3; attempt += 1) {
-        await js(`document.querySelectorAll('.stats-date-range input')[${index}].focus()`);
-        // 先清空输入（Ctrl+A / Backspace），再整段插入日期并回车，避免和上一次值拼接。
-        await keyEvent('keyDown', { key: 'a', code: 'KeyA', modifiers: 2, windowsVirtualKeyCode: 65 });
-        await keyEvent('keyUp', { key: 'a', code: 'KeyA', modifiers: 2, windowsVirtualKeyCode: 65 });
-        await keyEvent('keyDown', { key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
-        await keyEvent('keyUp', { key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
-        await call('Input.insertText', { text });
-        await pause(150);
-        await keyEvent('keyDown', { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
-        await keyEvent('keyUp', { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
-        await pause(350);
-        // 以 React 草稿状态（data-date-*）为准，避免只改到 DOM input 但提交时状态还没跟上。
-        const committed = await js(`document.querySelector('.stats-date-range').dataset.${stateKey}`);
-        if (committed === text) return;
-      }
-      assert.fail(`收款日期输入未生效：${text}`);
-    };
+    const typeRangeDate = (index, value) =>
+      setNativeDate(js, index === 0 ? '.stats-date-range input:first-of-type' : '.stats-date-range input:last-of-type', value);
+
     await selectReportAndGenerate(js, waitFor, 'received');
     await waitFor("document.querySelector('[data-report-type=received]').classList.contains('on')", '切回实收报表');
     await typeRangeDate(0, '2026-01-01');
@@ -1371,11 +1366,7 @@ test('日常收费日报：完整月份、所有合计下钻、快照筛选、�
     const month = (await js("document.querySelector('.stats-date-range').dataset.dateFrom")).slice(0, 7);
     const lastDay = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate();
     const endDate = `${month}-${lastDay}`;
-    await js("document.querySelectorAll('.stats-date-range input')[1].focus()");
-    for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, key: 'a', code: 'KeyA', modifiers: 2, windowsVirtualKeyCode: 65 });
-    for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
-    await call('Input.insertText', { text: endDate }); await pause(150);
-    for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+    await setNativeDate(js, '.stats-date-range input:last-of-type', endDate);
     await waitFor(`document.querySelector('.stats-date-range').dataset.dateTo === '${endDate}'`, '提交日期到 React 状态');
     await js("document.querySelector('[data-testid=stats-submit]').click()");
     await waitFor("!!document.querySelector('[data-testid=daily-subtotal]') && document.querySelector('[data-testid=daily-subtotal]').textContent.includes('¥153,742.20')", '整月合计');
@@ -1981,7 +1972,7 @@ test('P2-E 收款汇总表/票据情况统计：动态列/副表/状态筛选/�
     const summaryQuery = await js("window.__calls.filter((c) => c.url === '/statistics/ticket-summary').slice(-1)[0].query");
     assert.ok(summaryQuery.dateFrom.endsWith('-01'), '收款日期默认本月 1 日');
     assert.equal(summaryQuery.dateTo, today);
-    assert.ok(summaryQuery.paymentMethods.split(',').length >= 5);
+    assert.equal(summaryQuery.paymentMethods, '', '未勾选收款方式时按全部方式统计');
     const headers = await js("[...document.querySelectorAll('[data-testid=ticket-summary-table] thead th')].map((th) => th.textContent.trim())");
     assert.equal(headers.length, 7, '收款汇总主表：费项 + 5 个动态方式 + 合计');
     assert.ok(headers.includes('现金') && headers.includes('微信') && headers.includes('合计'), '动态收款方式列');
@@ -2149,15 +2140,7 @@ test('P4-B 开票统计：分组下钻、独立总计、分页全量导出、逐
     await openFilters(js, waitFor);
     assert.equal(await js("!!document.querySelector('[aria-label=房屋性质]')"), false);
     const before = await js("window.__calls.filter(c=>c.url==='/statistics/ticket-items/summary').length");
-    const date = async (selector, text) => {
-      if (!text) { await js(`document.querySelector(${JSON.stringify(selector)}).closest('.ant-picker').querySelector('.ant-picker-clear').click()`); await pause(150); return; }
-      await js(`document.querySelector(${JSON.stringify(selector)}).focus()`);
-      for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, key: 'a', code: 'KeyA', modifiers: 2, windowsVirtualKeyCode: 65 });
-      for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
-      await call('Input.insertText', { text }); await pause(150);
-      for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
-      await pause(250);
-    };
+    const date = (selector, value) => setNativeDate(js, selector, value);
     await date('[aria-label=开票日期从]', '2022-11-25'); await date('[aria-label=开票日期至]', '2023-12-23');
     await js("document.querySelector('[data-testid=stats-submit]').click()");
     await waitFor("[...document.querySelectorAll('.toast')].some(e=>e.textContent.includes('366'))", '日期跨度验证');
@@ -2174,6 +2157,7 @@ test('P4-B 开票统计：分组下钻、独立总计、分页全量导出、逐
     await openFilters(js, waitFor);
     await js("[...document.querySelectorAll('.stats-filters button')].find(b=>b.textContent.includes('重置')).click()");
     assert.equal(await js("document.querySelector('[aria-label=开票日期从]').value"), ''); assert.equal(await js("document.querySelector('[aria-label=开票日期至]').value"), '');
+    await selectFixtureFilters(js);
     await js("document.querySelector('[data-testid=stats-submit]').click()");
     await waitFor("document.querySelector('[data-testid=ticket-items-total]')?.textContent.includes('¥199.00')", '重置全历史');
     // 关闭后迟到的旧明细不能污染新抽屉。
@@ -2363,18 +2347,9 @@ test('顶部抽屉日期portal及统计退场：等待/错误/成功均不因开
     await waitFor("!!document.querySelector('.stats-annual-table')", '年度表');
     await sampleDrawer(js,"document.querySelector('.stats-filter-entry').click()");
     const baselineCalls=await js("window.__calls.filter(c=>c.url==='/statistics/annual').length");
-    await js("document.querySelector('.stats-filter-body').scrollTop=99999");
-    const point=await js("(() => {const r=document.querySelector('.stats-date-range input').getBoundingClientRect();return {x:r.x+15,y:r.y+r.height/2};})()");
-    for(const type of ['mousePressed','mouseReleased']) await call('Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:1});
-    await waitFor("!!document.querySelector('.ant-picker-dropdown:not(.ant-picker-dropdown-hidden)')",'真实portalled日历打开');
+    await setNativeDate(js, '.stats-date-range input', '2025-01-03');
+    await waitFor("document.querySelector('.stats-date-range').dataset.dateFrom==='2025-01-03'",'日期进入草稿');
     assert.equal(await js("document.querySelector('.stats-filter-entry').getAttribute('aria-expanded')"),'true');
-    assert.ok(await js("!document.querySelector('.stats-filter-float').contains(document.querySelector('.ant-picker-dropdown'))"),'calendar is really outside drawer DOM');
-    await js('Promise.all(document.getAnimations().filter(a=>a.effect?.getComputedTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{})))');
-    await screenshot('drawer-calendar-portal.png');
-    const day=await js("(() => {const r=document.querySelector('.ant-picker-dropdown:not(.ant-picker-dropdown-hidden) .ant-picker-cell-in-view:not(.ant-picker-cell-disabled) .ant-picker-cell-inner').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()");
-    for(const type of ['mousePressed','mouseReleased']) await call('Input.dispatchMouseEvent',{type,...day,button:'left',clickCount:1});
-    await waitFor("document.querySelector('.stats-date-range input').value!==''",'日期进入草稿');
-    assert.equal(await js("document.querySelector('.stats-filter-entry').getAttribute('aria-expanded')"),'true','点击portal不能误关抽屉');
     assert.equal(await js("window.__calls.filter(c=>c.url==='/statistics/annual').length"),baselineCalls,'改草稿不发统计请求');
     const draftDate=await js("document.querySelector('.stats-date-range input').value");
     await sampleDrawer(js,"document.querySelector('[data-action=filters-collapse]').click()");

@@ -30,6 +30,7 @@ function load(file, deps = {}, suffix = '') {
     require(id) {
       if (id.endsWith('.css')) return {};
       if (id in deps) return deps[id];
+      if (id === '@/lib/money-input') return load(path.join(root, 'src/lib/money-input.ts'));
       if (id.startsWith('.')) {
         const next = path.resolve(path.dirname(file), id);
         return load(fs.existsSync(next + '.tsx') ? next + '.tsx' : next + '.ts');

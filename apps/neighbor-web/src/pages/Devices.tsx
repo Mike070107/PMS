@@ -34,8 +34,8 @@ export default function Devices() {
   const [err, setErr] = useState('');
 
   const load = useCallback(async () => {
-    try { setData(await accessCardIssuance.readiness()); setErr(''); }
-    catch (e) { setErr(e instanceof Error ? e.message : '设备状态读取失败'); }
+    try { setData(await accessCardIssuance.readiness()); setErr(''); return true; }
+    catch (e) { setErr(e instanceof Error ? e.message : '设备状态读取失败'); return false; }
   }, []);
   useEffect(() => { void load(); }, [load]);
 
@@ -58,7 +58,7 @@ export default function Devices() {
       <div className="ph" style={{ marginBottom: 14 }}>
         <div><div className="h1row"><ToneIcon kind="devices" /><h1 style={{ fontSize: 22 }}>系统与设备</h1></div><p>现场助手、库连接、门禁控制器的在线状态集中展示</p></div>
         <div className="act">
-          <button className="btn" onClick={() => { void load(); toast('已刷新'); }}><Icon name="refresh" size={18} />刷新</button>
+          <button className="btn" onClick={async () => { if (await load()) toast('已刷新'); }}><Icon name="refresh" size={18} />刷新</button>
           <button className="btn" onClick={() => { window.location.href = `${import.meta.env.BASE_URL}access-cards`; }}><Icon name="key" size={18} />门禁管理</button>
         </div>
       </div>

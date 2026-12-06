@@ -15,7 +15,12 @@ function load(file, deps = {}, suffix = '') {
   vm.runInNewContext(code, { module, exports: module.exports, URLSearchParams, console, require(id) {
     if (id.endsWith('.css')) return {};
     if (id in deps) return deps[id];
-    if (id.startsWith('.')) return load(path.resolve(path.dirname(file), id + '.ts'));
+    if (id === '@/components/PhotoField' || id === '@/components/DateInput') return { __esModule: true, default: id };
+      if (id === '@/lib/money-input') return load(path.join(root, 'src/lib/money-input.ts'));
+    if (id.startsWith('.')) {
+      const base = path.resolve(path.dirname(file), id);
+      return load(fs.existsSync(base + '.tsx') ? base + '.tsx' : base + '.ts', deps);
+    }
     if (id.startsWith('@/')) throw Error('Unexpected internal dependency: ' + id);
     if (id === '@pms/shared-types') return shared;
     return nativeRequire(id);
@@ -167,7 +172,7 @@ test('RED: 真实 Today 进行中工单应包含手工派单，总数4', () => {
   assert.equal(text(block), '进行中工单4 单');
 });
 test('真实 WorkOrderSheet 四类头部Pill与下一步分流正确', () => {
-  for (const [i, expected, next] of [[0, '待派单', '派给维修工'], [1, '待接单', '改派维修工'], [2, '待接单', '代维修工接单'], [3, '维修中', '登记完工 · 用料扣料']]) {
+  for (const [i, expected, next] of [[0, '待派单', '派给维修工'], [1, '待接单', '改派维修工'], [2, '待接单', '代维修工接单'], [3, '维修中', '登记完工']]) {
     const detail = { workOrder: orders[i], request: {}, logs: [] };
     const m = component('components/WorkOrderSheet.tsx', [detail, false, '', 'info', null, false], '', 'exports.__NextActions = NextActions; exports.__InfoTab = InfoTab;');
     const tree = m.default({ id: orders[i].id, onClose() {}, onChanged() {} });

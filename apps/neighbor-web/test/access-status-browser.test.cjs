@@ -152,6 +152,7 @@ async function withPage(run, query = '') {
       fs.writeFileSync(path.join(evidenceDir, name), Buffer.from(shot.data, 'base64'));
     };
     await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 1000, deviceScaleFactor: 1, mobile: false });
+    await waitFor("!!document.getElementById('show-devices')", '隔离应用首次挂载', 45000);
     await run({ js, call, click, clickText, waitFor, screenshot });
   } finally {
     socket?.close();

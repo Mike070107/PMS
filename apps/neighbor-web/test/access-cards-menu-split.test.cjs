@@ -18,12 +18,14 @@ function harness(access, pathname = '/access-cards', states = {}) {
     if (cache[file]) return cache[file];
     const module = { exports: {} };
     vm.runInNewContext(ts.transpileModule(source(file).replaceAll('import.meta.env.BASE_URL', JSON.stringify('/')), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText, {
-      module, exports: module.exports, sessionStorage: { getItem: () => null }, crypto: { randomUUID: () => 'synthetic-id' },
+      module, exports: module.exports, URLSearchParams, document: { documentElement: { dataset: {} }, addEventListener() {}, removeEventListener() {} }, sessionStorage: { getItem: () => null }, crypto: { randomUUID: () => 'synthetic-id' },
       window: { location: { pathname, origin: 'http://synthetic.invalid' }, setTimeout: () => 1, clearTimeout() {} },
       require(id) {
+        if (id === '@pms/shared-types') return require('./shared-types-fixture.cjs');
+        if (id === '@/components/access/card-workstations') return load('components/access/card-workstations.ts');
         if (id === 'react') return react;
         if (id === 'react/jsx-runtime') return { jsx, jsxs: jsx };
-        if (id === 'react-router-dom') return { Route: 'Route', Routes: 'Routes', Navigate: 'Navigate', Outlet: 'Outlet', useLocation: () => ({ pathname }), useNavigate: () => p => navigations.push(p) };
+        if (id === 'react-router-dom') return { useSearchParams: () => [new URLSearchParams(), () => {}], Route: 'Route', Routes: 'Routes', Navigate: 'Navigate', Outlet: 'Outlet', useLocation: () => ({ pathname }), useNavigate: () => p => navigations.push(p) };
         if (id === '@/lib/auth') return { useSession: () => session, auth: { getAccess: () => access, captureIdentity: () => ({ token: 'synthetic', generation: 1 }), isCurrent: () => true } };
         if (id === '@/lib/perm') return { can: (k, action) => !!access?.pages?.[k]?.[action] };
         if (id === '@/lib/access-card-status') return load('lib/access-card-status.ts');
@@ -37,7 +39,7 @@ function harness(access, pathname = '/access-cards', states = {}) {
     });
     return cache[file] = module.exports;
   }
-  return { load, render(file) { component = path.basename(file, '.tsx'); index = 0; return load(file).default(); }, effects, requests, navigations, writes };
+  return { load, render(file) { component = path.basename(file, '.tsx'); index = 0; const view=load(file).default(); return file.endsWith('/AccessCards.tsx') ? view.type(view.props) : view; }, effects, requests, navigations, writes };
 }
 function nodes(n) { if (Array.isArray(n)) return n.flatMap(nodes); if (!n || typeof n !== 'object') return []; return [n, ...nodes(n.props?.children), ...nodes(n.props?.element)]; }
 function text(n) { if (Array.isArray(n)) return n.map(text).join(''); if (n == null || typeof n === 'boolean') return ''; return typeof n === 'object' ? text(n.props?.children) : String(n); }
@@ -80,7 +82,7 @@ test('existing business view permission is identical for direct route, sidebar a
 
 test('existing card page keeps scoped house selection and business edit guards for device actions', async () => {
   for (const edit of [false, true]) {
-    const h = harness(grants(true, edit), '/access-cards', { AccessCards: [[{ id: 22 }, { id: 99 }], { houseId: 3, communityName: '合成小区' }, []] });
+    const h = harness(grants(true, edit), '/access-cards', { AccessCards: [[{ id: 22 }, { id: 99 }], { houseId: 3, communityName: '合成小区' }, null, '', {id:'station', name:'fixture',resourceId:'synthetic'}] });
     const ui = h.render('pages/AccessCards.tsx');
     assert.match(text(ui), /门禁发卡/);
     const picker = nodes(ui).find(n => n.type === '@/components/HousePicker');
@@ -114,10 +116,12 @@ test('issuance removes active-card block and its broad business search request',
 });
 
 test('vehicle search never requests access cards and contains no access-card tab, state or shortcut', async () => {
-  const h = harness(grants(), '/vehicles', { Vehicles: ['沪ATEST1'] });
+  const h = harness(grants(), '/vehicles', { Vehicles: [null, '沪ATEST1'] });
   const ui = h.render('pages/Vehicles.tsx');
   assert.doesNotMatch(text(ui), /门禁/);
-  const search = nodes(ui).find(n => n.type === 'Btn' && text(n) === '查询');
+  const field = nodes(ui).find(n => n.type === '@/components/AddressSearch');
+  const search = field.props.renderSubmit(() => field.props.onChange(field.props.value));
+  assert.equal(text(search), '查询');
   assert.ok(search); await search.props.onClick(); await Promise.resolve();
   assert.ok(h.requests.some(r => r.key === 'createParkingQuery'));
   assert.equal(h.requests.some(r => r.url === '/business/search'), false);

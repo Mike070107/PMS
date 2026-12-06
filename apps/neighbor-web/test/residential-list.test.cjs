@@ -14,6 +14,9 @@ function harness() {
     useRef(initial) { const i = cursor++; return slots[i] ?? (slots[i] = { current: initial }); },
     useEffect(fn, deps) { const i = cursor++; const prev = slots[i]; if (!prev || deps.some((d, j) => d !== prev.deps[j])) { effects.push(() => { prev?.cleanup?.(); slots[i] = { deps, cleanup: fn() }; }); } },
   };
+  const timelineFile = path.resolve(__dirname, '../../../packages/shared-types/src/timeline.ts');
+  const timeline = { exports: {} };
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(timelineFile, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports: timeline.exports });
   const helperSource = fs.readFileSync(path.resolve(__dirname, '../src/lib/residential-bills.ts'), 'utf8');
   const helperModule = { exports: {} };
   vm.runInNewContext(ts.transpileModule(helperSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { module: helperModule, exports: helperModule.exports, require, console });
@@ -26,6 +29,7 @@ function harness() {
     setTimeout(fn) { timers.set(++timerId, fn); return timerId; }, clearTimeout(id) { timers.delete(id); },
     crypto: { randomUUID: () => 'synthetic-only' },
     require(id) {
+      if (id === '@pms/shared-types') return timeline.exports;
       if (id === 'react') return react;
       if (id === 'react/jsx-runtime') return require(id);
       if (id === '@pms/api-client') return { request: o => { assert.ok(!o.method || o.method === 'GET', 'probe must never write'); return new Promise((resolve, reject) => requests.push({ o, resolve, reject })); } };

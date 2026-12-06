@@ -1,3 +1,4 @@
+import './IncomeStatement.css';
 import { useEffect, useRef, useState } from 'react';
 import DateInput from '@/components/DateInput';
 import { money, payLabel } from '@/lib/format';

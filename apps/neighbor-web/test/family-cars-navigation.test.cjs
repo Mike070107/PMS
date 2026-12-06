@@ -18,7 +18,7 @@ function harness(access, pathname = '/family-cars', states = {}) {
     const module = { exports: {} };
     const source = fs.readFileSync(path.join(root, file), 'utf8').replaceAll('import.meta.env.BASE_URL', JSON.stringify('/'));
     vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText, {
-      module, exports: module.exports, sessionStorage: { getItem: () => null }, window: { location: { pathname }, addEventListener: (k, f) => { listeners[k] = f; }, removeEventListener() {}, setInterval: () => 1, clearInterval() {} },
+      module, exports: module.exports, URLSearchParams, document: { documentElement: { dataset: {} }, addEventListener() {}, removeEventListener() {} }, sessionStorage: { getItem: () => null }, window: { location: { pathname }, addEventListener: (k, f) => { listeners[k] = f; }, removeEventListener() {}, setInterval: () => 1, clearInterval() {} },
       require(id) {
         if (id === 'react') return react;
         if (id === 'react/jsx-runtime') return { jsx, jsxs: jsx };
@@ -64,7 +64,7 @@ test('family-car route, sidebar and CtrlK use the same narrow permission mapping
       assert.equal(link.props['aria-current'], 'page');
       const group = nodes(menu).find(n => n.type === 'button' && text(n) === '车辆管理');
       assert.equal(group.props['aria-expanded'], true);
-      group.props.onClick(); assert.ok(h.writes.some(w => w.index === 4 && typeof w.value === 'function'));
+      group.props.onClick(); assert.ok(h.writes.some(w => typeof w.value === 'function' && w.value(['车辆管理']).length === 0 && w.value([])[0] === '车辆管理'));
       commands[0].props.onClick(); assert.deepEqual(h.navigations, ['/family-cars']);
       h.effects.find(f => String(f).includes('onKey'))();
       h.listeners.keydown({ ctrlKey: true, key: 'k', preventDefault() {} });
@@ -109,7 +109,7 @@ test('moved family page preserves search, filters, details, files, garages, vali
     assert.ok(nodes(ui).some(n => n.type === '@/components/ImagePreviewButton' && n.props.fileUrl === '/synthetic.png'));
     assert.match(text(ui), /一期地面二期大车库 91/);
     assert.match(text(ui), /2026-01-01 ~ 2026-12-31/);
-    assert.match(text(ui), /待办公室审核待经理审核开通中已生效已过期待上传资料/);
+    assert.match(text(ui), /待办公室审核待经理审核退回补正开通中已生效已过期待上传资料/);
     assert.match(text(ui), /从旧停车库拉取/);
     const labels = { manager: '经理审核通过（按申请期限）', office: '办公室审核通过', expired: '续登一年', active: '停用', opening: '失败重试' };
     assert.ok(text(ui).includes(labels[status]), status);
@@ -121,14 +121,14 @@ test('moved family page preserves search, filters, details, files, garages, vali
   assert.equal(unauthorized.render('pages/FamilyCars.tsx'), null);
 });
 
-test('family narrow layout keeps search shrinkable, filters in one scroll row and all nine table columns', () => {
+test('family narrow layout keeps search shrinkable, filters reachable by wrapping and all nine table columns', () => {
   const h = harness(grants('family-cars'), '/family-cars', { FamilyList: ['', [family], family] });
   const ui = h.expand(h.render('pages/FamilyCars.tsx'));
   const header = nodes(ui).find(n => n.props?.className === 'ph');
   assert.equal(header.props.style.flexWrap, 'wrap');
   const form = nodes(ui).find(n => n.type === 'form'); assert.equal(form.props.style.minWidth, 0);
   const filters = nodes(ui).find(n => n.props?.className === 'quickMonths');
-  assert.equal(filters.props.style.flexWrap, 'nowrap'); assert.equal(filters.props.style.overflowX, 'auto');
+  assert.equal(filters.props.style.flexWrap, 'wrap'); assert.equal(filters.props.style.overflowX, 'auto');
   const table = nodes(ui).find(n => n.props?.['data-testid'] === 'family-cars-table');
   assert.equal(nodes(table).filter(n => n.type === 'th').length, 9);
   assert.ok(nodes(ui).some(n => n.props?.className === 'card t-scroll' && n.props.style.overflowX === 'auto'));

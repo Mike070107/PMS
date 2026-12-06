@@ -12,7 +12,7 @@ function compile(file, require, extra = {}) {
   const module = { exports: {} };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root, file), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
-  }).outputText, { module, exports: module.exports, require, ...extra }, { filename: file });
+  }).outputText, { module, exports: module.exports, require, URLSearchParams, ...extra }, { filename: file });
   return module.exports;
 }
 function load() {
@@ -54,7 +54,7 @@ function component(h, file, requests) {
     if (name === '@/lib/auth') return h;
     if (name === '@/components/ui') return { toast: (...args) => toasts.push(args) };
     return { default: () => null };
-  });
+  }, {window: {location: {search: ''}}});
   return { render: exports.default, finish: (...args) => callbacks[0](...args), unmount: () => cleanup?.(), toasts, navigations };
 }
 const flush = async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); };

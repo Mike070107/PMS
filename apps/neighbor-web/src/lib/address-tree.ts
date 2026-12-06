@@ -3,27 +3,29 @@ import type { AddressCommunity } from '@pms/shared-types';
 import { address } from '@pms/api-client';
 import { useSession } from '@/lib/auth';
 
-let cache: AddressCommunity[] | null = null;
-let inflight: Promise<AddressCommunity[]> | null = null;
+type TreeResult = { scope: string; tree: AddressCommunity[] | null; error: string };
+let pending: { scope: string; result: Promise<AddressCommunity[]> } | undefined;
 
-/**
- * 地址树：全局只拉一次，各页面共用。
- * 服务端按当前身份与「管理处视角」返回可访问范围，前端再按 access.communityIds 收一遍。
- */
 export function useAddressTree() {
   const session = useSession();
-  const [tree, setTree] = useState<AddressCommunity[] | null>(cache);
-  const [error, setError] = useState('');
+  const scope = JSON.stringify([session.generation, session.user?.id, session.actingTenant?.id,
+    session.actingOffice?.id, session.access?.scopeAll, session.access?.communityIds]);
+  const [result, setResult] = useState<TreeResult | null>(null);
+  const tree = result?.scope === scope ? result.tree : null;
+  const error = result?.scope === scope ? result.error : '';
 
   useEffect(() => {
-    if (cache) return;
-    if (!inflight) inflight = address.tree();
-    let alive = true;
-    inflight
-      .then((t) => { cache = t; if (alive) setTree(t); })
-      .catch((e) => { inflight = null; if (alive) setError(e instanceof Error ? e.message : '地址加载失败'); });
-    return () => { alive = false; };
-  }, []);
+    if (pending?.scope !== scope) pending = { scope, result: address.tree() };
+    const entry = pending;
+    let current = true;
+    entry.result.then(data => {
+      if (current) setResult({ scope, tree: data, error: '' });
+    }, reason => {
+      if (entry === pending) pending = undefined;
+      if (current) setResult({ scope, tree: null, error: reason instanceof Error ? reason.message : '地址加载失败' });
+    });
+    return () => { current = false; };
+  }, [scope]);
 
   const communities = useMemo(() => {
     const list = (tree ?? []).filter((c) => !c.isGroup);

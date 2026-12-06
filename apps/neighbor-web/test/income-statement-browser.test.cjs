@@ -6,7 +6,7 @@ const {chromium} = require('playwright-core');
 const esbuild = createRequire(require.resolve('vite/package.json'))('esbuild');
 const app = path.resolve(__dirname,'..');
 test('每日泊位购卡逐页核对、换日、跨页导出，与分项收入来源一致', async () => {
- const built=await esbuild.build({absWorkingDir:app,stdin:{contents:"import React from 'react';import {createRoot} from 'react-dom/client';import Page from './src/pages/IncomeStatement';createRoot(document.getElementById('app')).render(<Page purchases={window.daily}/>);",resolveDir:app,loader:'tsx'},bundle:true,write:false,jsx:'automatic',alias:{'@':path.join(app,'src')},plugins:[{name:'fixture',setup(b){
+ const built=await esbuild.build({absWorkingDir:app,stdin:{contents:"import React from 'react';import {createRoot} from 'react-dom/client';import Page from './src/pages/IncomeStatement';createRoot(document.getElementById('app')).render(<Page purchases={window.daily}/>);",resolveDir:app,loader:'tsx'},bundle:true,write:false,outfile:'fixture.js',jsx:'automatic',alias:{'@':path.join(app,'src')},plugins:[{name:'fixture',setup(b){
  b.onResolve({filter:/^(@pms\/api-client|@\/lib\/auth)$/},a=>({path:a.path,namespace:'fixtures'}));
  b.onLoad({filter:/.*/,namespace:'fixtures'},a=>({contents:a.path.includes('auth')?'export const useSession=()=>({user:{id:1}})':'export const request=async input=>window.fixture(input)'}));
  }}],define:{'process.env.NODE_ENV':'"production"','import.meta.env.BASE_URL':'"/"'},logLevel:'silent'});
@@ -21,7 +21,8 @@ test('每日泊位购卡逐页核对、换日、跨页导出，与分项收入�
     const n=query.category==='berth'&&query.source==='pms'?21:0;
     return {total:n,amountCents:n*15000,rows:!query.page?[]:Array.from({length:Math.min(20,Math.max(0,n-(query.page-1)*20))},(_,i)=>({paidAt:query.date,amountCents:15000,period:'2026-12-01 至 2026-12-31',plate:'车牌'+((query.page-1)*20+i+1),address:'2/301'}))};
    }},daily);
-   await page.addScriptTag({content:built.outputFiles[0].text});
+   await page.addStyleTag({content:built.outputFiles.find(f=>f.path.endsWith('.css')).text});
+   await page.addScriptTag({content:built.outputFiles.find(f=>f.path.endsWith('.js')).text});
    await page.locator('#statement-detail thead th').first().waitFor();
    if(daily)assert.deepEqual(await page.locator('#statement-detail thead th').allTextContents(),['序号','车牌号','续费月份','金额（元）','室号']);
    if(!daily){ const table=page.getByRole('table').first(); assert.deepEqual(await table.locator('thead th').allTextContents(),['项目','MIS 笔数','MIS 金额','本系统笔数','本系统金额','差额']); const berth=table.getByRole('row').filter({hasText:'泊位费'}); await berth.getByRole('link',{name:'21 笔'}).click(); assert.match(await berth.locator('td').last().innerText(),/3,150\.00/); }

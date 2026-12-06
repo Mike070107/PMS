@@ -13,7 +13,7 @@ test('新车登记业主信息只读；正式收银/公寓/已存车牌/续费�
  const built=await esbuild.build({stdin:{contents:`import React from 'react';import {createRoot} from 'react-dom/client';import {BrowserRouter} from 'react-router-dom';import {App} from 'antd';import UiPreferencesProvider from '@/components/UiPreferencesProvider';import Cashier from '@/pages/Cashier';import ApartmentCashier from '@/pages/ApartmentCashier';import Owners from '@/pages/Owners';import Maintenance from '@/pages/Maintenance';import WorkOrders from '@/pages/WorkOrders';import Fees from '@/pages/Fees';import Vehicles from '@/pages/Vehicles';import RenewSheet,{RenewalCheckout} from '@/components/vehicle-ops/RenewSheet';import {fixtureRow} from '@pms/api-client';import '@/styles/design.css';import '@/styles/app.css';import '@/styles/large.css';import '@/styles/guards.css';import '@/styles/erp-reference.css';
  const route=location.pathname;createRoot(document.getElementById('root')).render(<BrowserRouter><UiPreferencesProvider><App>{(route==='/cashier'||route==='/plate-only')?<Cashier/>:route==='/apartment'?<ApartmentCashier/>:route==='/owners'?<Owners/>:route==='/maintenance'?<Maintenance/>:route==='/work-orders'?<WorkOrders/>:route==='/fees'?<Fees/>:route==='/vehicles'?<Vehicles/>:route==='/inline-renew'?<RenewalCheckout plate="沪A00001" rows={[fixtureRow]} cloud={null} onClose={()=>{}} onDone={()=>{}}/>:<RenewSheet plate="沪A00001" rows={[fixtureRow]} cloud={null} onClose={()=>{}} onDone={()=>{}}/>}</App></UiPreferencesProvider></BrowserRouter>);`,loader:'tsx',resolveDir:app},bundle:true,loader:{'.woff2':'empty'},write:false,outfile:'entry.js',format:'iife',jsx:'automatic',alias:{'@':path.join(app,'src')},define:{'process.env.NODE_ENV':'"development"','import.meta.env.BASE_URL':'"/"','import.meta.env.VITE_LEGACY_BASE':'""','import.meta.env.VITE_API_BASE_URL':'"/api/v1"'},plugins:[{name:'entry-fixtures',setup(b){b.onLoad({filter:/maintenance-sheet\.css$/},args=>args.suffix==='?inline'?{contents:'export default '+JSON.stringify(fs.readFileSync(args.path,'utf8')),loader:'js'}:undefined);b.onResolve({filter:/^(@pms\/api-client|@\/lib\/auth|@\/lib\/perm)$/},a=>({path:a.path,namespace:'entry-fixture'}));b.onLoad({filter:/.*/,namespace:'entry-fixture'},a=>{
  if(a.path.endsWith('/perm'))return {contents:`export const can=()=>true;`,loader:'js'};
- if(a.path.endsWith('/auth'))return {contents:`const session={user:{id:1,name:'测试收费员'},access:{isTenantAdmin:true,scopeAll:true,communityIds:[1]}};export const auth={getUser:()=>session.user};export const useSession=()=>session;`,loader:'js'};
+ if(a.path.endsWith('/auth'))return {resolveDir:app,contents:`import {useSyncExternalStore} from 'react';let session={user:{id:1,name:'测试收费员'},access:{isTenantAdmin:true,scopeAll:true,communityIds:[1]}};export const auth={getUser:()=>session.user};const listeners=new Set();window.switchOffice=id=>{session={...session,actingOffice:{id}};listeners.forEach(fn=>fn());};export const useSession=()=>useSyncExternalStore(fn=>{listeners.add(fn);return ()=>listeners.delete(fn)},()=>session);`,loader:'js'};
  return {resolveDir:app,loader:'js',contents:`
  const owner={id:1,name:'入口测试业主',phone:'13800000001',contactPhones:['13800000001','021-12345678']};
  const house={id:1,buildingId:1,communityId:1,communityName:'测试小区',buildingNo:'3',roomNo:'101',lane:'198弄',owner,owners:[owner],ownerId:1,ownerName:owner.name,ownerPhone:owner.phone};
@@ -22,13 +22,14 @@ test('新车登记业主信息只读；正式收银/公寓/已存车牌/续费�
  window.__entryCalls=[];
  export const uploadBlobTo=async()=>{throw Error('禁止在联系人只读入口测试上传附件');};
  const inlineRenewal=location.pathname==='/inline-renew'||location.search==='?verifyRenewal=1';
- const plateMode=location.pathname==='/plate-only';export const address={tree:async()=>plateMode?[{...tree[0],id:2,name:'枫桦景苑二期'}]:tree};export const repairs=new Proxy({}, {get:(_,name)=>async()=>{if(name==='list')return [];throw Error('不应调用报修写入 '+String(name));}});
+ const plateMode=location.pathname==='/plate-only';export const address={tree:async()=>window.newOfficeTree?[{...tree[0],name:'另一个管理处'}]:plateMode?[{...tree[0],id:2,name:'枫桦景苑二期'}]:tree};export const repairs=new Proxy({}, {get:(_,name)=>async()=>{if(name==='list')return [];throw Error('不应调用报修写入 '+String(name));}});
  export const accessCardIssuance=new Proxy({}, {get:(_,name)=>async(...args)=>{window.__entryCalls.push({methodName:String(name),args});if(plateMode&&name==='createParkingQuery')return {id:704,status:'completed',rows:[{database:'parking2',fields:{P_id:19,P_plate:'沪AAV7788',P_Effective:'0000000000100',Owner__owner_Name:'198/23/102测试姓名',End_Time:'2026-12-31'}}]};if(name==='deliyunVehiclesByPlate')return {rows:[]};if(location.pathname==='/vehicles' && name==='createParkingQuery')return {id:1,status:'pending',term:args[0],rows:[]};if(name==='parkingQuery'&&window.holdVehiclePoll)await new Promise(resolve=>window.releaseVehiclePoll=resolve);if(name==='createParkingQuery'||name==='parkingQuery')return {id:1,status:'completed',term:'沪A00001',rows:[fixtureRow]};return {rows:[],status:'completed'};}});
  export async function request({url,method='GET',query={},data={}}){window.__entryCalls.push({url,method,query,data});
  if(url==='/owners-mgmt')return [{...owner,status:'active',house:null}];
  if(url==='/owners-mgmt/business-contacts')return [structuredClone(owner)];
  if(url==='/owners-mgmt/1/business-contact'&&method==='PATCH'){Object.assign(owner,data);owner.phoneActivity=data.confirmedPhones.map(phone=>({phone,last_confirmed_at:'2026-11-12T00:00:00Z',confirmation_source:data.source}));return structuredClone(owner);}
  if((plateMode||inlineRenewal)&&url==='/business/estimate')return {quantity:12,amountCents:150000,startDate:'2027-01-01',endDate:'2027-12-31'};
+ if(inlineRenewal&&url==='/business/complete'&&window.loseNextReceipt){window.loseNextReceipt=false;throw Error('模拟响应中断');}
  if((plateMode||inlineRenewal)&&url==='/business/complete')return {id:99,txnNo:'TEST-INLINE',externalSyncStatus:'queued'};
  if(method!=='GET')throw Error('禁止非联系人业务写入：'+url);
  if(url==='/fees/bills'){if(query.page===2)await new Promise(resolve=>window.finishOldPage=resolve);return {rows:[{id:1,receiptNo:'PAGE-'+query.page,amountCents:100,status:'paid'}],total:120};}
@@ -128,6 +129,13 @@ test('新车登记业主信息只读；正式收银/公寓/已存车牌/续费�
    await menus.nth(2).getByText(/101/).click();
    await page.locator('.house-address-picker-popup:visible').waitFor({state:'hidden',timeout:3000});
  }
+ await page.goto(origin+'/vehicles');
+ const officeSearch=page.locator('.addr-search').getByRole('combobox');
+ await officeSearch.click();
+ await page.getByText('测试小区',{exact:true}).waitFor();
+ await page.evaluate(()=>{window.newOfficeTree=true;window.switchOffice(2);});
+ await page.getByText('另一个管理处',{exact:true}).waitFor({timeout:3000});
+ assert.equal(await page.locator('.house-address-picker-popup:visible').getByText('测试小区',{exact:true}).count(),0);
  await page.goto(origin+'/fees');
  await page.getByRole('button',{name:'本系统公寓流水'}).click();
  await page.getByText('PAGE-1',{exact:true}).waitFor();
@@ -175,11 +183,14 @@ test('新车登记业主信息只读；正式收银/公寓/已存车牌/续费�
  await page.locator(`.ant-picker-dropdown:visible td[title="${yesterday}"]:not(.ant-picker-cell-disabled)`).click();
  await page.waitForFunction(day=>window.__entryCalls.some(c=>c.url==='/business/estimate'&&c.data.collectionDate===day),yesterday);
  await renewal.getByLabel('收款（元）').fill('1800.00');
+ await page.evaluate(()=>window.loseNextReceipt=true);
+ await renewal.getByRole('button',{name:/^确认实收/}).click();
+ await page.getByText(/收款未取得成功回执/).first().waitFor();
  await renewal.getByRole('button',{name:/^确认实收/}).click();
  await renewal.getByRole('heading',{name:'收款已登记'}).waitFor();
  assert.equal(new URL(page.url()).pathname,'/vehicles');
  const posted=(await page.evaluate(()=>window.__entryCalls)).filter(c=>c.url==='/business/complete');
- assert.equal(posted.length,1);assert.equal(posted[0].data.plateNo,'沪A00001');
+ assert.equal(posted.length,2);assert.ok(posted[0].data.parkingPaymentKey);assert.equal(posted[0].data.parkingPaymentKey,posted[1].data.parkingPaymentKey);assert.equal(posted[0].data.expectedAmountCents,150000);assert.equal(posted[0].data.plateNo,'沪A00001');
  assert.equal(posted[0].data.collectionDate,yesterday);
  assert.equal(posted[0].data.months,12);
  assert.equal(await renewal.getByText('TEST-INLINE',{exact:false}).count(),1);

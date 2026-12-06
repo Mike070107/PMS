@@ -20,7 +20,7 @@ test('车位及车牌选择后按跨年月份核账，两个费项独立', async
     throw Error('意外请求');
   }`;
   const build = await esbuild.build({stdin:{contents:fixture,resolveDir:app,loader:'tsx'},bundle:true,
-    write:false,jsx:'automatic',alias:{'@':path.join(app,'src')},define:{'process.env.NODE_ENV':'"production"'},
+    write:false,outfile:'fixture.js',jsx:'automatic',alias:{'@':path.join(app,'src')},define:{'process.env.NODE_ENV':'"production"'},
     plugins:[{name:'mock',setup(b){b.onResolve({filter:/^@pms\/api-client$/},()=>({path:'api',namespace:'mock'}));
       b.onLoad({filter:/.*/,namespace:'mock'},()=>({contents:mock}));}}]});
   const browser=await chromium.launch({executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
@@ -30,7 +30,8 @@ test('车位及车牌选择后按跨年月份核账，两个费项独立', async
       await page.route('http://localhost/',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><body></body>'}));
       await page.goto('http://localhost/');
       await page.evaluate(f=>window.fee=f,fee);
-      await page.addScriptTag({content:build.outputFiles[0].text});
+      await page.addStyleTag({content:build.outputFiles.find(f=>f.path.endsWith('.css')).text});
+      await page.addScriptTag({content:build.outputFiles.find(f=>f.path.endsWith('.js')).text});
       await page.getByRole('button',{name:'生成应收并收款'}).click();
       await page.getByLabel('本户车牌').selectOption('示例A');
       await page.getByLabel('开始月份').fill('202612');

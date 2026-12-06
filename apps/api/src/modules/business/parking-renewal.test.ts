@@ -278,3 +278,23 @@ test('收费标准保存月单价及满减设置，六类规则覆盖1至60个�
     assert.equal(JSON.stringify(dto.config),serialized);
   }
 });
+
+test('按户续期同一确认键重试只登记一次，金额变化不复用旧单', async () => {
+  const api: any = Object.create(BusinessService.prototype);
+  const user = { id: 8, tenantId: 1 };
+  const dto = { serviceType:'parking_monthly', houseId:17, plateNo:'沪A12345', ruleId:4,
+    expectedAmountCents:100, parkingPaymentKey:'1841adf8-8b92-4893-9436-d7efff596bac' };
+  let saved: any;
+  let writes = 0;
+  const repo = { findOneBy: async () => saved };
+  const manager = { getRepository: () => repo, query: async () => [] };
+  api.txnRepo = { manager: { transaction: (run: any) => run(manager) } };
+  api.completePayment = async (_dto:any,_user:any,_access:any,_manager:any,_plate:any,_card:any, intent:any) => {
+    writes++;
+    return saved = { txnNo:intent.txnNo, communityId:3, status:'paid', snapshot:{parkingPaymentSignature:intent.signature} };
+  };
+  await api.complete(dto,user);
+  assert.equal((await api.complete(dto,user)).txnNo,saved.txnNo);
+  await assert.rejects(()=>api.complete({...dto,expectedAmountCents:105},user),/收款资料/);
+  assert.equal(writes,1);
+});

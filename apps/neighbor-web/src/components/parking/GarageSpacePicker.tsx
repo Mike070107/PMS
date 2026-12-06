@@ -14,7 +14,9 @@ export function useGarageSpaces(url: string, refreshKey = '') {
   const [version, setVersion] = useState(0);
   useEffect(() => {
     let live = true; setLoading(true); setError(''); setRows([]);
-    void request<{ rows: SpaceChoice[] }>({ url }).then(result => { if (live) setRows(result.rows); })
+    void request<{ rows: SpaceChoice[] }>({ url }).then(result => { if (!live) return;
+        if (!Array.isArray(result?.rows) || !result.rows.every(row => row && typeof row.spaceNo === 'string' && typeof row.garage === 'string')) throw Error('车位列表格式异常，请重试');
+        setRows(result.rows); })
       .catch(e => { if (live) setError(e instanceof Error ? e.message : '读取车位失败'); })
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; };

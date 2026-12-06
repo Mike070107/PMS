@@ -1,3 +1,4 @@
+import './ParkingMonthInventory.css';
 import { useEffect, useState } from 'react';
 import { request } from '@pms/api-client';
 import { dayjs, money } from '@/lib/format';

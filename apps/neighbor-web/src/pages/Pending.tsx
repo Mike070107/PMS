@@ -77,7 +77,12 @@ const MODE: Record<Mode, string> = {
  * 数据来自 /business/execution/pending；「重试」走 /business/transactions/:id/retry-sync（后端幂等：已是目标即成功，不会续两次）。
  */
 export default function Pending() {
-  useSession();
+  const session = useSession();
+  return <PendingQueues key={JSON.stringify([session.generation, session.actingOffice, session.access])} />;
+}
+
+function PendingQueues() {
+  const canViewBusiness = can('business', 'view');
   const nav = useNavigate();
   const canViewIntakes = INTAKE_PERMISSIONS.some(key => can(key, 'view'));
   const canReviewIntakes = INTAKE_PERMISSIONS.some(key => can(key, 'edit'));
@@ -123,6 +128,7 @@ export default function Pending() {
   const [cardIssuesError, setCardIssuesError] = useState('');
   useEffect(() => {
     let alive = true;
+    if (!canViewBusiness) return;
     const loadCardIssues = () => {
       accessCardIssuance.pendingIssues()
         .then((result) => { if (alive) { setCardIssues(Array.isArray(result?.rows) ? result.rows : []); setCardIssuesError(''); } })
@@ -131,7 +137,7 @@ export default function Pending() {
     void loadCardIssues();
     const timer = setInterval(loadCardIssues, 30000);
     return () => { alive = false; clearInterval(timer); };
-  }, []);
+  }, [canViewBusiness]);
   type ReviewGroup = { status: string; label: string; total: number; rows: { id: number; plate: string; roomKey: string; latestAction?: ActionSummary; lastError?: string | null }[] };
   const [familyGroups, setFamilyGroups] = useState<ReviewGroup[]>([]);
   const [familyError, setFamilyError] = useState('');
@@ -193,8 +199,9 @@ export default function Pending() {
   const [deviceError, setDeviceError] = useState(false);
   const load = () => {
     refreshPlates();
+    if (canReadPlates) request<Txn[]>({ url: '/business/reviews' }).then(rows => { setReviews(rows); setReviewError(false); }).catch(() => setReviewError(true));
+    if (!canViewBusiness) return;
     pendingPages<Txn>('/business/execution/pending').then(rows => { setTxns(rows); setExecutionError(false); }).catch(() => setExecutionError(true));
-    request<Txn[]>({ url: '/business/reviews' }).then(rows => { setReviews(rows); setReviewError(false); }).catch(() => setReviewError(true));
     request<{ mode: Mode }>({ url: '/business/execution/mode' }).then((r) => setMode(r.mode)).catch(() => setMode(null));
     accessCardIssuance.readiness().then(result => { setReady(result); setDeviceError(false); }).catch(() => setDeviceError(true));
   };
@@ -244,7 +251,7 @@ export default function Pending() {
     finally { setBusy(null); }
   };
 
-  if (txns === null && ready === null && !executionError && !deviceError) return <Loading />;
+  if (canViewBusiness && txns === null && ready === null && !executionError && !deviceError) return <Loading />;
 
   const familyGroup = (status: string) => canViewFamily ? familyGroups.find(group => group.status === status) : undefined;
   const managerCount = plateReviews.filter(r=>r.status==='review').length + groups.review.length + (familyGroup('manager')?.total ?? 0);
@@ -274,7 +281,7 @@ export default function Pending() {
     { icon: 'check' as IconName, tone: 'amber', v: groups.dry.length, section: 'dry', k: '演练待正式写入' },
     { icon: 'cpu' as IconName, tone: 'red', v: badAgents.length + (deliyunDown ? 1 : 0), section: 'devices', k: '设备 / 助手异常' },
   ];
-  const hasAny = plateReviews.length || plateError || executionError || reviewError || deviceError || txns === null || ready === null || (canViewFamily && (!familyLoaded || familyError || familyGroups.some(group => group.total))) || (canViewIntakes && (intakeLoading || intakeError || intakes?.length || awaitingPayment.length || awaitingSubmission.length)) || groups.review.length || groups.docs.length || groups.needHand.length || groups.inFlight.length || groups.dry.length || badAgents.length || deliyunDown || (cardIssues?.length ?? 0) || cardIssuesError;
+  const hasAny = plateReviews.length || plateError || executionError || reviewError || deviceError || (canViewBusiness && (txns === null || ready === null || cardIssues === null)) || (canViewFamily && (!familyLoaded || familyError || familyGroups.some(group => group.total))) || (canViewIntakes && (intakeLoading || intakeError || intakes?.length || awaitingPayment.length || awaitingSubmission.length)) || groups.review.length || groups.docs.length || groups.needHand.length || groups.inFlight.length || groups.dry.length || badAgents.length || deliyunDown || (cardIssues?.length ?? 0) || cardIssuesError;
 
   const row = (t: Txn) => {
     const s = ST[t.externalSyncStatus] || ST.queued;

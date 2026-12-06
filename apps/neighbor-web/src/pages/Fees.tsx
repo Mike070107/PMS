@@ -72,7 +72,7 @@ function LocalFees() {
         setRows(r?.rows ?? []); setTotal(r?.total ?? 0);
       } catch (e) {
         if (!current) return;
-        setRows([]); setErr(e instanceof Error ? e.message : '加载失败');
+        setRows([]); setTotal(0); setErr(e instanceof Error ? e.message : '加载失败');
       }
     }
     void load();
@@ -107,7 +107,7 @@ function LocalFees() {
 
       {err ? <div className="note2" style={{ background: 'var(--dang-w)', color: 'var(--dang)', marginTop: 8 }}><Icon name="alert" />{err}</div> : null}
 
-      {rows === null ? <Loading /> : rows.length === 0 ? (
+      {err ? null : rows === null ? <Loading /> : rows.length === 0 ? (
         <div className="card" style={{ padding: 48, textAlign: 'center', marginTop: 6 }}><span className="muted">没有符合条件的收费记录</span></div>
       ) : (
         <div className="card t-scroll" style={{ marginTop: 6 }}>

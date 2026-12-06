@@ -5,3 +5,5 @@ export const accessCardIssuance={parkingFeeRates:async()=>({owner:{1:0,2:360,3:5
 
 export const address = { tree: async () => [] };
 export const uploadBlobTo = async () => { throw Error('Unexpected upload'); };
+
+export const repairs = {};

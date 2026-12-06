@@ -111,6 +111,9 @@ function assertFluid(m,label){
 async function generate(page){
   await page.locator('.stats-filter-entry').waitFor();
   if(await page.locator('.stats-filter-entry').getAttribute('aria-expanded')==='false') await page.locator('.stats-filter-entry').click();
+  for (const group of ['offices','fees','natures']) {
+    await page.locator(`[data-action="${group}-select-all"]`).click();
+  }
   await page.locator('[data-testid=stats-submit]').click();
   await page.locator('.stats-annual-table').waitFor();
   await page.waitForFunction(()=>!document.querySelector('[data-testid=stats-generating]'));

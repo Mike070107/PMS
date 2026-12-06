@@ -628,12 +628,11 @@ test('无人自动匹配时只通知所属管理处的 Web 或小程序派单人
     async userIdsWithPermission(_tenantId: number, pageKey: string) {
       return pageKey === 'app:dispatch' ? [1, 2] : [2, 3, 4];
     },
-    async filterUsersCoveringOffice(tenantId: number, ids: number[], officeId: number) {
+    async assignmentsOf(tenantId: number, ids: number[]) {
       assert.equal(tenantId, 1);
-      assert.equal(officeId, 3);
       // 4 是本次报修提交人，必须在范围判断前排除；2 属于其它管理处。
       assert.deepEqual(ids, [1, 2, 3]);
-      return new Map([[1, 'office'], [3, 'all']]);
+      return new Map([[1, [{officeId:3}]], [2, [{officeId:5}]], [3, [{officeId:null}, {officeId:3}]]]);
     },
   };
   service.userRepo = {
