@@ -171,6 +171,19 @@ test('新车登记业主信息只读；正式收银/公寓/已存车牌/续费�
    await button.click();
    assert.equal(await button.getAttribute('aria-pressed'),'true');
    assert.equal(await button.locator('.pm-tile svg').getAttribute('viewBox'),'64 64 896 896');
+   const cashField=renewal.getByLabel('收款（元）');
+   if(method==='现金'){
+     assert.equal(await cashField.inputValue(),'1500.00');
+     await cashField.fill('1499.99');
+     assert.ok(await renewal.getByRole('button',{name:/^确认实收/}).isDisabled());
+     await cashField.fill('1600.00');
+     assert.match(await renewal.getByText('找零（元）').innerText(),/100\.00/);
+     assert.match(await renewal.getByRole('button',{name:/^确认实收/}).innerText(),/1,?500\.00/);
+   } else {
+     assert.equal(await cashField.count(),0);
+     assert.equal(await renewal.getByText('找零（元）').count(),0);
+     assert.match(await renewal.getByRole('button',{name:/^确认收款/}).innerText(),/1,?500\.00/);
+   }
  }
  await page.emulateMedia({reducedMotion:'reduce'});
  const keyboardMethod=renewal.getByRole('button',{name:'微信',exact:true});
@@ -223,15 +236,19 @@ test('新车登记业主信息只读；正式收银/公寓/已存车牌/续费�
  assert.equal(await cancellation.getByRole('button',{name:'确认注销'}).isEnabled(),true);
  await cancellation.getByRole('button',{name:'取消'}).click();
  assert.equal((await page.evaluate(()=>window.__entryCalls)).filter(call=>call.methodName==='createParkingOperation').length,0);
- assert.equal(await page.getByRole('button',{name:/^确认实收/}).isDisabled(),true);
+ assert.equal(await page.getByRole('button',{name:/^确认实收/}).isEnabled(),true);
  await page.getByLabel('收款（元）').fill('1800.00');
- await page.getByRole('button',{name:/^确认实收/}).click();
+ await page.locator('.pm-grid').getByRole('button',{name:'支付宝',exact:true}).click();
+ assert.equal(await page.getByLabel('收款（元）').count(),0);
+ await page.getByRole('button',{name:/^确认收款.*1,?500\.00/}).click();
  await page.getByRole('heading',{name:'收款已登记'}).waitFor();
  const plateOnlyCalls=await page.evaluate(()=>window.__entryCalls);
  const receiptCalls=plateOnlyCalls.filter(call=>call.url==='/business/complete');
  assert.equal(plateOnlyCalls.filter(call=>call.url==='/business/household-parking').length,0);
  assert.equal(receiptCalls.length,1);
  assert.equal(receiptCalls[0].data.plateNo,'沪AAV7788');
+ assert.equal(receiptCalls[0].data.paymentMethod,'alipay');
+ assert.equal(receiptCalls[0].data.expectedAmountCents,150000);
  assert.equal(receiptCalls[0].data.houseId,undefined);
  assert.equal(receiptCalls[0].data.collectionDate,shanghaiDay);
  assert.equal(receiptCalls[0].data.parkingSystems[0].sourceRecordId,'19');

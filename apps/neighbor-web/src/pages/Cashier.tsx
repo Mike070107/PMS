@@ -599,13 +599,14 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
   }, [tab, house, cardRule, cardQty, cardFree]);
 
   const cartTotal = isBillTab ? selBillTotal : tab === 'pk' ? parkCarts.reduce((t, x) => t + x.estimate.amountCents, 0) : (cardFree ? 0 : (cardEst?.amountCents ?? 0));
-  useEffect(()=>setConfirmed(false),[house?.id,tab,pay,cartTotal,collectionDate]);
+  const cashPayment = payCode(pay) === 'cash';
+  const paymentReady = !!pay.trim() && (!cashPayment || cartTotal === 0 || confirmed);
   // MIS 写账协议未落地：物业费/泊位费在这里只核对应收，收款仍在物业系统办理，避免两边账对不上
   const canCharge = deepReady && !(tab === 'pk' && linkedBlocked) && (isBillTab ? false : tab === 'pk'
     ? parkReady && parkCarts.every(item => item.collectionDate === collectionDate) : (!!station && (cardFree ? !!giftReason.trim() : !!cardEst)));
 
   const charge = async () => {
-    if ((!house && !plateOnly && !businessShop) || !canCharge || charging.current || (cartTotal > 0 && !confirmed)) return;
+    if ((!house && !plateOnly && !businessShop) || !canCharge || charging.current || !paymentReady) return;
     charging.current = true;
     const revision = navigationRevision.current;
     setBusy(true); setErr('');
@@ -961,17 +962,17 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
                 <div className="payPick" style={{ display: 'grid', gap: 6, marginBottom: 10 }}>
                   <label htmlFor={collectionDateInputId}>收费日期</label>
                   <DateInput id={collectionDateInputId} aria-label="收费日期" value={collectionDate} max={today} required disabled={busy}
-                    onChange={event => { setSelectedCollectionDate(event.target.value); setConfirmed(false); }} />
+                    onChange={event => setSelectedCollectionDate(event.target.value)} />
                 </div>
               ) : null}
               <div className="payPick">
-                <PayMethods value={pay} onChange={(v) => { setPay(v); setConfirmed(false); }} options={PAYMENTS.map((p) => ({ value: p.k, label: p.k }))} />
+                <PayMethods value={pay} onChange={setPay} options={PAYMENTS.map((p) => ({ value: p.k, label: p.k }))} />
               </div>
-              {cartTotal > 0 ? (
+              {cashPayment && cartTotal > 0 ? (
                 <ReceivedAmount key={JSON.stringify([house?.id,tab,pay,cartTotal,collectionDate])} due={cartTotal} onValid={setConfirmed}/>
               ) : null}
-              <button className="btn p lg" style={{ width: '100%', minHeight:64, fontSize:23, justifyContent: 'center' }} disabled={busy || !canCharge || (cartTotal > 0 && !confirmed)} onClick={() => void charge()}>
-                <Icon name="check" size={20} />{busy ? '处理中…' : isBillTab ? `应收 ${money(cartTotal / 100)} · 请在物业系统收款` : `${tab === 'pk' && parkCarts.some(c => c.intakeId) ? '收费并办理' : '确认实收'} · ${money(cartTotal / 100)}`}
+              <button className="btn p lg" style={{ width: '100%', minHeight:64, fontSize:23, justifyContent: 'center' }} disabled={busy || !canCharge || !paymentReady} onClick={() => void charge()}>
+                <Icon name="check" size={20} />{busy ? '处理中…' : isBillTab ? `应收 ${money(cartTotal / 100)} · 请在物业系统收款` : `${cashPayment ? '确认实收' : '确认收款'} · ${money(cartTotal / 100)}`}
               </button>
               <div className="muted" style={{ fontSize: 12.5, textAlign: 'center', marginTop: 10 }}>系统只登记收款，后续 MIS / 停车 / 写卡自动执行并核验</div>
             </div>

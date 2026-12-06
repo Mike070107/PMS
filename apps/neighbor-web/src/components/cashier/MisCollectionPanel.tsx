@@ -12,7 +12,7 @@ export default function MisCollectionPanel(props:Props){
  const running=useRef(false),generation=useRef({context,n:0});if(generation.current.context!==context)generation.current={context,n:generation.current.n+1};
  const currentPending=pending?.actor===actor?pending:null,record=posting?.actor===actor?posting.data:null,readiness=ready?.context===context?ready.data:null;
  const total=props.bills.reduce((s,b)=>s+b.amountCents,0),validBills=props.bills.length>0&&props.bills.length<=120&&new Set(props.bills.map(b=>b.id)).size===props.bills.length&&props.bills.every(b=>/^[1-9]\d{0,17}$/.test(b.id)&&Number.isSafeInteger(b.amountCents)&&b.amountCents>=0)&&Number.isSafeInteger(total)&&total<=2147483647;
- const stamp=JSON.stringify([context,props.bills.map(b=>[b.id,b.amountCents]),pay]),confirmed=confirmedStamp===stamp,canEdit=can('fees','edit'),enabled=!!readiness?.enabled&&canEdit&&!props.loading&&validBills&&readiness.methods.includes(pay);
+ const stamp=JSON.stringify([context,props.bills.map(b=>[b.id,b.amountCents]),pay]),cashPayment=pay==='cash',confirmed=!cashPayment||confirmedStamp===stamp,canEdit=can('fees','edit'),enabled=!!readiness?.enabled&&canEdit&&!props.loading&&validBills&&readiness.methods.includes(pay);
  useEffect(()=>{let alive=true;const n=++generation.current.n;request<Readiness>({url:'/fees/mis/postings/readiness'}).then(r=>{if(alive&&generation.current.context===context&&generation.current.n===n){setReady({context,data:r});setPay(v=>r.methods.includes(v)?v:r.methods.includes('cash')?'cash':r.methods[0]||'')}}).catch(()=>{if(alive&&generation.current.context===context)setError('MIS收款条件读取失败，请重试')});return()=>{alive=false;generation.current.n++}},[context,retry]);
  const accept=(data:Posting)=>{if(!Number.isSafeInteger(data.id)||data.id<1)throw Error('invalid result');setPosting({actor,data});setError('');props.onSaved(data)};
  const submit=async()=>{if(running.current||!enabled||!confirmed||currentPending)return;running.current=true;setBusy(true);setError('');const n=generation.current.n;let saved=false;
@@ -28,8 +28,8 @@ export default function MisCollectionPanel(props:Props){
    {props.bills.length?<div className="mis-collection-bills" role="region" aria-label="本次选中账单" tabIndex={0}>{props.bills.map(b=><div className="cartItem" key={b.id}><FeeIcon name={b.feeName} size={26}/><div className="cx"><b>{b.feeName}</b><small>{b.period}</small></div><span className="money">{money(b.amountCents/100)}</span></div>)}</div>:null}
    <div className="cartTot"><span>本次应收</span><b>{money(total/100)}</b></div>
    {readiness?.enabled&&canEdit?<div className="payPick"><PayMethods value={pay} options={readiness.methods.map(value=>({value,label:payLabel(value)}))} onChange={v=>setPay(v)}/></div>:null}
-   {enabled?<ReceivedAmount key={stamp} due={total} onValid={ok=>setConfirmedStamp(ok?stamp:'')}/>:null}
-   <button className="btn p lg" style={{width:'100%',minHeight:64,fontSize:23,justifyContent:'center'}} disabled={!enabled||!confirmed||busy} onClick={()=>void submit()}>{busy?'保存本次收款…':`确认实收 · ${money(total/100)}`}</button>
+   {enabled&&cashPayment?<ReceivedAmount key={stamp} due={total} onValid={ok=>setConfirmedStamp(ok?stamp:'')}/>:null}
+   <button className="btn p lg" style={{width:'100%',minHeight:64,fontSize:23,justifyContent:'center'}} disabled={!enabled||!confirmed||busy} onClick={()=>void submit()}>{busy?'保存本次收款…':`${cashPayment?'确认实收':'确认收款'} · ${money(total/100)}`}</button>
    {!readiness?<button className="btn" onClick={()=>setRetry(n=>n+1)}>重新核对收款条件</button>:null}
    {props.bills.length&&!validBills?<p>账单含负数、重复或无法确认的金额/标识，请先在MIS核对，不会猜金额或登记收款。</p>:null}
   </>}
