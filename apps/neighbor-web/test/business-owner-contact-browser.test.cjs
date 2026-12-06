@@ -91,6 +91,9 @@ test('新车登记业主信息只读；正式收银/公寓/已存车牌/续费�
    const tabs=page.locator('.cashier-projects');
    for(const name of ['微信','支付宝','现金']){
      const button=page.locator('.pm-grid').getByRole('button',{name,exact:true});
+     const tile=button.locator('.pm-tile');
+     assert.equal(await tile.locator('svg path').getAttribute('fill'),'white');
+     assert.notEqual(await tile.evaluate(el=>getComputedStyle(el).boxShadow),'none');
      await button.click();
      assert.equal(await button.getAttribute('aria-pressed'),'true');
    }
@@ -167,8 +170,16 @@ test('新车登记业主信息只读；正式收银/公寓/已存车牌/续费�
    const button=renewal.getByRole('button',{name:method,exact:true});
    await button.click();
    assert.equal(await button.getAttribute('aria-pressed'),'true');
-   assert.equal(await button.locator('svg').getAttribute('viewBox'),'0 0 24 24');
+   assert.equal(await button.locator('.pm-tile svg').getAttribute('viewBox'),'64 64 896 896');
  }
+ await page.emulateMedia({reducedMotion:'reduce'});
+ const keyboardMethod=renewal.getByRole('button',{name:'微信',exact:true});
+ await keyboardMethod.focus();
+ await keyboardMethod.press('Space');
+ assert.equal(await keyboardMethod.getAttribute('aria-pressed'),'true');
+ assert.equal(await keyboardMethod.locator('.pm-tile').evaluate(el=>el.getAnimations().length),0);
+ await renewal.getByRole('button',{name:'现金',exact:true}).click();
+ await page.emulateMedia({reducedMotion:'no-preference'});
  await renewal.screenshot({path:path.join(evidence,'vehicle-renewal-payment-icons.png')});
  const renewalCalls=await page.evaluate(()=>window.__entryCalls);
  assert.deepEqual(renewalCalls.filter(c=>c.methodName==='createParkingQuery').map(c=>c.args[0]),['0001','沪A00001']);

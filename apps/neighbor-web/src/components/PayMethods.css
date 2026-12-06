@@ -1,0 +1,23 @@
+.pm-grid .pm-tile {
+  display: grid;
+  place-items: center;
+  width: min(64px, 100%);
+  height: 60px;
+  border-radius: 17px;
+  background: linear-gradient(150deg, #ffffff35, transparent 48%), var(--pm-tone);
+  box-shadow: inset 0 1px 1px #ffffff75, 0 4px 0 var(--pm-edge), 0 8px 12px #17233829;
+  transition: transform .18s, box-shadow .18s;
+}
+
+.pm-tile-wechat { --pm-tone: #07c160; --pm-edge: #078d49; }
+.pm-tile-alipay { --pm-tone: #1677ff; --pm-edge: #1758b9; }
+.pm-tile-cash { --pm-tone: #0e9f6e; --pm-edge: #076c51; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .pm-grid .pm-opt:hover .pm-tile { transform: translateY(-3px) rotate(-3deg); }
+  .pm-grid .pm-opt:active .pm-tile { transform: translateY(2px) scale(.96); }
+}
+.pm-grid .pm-opt:focus-visible { outline: 3px solid #35649a; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .pm-grid .pm-opt .pm-tile { transition: none; transform: none; }
+}
