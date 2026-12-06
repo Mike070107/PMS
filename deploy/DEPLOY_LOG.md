@@ -8699,3 +8699,10 @@
 - 自上次（24ddc8fd）以来上线的相关提交：
   - c8e5736a 按原稿恢复收费与续期的三枚立体支付图标和动效
 
+## 2026-12-06 22:10 · web · a107900d
+
+- 包：`pms-web-20261206-220505.tar.gz`
+- 提交：a107900d fix(web): distinguish cash change from electronic collections
+- 自上次（c8e5736a）以来上线的相关提交：
+  - a107900d fix(web): distinguish cash change from electronic collections
+
