@@ -8713,3 +8713,10 @@
 - 自上次（a107900d）以来上线的相关提交：
   - 441bbc6f fix(web): show layered banknotes for cash payments
 
+## 2026-12-07 22:10 · api · 8764e913
+
+- 包：`pms-api-fast-20261207-220701.tar.gz`
+- 提交：8764e913 fix(parking): reconcile approved plate changes from original receipts
+- 自上次（24ddc8fd）以来上线的相关提交：
+  - 8764e913 fix(parking): reconcile approved plate changes from original receipts
+
