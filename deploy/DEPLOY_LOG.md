@@ -8720,3 +8720,10 @@
 - 自上次（24ddc8fd）以来上线的相关提交：
   - 8764e913 fix(parking): reconcile approved plate changes from original receipts
 
+## 2026-12-07 22:12 · web · 8764e913
+
+- 包：`pms-web-20261207-220701.tar.gz`
+- 提交：8764e913 fix(parking): reconcile approved plate changes from original receipts
+- 自上次（441bbc6f）以来上线的相关提交：
+  - 8764e913 fix(parking): reconcile approved plate changes from original receipts
+
