@@ -1913,11 +1913,15 @@ export class AccessCardIssuanceService {
 
   @Interval(15000)
   async finishApprovedPlateChanges() {
-    const pending=await this.parkingOperationRepo.findBy({database:'plate-review',status:'approved'});
+    const legacyError = '请核对人防换牌和车位绑定';
+    const pending=await this.parkingOperationRepo.findBy([
+      {database:'plate-review',status:'approved'},
+      {database:'plate-review',status:'failed',lastError:legacyError},
+    ]);
     for(const candidate of pending) await this.parkingOperationRepo.manager.transaction(async manager=>{
       const repo=manager.getRepository(ParkingOperation);
-      const parent=await repo.findOne({where:{id:candidate.id,status:'approved'},lock:{mode:'pessimistic_write',onLocked:'skip_locked'}});
-      if(!parent) return;
+      const parent=await repo.findOne({where:{id:candidate.id,status:candidate.status},lock:{mode:'pessimistic_write',onLocked:'skip_locked'}});
+      if (!parent || (parent.status === 'failed' && parent.lastError !== legacyError)) return;
       const ids=parent.payload.ids as number[];
       const children=await repo.findBy({tenantId:parent.tenantId,id:In(ids)});
       try {
@@ -1925,15 +1929,64 @@ export class AccessCardIssuanceService {
         if(failure) throw new Error(failure.lastError || '旧库换牌未成功');
         if(children.length!==ids.length || children.some(op=>op.status!=='completed')) return;
         if(parent.payload.cloudId) {
-          const op=await this.changeDeliyunPlate({vehicleId:String(parent.payload.cloudId),plate:String(parent.payload.plate),
-            newPlate:String(parent.payload.newPlate),idempotencyKey:parent.payload.batchId+'-deliyun'}, {id:parent.createdBy!,tenantId:parent.tenantId,role:'system'},true);
-          if(op.status!=='completed' || op.result?.verified!==true || (op.result?.pmsBindings as {status?:string})?.status==='review')
-            throw new Error(op.error || '请核对人防换牌和车位绑定');
+          const dto = {vehicleId:String(parent.payload.cloudId),plate:String(parent.payload.plate),
+            newPlate:String(parent.payload.newPlate),idempotencyKey:parent.payload.batchId+'-deliyun'};
+          const where = {tenantId:parent.tenantId, database:'deliyun', idempotencyKey:dto.idempotencyKey};
+          let task = await repo.findOneBy(where);
+          if (!task) {
+            if (parent.status === 'failed' || parent.result?.readbackAttempts) throw new Error('原人防换牌记录缺失，请按原单核对车辆');
+            await this.changeDeliyunPlate(dto, {id:parent.createdBy!,tenantId:parent.tenantId,role:'system'}, true);
+            task = await repo.findOneByOrFail(where);
+          }
+          if (task.sourceRecordId !== dto.vehicleId || task.payload.plate !== dto.plate || task.payload.newPlate !== dto.newPlate)
+            throw new Error('人防任务的车辆或车牌与审批单不符');
+          const legacyVerified = task.result?.verified === true && (parent.status === 'failed' || parent.result?.recheckLegacy === true);
+          if (task.result?.verified !== true || legacyVerified) {
+            const expected = task.expected.plateReadback ?? (legacyVerified ? {cardNo:task.result?.spaceNumber ?? null} : null);
+            if (!expected || typeof expected !== 'object' || Array.isArray(expected))
+              throw new Error(task.lastError || '原人防任务缺少换牌前的资料，无法自动核验原车位和有效期');
+            const attempts = Number(parent.result?.readbackAttempts || 0);
+            if (Number(parent.result?.nextReadbackAt || 0) > Date.now()) return;
+            try {
+              const receipt = await this.deliyun.verifyPlateChange(dto, expected as Record<string,unknown>);
+              if (legacyVerified && task.result?.project && receipt.project !== task.result.project)
+                throw new Error('当前人防项目与原回执不一致');
+              task.result = {...task.result,...receipt};
+              task.status = 'completed';
+              task.completedAt = new Date();
+              task.lastError = null;
+              await repo.save(task);
+            } catch (error) {
+              const reason = error instanceof Error ? error.message : '人防回读未完成';
+              if (attempts >= 5) throw new Error('已自动核对 6 次；最后回执：' + reason);
+              parent.status = 'approved';
+              parent.lastError = '系统正在核对人防回执（第 ' + (attempts + 1) + ' 次）：' + reason.slice(0,440);
+              parent.result = {...parent.result,checkedAt:new Date().toISOString(),recheckLegacy:legacyVerified,readbackAttempts:attempts+1,nextReadbackAt:Date.now()+15000*2**attempts};
+              await repo.save(parent);
+              return;
+            }
+          }
+          const binding = task.result?.pmsBindings as {status?:string}|undefined;
+          if (task.result?.project === '枫桦景苑' && binding?.status !== 'synced') {
+            const updated = await changeLinkedSpacePlate(manager, {tenantId:parent.tenantId,operatorId:parent.createdBy,
+              garage:'civil',oldPlate:plateKey(dto.plate),newPlate:plateKey(dto.newPlate),
+              spaceNumber:textValue(task.result.spaceNumber) ?? undefined});
+            if (updated.needsReview) throw new Error(updated.reason);
+            task.result = {...task.result,pmsBindings:{status:'synced',civilSpace:updated.spaceNo ?? null}};
+            await repo.save(task);
+          }
         }
-        if(children.some(op=>(op.result?.pmsBindings as {status?:string})?.status==='review')) throw new Error('请核对 PMS 车位和车辆档案');
+        for (const child of children) {
+          const bindings = child.result?.pmsBindings as {status?:string;warnings?:string[]} | undefined;
+          if (bindings?.status === 'review') throw new Error(bindings.warnings?.join('；') || '请核对 PMS 车位和车辆档案');
+        }
         await syncFamilyPlate(manager,parent);
-        parent.status='completed';parent.completedAt=new Date();
-      } catch(error){parent.status='failed';parent.lastError=error instanceof Error?error.message:'换牌未完成';}
+        parent.status='completed';parent.lastError=null;parent.completedAt=new Date();
+      } catch(error){
+        parent.status='failed';
+        parent.lastError=(error instanceof Error?error.message:'换牌未完成').slice(0,500);
+        parent.result={...parent.result,checkedAt:new Date().toISOString()};
+      }
       await repo.save(parent);
     });
   }
@@ -1954,7 +2007,10 @@ export class AccessCardIssuanceService {
     }));
     try {
       const originalSpace = await this.parkingOperationRepo.manager.transaction(m => originalCivilCard(m, tenantId, plateKey(dto.plate)));
-      task.result = await this.deliyun.changePlate({ ...dto, originalSpace });
+      task.result = await this.deliyun.changePlate({ ...dto, originalSpace }, async expected => {
+        task.expected = {...task.expected, plateReadback:expected};
+        await this.parkingOperationRepo.save(task);
+      });
       task.status = 'completed';
     } catch (error) {
       task.status = 'failed';
@@ -1968,7 +2024,7 @@ export class AccessCardIssuanceService {
           spaceNumber: textValue(task.result?.spaceNumber) ?? undefined,
         });
         task.result = { ...task.result, pmsBindings: updated.needsReview
-          ? { status: 'review', warnings: ['人防车位档案未能唯一核对，请核对车位和绑定'] }
+          ? { status: 'review', warnings: [updated.reason] }
           : { status: 'synced', civilSpace: updated.spaceNo ?? null } };
         await manager.getRepository(ParkingOperation).save(task);
       });

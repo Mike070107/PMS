@@ -162,3 +162,36 @@ if (process.env.PMS_FAMILY_BROWSER_PORT) {
     } catch (error) { res.statusCode = 400; res.end(JSON.stringify({ message: error instanceof Error ? error.message : String(error) })); }
   }).listen(Number(process.env.PMS_FAMILY_BROWSER_PORT), '127.0.0.1', () => console.log('Parking family isolated browser API: no database connection'));
 }
+
+
+test('旧换牌失败单恢复时复用原回执；延迟期间保留审批，成功后关闭且不重复写人防', async () => {
+  const payload = {plate:'沪ATEST01',newPlate:'沪BTEST02',batchId:'batch',ids:[],cloudId:'v1'};
+  const parent = {id:1,status:'failed',tenantId:2,payload,lastError:'请核对人防换牌和车位绑定',result:{reviewedAt:'original'}} as any;
+  const task = {sourceRecordId:'v1',payload,expected:{},result:{verified:true,project:'示例项目',spaceNumber:'MF46'}} as any;
+  const repo = {findBy:async () => [],findOne:async () => parent,findOneBy:async () => task,save:async (row:unknown) => row};
+  const manager = {getRepository:() => repo,query:async () => []};
+  let reads = 0;
+  const service = Object.assign(Object.create(AccessCardIssuanceService.prototype), {
+    parkingOperationRepo:{findBy:async (criteria:any[]) => {
+      assert.ok(criteria.some(c => c.status === 'failed' && c.lastError === '请核对人防换牌和车位绑定'));
+      return [parent];
+    },manager:{transaction:(fn:Function) => fn(manager)}},
+    changeDeliyunPlate:() => assert.fail('历史单禁止重新下发换牌'),
+    deliyun:{verifyPlateChange:async (_:unknown, expected:unknown) => {
+      assert.deepEqual(expected,{cardNo:'MF46'});
+      if (++reads === 1) throw Error('未收到回执');
+      return {verified:true,project:'示例项目',spaceNumber:'MF46'};
+    }},
+  });
+  await service.finishApprovedPlateChanges();
+  assert.equal(parent.status,'approved');
+  assert.match(parent.lastError,/正在核对/);
+  await service.finishApprovedPlateChanges();
+  assert.equal(reads,1);
+  parent.result.nextReadbackAt = 0;
+  await service.finishApprovedPlateChanges();
+  assert.equal(parent.status,'completed');
+  assert.equal(parent.lastError,null);
+  assert.equal(parent.result.reviewedAt,'original');
+  assert.equal(reads,2);
+});

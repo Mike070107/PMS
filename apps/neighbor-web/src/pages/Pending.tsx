@@ -173,15 +173,15 @@ function PendingQueues() {
     window.addEventListener('focus', refresh);
     return () => { ++revision; clearInterval(timer); window.removeEventListener('focus', refresh); };
   }, [canViewFamily, intakeRefresh]);
-  type PlateReview = {id:number;status:string;payload:{plate:string;newPlate:string};createdAt:string;lastError?:string;result?:{reviewedAt?:string}};
+  type PlateReview = {id:number;status:string;payload:{plate:string;newPlate:string};createdAt:string;lastError?:string;result?:{reviewedAt?:string;checkedAt?:string}};
   const [plateReviews,setPlateReviews]=useState<PlateReview[]>([]);
   const [plateError,setPlateError]=useState('');
   const canReadPlates=['business','app:approve-manager','app:approve-business-manager'].some(key=>can(key,'view'));
   const refreshPlates=()=>{if(canReadPlates) void request<PlateReview[]>({url:'/access-card-issuance/plate-reviews'}).then(rows=>{setPlateReviews(rows);setPlateError('');}).catch(e=>setPlateError(e instanceof Error?e.message:'换牌待办读取失败'));};
   const plateRows=(status:string)=>plateReviews.filter(r=>r.status===status).map(r=><div className="pendRow" key={'plate-'+r.id}>
     <div className="pm"><b>变更车牌 {r.payload.plate} → {r.payload.newPlate}</b>
-    <div className="pending-next">{status==='review'?'下一步 · 经理核对新旧车牌后审核':status==='approved'?'已通过 · 等待车库回读':'需核对 · '+r.lastError}</div>
-    <RecentAction entry={{at:r.result?.reviewedAt || r.createdAt,action:r.result?.reviewedAt?'经理审核通过':'提交换牌申请'}} /></div>
+    <div className="pending-next">{status==='review'?'下一步 · 经理核对新旧车牌后审核':status==='approved'?(r.lastError || '已通过 · 等待车库回读'):'需核对 · '+r.lastError}</div>
+    <RecentAction entry={{at:r.result?.checkedAt || r.result?.reviewedAt || r.createdAt,action:r.result?.checkedAt?'系统核对换牌回执':r.result?.reviewedAt?'经理审核通过':'提交换牌申请'}} /></div>
     {status==='review' && canReview && [true,false].map(approve=><button key={String(approve)} className="btn sm" disabled={busy!==null} onClick={async()=>{
       setBusy(r.id);try{await request({method:'POST',url:'/access-card-issuance/plate-reviews/'+r.id+'/decision',data:{approve}});refreshPlates();}catch(e){toast(e instanceof Error?e.message:'审核失败');}finally{setBusy(null);}
     }}>{approve?'审核通过':'驳回'}</button>)}</div>);

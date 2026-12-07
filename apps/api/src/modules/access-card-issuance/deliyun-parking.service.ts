@@ -258,30 +258,44 @@ export class DeliyunParkingService {
     return { vehicleId, plate, previousEndDate: input.previousEndDate, endDate: input.endDate, verified: true };
   }
 
-  async changePlate(input: { vehicleId: string; plate: string; newPlate: string; originalSpace?: string }) {
+  async changePlate(input: { vehicleId: string; plate: string; newPlate: string; originalSpace?: string },
+    beforeWrite?: (expected: Record<string, unknown>) => Promise<void>) {
     if (!this.writeEnabled()) throw new ServiceUnavailableException('德立云写入尚未启用');
     const plate = normalizePlate(input.plate), newPlate = normalizePlate(input.newPlate);
     if (!input.vehicleId.trim() || !isFullPlate(plate) || !isFullPlate(newPlate) || plate === newPlate)
       throw new BadRequestException('请填写不同于原车牌的完整新车牌');
-    const session = await this.ensureMiniappSession();
+    const session = await this.ensureMiniappSession('枫桦景苑');
     const detail = await this.vehicleDetail(input.vehicleId, session);
     // 结果未知后的重试先查原车辆，已经换号则不再重复写。
     const currentPlate = normalizePlate(stringValue(detail.plateNum));
     const space = nullableString(detail.cardNo) || input.originalSpace;
-    if (currentPlate === newPlate && (!space || nullableString(detail.cardNo) === space)) return { vehicleId: input.vehicleId, plate, newPlate, verified: true,
-      project: session.park.unitName, spaceNumber: nullableString(detail.cardNo) };
+    if (currentPlate === newPlate && (!space || nullableString(detail.cardNo) === space)) {
+      return this.verifyPlateChange(input, {cardNo:space || null});
+    }
     if (currentPlate !== plate && currentPlate !== newPlate) throw new BadRequestException('人防车辆已变化，请刷新后重新操作');
-    if (currentPlate !== newPlate && (await this.findVehiclesByPlate(newPlate)).rows.length)
+    if (currentPlate !== newPlate && (await this.findVehiclesByPlate(newPlate, '枫桦景苑')).rows.length)
       throw new BadRequestException('新车牌已在人防车库登记，不能覆盖');
     const payload = buildDeliyunPlateChangePayload(detail, session.park.unitKey, input.vehicleId, newPlate);
     if (space) payload.cardNo = space;
+    const fields = ['pgIds', 'cardTypeId', 'carTypeId', 'peopleId', 'cprtId', 'cardGroupId', 'poolId', 'money', 'beginTime', 'endTime', 'remark'];
+    const expected = Object.fromEntries(fields.map(key => [key, detail[key] ?? null]));
+    expected.cardNo = space || null;
+    await beforeWrite?.(expected);
     const response = await this.h5Post('/pma/card/updateCard', payload, session.token);
     this.assertSuccess(response, '人防车牌更新失败');
+    return this.verifyPlateChange(input, expected);
+  }
+
+  async verifyPlateChange(input: { vehicleId: string; plate: string; newPlate: string }, expected: Record<string, unknown>) {
+    const {plate, newPlate} = input;
+    const session = await this.ensureMiniappSession('枫桦景苑');
     const verified = await this.vehicleDetail(input.vehicleId, session);
-    const preserved = ['pgIds', 'cardTypeId', 'carTypeId', 'peopleId', 'cprtId', 'cardGroupId', 'poolId', 'money', 'beginTime', 'endTime', 'remark'];
-    if (normalizePlate(stringValue(verified.plateNum)) !== newPlate || nullableString(verified.cardNo) !== (space || null) || preserved.some(key => stringValue(verified[key]) !== stringValue(detail[key])))
-      throw new ServiceUnavailableException('人防已接受换牌，但车牌或原资料回读不一致，请刷新核对，勿重复提交');
-    if ((await this.findVehiclesByPlate(plate)).rows.some(row => row.id === input.vehicleId))
+    const differences = Object.keys(expected).filter(key => comparableDeliyunValue(verified[key]) !== comparableDeliyunValue(expected[key]));
+    if (normalizePlate(stringValue(verified.plateNum)) !== normalizePlate(newPlate) || differences.length)
+      throw new ServiceUnavailableException('人防回读不一致：当前车牌 ' + stringValue(verified.plateNum) +
+        '，预期 ' + newPlate + '，车位 ' + (nullableString(verified.cardNo) || '未登记') +
+        (differences.length ? '，差异字段 ' + differences.join('、') : ''));
+    if ((await this.findVehiclesByPlate(plate, '枫桦景苑')).rows.some(row => row.id === input.vehicleId))
       throw new ServiceUnavailableException('人防旧车牌仍可查到，请刷新核对');
     return { vehicleId: input.vehicleId, plate, newPlate, verified: true,
       project: session.park.unitName, spaceNumber: nullableString(verified.cardNo) };

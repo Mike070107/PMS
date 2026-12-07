@@ -355,3 +355,23 @@ test('automatic new registration must not update a plate that appeared after dup
  const service:any=Object.create(DeliyunParkingService.prototype);let writes=0;service.writeEnabled=()=>true;service.ensureMiniappSession=async()=>({park:{unitKey:'test'}});service.findVehiclesByPlate=async()=>({rows:[{id:'existing',plate:'沪TEST01'}]});service.vehicleDetail=async()=>({});service.h5Post=async()=>{writes++;return{code:0}};
  await assert.rejects(service.setCivilDefenseAuthorization({plate:'沪TEST01',authorized:true,createOnly:true}),/已存在/);assert.equal(writes,0);
 });
+test('换牌回执延迟时重复只读核对原车、车位及有效期', async () => {
+  const service = new DeliyunParkingService({ get: () => 'true' } as any);
+  const api = service as any;
+  const input = {vehicleId:'v1', plate:'沪ATEST01', newPlate:'沪BTEST02'};
+  let detail = {id:'v1', plateNum:input.plate, cardNo:'MF46', endTime:2};
+  let oldIndex = true;
+  api.ensureMiniappSession = async () => ({park:{unitName:'枫桦景苑'}});
+  api.vehicleDetail = async () => detail;
+  api.findVehiclesByPlate = async () => ({rows:oldIndex?[{id:'v1'}]:[]});
+  api.h5Post = () => assert.fail('只读核对不得发送换牌');
+  const expected = {cardNo:'MF46',endTime:2};
+  await assert.rejects(service.verifyPlateChange(input, expected), /回读/);
+  detail.plateNum = input.newPlate;
+  await assert.rejects(service.verifyPlateChange(input, expected), /旧车牌/);
+  oldIndex = false;
+  detail.endTime = 3;
+  await assert.rejects(service.verifyPlateChange(input, expected), /回读/);
+  detail.endTime = 2;
+  assert.equal((await service.verifyPlateChange(input, expected)).verified, true);
+});

@@ -34,7 +34,7 @@ export function civilCardNumber(value: string) {
 }
 export async function originalCivilCard(manager: EntityManager, tenantId: number, plate: string) {
   const rows = await matchingSpaces(manager, tenantId, 'civil', [plate]);
-  if (rows.length > 1) throw new BadRequestException('原车绑定多个人防车位，请先核对');
+  if (rows.length > 1) throw new BadRequestException('原牌 ' + plate + ' 绑定多个人防车位：' + rows.map(row => row.spaceNo).join('、'));
   return rows.length ? civilCardNumber(rows[0].spaceNo) : undefined;
 }
 
@@ -53,7 +53,14 @@ export async function changeLinkedSpacePlate(manager: EntityManager, input: {
       { ...(plateKey(space.plate) === oldPlate ? { plate: newPlate } : {}), vehicleBindings: other, updatedBy: operatorId });
     return { spaceNo: space.spaceNo };
   }
-  return { needsReview: !!oldSpaces.length || (!newSpaces.length && !!spaceNumber) };
+  if (!oldSpaces.length && newSpaces.length === 1 && (!spaceNumber || newSpaces[0].spaceNo === spaceNumber ||
+      (garage === 'civil' && civilCardNumber(newSpaces[0].spaceNo) === civilCardNumber(spaceNumber)))) {
+    return { spaceNo: newSpaces[0].spaceNo };
+  }
+  if (!candidates.length && !spaceNumber) return { needsReview: false };
+  const list = (rows: ParkingSpace[]) => rows.map(row => row.spaceNo).join('、') || '无';
+  return { needsReview: true, reason: '车位绑定无法匹配：原牌 ' + oldPlate + ' 对应 ' + list(oldSpaces) +
+    '，新牌 ' + newPlate + ' 对应 ' + list(newSpaces) + '，车库回读车位 ' + (spaceNumber || '未提供') };
 }
 
 export async function syncLinkedSpaceDetails(manager: EntityManager, input: {
@@ -201,7 +208,7 @@ export async function syncPmsPlateBindings(task: ParkingOperation, manager: Enti
       spaceNumber: String(snapshot?.P_Spaces ?? '').trim(),
     });
     mainSpace = result.spaceNo ?? null;
-    if (result.needsReview) warnings.push('大车库车位档案未能唯一核对，请检查车位号或新旧车牌绑定');
+    if (result.needsReview) warnings.push(result.reason || '大车库车位档案未能唯一核对，请检查车位号或新旧车牌绑定');
   }
   return { status: warnings.length ? 'review' : 'synced', mainSpace, warnings };
 }
