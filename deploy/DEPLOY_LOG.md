@@ -8742,3 +8742,10 @@
   - f7d68f96 fix(web): preserve retained civil garage when removing local garages
   - 1aa4decd fix(parking): verify Deliyun owner and both approved garages
 
+## 2026-12-08 01:04 · api · a96742f9
+
+- 包：`pms-api-fast-20261208-010157.tar.gz`
+- 提交：a96742f9 fix(parking): inherit unique space on plate change and match selected vehicles immediately
+- 自上次（f7d68f96）以来上线的相关提交：
+  - a96742f9 fix(parking): inherit unique space on plate change and match selected vehicles immediately
+
