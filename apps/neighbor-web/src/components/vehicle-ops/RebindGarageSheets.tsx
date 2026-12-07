@@ -189,7 +189,7 @@ export function GaragesSheet({ plate, rows, cloud, onClose, onDone }: OpProps) {
     }
     // 人防：期望态 ≠ 当前态时同步德立云
     const wantCivil = sel.has('civil');
-    if ((!oldDbSel.length && !wantCivil) || wantCivil !== !!civilV?.civilDefenseAuthorized || (wantCivil && ownerRoom !== civilV?.ownerName) || (wantCivil && !keepCivil && nums.civil !== civilV?.parkingSpace)) {
+    if ((!oldDbSel.length && !wantCivil) || wantCivil !== !!civilV?.civilDefenseAuthorized || (wantCivil && !keepCivil && ownerRoom !== civilV?.ownerName) || (wantCivil && !keepCivil && nums.civil !== civilV?.parkingSpace)) {
       setLog((l) => [...l, `正在${wantCivil ? '开通' : '关闭'}人防（德立云）…`]);
       try {
         const result = await accessCardIssuance.setDeliyunCivilDefenseAuthorization({
