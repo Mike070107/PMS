@@ -18,6 +18,8 @@ async function fixture(query=''){
  export const accessCardIssuance={pendingIssues:async()=>{window.__calls.push({url:'/access-card-issuance/batches/pending',method:'GET'});return {rows:[]}},readiness:async()=>({agents:[],deliyun:{configured:false,connected:false}})};
  export async function request({url,method='GET',query,data={}}){window.__calls.push({url,method,query,data});
  if(url.startsWith('/business/')&&url!=='/business/reviews'&&p.has('manager'))throw Error('示例403：收费页面未授权');
+ if(url==='/access-card-issuance/plate-reviews/987/confirm' && method==='POST'){window.__plateApproved=true;return {};}
+ if(url==='/access-card-issuance/plate-reviews' && p.has('manualPlate'))return window.__plateApproved?[]:[{id:987,status:'failed',payload:{plate:'旧牌',newPlate:'新牌'},createdAt:seed.createdAt,lastError:'需现场核实车位'}];
  if(url==='/access-card-issuance/plate-reviews' && p.has('readback'))return [{id:987,status:'approved',payload:{plate:'示例旧牌',newPlate:'示例新牌'},createdAt:seed.createdAt,result:{checkedAt:seed.createdAt},lastError:'系统正在核对人防回执（第 1 次）'}];
  if(url==='/access-card-issuance/plate-reviews')return p.has('plateReview')&&!window.__plateApproved?[{id:987,status:'review',payload:{plate:'鲁P1750F',newPlate:'沪APP2086'},createdAt:seed.createdAt}]:[];
  if(url==='/access-card-issuance/plate-reviews/987/decision' && method==='POST'){window.__plateApproved=true;return {};}
@@ -138,4 +140,18 @@ test('回执延迟的换牌单留在执行中并显示自动核对进度', async
       assert.equal(await f.page.locator('#pending-manual').count(),0);
     }
   } finally { await f.close(); }
+});
+
+
+test('人工核对有说明才可办结并从待办消失',async()=>{
+ const f=await fixture('?manualPlate=1');
+ try {
+  await f.page.getByRole('button',{name:'人工确认',exact:true}).click();
+  const submit=f.page.getByRole('button',{name:'已核对，确认办结'});
+  assert.equal(await submit.isDisabled(),true);
+  await f.page.getByLabel('现场核对结果').fill('已核实新牌保留原车位、授权和有效期');
+  await submit.click();
+  await f.page.getByText('需核对 · 需现场核实车位').waitFor({state:'detached'});
+  assert.equal(await f.page.evaluate(()=>window.__plateApproved),true);
+ }finally{await f.close();}
 });

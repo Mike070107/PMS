@@ -41,7 +41,10 @@ export async function originalCivilCard(manager: EntityManager, tenantId: number
 export async function changeLinkedSpacePlate(manager: EntityManager, input: {
   tenantId: number; operatorId: number | null; garage: 'main' | 'civil'; oldPlate: string; newPlate: string; spaceNumber?: string;
 }) {
-  const { tenantId, operatorId, garage, oldPlate, newPlate, spaceNumber } = input;
+  const { tenantId, operatorId, garage, oldPlate, newPlate } = input;
+  // 部分人防旧卡把原车牌存入卡号；唯一的 PMS 绑定才是该车的车位。
+  const plateAsCard = garage === 'civil' && !!input.spaceNumber && plateKey(input.spaceNumber) === oldPlate;
+  const spaceNumber = plateAsCard ? undefined : input.spaceNumber;
   const candidates = await matchingSpaces(manager, tenantId, garage, [oldPlate, newPlate]);
   const oldSpaces = candidates.filter(space => hasPlate(space, oldPlate));
   const newSpaces = candidates.filter(space => hasPlate(space, newPlate));
@@ -57,7 +60,7 @@ export async function changeLinkedSpacePlate(manager: EntityManager, input: {
       (garage === 'civil' && civilCardNumber(newSpaces[0].spaceNo) === civilCardNumber(spaceNumber)))) {
     return { spaceNo: newSpaces[0].spaceNo };
   }
-  if (!candidates.length && !spaceNumber) return { needsReview: false };
+  if (!candidates.length && !input.spaceNumber) return { needsReview: false };
   const list = (rows: ParkingSpace[]) => rows.map(row => row.spaceNo).join('、') || '无';
   return { needsReview: true, reason: '车位绑定无法匹配：原牌 ' + oldPlate + ' 对应 ' + list(oldSpaces) +
     '，新牌 ' + newPlate + ' 对应 ' + list(newSpaces) + '，车库回读车位 ' + (spaceNumber || '未提供') };

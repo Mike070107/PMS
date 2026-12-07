@@ -75,6 +75,11 @@ export class AccessCardIssuanceController {
   @Get('plate-reviews')
   @RequirePermission(['business','app:approve-manager','app:approve-business-manager'],'view')
   plateReviews(@CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess) { return this.service.plateReviews(user,access); }
+  @Post('plate-reviews/:id/confirm')
+  @RequirePermission(['app:approve-manager','app:approve-business-manager'],'edit')
+  confirmPlateReview(@Param('id',ParseIntPipe) id:number,@Body() body:{note:string},@CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess) {
+    return this.service.confirmPlateReview(id,body.note,user,access);
+  }
   @Post('plate-reviews/:id/decision')
   @RequirePermission(['app:approve-manager','app:approve-business-manager'],'edit')
   decidePlateReview(@Param('id',ParseIntPipe) id:number,@Body() body:{approve:boolean},@CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess) {

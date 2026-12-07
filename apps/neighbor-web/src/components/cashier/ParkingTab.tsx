@@ -262,7 +262,7 @@ export default function ParkingTab({ house, rules, onCart, initialPlate, selecte
     plateRows.filter(row => row.database === database).length > 1) : []), [plateOnly, plateRows]);
   // 合并成「一辆车 → 多套系统里的登记」
   const cars = useMemo<Car[]>(() => {
-    if (!hh && !local.rows.length && !plateRows.length) return [];
+
     const map = new Map<string, Car>();
     const car = (p: string, identity: string | null) => {
       const k = normPlate(p);
@@ -273,6 +273,9 @@ export default function ParkingTab({ house, rules, onCart, initialPlate, selecte
     };
     const bound = new Set((hh?.boundPlates || []).map(normPlate));
     const superseded = new Set((hh?.supersededPlates || []).map(normPlate));
+    const selectedPlate = normPlate(selectedVehicle?.plateNo || '');
+    if ((local.state === 'loading' || local.state === 'idle') && selectedPlate && selectedVehicle?.houseId === house.id &&
+        selectedPlate === normPlate(initialPlate || '') && !superseded.has(selectedPlate)) car(selectedPlate, null);
     for (const plate of bound) {
       if (!superseded.has(plate)) car(plate, null);
     }
@@ -337,7 +340,7 @@ export default function ParkingTab({ house, rules, onCart, initialPlate, selecte
     return [...map.values()].filter(car => !renewalOnly || normPlate(car.plate) === normPlate(initialPlate || '')).sort((a, b) =>
       Number(normPlate(b.plate) === normPlate(initialPlate || '')) - Number(normPlate(a.plate) === normPlate(initialPlate || '')) ||
       a.plate.localeCompare(b.plate));
-  }, [hh, local.rows, plateRows, house, initialPlate, selectedVehicle, cardSpaces, spaceKey, renewalOnly, plateOnly, ambiguousDatabases]);
+  }, [hh, local.state, local.rows, plateRows, house, initialPlate, selectedVehicle, cardSpaces, spaceKey, renewalOnly, plateOnly, ambiguousDatabases]);
 
   useEffect(() => {
     if (house.id == null || !onHousePlates) return;
@@ -357,10 +360,10 @@ export default function ParkingTab({ house, rules, onCart, initialPlate, selecte
 
   const missPlate = initialPlate && lookupDone && !hhErr && !cars.some(c => normPlate(c.plate) === normPlate(initialPlate)) ? initialPlate : '';
   useEffect(() => {
-    if (selectionMade.current || !initialPlate || (!lookupDone && local.state !== 'partial') || focusedIntake) return;
-    const match = cars.find(car => car.lots.length && normPlate(car.plate) === normPlate(initialPlate));
+    if (selectionMade.current || !initialPlate || focusedIntake) return;
+    const match = cars.find(car => normPlate(car.plate) === normPlate(initialPlate));
     if (match) { selectionMade.current = true; setPicked([match.plate]); }
-  }, [cars, initialPlate, lookupDone, local.state, focusedIntake]);
+  }, [cars, initialPlate, focusedIntake]);
   const toggle = (pl: string) => {
     selectionMade.current = true;
     setPicked(p => p.includes(pl) ? p.filter(x => x !== pl) : [...p, pl]);
@@ -374,12 +377,12 @@ export default function ParkingTab({ house, rules, onCart, initialPlate, selecte
   useEffect(() => {
     const keys = [...(focusedIntake ? [] : picked), ...chargeKeys];
     const items = keys.map((pl) => carts[pl]).filter((c): c is ParkingCart => !!c);
-    onCart(items, keys.length > 0 && items.length === keys.length);
+    onCart(items, keys.length > 0 && items.length === keys.length && (!picked.length || local.state === 'done' || local.state === 'partial'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [picked, carts, chargeKeys.join(','), focusedIntake?.id]);
+  }, [picked, carts, chargeKeys.join(','), focusedIntake?.id, local.state]);
   const updateIntake = useCallback((x: Intake) => { setIntakes((l) => l.map((i) => (i.id === x.id ? x : i))); onIntakeChange?.(x); }, [onIntakeChange]);
   const dropIntake = useCallback((id: number) => { setIntakes((l) => l.filter((i) => i.id !== id)); setCart(`新办#${id}`, null); }, [setCart]);
-  const pickedCars = cars.filter((c) => picked.includes(c.plate));
+  const pickedCars = cars.filter((c) => c.lots.length && picked.includes(c.plate));
   const selectableCars = cars.filter(c => c.lots.length);
   const allOn = selectableCars.length > 0 && selectableCars.every((c) => picked.includes(c.plate));
 
@@ -443,7 +446,7 @@ export default function ParkingTab({ house, rules, onCart, initialPlate, selecte
                     : deliyunFails.length || local.state === 'failed' ? '部分系统没查成，见上方提示' : plateOnly ? '现场停车库未返回可续费档案' : '各停车系统里都没有这一户登记的车'}
               </td></tr>
             ) : null}
-            {cars.length && local.state === 'loading' ? <tr style={{ cursor: 'default' }}><td colSpan={7} className="muted" style={{ fontSize: 13.5 }}><div className="spin" style={{ width: 14, height: 14, display: 'inline-block', verticalAlign: -2, marginRight: 6 }} />本地停车库还在读，稍后会补上</td></tr> : null}
+            {cars.length && local.state === 'loading' ? <tr style={{ cursor: 'default' }}><td colSpan={7} className="muted" style={{ fontSize: 13.5 }}><div className="spin" style={{ width: 14, height: 14, display: 'inline-block', verticalAlign: -2, marginRight: 6 }} />{initialPlate && picked.some(p => normPlate(p) === normPlate(initialPlate)) ? '已匹配所选车牌，正在补充停车库资料' : '正在补充本地停车库资料'}</td></tr> : null}
           </tbody>
         </table>
       </div>

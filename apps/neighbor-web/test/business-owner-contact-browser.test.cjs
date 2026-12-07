@@ -42,7 +42,7 @@ test('新车登记业主信息只读；正式收银/公寓/已存车牌/续费�
  if(url==='/access-card-issuance/cards/history')return {status:'completed',rows:[{id:17,sequence:1,icCardNo:'00007777',roomLabel:'3/101',source:'legacy',communityId:1}],refreshedAt:'2026-11-20T02:00:00Z'};
  if(plateMode&&url==='/business/search')return {houses:[],vehicles:[],accessCards:[]};if(url==='/business/search')return {houses:[house],vehicles:inlineRenewal?[{id:7,plateNo:'沪A00001',houseId:1}]:[],accessCards:[]};
  if(url==='/business/parking-spaces'||/^\\/vehicle-intakes\\/\\d+\\/parking-spaces$/.test(url))return {rows:[]};
- if(plateMode&&url==='/business/rules')return [{id:4,serviceType:'parking_monthly',enabled:true,communityId:2,unitPriceCents:15000,name:'住户车1',config:{}}];if(url==='/business/rules')return inlineRenewal?[{id:4,serviceType:'parking_monthly',enabled:true,communityId:1,unitPriceCents:15000,name:'住户车1',config:{vehicleClass:'住户车1'}}]:[];if(plateMode&&url==='/business/household-parking')throw Error('无房号不能按虚构房屋查询');if(url==='/business/household-parking')return {room:'3/101',roomTerm:'3/101',targets:[],localDatabases:inlineRenewal?['parking2']:[],boundPlates:['沪T99999'],deliyun:[]};
+ if(plateMode&&url==='/business/rules')return [{id:4,serviceType:'parking_monthly',enabled:true,communityId:2,unitPriceCents:15000,name:'住户车1',config:{}}];if(url==='/business/rules')return inlineRenewal?[{id:4,serviceType:'parking_monthly',enabled:true,communityId:1,unitPriceCents:15000,name:'住户车1',config:{vehicleClass:'住户车1'}}]:[];if(plateMode&&url==='/business/household-parking')throw Error('无房号不能按虚构房屋查询');if(inlineRenewal&&url==='/business/household-parking')await new Promise(ok=>{window.releaseHouseholdLookup=ok});if(url==='/business/household-parking')return {room:'3/101',roomTerm:'3/101',targets:[],localDatabases:inlineRenewal?['parking2']:[],boundPlates:['沪T99999'],deliyun:[]};
  if(url==='/fees/cashier/payment-methods')return ['cash'];
  if(url==='/fees/houses/1')return {standards:[]};
  if(url.includes('/today')||url.includes('/history')||url.includes('/bills'))return {rows:[],total:0,totalCents:0};
@@ -165,7 +165,10 @@ test('新车登记业主信息只读；正式收银/公寓/已存车牌/续费�
  await page.locator('.veh-card .veh-head').first().click();
  await page.getByRole('button',{name:'续期收费',exact:true}).click();
  const renewal=page.getByRole('dialog',{name:'续期收费 · 沪A00001'});
- await renewal.getByRole('row',{name:/沪A00001/}).getByRole('checkbox').check();
+ await page.waitForFunction(()=>typeof window.releaseHouseholdLookup==='function');
+ await page.waitForFunction(()=>Array.from(document.querySelectorAll('[role=dialog] tr')).some(r=>r.textContent.includes('沪A00001') && r.querySelector('input[type=checkbox]')?.checked),{},{timeout:4000});
+ await page.evaluate(()=>window.releaseHouseholdLookup());
+ await renewal.getByRole('button',{name:/^确认(?:实收|收款).*1,?500\.00/}).waitFor();
  await renewal.getByRole('combobox').first().evaluate(el=>{if(el.getAttribute('aria-expanded')==='true')throw Error('续期车牌已确定后候选层仍展开');});
  for(const method of ['微信','支付宝','现金']){
    const button=renewal.getByRole('button',{name:method,exact:true});

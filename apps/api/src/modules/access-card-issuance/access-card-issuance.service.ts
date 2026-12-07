@@ -30,7 +30,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomBytes } from 'node:crypto';
-import { Brackets, EntityManager, In, Repository } from 'typeorm';
+import { Brackets, EntityManager, In, Raw, Repository } from 'typeorm';
 import { AuthUser } from '../../common/current-user.decorator';
 import { UserRole, UserStatus } from '../../common/enums';
 import {
@@ -1911,17 +1911,53 @@ export class AccessCardIssuanceService {
     });
   }
 
+  async confirmPlateReview(id: number, note: string, user: AuthUser, access: ResolvedAccess) {
+    if (typeof note !== 'string' || !note.trim() || note.trim().length > 500)
+      throw new BadRequestException('请填写 1 至 500 字的现场核对结果');
+    return this.parkingOperationRepo.manager.transaction(async manager => {
+      const repo = manager.getRepository(ParkingOperation);
+      const tenantId = this.requireTenant(user);
+      const parent = await repo.findOne({where:{id,tenantId,database:'plate-review'},lock:{mode:'pessimistic_write'}});
+      if (!parent) throw new BadRequestException('换牌申请不存在');
+      this.assertPlateReviewScope(parent.expected.communityIds as number[] || [], access);
+      if (parent.status === 'completed' && parent.result?.manualConfirmedAt) return parent;
+      if (parent.status !== 'failed') throw new BadRequestException('当前状态无需人工确认，请刷新');
+      const ids = parent.payload.ids as number[];
+      const children = await repo.findBy({tenantId,id:In(ids),kind:'change_plate'});
+      const cloud = parent.payload.cloudId ? await repo.findOneBy({tenantId,database:'deliyun',kind:'change_plate',idempotencyKey:parent.payload.batchId+'-deliyun'}) : null;
+      if (children.length !== ids.length || children.some(c => c.status !== 'completed') ||
+          (parent.payload.cloudId && (cloud?.status !== 'completed' || cloud.result?.verified !== true)))
+        throw new BadRequestException('仍缺少原换牌任务的成功回执，请先核对执行结果');
+      const now = new Date();
+      parent.result = {...parent.result,manualConfirmedAt:now.toISOString(),manualConfirmedBy:user.id,
+        manualNote:note.trim(),previousError:parent.lastError};
+      parent.status = 'completed';
+      parent.completedAt = now;
+      parent.updatedBy = user.id;
+      parent.lastError = null;
+      return repo.save(parent);
+    });
+  }
+
   @Interval(15000)
   async finishApprovedPlateChanges() {
     const legacyError = '请核对人防换牌和车位绑定';
     const pending=await this.parkingOperationRepo.findBy([
       {database:'plate-review',status:'approved'},
       {database:'plate-review',status:'failed',lastError:legacyError},
+      {database:'plate-review',status:'failed',lastError:Raw(col =>
+        `${col} LIKE '车位绑定无法匹配：%' AND right(${col},length(payload->>'plate')+length('，车库回读车位 ')) = '，车库回读车位 ' || (payload->>'plate') AND NOT (coalesce(result,'{}'::jsonb) ? 'plateCardCheckedAt')`)},
+
     ]);
     for(const candidate of pending) await this.parkingOperationRepo.manager.transaction(async manager=>{
       const repo=manager.getRepository(ParkingOperation);
       const parent=await repo.findOne({where:{id:candidate.id,status:candidate.status},lock:{mode:'pessimistic_write',onLocked:'skip_locked'}});
-      if (!parent || (parent.status === 'failed' && parent.lastError !== legacyError)) return;
+      if (!parent) return;
+      if (parent.status === 'failed' && parent.lastError !== legacyError) {
+        if (parent.result?.plateCardCheckedAt || !parent.lastError?.startsWith('车位绑定无法匹配：') ||
+            !parent.lastError.endsWith('，车库回读车位 ' + parent.payload.plate)) return;
+        parent.result = {...parent.result,plateCardCheckedAt:new Date().toISOString()};
+      }
       const ids=parent.payload.ids as number[];
       const children=await repo.findBy({tenantId:parent.tenantId,id:In(ids)});
       try {

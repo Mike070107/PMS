@@ -249,7 +249,7 @@ test('产权车换牌、续期和住户资料更新只变更匹配卡片且保�
   const change = { ...base, oldPlate: '沪A66667', newPlate: '沪A00852' };
   assert.match((await changeLinkedSpacePlate(manager, { ...change, spaceNumber: '113' })).reason!, /原牌 沪A66667 对应 114.*新牌 沪A00852 对应 无.*113/);
   assert.equal(updates.length, 0);
-  assert.deepEqual(await changeLinkedSpacePlate(manager, { ...change, spaceNumber: '114' }), { spaceNo: '114' });
+  assert.deepEqual(await changeLinkedSpacePlate(manager, { ...change, garage: 'civil', spaceNumber: change.oldPlate }), { spaceNo: '114' });
   assert.deepEqual(await changeLinkedSpacePlate(manager, { ...change, spaceNumber: '114' }), { spaceNo: '114' });
   assert.match((await changeLinkedSpacePlate(manager, { ...change, spaceNumber: '113' })).reason!, /新牌 沪A00852 对应 114.*113/);
   assert.equal(updates.length, 1);

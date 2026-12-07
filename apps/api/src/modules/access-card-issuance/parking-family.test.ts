@@ -195,3 +195,20 @@ test('旧换牌失败单恢复时复用原回执；延迟期间保留审批，�
   assert.equal(parent.result.reviewedAt,'original');
   assert.equal(reads,2);
 });
+
+
+test('经理人工办结须有全部子单回执并保留经办人、原错误和现场说明', async () => {
+  const parent:any = {status:'failed',payload:{ids:[2],cloudId:'v1'},expected:{communityIds:[1]},lastError:'待核对',result:{}};
+  const cloud:any = {status:'failed',result:{}};
+  const repo = {findOne:async()=>parent,findBy:async()=>[{status:'completed'}],findOneBy:async()=>cloud,save:async(row:any)=>row};
+  const service=Object.assign(Object.create(AccessCardIssuanceService.prototype),{
+    requireTenant:()=>1,assertPlateReviewScope:()=>{},parkingOperationRepo:{manager:{transaction:(fn:Function)=>fn({getRepository:()=>repo})}}
+  });
+  const confirm=()=>service.confirmPlateReview(1,'现场已核实原车位和授权',{id:9},{});
+  await assert.rejects(confirm(),/缺少/);
+  cloud.status='completed';cloud.result.verified=true;
+  await confirm();await confirm();
+  assert.equal(parent.status,'completed');
+  assert.equal(parent.result.manualConfirmedBy,9);
+  assert.equal(parent.result.previousError,'待核对');
+});
