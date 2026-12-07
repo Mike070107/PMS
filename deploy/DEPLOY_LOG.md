@@ -8756,3 +8756,10 @@
 - 自上次（f7d68f96）以来上线的相关提交：
   - a96742f9 fix(parking): inherit unique space on plate change and match selected vehicles immediately
 
+## 2026-12-08 01:16 · web · 094a0edd
+
+- 包：`pms-web-20261208-011123.tar.gz`
+- 提交：094a0edd fix(web): display Deliyun vehicle owner, contact, address and validity
+- 自上次（a96742f9）以来上线的相关提交：
+  - 094a0edd fix(web): display Deliyun vehicle owner, contact, address and validity
+
