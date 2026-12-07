@@ -8727,3 +8727,10 @@
 - 自上次（441bbc6f）以来上线的相关提交：
   - 8764e913 fix(parking): reconcile approved plate changes from original receipts
 
+## 2026-12-07 22:27 · api · f7d68f96
+
+- 包：`pms-api-fast-20261207-222529.tar.gz`
+- 提交：f7d68f96 fix(web): preserve retained civil garage when removing local garages
+- 自上次（8764e913）以来上线的相关提交：
+  - 1aa4decd fix(parking): verify Deliyun owner and both approved garages
+
