@@ -23,7 +23,7 @@ test('新车登记业主信息只读；正式收银/公寓/已存车牌/续费�
  export const uploadBlobTo=async()=>{throw Error('禁止在联系人只读入口测试上传附件');};
  const inlineRenewal=location.pathname==='/inline-renew'||location.search==='?verifyRenewal=1';
  const plateMode=location.pathname==='/plate-only';export const address={tree:async()=>window.newOfficeTree?[{...tree[0],name:'另一个管理处'}]:plateMode?[{...tree[0],id:2,name:'枫桦景苑二期'}]:tree};export const repairs=new Proxy({}, {get:(_,name)=>async()=>{if(name==='list')return [];throw Error('不应调用报修写入 '+String(name));}});
- export const accessCardIssuance=new Proxy({}, {get:(_,name)=>async(...args)=>{window.__entryCalls.push({methodName:String(name),args});if(plateMode&&name==='createParkingQuery')return {id:704,status:'completed',rows:[{database:'parking2',fields:{P_id:19,P_plate:'沪AAV7788',P_Effective:'0000000000100',Owner__owner_Name:'198/23/102测试姓名',End_Time:'2026-12-31'}}]};if(name==='deliyunVehiclesByPlate')return {rows:[]};if(location.pathname==='/vehicles' && name==='createParkingQuery')return {id:1,status:'pending',term:args[0],rows:[]};if(name==='parkingQuery'&&window.holdVehiclePoll)await new Promise(resolve=>window.releaseVehiclePoll=resolve);if(name==='createParkingQuery'||name==='parkingQuery')return {id:1,status:'completed',term:'沪A00001',rows:[fixtureRow]};return {rows:[],status:'completed'};}});
+ export const accessCardIssuance=new Proxy({}, {get:(_,name)=>async(...args)=>{window.__entryCalls.push({methodName:String(name),args});if(plateMode&&name==='createParkingQuery')return {id:704,status:'completed',rows:[{database:'parking2',fields:{P_id:19,P_plate:'沪AAV7788',P_Effective:'0000000000100',Owner__owner_Name:'198/23/102测试姓名',End_Time:'2026-12-31'}}]};if(name==='deliyunVehiclesByPlate')return {rows:location.pathname==='/vehicles'&&!inlineRenewal?[{id:'example-cloud',plate:'沪A00001',ownerName:'德立云示例车主',ownerPhone:'13800001234',address:'德立云示例住址',beginDate:'2024-12-18',endDate:'2026-12-31',garageNames:[],poolPeriods:[]}]:[]};if(location.pathname==='/vehicles' && name==='createParkingQuery')return {id:1,status:'pending',term:args[0],rows:[]};if(name==='parkingQuery'&&window.holdVehiclePoll)await new Promise(resolve=>window.releaseVehiclePoll=resolve);if(name==='createParkingQuery'||name==='parkingQuery')return {id:1,status:'completed',term:'沪A00001',rows:[fixtureRow]};return {rows:[],status:'completed'};}});
  export async function request({url,method='GET',query={},data={}}){window.__entryCalls.push({url,method,query,data});
  if(url==='/owners-mgmt')return [{...owner,status:'active',house:null}];
  if(url==='/owners-mgmt/business-contacts')return [structuredClone(owner)];
@@ -77,6 +77,8 @@ test('新车登记业主信息只读；正式收银/公寓/已存车牌/续费�
     assert.equal(await page.evaluate(()=>window.__entryCalls.filter(call=>call.methodName==='deliyunVehiclesByPlate').length),0);
     await card.click();
     await page.waitForFunction(()=>window.__entryCalls.some(call=>call.methodName==='deliyunVehiclesByPlate'));
+    const cloudPanel=page.getByRole('region',{name:'德立云系统信息'});
+    for(const value of ['德立云示例车主','13800001234','德立云示例住址','2024-12-18 ~ 2026-12-31']) await cloudPanel.getByText(value,{exact:true}).waitFor({timeout:4500});
   }
  if(entry==='vehicles'){
    await page.getByRole('dialog').getByText('业主：入口测试业主', { exact: true }).waitFor();

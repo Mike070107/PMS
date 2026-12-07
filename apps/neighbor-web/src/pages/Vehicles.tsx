@@ -367,15 +367,22 @@ function VehicleCard({ plate, rows, cloud, onChanged, expanded, onToggle }: { ex
               <dt>有效期</dt><dd>{(field(r.fields, 'begin') || '—')} ~ {(field(r.fields, 'expiry') || '—')}</dd>
             </dl>
           ))}
+          {note ? <div className="veh-note">备注：{note}</div> : null}
+        </div>
+        <section className="veh-panel" aria-label="德立云系统信息">
+          <div className="veh-panel-t">德立云系统信息</div>
           {cloud && cloud !== 'loading' ? (
             <dl className="veh-dl">
+              <dt>车主（所属人员）</dt><dd>{cloud.ownerName?.trim() || '未登记'}</dd>
+              <dt>手机号</dt><dd>{cloud.ownerPhone?.trim() || '未登记'}</dd>
+              <dt>住址</dt><dd>{cloud.address?.trim() || (/^\d+[/－-]\d+[/－-]\d+$/.test(cloud.ownerName?.trim() || '') ? '未登记；所属人员房号 ' + cloud.ownerName : '未登记')}</dd>
+              <dt>有效期</dt><dd>{cloud.beginDate || '未提供起始日'} ~ {cloud.endDate || '未提供截止日'}</dd>
               <dt>德立云计费类型</dt><dd>{cloud.cardType?.trim() || '未读取'}</dd>
               <dt>对应PMS身份</dt><dd>{deliyunVehicleIdentity(cloud) || '待确认'}</dd>
               <dt>德立云车型</dt><dd>{cloud.carType?.trim() || '未读取'}</dd>
             </dl>
-          ) : null}
-          {note ? <div className="veh-note">备注：{note}</div> : null}
-        </div>
+          ) : <div className="muted">{cloud === 'loading' ? '正在读取德立云车辆资料…' : cloud === null ? '德立云未查到该车牌' : '尚未取得德立云资料'}</div>}
+        </section>
         <div className="veh-panel">
           <div className="veh-panel-t">PMS 系统业主信息</div>
           {pms ? (
