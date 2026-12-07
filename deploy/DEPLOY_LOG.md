@@ -8749,3 +8749,10 @@
 - 自上次（f7d68f96）以来上线的相关提交：
   - a96742f9 fix(parking): inherit unique space on plate change and match selected vehicles immediately
 
+## 2026-12-08 01:10 · web · a96742f9
+
+- 包：`pms-web-20261208-010157.tar.gz`
+- 提交：a96742f9 fix(parking): inherit unique space on plate change and match selected vehicles immediately
+- 自上次（f7d68f96）以来上线的相关提交：
+  - a96742f9 fix(parking): inherit unique space on plate change and match selected vehicles immediately
+
