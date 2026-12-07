@@ -518,6 +518,7 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
         if (query.status !== 'completed') throw new BadRequestException('现场车牌查重失败，未执行新增，请核对后重试');
         assertFreshParkingPlateCheck(query as never, plate);
       }
+      let registrationPhone = intake.ownerPhone || intake.contactPhone;
       for (let index = 0; index < databases.length; index++) {
         const database = databases[index];
         const label = database === 'parking1' ? '一期停车库' : '二期停车库';
@@ -543,6 +544,7 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
         if (!result || result.verified !== true || result.plate !== plate || result.endDate !== endDate || (legacyStart && result.startDate !== legacyStart) || result.effective !== bits || Number(result.state) !== 1 || !result.issueId) {
           step.status = 'manual'; step.note = '新增后车牌、到期日、有效状态或授权回读不一致，未下发设备'; continue;
         }
+        if (database === 'parking2') registrationPhone = String(result.ownerPhone || result.phone || intake.contactPhone || registrationPhone || '');
         let download: (Pick<ParkingOperation, 'id' | 'status' | 'result'> & { lastError?: string | null }) | null = await this.opRepo.findOne({ where: { tenantId: txn.tenantId, idempotencyKey: `biz:${txn.txnNo}:register-download:${database}` } });
         if (!download) download = await this.issuance.createParkingOperation({ database, kind: 'download_vehicle', sourceRecordId: String(result.issueId),
           idempotencyKey: `biz:${txn.txnNo}:register-download:${database}`, payload: { plate, effective: bits, businessTxnNo: txn.txnNo } }, user);
@@ -584,7 +586,7 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
       }
       if (steps.some(s => s.status === 'manual')) return this.finish(txn, 'manual', { ...prev, mode, attempts, steps, nextAt: null, lastError: steps.filter(s => s.status === 'manual').map(s => `[${s.label}] ${s.note}`).join('；') });
       if (civil && steps.every(s => s.status === 'done')) {
-        steps.push(await this.runCivilRegistration(txn, plate, ownerAddress, intake.garageNumbers.civil, endDate));
+        steps.push(await this.runCivilRegistration(txn, plate, ownerAddress, intake.garageNumbers.civil, endDate, registrationPhone));
         if (steps.some(s => s.status === 'manual')) return this.finish(txn, 'manual', { ...prev, mode, attempts, steps, nextAt: null, lastError: steps.at(-1)!.note });
       }
       if (steps.every(s => s.status === 'done')) {
@@ -604,7 +606,7 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** 仅枫桦人防：新增前查重，持久记录再调用；未知写结果不自动重放。 */
-  private async runCivilRegistration(txn: BusinessTransaction, plate: string, ownerRoom: string, parkingSpace: string, endDate: string): Promise<ExecutionStep> {
+  private async runCivilRegistration(txn: BusinessTransaction, plate: string, ownerRoom: string, parkingSpace: string, endDate: string, ownerPhone?: string | null): Promise<ExecutionStep> {
     const step: ExecutionStep = { key: 'registration:deliyun:枫桦景苑', kind: 'deliyun', label: '二期人防车库', status: 'manual', operationId: null, note: null };
     const idempotencyKey = `biz:${txn.txnNo}:register:deliyun:枫桦景苑`;
     const existing = await this.opRepo.findOne({ where: { tenantId: txn.tenantId, idempotencyKey } });
@@ -626,7 +628,7 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
       // 现有人防新增接口始期固定为办理当天；历史起期不能悄悄改成今天。
       const today = shanghaiDateOnly(new Date());
       if (String(txn.startDate).slice(0, 10) !== today) throw new BadRequestException('人防新增接口仅支持办理当天起效；此单起期不是今天，未调用新增，请核对');
-      const created = await this.deliyun.setCivilDefenseAuthorization({ plate, authorized: true, createOnly: true, ownerRoom, parkingSpace, beginDate: txn.startDate!, endDate, remark: '来自PMS' });
+      const created = await this.deliyun.setCivilDefenseAuthorization({ plate, authorized: true, createOnly: true, ownerRoom, ownerPhone, parkingSpace, beginDate: txn.startDate!, endDate, remark: '来自PMS' });
       const after = await this.deliyun.findVehiclesByPlate(plate, '枫桦景苑');
       const row = after.rows[0];
       if (!created.verified || !created.created || after.rows.length !== 1 || row.id !== created.vehicleId || row.plate !== plate ||

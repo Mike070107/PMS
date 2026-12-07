@@ -457,6 +457,7 @@ export const renewDeliyunVehicle = (data: {
 });
 
 export const setDeliyunCivilDefenseAuthorization = (data: {
+  ownerPhone?: string | null;
   ownerRoom?: string | null;
   parkingSpace?: string | null;
   plate: string;

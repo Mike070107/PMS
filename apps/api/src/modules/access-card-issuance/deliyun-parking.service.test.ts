@@ -84,12 +84,12 @@ test('房号无可用人员才新建，且必须回读有效ID', async () => {
   const service = new DeliyunParkingService({ get: () => 'true' } as any);
   const internal = service as any;
   let created = false;
-  internal.h5Get = async () => ({ ecode: 0, data: created ? [{ id: '42', pname: '198/6/501' }] : [{ id: '1', pname: '198/36/501' }] });
+  internal.h5Get = async () => ({ ecode: 0, data: created ? [{ id: '42', pname: '198/6/501', pmobile: '13900000000' }] : [{ id: '1', pname: '198/36/501' }] });
   internal.h5Post = async (path: string, payload: any) => {
-    assert.equal(path, '/pma/card/addPeople'); assert.equal(payload.name, '198/6/501');
+    assert.equal(path, '/pma/card/addPeople'); assert.equal(payload.name, '198/6/501'); assert.equal(payload.mobile, '13900000000');
     assert.equal(created, false); created = true; return { ecode: 0 };
   };
-  assert.equal(await internal.ensureOwnerRoom('198/6/501', { park: { unitKey: 'park' }, token: 'test' }), '42');
+  assert.equal(await internal.ensureOwnerRoom('198/6/501', { park: { unitKey: 'park' }, token: 'test' }, '13900000000'), '42');
 });
 
 test('人防直接换牌调用更新不删除；失败回读不报告成功', async () => {
@@ -111,8 +111,8 @@ test('人防直接换牌调用更新不删除；失败回读不报告成功', as
   await assert.rejects(service.changePlate({ vehicleId: 'v1', plate: before.plateNum, newPlate: '沪BAU1900' }), /回读不一致/);
 });
 
-test('人防授权按项目车辆列表存在判断，不要求详情重复返回车库字段', () => {
-  assert.equal(deliyunGarageAuthorization({ id: 'vehicle-1', plateNum: '沪APD0088' }).civilDefenseAuthorized, true);
+test('车辆存在但没有授权车库时必须显示未授权', () => {
+  assert.equal(deliyunGarageAuthorization({ id: 'vehicle-1', plateNum: '沪APD0088' }).civilDefenseAuthorized, false);
 });
 
 test('取消人防授权删除车辆并回读不存在，不调用 updateCard', async () => {
@@ -120,7 +120,7 @@ test('取消人防授权删除车辆并回读不存在，不调用 updateCard', 
   const calls: Array<{ path: string; payload: unknown }> = [];
   const internal = service as any;
   internal.ensureMiniappSession = async () => ({ park: { unitKey: 'park' }, token: 'test' });
-  internal.civilDefenseGarage = async () => ({ id: '27031' });
+  internal.requiredGarageIds = async () => ['27028', '27031'];
   internal.findVehiclesByPlate = async () => ({ rows: calls.length ? [] : [{ id: 'v1', plate: '沪APD0088', civilDefenseAuthorized: true }] });
   internal.vehicleDetail = async () => ({ id: 'v1', plateNum: '沪APD0088', pgIds: '27031' });
   internal.h5Post = async (path: string, payload: unknown) => { calls.push({ path, payload }); return { ecode: 0, data: 1 }; };
@@ -135,8 +135,8 @@ test('新建使用今天、二期截止日、已有房号人员及车位备注�
   const internal = service as any;
   let payload: Record<string, any> | null = null;
   internal.ensureMiniappSession = async () => ({ park: { unitKey: 'park' }, token: 'test' });
-  internal.civilDefenseGarage = async () => ({ id: '27031' });
-  internal.findVehiclesByPlate = async () => ({ rows: payload ? [{ id: 'v1', civilDefenseAuthorized: true }] : [] });
+  internal.requiredGarageIds = async () => ['27028', '27031'];
+  internal.findVehiclesByPlate = async () => ({ rows: payload ? [{ id: 'v1', ownerName:'228/53/1401', civilDefenseAuthorized: true }] : [] });
   internal.h5Get = async (path: string) => ({ ecode: 0, data: path.includes('CardType') ? [{ id: 2, tname: '月票车' }] : path.includes('CarType') ? [{ id: 1, tname: '小型车' }] : [{ id: 9, pname: '228/53/1401' }] });
   internal.h5Post = async (path: string, value: Record<string, any>) => {
     assert.equal(path, '/pma/card/addCard'); payload = value; return { ecode: 0 };
@@ -161,8 +161,8 @@ test('新建接口忽略车位号时用 updateCard.cardNo 补写并再回读', a
   const addPayloads: Record<string, any>[] = [];
   const updatePayloads: Record<string, any>[] = [];
   internal.ensureMiniappSession = async () => ({ park: { unitKey: 'park' }, token: 'test' });
-  internal.civilDefenseGarage = async () => ({ id: '27031' });
-  internal.findVehiclesByPlate = async () => ({ rows: created ? [{ id: 'v1', civilDefenseAuthorized: true }] : [] });
+  internal.requiredGarageIds = async () => ['27028', '27031'];
+  internal.findVehiclesByPlate = async () => ({ rows: created ? [{ id: 'v1', ownerName:'228/53/1401', civilDefenseAuthorized: true }] : [] });
   internal.h5Get = async (path: string) => ({ ecode: 0, data: path.includes('CardType') ? [{ id: 2, tname: '月票车' }] : path.includes('CarType') ? [{ id: 1, tname: '小型车' }] : [{ id: 9, pname: '228/53/1401' }] });
   internal.h5Post = async (path: string, value: Record<string, any>) => {
     if (path === '/pma/card/addCard') { addPayloads.push(value); created = true; }
@@ -374,4 +374,28 @@ test('换牌回执延迟时重复只读核对原车、车位及有效期', async
   await assert.rejects(service.verifyPlateChange(input, expected), /回读/);
   detail.endTime = 2;
   assert.equal((await service.verifyPlateChange(input, expected)).verified, true);
+});
+
+
+test('已有车补房号人员和两个车库，保留原授权和备注，并核对旧停车库截止日', async () => {
+  const service = new DeliyunParkingService({ get: () => 'true' } as any);
+  const mock = service as any;
+  const original = { id:'v1', plateNum:'沪TEST01', pgIds:['99'], peopleId:'', remark:'原备注', cardNo:'75', cardTypeId:2, carTypeId:1, beginTime:123, endTime:456 };
+  let written: Record<string, any> | undefined;
+  mock.ensureMiniappSession = async () => ({ park: { unitKey:'park' }, token:'test' });
+  mock.requiredGarageIds = async () => ['28','31'];
+  mock.ensureOwnerRoom = async () => 'person';
+  mock.findVehiclesByPlate = async () => ({rows:[{id:'v1', ownerName:'228/53/1401', civilDefenseAuthorized:!!written, cardNo:'75'}]});
+  mock.vehicleDetail = async () => ({...original, ...written});
+  mock.h5Post = async (path: string, payload: Record<string, any>) => {
+    assert.equal(path, '/pma/card/updateCard'); written = payload; return {ecode:0};
+  };
+  await service.setCivilDefenseAuthorization({plate:'沪TEST01', vehicleId:'v1', authorized:true, ownerRoom:'228/53/1401', endDate:'2027-01-31'});
+  assert.deepEqual(written!.pgIds,['99','28','31']);
+  assert.equal(written!.peopleId,'person');
+  assert.equal(written!.money,0);
+  assert.equal(written!.remark,original.remark);
+  assert.equal(written!.beginTime,original.beginTime);
+  assert.equal(written!.endTime,endOfDayEpoch('2027-01-31'));
+  assert.deepEqual(deliyunCreatedVehicleMismatches({...written,pgIds:['99','31']},written!),['授权车库']);
 });

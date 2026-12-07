@@ -550,6 +550,11 @@ export class ChangeDeliyunPlateDto {
 export class SetDeliyunCivilDefenseAuthorizationDto {
   @IsOptional()
   @IsString()
+  @MaxLength(32)
+  ownerPhone?: string | null;
+
+  @IsOptional()
+  @IsString()
   @Matches(/^\d+\/\d+\/\d+$/)
   ownerRoom?: string | null;
 

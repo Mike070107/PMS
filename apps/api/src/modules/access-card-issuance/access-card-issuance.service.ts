@@ -2069,7 +2069,7 @@ export class AccessCardIssuanceService {
       task.result = await this.deliyun.setCivilDefenseAuthorization({
         plate: dto.plate,
         authorized: dto.authorized,
-        ownerRoom: dto.ownerRoom,
+        ownerRoom: dto.ownerRoom, ownerPhone: dto.ownerPhone,
         parkingSpace: dto.parkingSpace,
         vehicleId: dto.vehicleId,
         beginDate: dto.beginDate,
@@ -2551,7 +2551,7 @@ export class AccessCardIssuanceService {
     }
     const cloudOperation = (p.garages as string[]).includes('civil') ? await this.setDeliyunCivilDefenseAuthorization({
       plate: proof.plate, authorized: true, beginDate: String(p.approvalStartDate ?? p.startDate), endDate: String(p.endDate),
-      ownerRoom: String(p.ownerAddress || ''), parkingSpace: String((p.garageNumbers as Record<string, unknown> | undefined)?.civil || p.spaces || ''),
+      ownerRoom: String(p.ownerAddress || ''), ownerPhone: String(p.ownerPhone || ''), parkingSpace: String((p.garageNumbers as Record<string, unknown> | undefined)?.civil || p.spaces || ''),
       remark: String(p.note || ''),
       idempotencyKey: `family-review-${id}-civil`,
     }, user, true) : null;

@@ -309,6 +309,7 @@ export class DeliyunParkingService {
     endDate?: string | null;
     remark?: string | null;
     ownerRoom?: string | null;
+    ownerPhone?: string | null;
     parkingSpace?: string | null;
     createOnly?: boolean;
   }): Promise<DeliyunCivilDefenseResult> {
@@ -325,7 +326,9 @@ export class DeliyunParkingService {
     if (expectedVehicleId && row?.id !== expectedVehicleId)
       throw new BadRequestException('德立云车辆已变化，请刷新后重新操作');
 
+    const garageIds = input.authorized ? await this.requiredGarageIds(session) : [];
     let vehicleId = row?.id || '';
+    let updatedPayload: Record<string, unknown> | null = null;
     let created = false;
     let createdPayload: ReturnType<typeof buildDeliyunCreatePayload> | null = null;
     if (row) {
@@ -334,17 +337,25 @@ export class DeliyunParkingService {
         this.assertSuccess(response, '德立云车辆删除失败');
       } else {
         const detail = await this.vehicleDetail(row.id, session);
+        if (normalizePlate(stringValue(detail.plateNum)) !== plate)
+          throw new BadRequestException('车牌已变化，请刷新核对');
+        if (!input.endDate || !isDateOnly(input.endDate))
+          throw new BadRequestException('缺少旧停车库截止日期');
+        const peopleId = await this.ensureOwnerRoom(input.ownerRoom, session, input.ownerPhone);
         const payload = {
           ...buildDeliyunGarageAuthorizationPayload(detail, session.park.unitKey, row.id, '', true),
-          pgIds: detail.pgIds,
+          pgIds: Array.from(new Set([...stringList(detail.pgIds), ...garageIds])),
+          peopleId, money: 0, endTime: endOfDayEpoch(input.endDate),
           cardNo: input.parkingSpace?.trim() || detail.cardNo || '',
-          remark: '来自PMS',
         };
-        const response = await this.h5Post('/pma/card/updateCard', payload, session.token);
-        this.assertSuccess(response, '德立云人防车位号更新失败');
+        updatedPayload = payload;
+        if (deliyunCreatedVehicleMismatches(detail, payload).length) {
+          const response = await this.h5Post('/pma/card/updateCard', payload, session.token);
+          this.assertSuccess(response, '德立云车辆授权更新失败');
+        }
       }
     } else if (input.authorized) {
-      const civilDefenseGarage = await this.civilDefenseGarage(session);
+
       const beginDate = shanghaiDateOnly(new Date());
       const endDate = input.endDate || '';
       if (!isDateOnly(beginDate) || !isDateOnly(endDate) || endDate < beginDate)
@@ -358,11 +369,11 @@ export class DeliyunParkingService {
       const cardTypeId = findNamedOptionId(cardTypes.data, '月租车') || findNamedOptionId(cardTypes.data, '月票车');
       const carTypeId = findNamedOptionId(carTypes.data, '小型车');
       if (!cardTypeId || !carTypeId) throw new ServiceUnavailableException('德立云缺少月票车或小型车配置，已停止写入');
-      const peopleId = await this.ensureOwnerRoom(input.ownerRoom, session);
+      const peopleId = await this.ensureOwnerRoom(input.ownerRoom, session, input.ownerPhone);
       const payload = buildDeliyunCreatePayload({
         unitKey: session.park.unitKey,
         plate,
-        civilDefenseGarageId: civilDefenseGarage.id,
+        civilDefenseGarageId: garageIds.join(','),
         cardTypeId,
         carTypeId,
         beginDate,
@@ -371,7 +382,7 @@ export class DeliyunParkingService {
         peopleId,
         parkingSpace: input.parkingSpace,
       });
-      const response = await this.h5Post('/pma/card/addCard', payload, session.token);
+      const response = await this.h5Post('/pma/card/addCard', { ...payload, pgIds: garageIds }, session.token);
       this.assertSuccess(response, '德立云人防车辆建档失败');
       createdPayload = payload;
       created = true;
@@ -384,12 +395,19 @@ export class DeliyunParkingService {
       if (verified.rows.length) throw new ServiceUnavailableException('德立云已接受删除，但车辆仍存在；请刷新核对，暂勿重复提交');
       return { vehicleId, plate, authorized: false, created: false, verified: true };
     }
-    const verifiedRow = verified.rows.find((item) => !vehicleId || item.id === vehicleId) ?? verified.rows[0];
-    if (!verifiedRow || verifiedRow.civilDefenseAuthorized !== input.authorized)
+    const verifiedRow = verified.rows.length === 1 && (!vehicleId || verified.rows[0].id === vehicleId) ? verified.rows[0] : undefined;
+    if (!verifiedRow || verifiedRow.civilDefenseAuthorized !== input.authorized || verifiedRow.ownerName !== input.ownerRoom?.trim())
       throw new ServiceUnavailableException('德立云已接受车库授权操作，但回读结果不一致；请刷新核对，暂勿重复提交');
     if (row && input.parkingSpace?.trim() && verifiedRow.cardNo !== input.parkingSpace.trim())
       throw new ServiceUnavailableException('德立云已接受车位号更新，但卡号回读不一致；请刷新核对，暂勿重复提交');
     vehicleId = verifiedRow.id;
+    if (updatedPayload) {
+      const detail = await this.vehicleDetail(vehicleId, session);
+      const mismatches = deliyunCreatedVehicleMismatches(detail, updatedPayload);
+      for (const key of ['cprtId', 'poolId', 'cardGroupId'])
+        if (comparableDeliyunValue(detail[key]) !== comparableDeliyunValue(updatedPayload[key])) mismatches.push(key);
+      if (mismatches.length) throw new ServiceUnavailableException('德立云更新后回读不一致：' + mismatches.join('、'));
+    }
     if (createdPayload) {
       let detail = await this.vehicleDetail(vehicleId, session);
       let mismatches = deliyunCreatedVehicleMismatches(detail, createdPayload);
@@ -413,7 +431,7 @@ export class DeliyunParkingService {
     return { vehicleId, plate, authorized: input.authorized, created, verified: true, project: session.park.unitName };
   }
 
-  private async ensureOwnerRoom(value: string | null | undefined, session: MiniappSession): Promise<string> {
+  private async ensureOwnerRoom(value: string | null | undefined, session: MiniappSession, phone?: string | null): Promise<string> {
     const room = value?.trim() || '';
     if (!/^\d+\/\d+\/\d+$/.test(room)) throw new BadRequestException('德立云所属人员必须为完整房号，例如 228/53/1401');
     const read = async () => {
@@ -429,10 +447,15 @@ export class DeliyunParkingService {
     };
     const existing = await read();
     if (existing) return existing;
-    const response = await this.h5Post('/pma/card/addPeople', { unitKey: session.park.unitKey, name: room }, session.token);
+    if (!phone?.trim()) throw new BadRequestException('新增所属人员缺少停车库或 PMS 业主手机号');
+    const response = await this.h5Post('/pma/card/addPeople', { unitKey: session.park.unitKey, name: room, mobile: phone.trim() }, session.token);
     this.assertSuccess(response, '德立云所属人员建档失败');
     const id = await read();
     if (!id) throw new ServiceUnavailableException('德立云人员建档后未能回读，请刷新核对，暂勿重复提交');
+    const checked = await this.h5Get<Array<Record<string, unknown>>>('/pma/card/findPeopleList', { unitKey: session.park.unitKey, pname: room }, session.token);
+    this.assertSuccess(checked, '所属人员电话回读失败');
+    if (!checked.data?.some(p => stringValue(p.id) === id && p.pname === room && stringValue(p.mobile ?? p.pmobile) === phone.trim()))
+      throw new ServiceUnavailableException('所属人员已建档，电话尚未核实，请核对原记录');
     return id;
   }
 
@@ -447,14 +470,16 @@ export class DeliyunParkingService {
     return detail;
   }
 
-  private async civilDefenseGarage(session: MiniappSession): Promise<{ id: string; name: string }> {
+  private async requiredGarageIds(session: MiniappSession): Promise<string[]> {
     const response = await this.h5Get<Array<Record<string, unknown>>>('/pma/base/findParkGarageList', {
       unitKey: session.park.unitKey,
     }, session.token);
     this.assertSuccess(response, '德立云车库列表读取失败');
-    const garage = findCivilDefenseGarage(response.data);
-    if (!garage) throw new ServiceUnavailableException('德立云项目未找到二期民防车库，已停止写入');
-    return garage;
+    return ['二期地面车位', '二期民防车库'].map(name => {
+      const matches = response.data?.filter(item => stringValue(item.pgName ?? item.name) === name) ?? [];
+      if (matches.length !== 1 || !stringValue(matches[0].id)) throw new ServiceUnavailableException('未能唯一核对车库：' + name);
+      return stringValue(matches[0].id);
+    });
   }
 
   private async enrichPoolPeriods(row: DeliyunVehicle, session: MiniappSession): Promise<DeliyunVehicle> {
@@ -688,8 +713,7 @@ export function deliyunGarageAuthorization(detail: Record<string, unknown>) {
   const garageNames = stringList(detail.pgNames);
   return {
     garageNames,
-    // 2026-10-11 用户确认：本项目车辆列表存在即授权，取消即删除车辆。
-    civilDefenseAuthorized: !!(stringValue(detail.id) && isFullPlate(normalizePlate(stringValue(detail.plateNum)))),
+    civilDefenseAuthorized: garageNames.includes('二期地面车位') && garageNames.includes('二期民防车库') && stringList(detail.pgIds).length >= 2,
   };
 }
 
@@ -763,6 +787,8 @@ export function deliyunCreatedVehicleMismatches(detail: Record<string, unknown>,
   const labels: Record<string, string> = { plateNum: '车牌', cardNo: '车位号', cardTypeId: '计费类型', carTypeId: '车型', peopleId: '人员关联',
     beginTime: '开始日期', endTime: '到期日期', remark: '备注' };
   const mismatches = Object.keys(labels).filter(key => stringValue(detail[key]) !== stringValue(expected[key])).map(key => labels[key]);
+  if (expected.pgIds !== undefined && stringList(detail.pgIds).sort().join(',') !== stringList(expected.pgIds).sort().join(','))
+    mismatches.push('授权车库');
   // 已查证 findCard 不提供 money；此入口只提交 0 且不登记收费，不能声称金额已回读。
   if (detail.money !== undefined && detail.money !== null && stringValue(detail.money) !== ''
     && Number(detail.money) !== Number(expected.money)) mismatches.push('金额');
