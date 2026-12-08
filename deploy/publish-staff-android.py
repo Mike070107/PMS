@@ -37,6 +37,8 @@ def publish(apk, check_only):
     found = re.search(r"package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", badging)
     if not found or found[1] != PACKAGE or "application-debuggable" in badging:
         sys.exit("Requires a release build of " + PACKAGE)
+    if "uses-permission: name='android.permission.ACCESS_NETWORK_STATE'" not in badging:
+        sys.exit("Missing ACCESS_NETWORK_STATE required by the startup network job on Android 14+")
     signer = build / ("apksigner.bat" if os.name == "nt" else "apksigner")
     verified = subprocess.check_output([str(signer),"verify","--print-certs",apk.name], cwd=apk.parent, encoding="utf-8")
     cert = re.search(r"certificate SHA-256 digest: ([a-f0-9]{64})",verified)

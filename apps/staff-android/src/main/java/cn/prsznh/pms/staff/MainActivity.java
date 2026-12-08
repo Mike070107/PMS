@@ -129,7 +129,7 @@ public class MainActivity extends Activity {
           return insets;
         });
     setContentView(root);
-    text(root, "PMS 员工", 22);
+    text(root, getString(R.string.app_name), 22);
     status = text(root, "", 15);
     ScrollView scroll = new ScrollView(this);
     root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
