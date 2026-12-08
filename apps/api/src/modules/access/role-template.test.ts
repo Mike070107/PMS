@@ -437,7 +437,7 @@ test('页面注册表：每个后台页面在 PAGE_GROUPS 里有且仅有一个�
   for (const key of ADMIN_PAGE_KEYS) assert.ok(pageGroupOf(key), `${key} 未分组，权限界面会看不到它`);
   assert.deepEqual(
     PAGE_GROUPS.map((group) => group.title),
-    ['总览', '收费办理', '车辆管理', '门禁管理', '报修养护', '库存与盘点', '分析', '档案', '系统'],
+    ['总览', '收费办理', '车辆管理', '门禁管理', '报修养护', '安保巡检', '库存与盘点', '分析', '档案', '系统'],
     '分组标题与顺序必须和首页菜单 Shell.tsx 一致',
   );
 });

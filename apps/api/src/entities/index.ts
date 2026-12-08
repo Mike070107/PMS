@@ -86,6 +86,7 @@ import { RoleScope } from './role-scope.entity';
 import { RoleWarehouse } from './role-warehouse.entity';
 import { UserRoleAssignment } from './user-role.entity';
 import { PlatformLog } from './platform-log.entity';
+import { PatrolGroup, PatrolPlan, PatrolTask, PatrolRun } from './patrol.entity';
 import { StocktakeTask } from './stocktake-task.entity';
 import { StocktakeItem } from './stocktake-item.entity';
 import { SystemLog } from './system-log.entity';
@@ -101,6 +102,7 @@ import { MeterCharge } from './meter-charge.entity';
 import { MeterOcrSample } from './meter-ocr-sample.entity';
 
 export const entities = [
+  PatrolGroup, PatrolPlan, PatrolTask, PatrolRun,
   OwnerPropertyLink, OwnerPhoneActivity, OwnerPhoneEvent,
   Tenant,
   ManagementOffice,

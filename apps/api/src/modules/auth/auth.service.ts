@@ -268,6 +268,13 @@ export class AuthService {
    * - 已绑定过本微信：只传 code 即可静默登录
    * - 首次绑定：code + phoneCode（微信手机号）或 code + account/password
   */
+  async employeeAppLogin(dto: AdminLoginDto, context: PasswordLoginContext) {
+    const user = await this.authenticateStaffAccount(dto.account.trim(), dto.password, context);
+    const access = await this.accessService.getAccess(user);
+    if (!this.accessService.hasPermission(access, 'app:staff-login', 'view')) throw new ForbiddenException('未授权员工 App 登录');
+    return { ...(await this.issueStaffTokens(user)), patrol: this.accessService.hasPermission(access,'app:patrol','view') };
+  }
+
   async staffLogin(dto: StaffLoginDto, context: PasswordLoginContext = {}) {
     const byPhone = !!dto.phoneCode;
     const byAccount = !!dto.account && !!dto.password;

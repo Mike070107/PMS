@@ -37,6 +37,7 @@ const ParkingSpaces = lazy(() => import('@/pages/ParkingSpaces'));
 const Reports = lazy(() => import('@/pages/Reports'));
 const Statistics = lazy(() => import('@/pages/Statistics'));
 const Materials = lazy(() => import('@/pages/Materials'));
+const Patrol = lazy(() => import('@/pages/Patrol'));
 const Stocktakes = lazy(() => import('@/pages/Stocktakes'));
 const Staff = lazy(() => import('@/pages/Staff'));
 const Offices = lazy(() => import('@/pages/Offices'));
@@ -238,6 +239,7 @@ export default function App() {
             <Route path="/reports" element={<Reports />} />
             <Route path="/statistics" element={<Statistics />} />
             <Route path="/materials" element={<Materials />} />
+            <Route path="/patrol" element={<Patrol />} />
             <Route path="/stocktakes" element={<Stocktakes />} />
             <Route path="/staff" element={<Staff />} />
             <Route path="/offices" element={<Offices />} />

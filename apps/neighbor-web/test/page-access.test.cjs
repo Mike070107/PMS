@@ -17,7 +17,7 @@ function load(file,access,pathname='/houses',options={}){
   if(id==='@/components/Shell')return{default:'Shell'};
   if(id==='@pms/shared-types')return{ADMIN_PAGES:[],STAFF_APP_PAGES:[],REPAIR_TYPE_OPTIONS:[],PAGE_GROUPS:[
    {title:'总览',pageKeys:[]},{title:'收费办理',pageKeys:[]},{title:'车辆管理',pageKeys:[]},{title:'门禁管理',pageKeys:[]},
-   {title:'报修养护',pageKeys:[]},{title:'库存与盘点',pageKeys:[]},{title:'分析',pageKeys:[]},{title:'档案',pageKeys:[]},{title:'系统',pageKeys:[]},
+   {title:'报修养护',pageKeys:[]},{title:'安保巡检',pageKeys:[]},{title:'库存与盘点',pageKeys:[]},{title:'分析',pageKeys:[]},{title:'档案',pageKeys:[]},{title:'系统',pageKeys:[]},
   ]};
   if(id==='@pms/api-client'&&options.api)return options.api;
   if(id==='@pms/api-client')return{auth:{me:()=>new Promise(()=>{})},notifications:{unreadCount:()=>Promise.resolve({count:0})},address:{tree:()=>Promise.resolve([])},request:o=>{options.requests?.push(o.url);return Promise.resolve([])}};
@@ -140,7 +140,7 @@ test('页面分组是权限界面与首页菜单的单一事实来源',()=>{
  // 用户要求把「分析」「统计」合并成「统计分析」菜单分组；权限注册表仍按「分析」分组（shared 未改）。
  const expectedTitles=shared.PAGE_GROUPS.map(g=>g.title==='分析'?'统计分析':g.title);
  assert.deepEqual([...shell.GROUPS.map(g=>g.title)],expectedTitles,'Shell 菜单分组为「统计分析」（合并原分析/统计）');
- assert.deepEqual(shared.PAGE_GROUPS.map(g=>g.title),['总览','收费办理','车辆管理','门禁管理','报修养护','库存与盘点','分析','档案','系统']);
+ assert.deepEqual(shared.PAGE_GROUPS.map(g=>g.title),['总览','收费办理','车辆管理','门禁管理','报修养护','安保巡检','库存与盘点','分析','档案','系统']);
 });
 test('账单与待缴：独立页面权限，fees 不再放行 /bills，菜单按 bills 过滤',()=>{
  const map=load('lib/page-access.ts',{});

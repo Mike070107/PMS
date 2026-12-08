@@ -1,0 +1,89 @@
+.patrolPage {
+  color: var(--text, #203932);
+  max-width: 1320px;
+  margin: auto;
+  padding: clamp(10px, 2vw, 28px);
+}
+.patrolHead,
+.patrolRow,
+.patrolTools,
+.patrolPage nav {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.patrolHead,
+.patrolRow {
+  justify-content: space-between;
+}
+.patrolPage h1,
+.patrolPage h2 {
+  margin: 4px 0 10px;
+}
+.patrolPage small {
+  display: block;
+  color: #51675d;
+}
+.patrolPage nav {
+  margin: 16px 0;
+}
+.patrolPage section {
+  padding: 18px;
+  background: white;
+  border: 1px solid #d3dfd7;
+  border-radius: 12px;
+  margin: 12px 0;
+}
+.patrolPage button,
+.patrolPage select,
+.patrolPage input:not([type='checkbox']) {
+  background: white;
+  border: 1px solid #b3c8bb;
+  border-radius: 7px;
+  padding: 7px 10px;
+  min-height: 38px;
+  color: inherit;
+  max-width: 100%;
+}
+.patrolPage button {
+  cursor: pointer;
+}
+.patrolPage button[aria-pressed='true'],
+.patrolPage .patrolPrimary {
+  background: #106e55;
+  color: white;
+}
+.patrolPage label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.patrolFields {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
+}
+.patrolFields label {
+  display: grid;
+}
+.patrolRow {
+  padding: 12px 0;
+  border-top: 1px solid #e0e9e3;
+}
+.patrolError {
+  color: #ac332b;
+}
+.patrolTools {
+  margin: 12px 0;
+}
+.patrolPage button:disabled {
+  opacity: 0.5;
+}
+.patrolPage img {
+  max-width: 100%;
+}
+
+.patrolWarn {color:#8a5409;}
+.patrolGood {color:#11694f;}

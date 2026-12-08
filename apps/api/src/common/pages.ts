@@ -21,6 +21,7 @@ export const ADMIN_PAGE_KEYS = [
   'apartment-cashier', // 公寓收费台（收费 / 明细 / 报表 / 对账）
   'family-cars', // 亲情车管理（清册 / 登记 / 办公室审核）
   'family-cars-approve', // 亲情车经理审核，单独一格：登记的人不该能自己批准自己
+  'patrol',
   'materials', // 材料 SKU 库
   'inventory', // 库存与采购
   'stocktakes', // 库存盘点（发起、报告、复核）
@@ -54,6 +55,7 @@ export const PAGE_GROUPS: PageGroupDef[] = [
   { title: '车辆管理', pageKeys: ['family-cars', 'family-cars-approve'] },
   { title: '门禁管理', pageKeys: [] },
   { title: '报修养护', pageKeys: ['work-orders', 'maintenance-orders', 'maintenance-inspect', 'experience-notes'] },
+  { title: '安保巡检', pageKeys: ['patrol'] },
   { title: '库存与盘点', pageKeys: ['inventory', 'stocktakes', 'materials'] },
   { title: '分析', pageKeys: ['reports'] },
   { title: '档案', pageKeys: ['properties', 'owners', 'users', 'roles', 'offices'] },
@@ -70,6 +72,8 @@ export const pageGroupOf = (pageKey: string) =>
  * 「我的」页人人可见，不参与勾选。
  */
 export const STAFF_APP_PAGE_KEYS = [
+  'app:staff-login',
+  'app:patrol',
   'app:dispatch', // 派单台（派单）
   'app:order-rollback', // 撤回工单（勾中即生效；2026-09-05 从「派单」里拆出来单独授权）
   'app:order-void', // 作废工单（同上）

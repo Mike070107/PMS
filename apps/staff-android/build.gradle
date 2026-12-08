@@ -1,0 +1,26 @@
+plugins { id 'com.android.application' version '8.7.3' }
+android {
+    namespace 'cn.prsznh.pms.staff'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'cn.prsznh.pms.staff'
+        minSdk 28
+        targetSdk 35
+        versionCode 1
+        versionName '1.0.0'
+    }
+    signingConfigs {
+        if (System.getenv('PMS_STAFF_KEYSTORE')) {
+            employee {
+                storeFile file(System.getenv('PMS_STAFF_KEYSTORE'))
+                storePassword System.getenv('PMS_STAFF_KEY_PASSWORD')
+                keyAlias 'pms-staff'
+                keyPassword System.getenv('PMS_STAFF_KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        debug { applicationIdSuffix '.debug' }
+        release { if (signingConfigs.findByName('employee')) signingConfig signingConfigs.employee }
+    }
+}

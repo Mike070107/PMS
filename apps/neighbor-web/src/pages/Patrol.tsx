@@ -1,0 +1,600 @@
+import { FormEvent, useEffect, useRef, useState } from 'react';
+import { request } from '@/lib/api';
+import { can } from '@/lib/perm';
+import PatrolMap, { Coord } from '@/components/PatrolMap';
+import '../styles/patrol.css';
+type Point = {
+  name: string;
+  vertex: number;
+  seconds: number;
+  confirm: boolean;
+  photo: boolean;
+};
+type Group = { id: number; name: string; members: number[] };
+type Named = { id: number; name: string };
+type Setup = { communities: Named[]; employees: Named[]; groups: Group[] };
+type Plan = {
+  name: string;
+  groupNames: string[];
+  rule: {
+    route: Coord[];
+    points: Point[];
+    coverage: number;
+    tolerance: number;
+  };
+};
+type Task = {
+  id: number;
+  date: string;
+  start: number;
+  end: number;
+  winner: number | null;
+  plan: Plan;
+};
+type Run = {
+  id: number;
+  employeeName: string;
+  createdAt: string;
+  finished: string;
+  segments: Coord[][];
+  coverage: number;
+  points: (Point & {
+    first: number | null;
+    last: number | null;
+    dwell: number;
+    status: string;
+    photoEvidence?: string;
+  })[];
+};
+type Report = { runs: Run[]; plan: Plan; task: Task };
+const clock = (t: number | string | null) =>
+  t ? new Date(t).toLocaleTimeString('zh-CN') : '—';
+const call = <T,>(url: string, data?: unknown) =>
+  request<T>({ url: '/patrol/' + url, method: data ? 'POST' : 'GET', data });
+export default function Patrol() {
+  const [tab, setTab] = useState('任务报告'),
+    [community, setCommunity] = useState(0),
+    [setup, setSetup] = useState<Setup>({
+      communities: [],
+      employees: [],
+      groups: [],
+    }),
+    [tasks, setTasks] = useState<Task[]>([]),
+    [report, setReport] = useState<Report>(),
+    [runId, setRun] = useState(0),
+    [err, setErr] = useState(''),
+    [busy, setBusy] = useState(false),
+    [refresh, reload] = useState(0);
+  const [selected, setSelected] = useState<number[]>([]),
+    [groupName, setGroupName] = useState(''),
+    [route, setRoute] = useState<Coord[]>([]),
+    [points, setPoints] = useState<Point[]>([]),
+    [vertex, setVertex] = useState(0),
+    [drawMode, setDrawMode] = useState('延长线路'),
+    [page, setPage] = useState(1),
+    [size, setSize] = useState(10);
+  const generation = useRef(0),
+    edit = can('patrol', 'edit');
+  useEffect(() => {
+    let live = true;
+    generation.current++;
+    setReport(undefined);
+    setErr('');
+    setTasks([]);
+    setSetup((s) => ({ ...s, employees: [], groups: [] }));
+    Promise.all([
+      call<Setup>('setup?communityId=' + community),
+      community
+        ? call<Task[]>('tasks?communityId=' + community)
+        : Promise.resolve([]),
+    ])
+      .then(([s, t]) => {
+        if (!live) return;
+        setSetup(s);
+        setTasks(t);
+        if (!community && s.communities.length)
+          setCommunity(s.communities[0].id);
+      })
+      .catch((e) => live && setErr(e.message));
+    return () => {
+      live = false;
+    };
+  }, [community, refresh]);
+  function switchProject(id: number) {
+    setCommunity(id);
+    setSelected([]);
+    setGroupName('');
+    setRoute([]);
+    setPoints([]);
+    setPage(1);
+  }
+  async function save(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (busy) return;
+    const f = new FormData(e.currentTarget);
+    setBusy(true);
+    setErr('');
+    try {
+      if (tab === '班组人员') {
+        if (!selected.length) throw Error('请勾选在职员工');
+        await call('groups', {
+          communityId: community,
+          name: groupName,
+          members: selected,
+        });
+        setSelected([]);
+        setGroupName('');
+      } else {
+        if (route.length < 2) throw Error('请在地图上标出起点和终点');
+        await call('plans', {
+          communityId: community,
+          name: f.get('name'),
+          date: f.get('date'),
+          start: f.get('start'),
+          end: f.get('end'),
+          repeat: f.get('repeat'),
+          groups: f.getAll('group').map(Number),
+          rule: {
+            route,
+            points,
+            tolerance: Number(f.get('tol')),
+            coverage: Number(f.get('coverage')),
+          },
+        });
+        setRoute([]);
+        setPoints([]);
+        setTab('任务报告');
+        setPage(1);
+      }
+      reload((n) => n + 1);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function show(id: number) {
+    const seq = ++generation.current;
+    try {
+      const r = await call<Report>('tasks/' + id + '/report');
+      if (seq === generation.current) {
+        setReport(r);
+        setRun(r.task.winner || r.runs[0]?.id || 0);
+      }
+    } catch (e) {
+      if (seq === generation.current) setErr((e as Error).message);
+    }
+  }
+  const run = report?.runs.find((r) => r.id === runId);
+  function changePoint(i: number, patch: Partial<Point>) {
+    setPoints(points.map((p, j) => (j === i ? { ...p, ...patch } : p)));
+  }
+  return (
+    <main className="patrolPage">
+      <div className="patrolHead">
+        <div>
+          <small>安保巡检</small>
+          <h1>地点巡检</h1>
+        </div>
+        <label>
+          所属小区
+          <select
+            value={community}
+            onChange={(e) => switchProject(+e.target.value)}
+          >
+            {setup.communities.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <nav>
+        {(edit ? ['任务报告', '班组人员', '新建计划'] : ['任务报告']).map(
+          (t) => (
+            <button
+              key={t}
+              aria-pressed={t === tab}
+              onClick={() => {
+                setTab(t);
+                setErr('');
+              }}
+            >
+              {t}
+            </button>
+          ),
+        )}
+      </nav>
+      {err && (
+        <p role="alert" className="patrolError">
+          {err} <button onClick={() => reload((n) => n + 1)}>重新读取</button>
+        </p>
+      )}
+      {tab === '任务报告' && (
+        <>
+          <section>
+            <h2>班次任务</h2>
+            {!tasks.length && <p>暂无任务。</p>}
+            {tasks.slice((page - 1) * size, page * size).map((t) => (
+              <div className="patrolRow" key={t.id}>
+                <div>
+                  <b>{t.plan.name}</b>
+                  <small>
+                    {t.date}　{clock(t.start)}–{clock(t.end)}　
+                    {t.plan.groupNames.join('、')}
+                  </small>
+                </div>
+                <span>
+                  {t.winner
+                    ? '已完成'
+                    : Date.now() > t.end
+                      ? '未完成'
+                      : '待完成'}
+                </span>
+                <button onClick={() => show(t.id)}>查看报告</button>
+              </div>
+            ))}
+            <div className="patrolTools">
+              <select
+                aria-label="每页条数"
+                value={size}
+                onChange={(e) => {
+                  setSize(+e.target.value);
+                  setPage(1);
+                }}
+              >
+                {[10, 50, 100].map((n) => (
+                  <option key={n} value={n}>
+                    {n} 条/页
+                  </option>
+                ))}
+              </select>
+              <button disabled={page === 1} onClick={() => setPage(page - 1)}>
+                上一页
+              </button>
+              {page}
+              <button
+                disabled={page * size >= tasks.length}
+                onClick={() => setPage(page + 1)}
+              >
+                下一页
+              </button>
+            </div>
+          </section>
+          {report && (
+            <section>
+              <h2>{report.plan.name} · 巡检报告</h2>
+              {report.runs.length ? (
+                <label>
+                  执行记录
+                  <select
+                    value={runId}
+                    onChange={(e) => setRun(+e.target.value)}
+                  >
+                    {report.runs.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.employeeName}　{clock(r.createdAt)}　
+                        {r.id === report.task.winner
+                          ? '班组已完成'
+                          : r.finished
+                            ? '已提交'
+                            : '执行中'}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : (
+                <p>还没有人开始本班巡检。</p>
+              )}
+              <PatrolMap
+                key={report.task.id}
+                route={report.plan.rule.route}
+                markers={report.plan.rule.points.map((p) => p.vertex)}
+                segments={run?.segments}
+              />
+              <h3>
+                线路覆盖 {run?.coverage || 0}% ／ 要求{' '}
+                {report.plan.rule.coverage}%
+              </h3>
+              {run && <p>执行人 {run.employeeName}　开始 {clock(run.createdAt)}　结束 {clock(run.finished)}　合格点 {run.points.filter(p=>p.status==='已完成').length} / {run.points.length}</p>}
+              {report.plan.rule.points.map((p, i) => {
+                const h = run?.points[i];
+                const pending = !run?.finished && Date.now() <= (tasks.find(t=>t.id===report.task.id)?.end ?? 0);
+                const status = !h || h.status==='未到点' ? (pending?'待到达':'未到点') : h.status;
+                return (
+                  <div className="patrolRow" key={i}>
+                    <div>
+                      <b>
+                        {i + 1}. {p.name}
+                      </b>
+                      <small>
+                        停留 {h?.dwell || 0} / {p.seconds} 秒　到达{' '}
+                        {clock(h?.first || null)}　末次 {clock(h?.last || null)}
+                        　{p.photo ? '必拍' : ''} {p.confirm ? '必打卡' : ''}
+                      </small>
+                      {h?.photoEvidence && (
+                        <details>
+                          <summary>查看水印照片</summary>
+                          <img
+                            width="260"
+                            src={h.photoEvidence}
+                            alt={p.name + '现场照片'}
+                          />
+                        </details>
+                      )}
+                    </div>
+                    <strong
+                      className={status==='未到点'?'patrolError':status==='已完成'?'patrolGood':status==='待到达'?'':'patrolWarn'}
+                    >
+                      {status}</strong>
+                  </div>
+                );
+              })}
+            </section>
+          )}
+        </>
+      )}
+      {tab === '班组人员' && (
+        <form onSubmit={save}>
+          <section>
+            <h2>添加或调整班组</h2>
+            <div className="patrolTools">
+              {setup.groups.map((g) => (
+                <button
+                  type="button"
+                  key={g.id}
+                  onClick={() => {
+                    setGroupName(g.name);
+                    setSelected(g.members);
+                  }}
+                >
+                  {g.name} · {g.members.length}人
+                </button>
+              ))}
+            </div>
+            <label>
+              班组名称
+              <input
+                required
+                maxLength={80}
+                value={groupName}
+                onChange={(e) => setGroupName(e.target.value)}
+              />
+            </label>
+            <h3>选择在职员工</h3>
+            <div className="patrolTools">
+              {setup.employees.map((p) => (
+                <label key={p.id}>
+                  <input
+                    type="checkbox"
+                    checked={selected.includes(p.id)}
+                    onChange={(e) =>
+                      setSelected(
+                        e.target.checked
+                          ? [...selected, p.id]
+                          : selected.filter((i) => i !== p.id),
+                      )
+                    }
+                  />
+                  {p.name}
+                </label>
+              ))}
+            </div>
+            <button disabled={!community || busy}>保存班组</button>
+          </section>
+        </form>
+      )}
+      {tab === '新建计划' && (
+        <form onSubmit={save} key={community}>
+          <section>
+            <h2>排班安排</h2>
+            <div className="patrolFields">
+              <label>
+                计划名称
+                <input name="name" maxLength={100} required />
+              </label>
+              <label>
+                首次日期
+                <input name="date" type="date" required />
+              </label>
+              <label>
+                开始
+                <input name="start" type="time" defaultValue="19:00" required />
+              </label>
+              <label>
+                截止
+                <input name="end" type="time" defaultValue="20:00" required />
+              </label>
+              <label>
+                重复
+                <select name="repeat">
+                  {['单次', '每天', '工作日'].map((s) => (
+                    <option key={s}>{s}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <h3>执行班组</h3>
+            <div className="patrolTools">
+              {setup.groups.length
+                ? setup.groups.map((g) => (
+                    <label key={g.id}>
+                      <input type="checkbox" name="group" value={g.id} />
+                      {g.name}
+                    </label>
+                  ))
+                : '请先添加本小区的巡检班组。'}
+            </div>
+            <small>任一成员独立完成即完成本班任务。</small>
+          </section>
+          <section>
+            <h2>绘制线路与任务点</h2>
+            <p>拖动地图找到小区，依次点起点、转弯处和终点。</p>
+            <PatrolMap
+              route={route}
+              markers={points.map((p) => p.vertex)}
+              onPick={(p) => {
+                if (route.length && drawMode === '移动所选折点') {
+                  setRoute(route.map((v, i) => (i === vertex ? p : v)));
+                  return;
+                }
+                if (route.length && drawMode === '在所选折点后插入') {
+                  const next = vertex + 1;
+                  setRoute([...route.slice(0, next), p, ...route.slice(next)]);
+                  setPoints(
+                    points.map((pt) =>
+                      pt.vertex >= next ? { ...pt, vertex: pt.vertex + 1 } : pt,
+                    ),
+                  );
+                  setVertex(next);
+                  return;
+                }
+                setVertex(route.length);
+                setRoute([...route, p]);
+              }}
+            />
+            <div className="patrolTools">
+              <button
+                type="button"
+                disabled={!route.length}
+                onClick={() => {
+                  setRoute(route.slice(0, -1));
+                  setPoints(points.filter((p) => p.vertex < route.length - 1));
+                  setVertex(Math.max(0, route.length - 2));
+                }}
+              >
+                撤销末点
+              </button>
+              <label>
+                地图操作
+                <select
+                  value={drawMode}
+                  onChange={(e) => setDrawMode(e.target.value)}
+                >
+                  {['延长线路', '移动所选折点', '在所选折点后插入'].map((s) => (
+                    <option key={s}>{s}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                选择折点
+                <select
+                  value={vertex}
+                  onChange={(e) => setVertex(+e.target.value)}
+                >
+                  {route.map((_, i) => (
+                    <option key={i} value={i}>
+                      {i + 1}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                disabled={
+                  !route.length || points.some((p) => p.vertex === vertex)
+                }
+                onClick={() =>
+                  setPoints(
+                    [
+                      ...points,
+                      {
+                        vertex,
+                        name: '',
+                        seconds: 0,
+                        photo: false,
+                        confirm: false,
+                      },
+                    ].sort((a, b) => a.vertex - b.vertex),
+                  )
+                }
+              >
+                设为任务点
+              </button>
+            </div>
+            <div className="patrolFields">
+              <label>
+                允许偏离（米）
+                <input
+                  name="tol"
+                  type="number"
+                  defaultValue={20}
+                  min="3"
+                  max="100"
+                  required
+                />
+              </label>
+              <label>
+                最低覆盖率（%）
+                <input
+                  name="coverage"
+                  type="number"
+                  defaultValue={90}
+                  min="1"
+                  max="100"
+                  required
+                />
+              </label>
+            </div>
+            {points.map((p, i) => (
+              <div key={p.vertex} className="patrolRow">
+                <label>
+                  {i + 1}. 点位名称
+                  <input
+                    required
+                    maxLength={80}
+                    value={p.name}
+                    onChange={(e) => changePoint(i, { name: e.target.value })}
+                  />
+                </label>
+                <label>
+                  停留秒数
+                  <input
+                    type="number"
+                    min="0"
+                    max="3600"
+                    required
+                    value={p.seconds}
+                    onChange={(e) =>
+                      changePoint(i, { seconds: +e.target.value })
+                    }
+                  />
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={p.confirm}
+                    onChange={(e) =>
+                      changePoint(i, { confirm: e.target.checked })
+                    }
+                  />
+                  必打卡
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={p.photo}
+                    onChange={(e) =>
+                      changePoint(i, { photo: e.target.checked })
+                    }
+                  />
+                  必拍水印照片
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setPoints(points.filter((_, j) => i !== j))}
+                >
+                  移除
+                </button>
+              </div>
+            ))}
+          </section>
+          <button className="patrolPrimary" disabled={busy || !community}>
+            {busy ? '发布中…' : '发布巡检计划'}
+          </button>
+        </form>
+      )}
+    </main>
+  );
+}

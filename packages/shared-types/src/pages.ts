@@ -115,6 +115,7 @@ export const ADMIN_PAGES: AdminPageDef[] = [
     hint: '勾中 = 物业经理审核亲情车，通过后自动开通车库',
     actions: [{ field: 'canEdit', label: '审核通过 / 退回' }],
   },
+  { key: 'patrol', label: '地点巡检', group: '安保巡检', actions: [{ field: 'canEdit', label: '班组和计划管理' }] },
   { key: 'materials', label: '材料 SKU 库', group: '库存与盘点' },
   { key: 'inventory', label: '库存与采购', group: '库存与盘点' },
   {
@@ -166,6 +167,7 @@ export const PAGE_GROUPS: PageGroupDef[] = [
   { title: '车辆管理', pageKeys: ['family-cars', 'family-cars-approve'] },
   { title: '门禁管理', pageKeys: [] },
   { title: '报修养护', pageKeys: ['work-orders', 'maintenance-orders', 'maintenance-inspect', 'experience-notes'] },
+  { title: '安保巡检', pageKeys: ['patrol'] },
   { title: '库存与盘点', pageKeys: ['inventory', 'stocktakes', 'materials'] },
   { title: '分析', pageKeys: ['reports'] },
   { title: '档案', pageKeys: ['properties', 'owners', 'users', 'roles', 'offices'] },
@@ -189,6 +191,10 @@ export const pageGroupOf = (pageKey: string) =>
  * 「删除」一档对小程序没有意义，矩阵里只勾查看/操作两档。
  */
 export const STAFF_APP_PAGES: StaffAppPageDef[] = [
+  {
+    key: 'app:staff-login', label: '员工 App 登录', hint: '允许用 PMS 员工账号登录 Android App',
+  },
+  { key: 'app:patrol', label: 'App 地点巡检', hint: '查看所在班组的巡检任务和报告', editLabel: '执行巡检' },
   {
     key: 'app:dispatch',
     label: '派单台',

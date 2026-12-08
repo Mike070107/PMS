@@ -4,6 +4,7 @@ export const WEB_PAGE_LABELS: Readonly<Record<string, string>> = {
   '/cashier': '收银台', '/vehicles': '车辆管理', '/access-cards': '门禁发卡', '/access-devices': '设备管理',
   '/plates': '车牌登记审核', '/family-cars': '亲情车管理', '/parking/main': '大车库车位', '/parking/civil': '人防车位',
   '/records': '办理记录', '/pending': '待处理', '/bills': '账单与待缴', '/work-orders': '工单调度', '/maint': '养护单',
+  '/patrol': '地点巡检',
   '/experience': '维修经验', '/purchase': '采购流程', '/stock': '库存', '/stocktakes': '盘点', '/materials': '材料SKU',
   '/devices': '系统与设备', '/reports': '收费报表', '/statistics': '统计汇总', '/screen': '收费大屏',
   '/screen-settings': '大屏设置', '/apartment-standards': '公寓收费标准', '/standards': '收费标准',

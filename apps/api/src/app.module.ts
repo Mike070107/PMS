@@ -25,6 +25,7 @@ import { SettingsModule } from './modules/settings/settings.module';
 import { StaffModule } from './modules/staff/staff.module';
 import { TasksModule } from './modules/tasks/tasks.module';
 import { UploadModule } from './modules/upload/upload.module';
+import { PatrolModule } from './modules/patrol/patrol.module';
 import { StocktakeModule } from './modules/stocktake/stocktake.module';
 import { ObservabilityModule } from './modules/observability/observability.module';
 import { TelemetryModule } from './modules/telemetry/telemetry.module';
@@ -59,6 +60,7 @@ import { ApprovalsModule } from './modules/approvals/approvals.module';
     MaintenanceModule,
     NotificationsModule,
     UploadModule,
+    PatrolModule,
     StocktakeModule,
     ObservabilityModule,
     TelemetryModule,

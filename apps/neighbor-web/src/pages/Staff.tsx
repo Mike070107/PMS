@@ -57,6 +57,7 @@ const APP_BY_GROUP: Record<string, string[]> = {
   车辆管理: ['app:family-car-approve'],
   // 旧的 app:approve-manager 已拆成采购/收费两格，不再出现在勾选列表（仍保留在目录里给旧数据看标签）
   报修养护: ['app:dispatch', 'app:pool', 'app:my-orders', 'app:order-rollback', 'app:order-void', 'app:maintenance-sign', 'app:maintenance-inspect', 'app:repair-create', 'app:my-repairs', 'app:experience-notes'],
+  安保巡检: ['app:staff-login', 'app:patrol'],
   库存与盘点: ['app:materials', 'app:inventory', 'app:stocktakes', 'app:approve-purchase-manager', 'app:approve-purchaser'],
   系统: ['app:messages'],
 };
@@ -633,7 +634,7 @@ function PermMatrix({ value, onChange, readOnly, externalApps, externalAppIds, o
     if (!p) return null;
     return (
       <tr key={p.key}>
-        <td><Icon name="phone" size={14} /> 小程序 · {p.label}{p.editLabel ? <span className="muted" style={{ fontSize: 12.5 }}>（办理 = {p.editLabel}）</span> : null}</td>
+        <td><Icon name="phone" size={14} /> {['app:staff-login', 'app:patrol'].includes(p.key) ? '员工 App' : '小程序'} · {p.label}{p.editLabel ? <span className="muted" style={{ fontSize: 12.5 }}>（办理 = {p.editLabel}）</span> : null}</td>
         <td className="c">{box(p.key, 'canView')}</td>
         <td className="c">{box(p.key, 'canEdit', !!p.editLabel)}</td>
         <td className="c"><span className="muted">—</span></td>

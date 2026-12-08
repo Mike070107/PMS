@@ -130,6 +130,11 @@ export class AuthController {
     return this.authService.wxLogin(dto);
   }
 
+  @Post('employee-app-login')
+  employeeAppLogin(@Body() dto: AdminLoginDto, @Req() req: Request) {
+    return this.authService.employeeAppLogin(dto, {ipAddress:req.ip, userAgent:req.headers['user-agent'],source:'staff-android'});
+  }
+
   @Post('staff-login')
   staffLogin(@Body() dto: StaffLoginDto, @Req() req: Request) {
     return this.authService.staffLogin(dto, {
