@@ -8770,3 +8770,10 @@
 - 自上次（a96742f9）以来上线的相关提交：
   - bf17b277 feat: add shared patrol tasks and signed Android staff app updates
 
+## 2026-12-08 23:00 · web · d28fd6aa
+
+- 包：`pms-web-20261208-224002.tar.gz`
+- 提交：d28fd6aa fix: verify and publish the same APK with localized filenames
+- 自上次（094a0edd）以来上线的相关提交：
+  - bf17b277 feat: add shared patrol tasks and signed Android staff app updates
+
