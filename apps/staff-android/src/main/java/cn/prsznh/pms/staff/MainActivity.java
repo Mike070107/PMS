@@ -12,6 +12,7 @@ import android.provider.Settings;
 import android.util.Base64;
 import android.view.*;
 import android.widget.*;
+import cn.prsznh.pms.staff.PatrolVisual.Tone;
 import java.io.*;
 import java.util.*;
 import java.util.concurrent.*;
@@ -119,9 +120,9 @@ public class MainActivity extends Activity {
     b.setOnClickListener(v -> run.run());
     if (parent == nav) {
       boolean current = profile ? s.equals("我的") : s.equals("巡检");
-      b.setTextColor(current ? 0xff075d46 : 0xff526b5e);
+      PatrolVisual.nav(b, s.equals("我的") ? R.drawable.ic_person : R.drawable.ic_route, current);
       b.setSelected(current);
-      parent.addView(b, new LinearLayout.LayoutParams(0, dp(52), 1));
+      parent.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
     } else {
       LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
       lp.setMargins(0, dp(5), 0, dp(5));
@@ -247,10 +248,13 @@ public class MainActivity extends Activity {
     LinearLayout panel = card(body);
     text(panel, "员工登录", 30);
     text(panel, "使用已绑定员工账号的微信登录。", 16);
-    styleButton(button(panel, "微信登录", this::beginWechat), 0xff08784e, Color.WHITE);
-    button(panel, "使用账号密码", this::passwordLogin);
+    PatrolVisual.action(
+        button(panel, "微信登录", this::beginWechat), R.drawable.ic_chat, Tone.GREEN, true);
+    PatrolVisual.action(
+        button(panel, "使用账号密码", this::passwordLogin), R.drawable.ic_key, Tone.BLUE, false);
     text(panel, "首次使用？请联系管理员开通员工账号。", 15);
-    button(body, "检查 App 更新", this::checkUpdate);
+    PatrolVisual.action(
+        button(body, "检查 App 更新", this::checkUpdate), R.drawable.ic_update, Tone.TEAL, false);
   }
 
   void beginWechat() {
@@ -473,13 +477,20 @@ public class MainActivity extends Activity {
     body.removeAllViews();
     menu();
     LinearLayout account = card(body);
-    text(account, p.getString("name", "员工"), 26);
-    text(account, "PMS 员工端　" + version(), 17);
+    PatrolVisual.heading(
+        account,
+        R.drawable.ic_person,
+        Tone.BLUE,
+        p.getString("name", "员工"),
+        "PMS 员工端　" + version(),
+        true);
     text(body, "版本更新", 20);
     updateSummary = text(body, p.getString("updateStatus", "尚未检查更新"), 15);
-    button(body, "检查更新并安装", this::checkUpdate);
+    PatrolVisual.action(
+        button(body, "检查更新并安装", this::checkUpdate), R.drawable.ic_update, Tone.BLUE, false);
     text(body, "账号与权限", 20);
-    button(body, "检查定位和通知权限", this::permissions);
+    PatrolVisual.action(
+        button(body, "检查定位和通知权限", this::permissions), R.drawable.ic_shield, Tone.TEAL, false);
     button(body, "刷新员工授权", this::refreshAccess);
     if (!getPackageManager().canRequestPackageInstalls())
       button(
@@ -545,9 +556,7 @@ public class MainActivity extends Activity {
       mine();
       return;
     }
-    text(body, "班组巡检", 30);
-    text(body, "任一组员完成，本班任务即完成。", 16);
-    button(body, "刷新任务", this::home);
+    PatrolVisual.heading(body, R.drawable.ic_route, Tone.BLUE, "班组巡检", "任一组员完成，本班任务即完成。", true);
     if (p.getInt("run", 0) > 0)
       button(
           body,
@@ -574,14 +583,23 @@ public class MainActivity extends Activity {
                     ? (System.currentTimeMillis() > t.getLong("end") ? "已截止" : "待完成")
                     : "班组已完成";
             LinearLayout tile = card(body);
-            text(tile, plan.getString("name"), 22);
-            text(
-                tile,
-                t.getString("date") + "　" + plan.getString("start") + "–" + plan.getString("end"),
-                16);
             boolean recording = t.getInt("id") == p.getInt("task", 0) && p.getInt("run", 0) > 0;
-            text(tile, recording && t.isNull("winner") ? "巡检中" : state, 16)
-                .setTextColor("已截止".equals(state) ? 0xff94392f : 0xff08734f);
+            boolean closed = "已截止".equals(state), won = !t.isNull("winner");
+            Tone tone = won ? Tone.GREEN : closed ? Tone.RED : Tone.BLUE;
+            String phase = recording && !won && !closed ? "巡检中" : state;
+            PatrolVisual.heading(
+                tile,
+                won ? R.drawable.ic_check : closed ? R.drawable.ic_alert : R.drawable.ic_route,
+                tone,
+                plan.getString("name"),
+                phase
+                    + "　"
+                    + t.getString("date")
+                    + "　"
+                    + plan.getString("start")
+                    + "–"
+                    + plan.getString("end"),
+                false);
             button(
                 tile,
                 t.isNull("winner") ? "查看任务和点位" : "查看完成报告",
@@ -597,6 +615,7 @@ public class MainActivity extends Activity {
           }
           if (task != null) loadReport();
         });
+    button(body, "刷新任务", this::home);
   }
 
   void loadReport() {
@@ -635,13 +654,16 @@ public class MainActivity extends Activity {
             && p.getInt("task", 0) == id
             && !won
             && !p.getBoolean("ending", false);
-    text(body, won ? "巡检完成报告" : "巡检任务", 20);
+    boolean closed = won || System.currentTimeMillis() > task.getLong("end");
+    PatrolVisual.heading(
+        body,
+        closed ? R.drawable.ic_report : R.drawable.ic_route,
+        Tone.BLUE,
+        closed ? "巡检报告" : "巡检任务",
+        task.getString("date") + "　" + plan.getString("start") + "–" + plan.getString("end"),
+        true);
     LinearLayout summary = card(body);
     text(summary, plan.getString("name"), 25);
-    text(
-        summary,
-        task.getString("date") + "　" + plan.getString("start") + "–" + plan.getString("end"),
-        17);
     text(
         summary,
         (won
@@ -653,12 +675,67 @@ public class MainActivity extends Activity {
             + rule.getInt("coverage")
             + "%",
         18);
+    ProgressBar coverage = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+    coverage.setMax(100);
+    coverage.setProgress(current == null ? 0 : (int) Math.round(current.optDouble("coverage", 0)));
+    coverage.setProgressTintList(android.content.res.ColorStateList.valueOf(Tone.GREEN.ink));
+    summary.addView(coverage, new LinearLayout.LayoutParams(-1, dp(12)));
+    int completed = 0, firstPending = -1;
+    for (int i = 0; i < points.length(); i++) {
+      JSONObject result = current == null ? null : current.getJSONArray("points").optJSONObject(i);
+      if (result != null && "已完成".equals(result.optString("status"))) completed++;
+      else if (firstPending < 0) firstPending = i;
+    }
+    if (closed) {
+      int missing = points.length() - completed;
+      PatrolVisual.heading(
+          body,
+          won ? R.drawable.ic_check : R.drawable.ic_alert,
+          won ? Tone.GREEN : Tone.RED,
+          won ? "班组已完成" : "本班未完成",
+          "点位完成 "
+              + completed
+              + " / "
+              + points.length()
+              + (missing > 0 ? "　待核对 " + missing + " 项" : ""),
+          false);
+    } else if (active && firstPending >= 0) {
+      JSONObject next = points.getJSONObject(firstPending);
+      JSONObject result =
+          current == null ? null : current.getJSONArray("points").optJSONObject(firstPending);
+      String state = result == null ? "待到达" : result.optString("status");
+      String hint =
+          "缺照片".equals(state)
+              ? "拍摄现场照片"
+              : "待打卡".equals(state)
+                  ? "到点确认"
+                  : "停留不足".equals(state) ? "继续停留" : "定位待核实".equals(state) ? "核对定位" : "前往点位";
+      LinearLayout nextAction =
+          PatrolVisual.heading(
+              body,
+              PatrolVisual.pointIcon(state, next.optBoolean("photo"), next.optInt("seconds")),
+              Tone.AMBER,
+              hint,
+              next.getString("name"),
+              false);
+      final int index = firstPending;
+      if ("缺照片".equals(state) || "待打卡".equals(state)) {
+        nextAction.setFocusable(true);
+        nextAction.setContentDescription(hint + "，" + next.getString("name"));
+        nextAction.setOnClickListener(
+            v -> {
+              if ("缺照片".equals(state)) capture(index);
+              else evidence(index, "confirm", null);
+            });
+      }
+    }
     if (p.getBoolean("execute", false)
         && !active
         && !won
         && p.getInt("run", 0) == 0
         && System.currentTimeMillis() <= task.getLong("end"))
-      styleButton(button(body, "开始巡检", () -> startRun(id)), 0xff08784e, Color.WHITE);
+      PatrolVisual.action(
+          button(body, "开始巡检", () -> startRun(id)), R.drawable.ic_route, Tone.BLUE, true);
     if (active) {
       text(body, "正在记录位置　" + p.getString("lastFix", "等待卫星定位"), 16);
       button(body, "继续采集位置", () -> startForegroundService(new Intent(this, TrackService.class)));
@@ -681,25 +758,21 @@ public class MainActivity extends Activity {
             current == null ? new JSONArray() : current.getJSONArray("segments")),
         new LinearLayout.LayoutParams(-1, dp(165)));
     text(body, "黄虚线为计划，绿线为已走线路", 15);
-    int completed = 0;
-    if (current != null) {
-      JSONArray checks = current.getJSONArray("points");
-      for (int i = 0; i < checks.length(); i++)
-        if ("已完成".equals(checks.getJSONObject(i).optString("status"))) completed++;
-    }
     text(body, "任务点位清单　" + completed + " / " + points.length(), 22);
     for (int i = 0; i < points.length(); i++) {
       final int index = i;
       JSONObject pt = points.getJSONObject(i),
           h = current == null ? null : current.getJSONArray("points").getJSONObject(i);
-      boolean closed = won || System.currentTimeMillis() > task.getLong("end");
       String state = h == null ? (closed ? "未到点" : "待到达") : h.getString("status");
-      if (active && state.equals("未到点")) state = "待到达";
+      if (!closed && state.equals("未到点")) state = "待到达";
       LinearLayout pointCard = card(body);
-      TextView label = text(pointCard, (i + 1) + ". " + pt.getString("name") + "　" + state, 20);
-      if (state.equals("未到点")) label.setTextColor(0xffae352b);
-      else if (state.equals("已完成")) label.setTextColor(0xff086648);
-      else if (!state.equals("待到达")) label.setTextColor(0xff895219);
+      PatrolVisual.heading(
+          pointCard,
+          PatrolVisual.pointIcon(state, pt.optBoolean("photo"), pt.optInt("seconds")),
+          PatrolVisual.pointTone(state, closed),
+          (i + 1) + ". " + pt.getString("name"),
+          state,
+          false);
       text(
           pointCard,
           "到达 "
@@ -712,8 +785,17 @@ public class MainActivity extends Activity {
               + (pt.getBoolean("photo") ? "　必拍" : ""),
           16);
       if (active && pt.getBoolean("confirm"))
-        button(pointCard, "确认此点已巡", () -> evidence(index, "confirm", null));
-      if (active && pt.getBoolean("photo")) button(pointCard, "拍摄现场照片", () -> capture(index));
+        PatrolVisual.action(
+            button(pointCard, "确认此点已巡", () -> evidence(index, "confirm", null)),
+            R.drawable.ic_pin,
+            Tone.TEAL,
+            false);
+      if (active && pt.getBoolean("photo"))
+        PatrolVisual.action(
+            button(pointCard, "拍摄现场照片", () -> capture(index)),
+            R.drawable.ic_camera,
+            Tone.VIOLET,
+            true);
       if (h != null && !h.isNull("photoEvidence")) {
         String image = h.getString("photoEvidence");
         button(
