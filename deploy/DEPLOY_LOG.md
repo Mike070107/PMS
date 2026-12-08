@@ -8763,3 +8763,10 @@
 - 自上次（a96742f9）以来上线的相关提交：
   - 094a0edd fix(web): display Deliyun vehicle owner, contact, address and validity
 
+## 2026-12-08 22:52 · api · d28fd6aa
+
+- 包：`pms-api-fast-20261208-224002.tar.gz`
+- 提交：d28fd6aa fix: verify and publish the same APK with localized filenames
+- 自上次（a96742f9）以来上线的相关提交：
+  - bf17b277 feat: add shared patrol tasks and signed Android staff app updates
+
