@@ -8777,3 +8777,10 @@
 - 自上次（094a0edd）以来上线的相关提交：
   - bf17b277 feat: add shared patrol tasks and signed Android staff app updates
 
+## 2026-12-08 23:41 · api · 2adf0b52
+
+- 包：`pms-api-fast-20261208-233446.tar.gz`
+- 提交：2adf0b52 feat: add employee WeChat sign-in, native patrol layouts and visible update feedback
+- 自上次（d28fd6aa）以来上线的相关提交：
+  - 2adf0b52 feat: add employee WeChat sign-in, native patrol layouts and visible update feedback
+
