@@ -158,3 +158,23 @@ test('a concurrent losing scan reloads the database winner instead of claiming l
   await assert.rejects(service.markScanned('ticket-1', alice), /另一位员工/);
   assert.equal(row.scannedByUserId, bob.id);
 });
+
+test('Android 微信票据限发起设备消费，不能换后台或重复换取员工令牌', async () => {
+  const {service, row, browser} = fixture();
+  row.purpose = WebLoginTicketPurpose.STAFF_ANDROID;
+  row.oidcRequest = null;
+  const auth = (service as any).authService;
+  let issued = 0;
+  auth.requireAndroidWechatUser = async () => ({});
+  auth.issueAndroidWechatTokens = async () => { issued++; return {accessToken: 'fixture-app-token'}; };
+  const scanned = await service.markScanned(row.ticket, alice);
+  assert.equal(scanned.applicationName, 'PMS 员工 App');
+  await service.confirm(row.ticket, alice);
+  assert.equal((await service.pollStatus(row.ticket, browser.secret)).status, 'expired');
+  await assert.rejects(service.pollStatus(row.ticket, 'invalid', '', true), /浏览器不匹配/);
+  assert.equal((await service.pollStatus(row.ticket, browser.secret, '', true)).status, 'confirmed');
+  assert.equal((await service.pollStatus(row.ticket, browser.secret, '', true)).status, 'expired');
+  row.purpose = WebLoginTicketPurpose.ADMIN;
+  assert.equal((await service.pollStatus(row.ticket, browser.secret, '', true)).status, 'expired');
+  assert.equal(issued, 1);
+});

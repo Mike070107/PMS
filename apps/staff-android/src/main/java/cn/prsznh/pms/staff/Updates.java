@@ -33,8 +33,14 @@ class Updates {
     PackageInfo self =
         pm.getPackageInfo(c.getPackageName(), PackageManager.GET_SIGNING_CERTIFICATES);
     if (m.getInt("schema") != 1) throw new IOException("版本清单格式错误");
-    if (m.getInt("versionCode") <= self.getLongVersionCode()) return "当前已是最新版本";
     if (!c.getPackageName().equals(m.getString("packageName"))) throw new IOException("更新源包名不符");
+    long remoteCode = m.getLong("versionCode");
+    if (remoteCode <= self.getLongVersionCode())
+      return VersionFeedback.noUpgrade(
+          self.getLongVersionCode(),
+          self.versionName,
+          remoteCode,
+          remoteCode == 0 ? "" : m.getString("versionName"));
     String file = m.getString("file"), expected = m.getString("sha256");
     long bytes = m.getLong("bytes"), version = m.getLong("versionCode");
     if (!file.matches("[A-Za-z0-9_-]+\\.apk")

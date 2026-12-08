@@ -41,9 +41,14 @@ class Net {
   }
 
   static Object raw(String path, JSONObject body, String token) throws Exception {
+    return raw(path, body, token, "");
+  }
+
+  static Object raw(String path, JSONObject body, String token, String binding) throws Exception {
     HttpURLConnection h = connection(new URL(BASE + path));
     try {
       if (!token.isEmpty()) h.setRequestProperty("Authorization", "Bearer " + token);
+      if (!binding.isEmpty()) h.setRequestProperty("X-PMS-Ticket-Binding", binding);
       if (body != null) {
         h.setRequestMethod("POST");
         h.setDoOutput(true);

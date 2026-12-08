@@ -135,6 +135,20 @@ export class AuthController {
     return this.authService.employeeAppLogin(dto, {ipAddress:req.ip, userAgent:req.headers['user-agent'],source:'staff-android'});
   }
 
+  @Post('employee-app-wechat/ticket')
+  @Header('Cache-Control', 'no-store')
+  async androidWechatTicket(@Req() req: Request) {
+    const { ticket, browserSecret, launchScheme, expiresIn } = await this.qrLoginService.createTicket(
+      req.ip, req.headers['user-agent'], { purpose: WebLoginTicketPurpose.STAFF_ANDROID });
+    return { ticket, binding: browserSecret, launchScheme, expiresIn };
+  }
+
+  @Post('employee-app-wechat/status')
+  @Header('Cache-Control', 'no-store')
+  androidWechatStatus(@Body() dto: QrLoginTicketDto, @Req() req: Request) {
+    return this.qrLoginService.pollStatus(dto.ticket, req.get('X-PMS-Ticket-Binding'), req.ip, true);
+  }
+
   @Post('staff-login')
   staffLogin(@Body() dto: StaffLoginDto, @Req() req: Request) {
     return this.authService.staffLogin(dto, {

@@ -21,6 +21,11 @@ public class MainActivity extends Activity {
   static volatile boolean visible;
   LinearLayout root, body, nav;
   TextView status;
+  TextView brand;
+  TextView updateSummary;
+  JSONObject wxTicket;
+  long wxDeadline;
+  final Runnable pollWechat = this::pollWechat;
   SharedPreferences p;
   ExecutorService io = Executors.newSingleThreadExecutor();
   JSONArray tasks = new JSONArray();
@@ -29,6 +34,7 @@ public class MainActivity extends Activity {
   boolean profile = false;
   int generation = 0;
   boolean busy;
+  boolean checkingUpdate;
   final Handler handler = new Handler(Looper.getMainLooper());
   final Runnable tick =
       new Runnable() {
@@ -77,7 +83,10 @@ public class MainActivity extends Activity {
   }
 
   void error(Exception e) {
-    if (e instanceof Net.Failure && ((Net.Failure) e).status == 403 && p.getInt("run", 0) == 0) {
+    if (e instanceof Net.Failure
+        && ((Net.Failure) e).status == 403
+        && !p.getString("token", "").isEmpty()
+        && p.getInt("run", 0) == 0) {
       mine();
     }
     status.setText("未完成：" + e.getMessage() + "。请检查后重试。");
@@ -89,7 +98,8 @@ public class MainActivity extends Activity {
 
   TextView text(LinearLayout parent, String s, int size) {
     TextView t = new TextView(this);
-    t.setTextColor(0xff173d32);
+    t.setTextColor(size >= 20 ? 0xff173b57 : 0xff455e6e);
+    if (size >= 20) t.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
     t.setTextSize(size);
     t.setPadding(dp(6), dp(5), dp(6), dp(5));
     t.setText(s);
@@ -102,14 +112,49 @@ public class MainActivity extends Activity {
     b.setText(s);
     b.setTextSize(17);
     b.setMinHeight(dp(48));
+    b.setMinimumHeight(dp(48));
+    b.setAllCaps(false);
+    b.setPadding(dp(14), dp(10), dp(14), dp(10));
+    styleButton(b, 0xffffffff, 0xff183e59);
     b.setOnClickListener(v -> run.run());
     if (parent == nav) {
       boolean current = profile ? s.equals("我的") : s.equals("巡检");
       b.setTextColor(current ? 0xff075d46 : 0xff526b5e);
       b.setSelected(current);
       parent.addView(b, new LinearLayout.LayoutParams(0, dp(52), 1));
-    } else parent.addView(b);
+    } else {
+      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+      lp.setMargins(0, dp(5), 0, dp(5));
+      parent.addView(b, lp);
+    }
     return b;
+  }
+
+  android.graphics.drawable.GradientDrawable surface(int color) {
+    android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
+    d.setColor(color);
+    d.setCornerRadius(dp(14));
+    d.setStroke(dp(1), color == 0xffffffff ? 0xffcbd9de : color);
+    return d;
+  }
+
+  void styleButton(Button b, int background, int ink) {
+    b.setBackgroundTintList(null);
+    b.setBackground(
+        new android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(0x3375a0ae), surface(background), null));
+    b.setTextColor(ink);
+  }
+
+  LinearLayout card(LinearLayout parent) {
+    LinearLayout box = new LinearLayout(this);
+    box.setOrientation(1);
+    box.setBackground(surface(0xffffffff));
+    box.setPadding(dp(12), dp(10), dp(12), dp(10));
+    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+    lp.setMargins(0, dp(6), 0, dp(6));
+    parent.addView(box, lp);
+    return box;
   }
 
   public void onCreate(Bundle state) {
@@ -117,6 +162,7 @@ public class MainActivity extends Activity {
     p = Net.prefs(this);
     MaintenanceJob.schedule(this);
     root = new LinearLayout(this);
+    root.setBackgroundColor(0xfff5f8f8);
     root.setOrientation(1);
     root.setPadding(dp(12), dp(8), dp(12), dp(8));
     root.setOnApplyWindowInsetsListener(
@@ -129,8 +175,11 @@ public class MainActivity extends Activity {
           return insets;
         });
     setContentView(root);
-    text(root, getString(R.string.app_name), 22);
+    brand = text(root, getString(R.string.app_name), 22);
     status = text(root, "", 15);
+    status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+    status.setMinHeight(0);
+    status.setPadding(dp(4), 0, dp(4), 0);
     ScrollView scroll = new ScrollView(this);
     root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
     body = new LinearLayout(this);
@@ -165,6 +214,7 @@ public class MainActivity extends Activity {
   }
 
   protected void onDestroy() {
+    handler.removeCallbacks(pollWechat);
     io.shutdown();
     super.onDestroy();
   }
@@ -175,43 +225,212 @@ public class MainActivity extends Activity {
   }
 
   void login() {
+    wxTicket = null;
+    handler.removeCallbacks(pollWechat);
+    brand.setVisibility(View.GONE);
+    status.setText("");
     body.removeAllViews();
     nav.removeAllViews();
-    text(body, "员工账号登录", 24);
+    FrameLayout banner = new FrameLayout(this);
+    ImageView picture = new ImageView(this);
+    picture.setScaleType(ImageView.ScaleType.CENTER_CROP);
+    picture.setImageResource(R.drawable.patrol_header);
+    banner.addView(picture, new FrameLayout.LayoutParams(-1, -1));
+    TextView title = new TextView(this);
+    title.setText("PMS\n物业员工端");
+    title.setTextSize(22);
+    title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+    title.setTextColor(Color.WHITE);
+    title.setPadding(dp(20), dp(18), 0, 0);
+    banner.addView(title);
+    body.addView(banner, new LinearLayout.LayoutParams(-1, dp(168)));
+    LinearLayout panel = card(body);
+    text(panel, "员工登录", 30);
+    text(panel, "使用已绑定员工账号的微信登录。", 16);
+    styleButton(button(panel, "微信登录", this::beginWechat), 0xff08784e, Color.WHITE);
+    button(panel, "使用账号密码", this::passwordLogin);
+    text(panel, "首次使用？请联系管理员开通员工账号。", 15);
+    button(body, "检查 App 更新", this::checkUpdate);
+  }
+
+  void beginWechat() {
+    action(
+        () -> Net.raw("auth/employee-app-wechat/ticket", new JSONObject(), ""),
+        result -> {
+          JSONObject ticket = (JSONObject) result;
+          Uri link = Uri.parse(ticket.optString("launchScheme"));
+          if (!"weixin".equals(link.getScheme())) throw new IOException("暂时无法唤起微信，请使用账号密码登录");
+          Intent launch = new Intent(Intent.ACTION_VIEW, link).setPackage("com.tencent.mm");
+          startActivity(launch);
+          wxTicket = ticket;
+          wxDeadline = SystemClock.elapsedRealtime() + ticket.getInt("expiresIn") * 1000L;
+          body.removeAllViews();
+          text(body, "等待微信确认", 28);
+          text(body, "在「邻修管理」确认登录后，请返回 PMS。", 17);
+          button(
+              body,
+              "取消并返回",
+              () -> {
+                generation++;
+                login();
+              });
+          handler.postDelayed(pollWechat, 1500);
+        });
+  }
+
+  void pollWechat() {
+    final JSONObject ticket = wxTicket;
+    if (ticket == null || isDestroyed()) return;
+    if (SystemClock.elapsedRealtime() >= wxDeadline) {
+      login();
+      status.setText("微信确认已过期，请重新登录");
+      return;
+    }
+    if (!visible || busy) {
+      handler.postDelayed(pollWechat, 1500);
+      return;
+    }
+    io.execute(
+        () -> {
+          try {
+            JSONObject reply =
+                (JSONObject)
+                    Net.raw(
+                        "auth/employee-app-wechat/status",
+                        new JSONObject().put("ticket", ticket.getString("ticket")),
+                        "",
+                        ticket.getString("binding"));
+            runOnUiThread(
+                () -> {
+                  if (wxTicket != ticket || isDestroyed()) return;
+                  try {
+                    String state = reply.getString("status");
+                    if ("confirmed".equals(state)) {
+                      wxTicket = null;
+                      acceptLogin(reply, "员工");
+                    } else if ("cancelled".equals(state) || "expired".equals(state)) {
+                      login();
+                      status.setText("微信登录已取消或过期，可重新登录");
+                    } else handler.postDelayed(pollWechat, 1800);
+                  } catch (Exception e) {
+                    login();
+                    status.setText(e.getMessage());
+                  }
+                });
+          } catch (Exception e) {
+            runOnUiThread(
+                () -> {
+                  if (wxTicket != ticket || isDestroyed()) return;
+                  if (e instanceof IOException && !(e instanceof Net.Failure)) {
+                    status.setText("连接中断，正在重试…");
+                    handler.postDelayed(pollWechat, 2400);
+                  } else {
+                    login();
+                    status.setText("微信登录未完成：" + e.getMessage());
+                  }
+                });
+          }
+        });
+  }
+
+  void passwordLogin() {
+    body.removeAllViews();
+    nav.removeAllViews();
+    button(body, "返回登录方式", this::login);
+    text(body, "账号密码登录", 28);
     EditText user = new EditText(this), pw = new EditText(this);
     user.setHint("PMS 员工账号");
     pw.setHint("密码");
     pw.setInputType(129);
+    user.setId(View.generateViewId());
+    text(body, "员工账号", 16).setLabelFor(user.getId());
     body.addView(user);
+    pw.setId(View.generateViewId());
+    text(body, "密码", 16).setLabelFor(pw.getId());
     body.addView(pw);
     button(
         body,
         "登录",
         () -> {
           String name = user.getText().toString().trim(), password = pw.getText().toString();
+          if (name.isEmpty()) user.setError("请输入员工账号");
+          if (password.isEmpty()) pw.setError("请输入密码");
+          if (name.isEmpty() || password.isEmpty()) {
+            (name.isEmpty() ? user : pw).requestFocus();
+            return;
+          }
           action(
               () ->
                   Net.raw(
                       "auth/employee-app-login",
                       new JSONObject().put("account", name).put("password", password),
                       ""),
-              o -> {
-                JSONObject v = (JSONObject) o, employee = v.getJSONObject("user");
-                p.edit()
-                    .putString("token", v.getString("accessToken"))
-                    .putString("refresh", v.getString("refreshToken"))
-                    .putString("owner", employee.getString("id"))
-                    .putString("name", employee.optString("nickname", name))
-                    .putBoolean("patrol", v.optBoolean("patrol"))
-                    .apply();
-                refreshAccess();
-                permissions();
+              o -> acceptLogin((JSONObject) o, name));
+        });
+  }
+
+  void acceptLogin(JSONObject v, String name) throws Exception {
+    JSONObject employee = v.getJSONObject("user");
+    p.edit()
+        .putString("token", v.getString("accessToken"))
+        .putString("refresh", v.getString("refreshToken"))
+        .putString("owner", employee.getString("id"))
+        .putString("name", employee.optString("nickname", name))
+        .putBoolean("patrol", v.optBoolean("patrol"))
+        .apply();
+    refreshAccess();
+    permissions();
+  }
+
+  void checkUpdate() {
+    if (checkingUpdate) {
+      Toast.makeText(this, "正在检查更新，请稍候", Toast.LENGTH_SHORT).show();
+      return;
+    }
+    checkingUpdate = true;
+    AlertDialog dialog =
+        new AlertDialog.Builder(this)
+            .setTitle("检查 App 更新")
+            .setMessage("正在连接更新源…")
+            .setPositiveButton("关闭", null)
+            .create();
+    dialog.show();
+    io.execute(
+        () -> {
+          String message;
+          boolean failed = false;
+          try {
+            message = Updates.check(this, true);
+          } catch (Exception e) {
+            failed = true;
+            message =
+                "检查失败，请确认网络连接后重试。"
+                    + (e.getLocalizedMessage() == null ? "" : "\n" + e.getLocalizedMessage());
+          }
+          final String result = message;
+          final boolean retry = failed;
+          p.edit().putString("updateStatus", result).apply();
+          runOnUiThread(
+              () -> {
+                checkingUpdate = false;
+                if (isDestroyed() || isFinishing()) return;
+                status.setText(result);
+                if (updateSummary != null && updateSummary.isAttachedToWindow())
+                  updateSummary.setText(result);
+                if (dialog.isShowing()) {
+                  dialog.setMessage(result);
+                  if (retry) {
+                    Button confirm = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+                    confirm.setText("重试");
+                    confirm.setOnClickListener(
+                        v -> {
+                          dialog.dismiss();
+                          checkUpdate();
+                        });
+                  }
+                }
               });
         });
-    button(
-        body,
-        "检查 App 更新",
-        () -> action(() -> Updates.check(this, true), o -> status.setText(o.toString())));
   }
 
   void refreshAccess() {
@@ -232,6 +451,7 @@ public class MainActivity extends Activity {
   }
 
   void menu() {
+    brand.setVisibility(View.VISIBLE);
     nav.removeAllViews();
     if (p.getBoolean("patrol", false))
       button(
@@ -252,19 +472,13 @@ public class MainActivity extends Activity {
     profile = true;
     body.removeAllViews();
     menu();
-    text(body, p.getString("name", "员工"), 25);
-    text(body, "员工 App　" + version(), 17);
-    text(body, p.getString("updateStatus", ""), 15);
-    button(
-        body,
-        "检查更新并安装",
-        () ->
-            action(
-                () -> Updates.check(this, true),
-                o -> {
-                  p.edit().putString("updateStatus", o.toString()).apply();
-                  mine();
-                }));
+    LinearLayout account = card(body);
+    text(account, p.getString("name", "员工"), 26);
+    text(account, "PMS 员工端　" + version(), 17);
+    text(body, "版本更新", 20);
+    updateSummary = text(body, p.getString("updateStatus", "尚未检查更新"), 15);
+    button(body, "检查更新并安装", this::checkUpdate);
+    text(body, "账号与权限", 20);
     button(body, "检查定位和通知权限", this::permissions);
     button(body, "刷新员工授权", this::refreshAccess);
     if (!getPackageManager().canRequestPackageInstalls())
@@ -331,7 +545,8 @@ public class MainActivity extends Activity {
       mine();
       return;
     }
-    text(body, "我的班组任务", 25);
+    text(body, "班组巡检", 30);
+    text(body, "任一组员完成，本班任务即完成。", 16);
     button(body, "刷新任务", this::home);
     if (p.getInt("run", 0) > 0)
       button(
@@ -358,17 +573,18 @@ public class MainActivity extends Activity {
                 t.isNull("winner")
                     ? (System.currentTimeMillis() > t.getLong("end") ? "已截止" : "待完成")
                     : "班组已完成";
+            LinearLayout tile = card(body);
+            text(tile, plan.getString("name"), 22);
+            text(
+                tile,
+                t.getString("date") + "　" + plan.getString("start") + "–" + plan.getString("end"),
+                16);
+            boolean recording = t.getInt("id") == p.getInt("task", 0) && p.getInt("run", 0) > 0;
+            text(tile, recording && t.isNull("winner") ? "巡检中" : state, 16)
+                .setTextColor("已截止".equals(state) ? 0xff94392f : 0xff08734f);
             button(
-                body,
-                t.getString("date")
-                    + "　"
-                    + plan.getString("name")
-                    + "\n"
-                    + plan.getString("start")
-                    + "–"
-                    + plan.getString("end")
-                    + "　"
-                    + state,
+                tile,
+                t.isNull("winner") ? "查看任务和点位" : "查看完成报告",
                 () -> {
                   task = t;
                   report = null;
@@ -419,14 +635,18 @@ public class MainActivity extends Activity {
             && p.getInt("task", 0) == id
             && !won
             && !p.getBoolean("ending", false);
-    text(body, plan.getString("name"), 24);
+    text(body, won ? "巡检完成报告" : "巡检任务", 20);
+    LinearLayout summary = card(body);
+    text(summary, plan.getString("name"), 25);
     text(
-        body,
+        summary,
         task.getString("date") + "　" + plan.getString("start") + "–" + plan.getString("end"),
         17);
     text(
-        body,
-        (won ? "班组已由 " + current.getString("employeeName") + " 完成" : "本班任一成员完成即可")
+        summary,
+        (won
+                ? (current == null ? "班组已完成" : "班组已由 " + current.getString("employeeName") + " 完成")
+                : "本班任一成员完成即可")
             + "\n线路 "
             + (current == null ? "0" : current.optDouble("coverage"))
             + "% ／ 要求 "
@@ -438,7 +658,7 @@ public class MainActivity extends Activity {
         && !won
         && p.getInt("run", 0) == 0
         && System.currentTimeMillis() <= task.getLong("end"))
-      button(body, "开始巡检", () -> startRun(id));
+      styleButton(button(body, "开始巡检", () -> startRun(id)), 0xff08784e, Color.WHITE);
     if (active) {
       text(body, "正在记录位置　" + p.getString("lastFix", "等待卫星定位"), 16);
       button(body, "继续采集位置", () -> startForegroundService(new Intent(this, TrackService.class)));
@@ -461,17 +681,27 @@ public class MainActivity extends Activity {
             current == null ? new JSONArray() : current.getJSONArray("segments")),
         new LinearLayout.LayoutParams(-1, dp(165)));
     text(body, "黄虚线为计划，绿线为已走线路", 15);
-    text(body, "任务点位清单", 22);
+    int completed = 0;
+    if (current != null) {
+      JSONArray checks = current.getJSONArray("points");
+      for (int i = 0; i < checks.length(); i++)
+        if ("已完成".equals(checks.getJSONObject(i).optString("status"))) completed++;
+    }
+    text(body, "任务点位清单　" + completed + " / " + points.length(), 22);
     for (int i = 0; i < points.length(); i++) {
       final int index = i;
       JSONObject pt = points.getJSONObject(i),
           h = current == null ? null : current.getJSONArray("points").getJSONObject(i);
-      String state = h == null ? "待到达" : h.getString("status");
+      boolean closed = won || System.currentTimeMillis() > task.getLong("end");
+      String state = h == null ? (closed ? "未到点" : "待到达") : h.getString("status");
       if (active && state.equals("未到点")) state = "待到达";
-      TextView label = text(body, (i + 1) + ". " + pt.getString("name") + "　" + state, 20);
+      LinearLayout pointCard = card(body);
+      TextView label = text(pointCard, (i + 1) + ". " + pt.getString("name") + "　" + state, 20);
       if (state.equals("未到点")) label.setTextColor(0xffae352b);
+      else if (state.equals("已完成")) label.setTextColor(0xff086648);
+      else if (!state.equals("待到达")) label.setTextColor(0xff895219);
       text(
-          body,
+          pointCard,
           "到达 "
               + (h == null || h.isNull("first") ? "—" : time(h.getLong("first")))
               + "　停留 "
@@ -482,12 +712,12 @@ public class MainActivity extends Activity {
               + (pt.getBoolean("photo") ? "　必拍" : ""),
           16);
       if (active && pt.getBoolean("confirm"))
-        button(body, "确认此点已巡", () -> evidence(index, "confirm", null));
-      if (active && pt.getBoolean("photo")) button(body, "拍摄现场照片", () -> capture(index));
+        button(pointCard, "确认此点已巡", () -> evidence(index, "confirm", null));
+      if (active && pt.getBoolean("photo")) button(pointCard, "拍摄现场照片", () -> capture(index));
       if (h != null && !h.isNull("photoEvidence")) {
         String image = h.getString("photoEvidence");
         button(
-            body,
+            pointCard,
             "查看水印照片",
             () -> {
               byte[] data = Base64.decode(image.substring(image.indexOf(',') + 1), Base64.DEFAULT);

@@ -275,6 +275,23 @@ export class AuthService {
     return { ...(await this.issueStaffTokens(user)), patrol: this.accessService.hasPermission(access,'app:patrol','view') };
   }
 
+  async requireAndroidWechatUser(id: number) {
+    const user = await this.userRepo.findOneBy({ id });
+    if (!user || !STAFF_ROLES.includes(user.role) || user.status !== UserStatus.ACTIVE ||
+        !user.tenantId || user.phoneReverificationRequired)
+      throw new ForbiddenException('请核对在职员工账号和微信绑定');
+    await this.assertTenantActive(user);
+    const access = await this.accessService.getAccess(user);
+    if (!this.accessService.hasPermission(access, 'app:staff-login', 'view'))
+      throw new ForbiddenException('未授权员工 App 登录');
+    return { user, patrol: this.accessService.hasPermission(access, 'app:patrol', 'view') };
+  }
+
+  async issueAndroidWechatTokens(id: number) {
+    const { user, patrol } = await this.requireAndroidWechatUser(id);
+    return { ...(await this.issueStaffTokens(user)), patrol };
+  }
+
   async staffLogin(dto: StaffLoginDto, context: PasswordLoginContext = {}) {
     const byPhone = !!dto.phoneCode;
     const byAccount = !!dto.account && !!dto.password;

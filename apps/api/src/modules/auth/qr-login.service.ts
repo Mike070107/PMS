@@ -176,11 +176,12 @@ export class QrLoginService {
    * 网页轮询。确认过就把 token 一起给出去，并立刻把票据标成已消费 ——
    * 一张码只能换一次 token，被人拍照转发也没用。
    */
-  async pollStatus(ticketCode: string, browserSecret?: string, clientIp?: string) {
+  async pollStatus(ticketCode: string, browserSecret?: string, clientIp?: string, android = false) {
     this.assertRateLimit('poll', clientIp || 'unknown', 120, 60_000);
     const row = await this.findTicket(ticketCode);
     if (!row) return { status: 'expired' as const };
-    if (![WebLoginTicketPurpose.ADMIN, WebLoginTicketPurpose.SELF_PROFILE].includes(row.purpose)) {
+    const allowed = android ? [WebLoginTicketPurpose.STAFF_ANDROID] : [WebLoginTicketPurpose.ADMIN, WebLoginTicketPurpose.SELF_PROFILE];
+    if (!allowed.includes(row.purpose)) {
       return { status: 'expired' as const };
     }
 
@@ -209,7 +210,8 @@ export class QrLoginService {
     if (row.purpose === WebLoginTicketPurpose.SELF_PROFILE) {
       return { status: 'confirmed' as const, accessToken: await this.authService.issueSelfProfileProof(row.userId) };
     }
-    const tokens = await this.authService.issueWebTokensForUser(row.userId);
+    const tokens = android ? await this.authService.issueAndroidWechatTokens(row.userId)
+      : await this.authService.issueWebTokensForUser(row.userId);
     this.logger.log(`扫码登录成功：用户 #${row.userId}（ticket ${ticketCode.slice(0, 6)}…）`);
     return { status: 'confirmed' as const, ...tokens };
   }
@@ -313,6 +315,7 @@ export class QrLoginService {
       requestedAt: row.createdAt,
       expiresAt: row.expiresAt,
       applicationName:
+        row.purpose === WebLoginTicketPurpose.STAFF_ANDROID ? 'PMS 员工 App' :
         row.purpose === WebLoginTicketPurpose.SELF_PROFILE ? '确认修改本人电话和密码' : row.oidcRequest?.requiredAppName ?? 'PMS 物业管理后台',
       confirmAction: row.purpose === WebLoginTicketPurpose.SELF_PROFILE ? 'profile' : 'login',
       applicationHostname: row.oidcRequest?.requiredAppHostname ?? null,
@@ -352,6 +355,8 @@ export class QrLoginService {
     // 别让他点完确认、网页那边再报一句他看不见的错
     if ([WebLoginTicketPurpose.EXTERNAL_ACCESS_OIDC, WebLoginTicketPurpose.EXTERNAL_GATEWAY].includes(row.purpose)) {
       await this.authService.requireExternalAccessUser(user.id, this.requiredApplication(row));
+    } else if (row.purpose === WebLoginTicketPurpose.STAFF_ANDROID) {
+      await this.authService.requireAndroidWechatUser(user.id);
     } else {
       await this.authService.issueWebTokensForUser(user.id);
     }

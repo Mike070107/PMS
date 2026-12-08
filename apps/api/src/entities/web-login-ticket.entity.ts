@@ -11,6 +11,7 @@ export enum WebLoginTicketStatus {
 }
 
 export enum WebLoginTicketPurpose {
+  STAFF_ANDROID = 'staff_android',
   ADMIN = 'admin',
   SELF_PROFILE = 'self_profile',
   EXTERNAL_ACCESS_OIDC = 'external_access_oidc',
