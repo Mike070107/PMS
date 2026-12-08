@@ -567,12 +567,14 @@ public class MainActivity extends Activity {
                   .setNegativeButton("返回", null)
                   .setPositiveButton("确认", (d, w) -> finishRun())
                   .show());
+    Button refreshTasks = button(body, "刷新任务", this::home);
     action(
         () -> {
           if (p.getInt("run", 0) != 0) TrackQueue.flush(this);
           return Net.api(this, "patrol/mobile/tasks", null);
         },
         o -> {
+          body.removeView(refreshTasks);
           tasks = (JSONArray) o;
           Reminder.schedule(this, tasks);
           if (tasks.length() == 0) text(body, "当前没有班组任务", 18);
@@ -614,8 +616,8 @@ public class MainActivity extends Activity {
             }
           }
           if (task != null) loadReport();
+          else button(body, "刷新任务", this::home);
         });
-    button(body, "刷新任务", this::home);
   }
 
   void loadReport() {
@@ -687,6 +689,7 @@ public class MainActivity extends Activity {
       else if (firstPending < 0) firstPending = i;
     }
     if (closed) {
+      body.removeView(summary);
       int missing = points.length() - completed;
       PatrolVisual.heading(
           body,
@@ -736,28 +739,6 @@ public class MainActivity extends Activity {
         && System.currentTimeMillis() <= task.getLong("end"))
       PatrolVisual.action(
           button(body, "开始巡检", () -> startRun(id)), R.drawable.ic_route, Tone.BLUE, true);
-    if (active) {
-      text(body, "正在记录位置　" + p.getString("lastFix", "等待卫星定位"), 16);
-      button(body, "继续采集位置", () -> startForegroundService(new Intent(this, TrackService.class)));
-      button(
-          body,
-          "结束并提交记录",
-          () ->
-              new AlertDialog.Builder(this)
-                  .setMessage("结束后停止定位，缺项将保留，其他组员仍可完成任务。")
-                  .setNegativeButton("继续巡检", null)
-                  .setPositiveButton("结束并同步", (d, w) -> finishRun())
-                  .show());
-    }
-    text(body, "计划线路与实走进度", 20);
-    body.addView(
-        new RouteView(
-            this,
-            rule.getJSONArray("route"),
-            points,
-            current == null ? new JSONArray() : current.getJSONArray("segments")),
-        new LinearLayout.LayoutParams(-1, dp(165)));
-    text(body, "黄虚线为计划，绿线为已走线路", 15);
     text(body, "任务点位清单　" + completed + " / " + points.length(), 22);
     for (int i = 0; i < points.length(); i++) {
       final int index = i;
@@ -809,6 +790,29 @@ public class MainActivity extends Activity {
             });
       }
     }
+    if (active) {
+      text(body, "正在记录位置　" + p.getString("lastFix", "等待卫星定位"), 16);
+      button(body, "继续采集位置", () -> startForegroundService(new Intent(this, TrackService.class)));
+      button(
+          body,
+          "结束并提交记录",
+          () ->
+              new AlertDialog.Builder(this)
+                  .setMessage("结束后停止定位，缺项将保留，其他组员仍可完成任务。")
+                  .setNegativeButton("继续巡检", null)
+                  .setPositiveButton("结束并同步", (d, w) -> finishRun())
+                  .show());
+    }
+    if (closed) body.addView(summary);
+    text(body, "计划线路与实走进度", 20);
+    body.addView(
+        new RouteView(
+            this,
+            rule.getJSONArray("route"),
+            points,
+            current == null ? new JSONArray() : current.getJSONArray("segments")),
+        new LinearLayout.LayoutParams(-1, dp(165)));
+    text(body, "黄虚线为计划，绿线为已走线路", 15);
     button(body, "刷新完成情况", this::loadReport);
     button(body, "返回任务列表", this::home);
   }
