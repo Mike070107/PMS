@@ -87,3 +87,155 @@
 
 .patrolWarn {color:#8a5409;}
 .patrolGood {color:#11694f;}
+
+.patrolPage .patrolHead {
+  justify-content: flex-start;
+  gap: 16px;
+  padding: clamp(16px,2.2vw,30px);
+  border-radius: 18px;
+  background: #183658;
+  color: #fff;
+}
+.patrolHead h1 {
+  font-size: clamp(24px,2.4vw,34px);
+  line-height: 1.25;
+  margin: 0 0 4px;
+  color: #fff;
+}
+.patrolHead small {
+  color: #d4e3f0;
+}
+.patrolHeroIcon,.patrolTileIcon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 15px;
+}
+.patrolHeroIcon {
+  width: 64px;
+  height: 64px;
+  color: #214c42;
+  background: #c7f292;
+}
+.patrolHead label {
+  margin-left: auto;
+  color: #e6f0fb;
+  font-weight: 600;
+}
+.patrolHead select {
+  color: #183658;
+  min-width: 128px;
+}
+.patrolPage nav[aria-label="巡检业务"] {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(min(100%,190px),1fr));
+  gap: 10px;
+}
+.patrolPage nav[aria-label] button {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 12px;
+  text-align: left;
+  padding: 13px;
+  border: 1px solid #ccd8df;
+  border-radius: 14px;
+  background: #fff;
+  color: #233e54;
+}
+.patrolPage nav[aria-label] button[aria-pressed=true] {
+  background: #edf2ff;
+  border-color: #5d7dca;
+  box-shadow: inset 0 -3px #345eaf;
+}
+.patrolPage nav[aria-label] b {
+  font-size: 17px;
+}
+.patrolPage nav[aria-label] small {
+  font-weight: 400;
+  color: #455c70;
+}
+.patrolTileIcon {
+  width: 49px;
+  height: 49px;
+  color: #264fb5;
+  background: #dde8ff;
+}
+.patrolPage nav button:nth-child(2) .patrolTileIcon {
+  color: #087054;
+  background: #dbf3e6;
+}
+.patrolPage nav button:nth-child(3) .patrolTileIcon {
+  color: #603593;
+  background: #efe5ff;
+}
+.patrolPage p.patrolError,.patrolEmpty {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 16px;
+  border-radius: 12px;
+}
+.patrolPage p.patrolError {
+  background: #fff0ec;
+  color: #922e30;
+  border: 1px solid #f1cbc1;
+}
+.patrolEmpty {
+  background: #f3f6f9;
+  color: #3a5669;
+}
+.patrolBadge {
+  font-weight: 650;
+  padding: 3px 10px;
+  border-radius: 20px;
+}
+.patrolBadge.done {
+  color: #086548;
+  background: #dff5e9;
+}
+.patrolBadge.late {
+  color: #a6313d;
+  background: #ffe7e9;
+}
+.patrolBadge.pending {
+  color: #244fc1;
+  background: #e9efff;
+}
+@media(max-width:620px) {
+  .patrolPage .patrolHead {
+    gap: 10px;
+  }
+  .patrolHead label {
+    width: 100%;
+    margin-left: 0;
+  }
+  .patrolHead select {
+    flex: 1;
+  }
+  .patrolPage nav[aria-label] {
+    grid-template-columns: repeat(3,minmax(0,1fr));
+    gap: 5px;
+  }
+  .patrolPage nav[aria-label] button {
+    flex-direction: column;
+    gap: 4px;
+    padding: 6px 2px;
+    text-align: center;
+  }
+  .patrolPage nav[aria-label] small {
+    display: none;
+  }
+  .patrolPage nav[aria-label] b {
+    font-size: 14px;
+  }
+  .patrolHeroIcon {
+    width: 49px;
+    height: 49px;
+  }
+  .patrolHead>div {
+    flex: 1;
+    min-width: 0;
+  }
+}

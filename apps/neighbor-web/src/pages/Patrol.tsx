@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
-import { request } from '@/lib/api';
-import { can } from '@/lib/perm';
+import { ApiError, request } from '@/lib/api';
+import { auth } from '@/lib/auth';
+import Icon, { type IconName } from '@/components/Icon';
 import PatrolMap, { Coord } from '@/components/PatrolMap';
 import '../styles/patrol.css';
 type Point = {
@@ -63,6 +64,7 @@ export default function Patrol() {
     [report, setReport] = useState<Report>(),
     [runId, setRun] = useState(0),
     [err, setErr] = useState(''),
+    [loadState, setLoadState] = useState<'loading'|'ready'|'denied'|'failed'>('loading'),
     [busy, setBusy] = useState(false),
     [refresh, reload] = useState(0);
   const [selected, setSelected] = useState<number[]>([]),
@@ -74,12 +76,14 @@ export default function Patrol() {
     [page, setPage] = useState(1),
     [size, setSize] = useState(10);
   const generation = useRef(0),
-    edit = can('patrol', 'edit');
+    access = auth.getAccess(),
+    edit = access?.isPlatformAdmin === true || access?.pages?.patrol?.edit === true;
   useEffect(() => {
     let live = true;
     generation.current++;
     setReport(undefined);
     setErr('');
+    setLoadState('loading');
     setTasks([]);
     setSetup((s) => ({ ...s, employees: [], groups: [] }));
     Promise.all([
@@ -94,8 +98,16 @@ export default function Patrol() {
         setTasks(t);
         if (!community && s.communities.length)
           setCommunity(s.communities[0].id);
+        else setLoadState('ready');
       })
-      .catch((e) => live && setErr(e.message));
+      .catch((e) => {
+        if (!live) return;
+        const denied = e instanceof ApiError && e.httpStatus === 403;
+        setLoadState(denied ? 'denied' : 'failed');
+        setErr(denied
+          ? (e.message.includes('范围') ? e.message : '请核对物业公司是否开通「地点巡检」，以及员工角色是否具备查看权限。')
+          : e.message);
+      });
     return () => {
       live = false;
     };
@@ -172,16 +184,19 @@ export default function Patrol() {
   return (
     <main className="patrolPage">
       <div className="patrolHead">
+        <span className="patrolHeroIcon" aria-hidden="true"><Icon name="shield" size={42}/></span>
         <div>
-          <small>安保巡检</small>
           <h1>地点巡检</h1>
+          <small>按小区安排班组、规划线路，核对每班巡检结果。</small>
         </div>
         <label>
           所属小区
           <select
             value={community}
+            disabled={!setup.communities.length}
             onChange={(e) => switchProject(+e.target.value)}
           >
+            {!setup.communities.length && <option value={0}>{loadState==='loading'?'读取中…':'暂无可选小区'}</option>}
             {setup.communities.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
@@ -190,32 +205,36 @@ export default function Patrol() {
           </select>
         </label>
       </div>
-      <nav>
+      <nav aria-label="巡检业务">
         {(edit ? ['任务报告', '班组人员', '新建计划'] : ['任务报告']).map(
           (t) => (
             <button
               key={t}
               aria-pressed={t === tab}
+              disabled={loadState !== 'ready' || !community}
               onClick={() => {
                 setTab(t);
                 setErr('');
               }}
             >
-              {t}
+              <span className="patrolTileIcon"><Icon name={({任务报告:'clipboard',班组人员:'users',新建计划:'flow'} as Record<string,IconName>)[t]} size={31}/></span>
+              <span><b>{t}</b><small>{{任务报告:'班次、点位与缺项',班组人员:'在职员工与巡检分组',新建计划:'绘制线路与设置要求'}[t]}</small></span>
             </button>
           ),
         )}
       </nav>
       {err && (
         <p role="alert" className="patrolError">
-          {err} <button onClick={() => reload((n) => n + 1)}>重新读取</button>
+          <Icon name={loadState==='denied'?'lock':'alert'} size={25}/> <strong>{loadState==='denied'?'无法读取地点巡检':loadState==='failed'?'读取失败':'操作未完成'}</strong> {err} <button onClick={() => reload((n) => n + 1)}>重新读取</button>
         </p>
       )}
-      {tab === '任务报告' && (
+      {loadState==='loading' && <p role="status">正在读取小区和巡检任务…</p>}
+      {loadState==='ready' && !community && <section><h2>暂无可巡检的小区</h2><p>请管理员核对员工的小区工作范围。</p></section>}
+      {loadState==='ready' && !!community && tab === '任务报告' && (
         <>
           <section>
             <h2>班次任务</h2>
-            {!tasks.length && <p>暂无任务。</p>}
+            {!tasks.length && <div className="patrolEmpty"><Icon name="clipboard" size={34}/><div><b>本小区暂无班次任务</b><small>{edit?'在「新建计划」设置班组、时间和巡检线路后，班次会显示在这里。':'班组发布计划后，可在这里查看巡检结果。'}</small></div></div>}
             {tasks.slice((page - 1) * size, page * size).map((t) => (
               <div className="patrolRow" key={t.id}>
                 <div>
@@ -225,7 +244,7 @@ export default function Patrol() {
                     {t.plan.groupNames.join('、')}
                   </small>
                 </div>
-                <span>
+                <span className={'patrolBadge '+(t.winner?'done':Date.now()>t.end?'late':'pending')}>
                   {t.winner
                     ? '已完成'
                     : Date.now() > t.end
@@ -235,7 +254,7 @@ export default function Patrol() {
                 <button onClick={() => show(t.id)}>查看报告</button>
               </div>
             ))}
-            <div className="patrolTools">
+            {!!tasks.length && <div className="patrolTools">
               <select
                 aria-label="每页条数"
                 value={size}
@@ -260,7 +279,7 @@ export default function Patrol() {
               >
                 下一页
               </button>
-            </div>
+            </div>}
           </section>
           {report && (
             <section>
@@ -335,7 +354,7 @@ export default function Patrol() {
           )}
         </>
       )}
-      {tab === '班组人员' && (
+      {loadState==='ready' && !!community && tab === '班组人员' && (
         <form onSubmit={save}>
           <section>
             <h2>添加或调整班组</h2>
@@ -385,7 +404,7 @@ export default function Patrol() {
           </section>
         </form>
       )}
-      {tab === '新建计划' && (
+      {loadState==='ready' && !!community && tab === '新建计划' && (
         <form onSubmit={save} key={community}>
           <section>
             <h2>排班安排</h2>

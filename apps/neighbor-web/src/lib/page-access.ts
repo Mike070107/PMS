@@ -44,7 +44,9 @@ export function canViewPath(pathname: string, access: AdminAccess | null | undef
   const page = pageForPath(pathname);
   if (page && 'fullTenantAdminOnly' in page) return access?.isTenantAdmin === true && access.scopeAll === true;
   if (!page || !access) return false;
-  if (access.isPlatformAdmin || access.isTenantAdmin) return true;
+  if (access.isPlatformAdmin) return true;
+  if (page.keys.some(key => key === 'patrol')) return access.pages?.patrol?.view === true;
+  if (access.isTenantAdmin) return true;
   return page.keys.some(key => access.pages?.[key]?.view === true);
 }
 

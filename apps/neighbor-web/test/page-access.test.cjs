@@ -203,3 +203,12 @@ test('统计汇总菜单：/statistics 复用 business 权限并并入「统计�
  const denied=load('components/Shell.tsx',{pages:{fees:{view:true}}},'/statistics').default();
  assert.equal(nodes(denied).filter(n=>n.type==='a'&&n.props&&n.props.title==='统计汇总').length,0,'只有 fees 不显示统计汇总');
 });
+
+test('巡检菜单与后端已解析的公司页面权限保持一致',()=>{
+ const map=load('lib/page-access.ts',{});
+ for(const granted of [false,true]){
+   const a={isTenantAdmin:true,scopeAll:true,pages:granted?{patrol:{view:true,edit:true}}:{}};
+   assert.equal(map.canViewPath('/patrol',a),granted);
+ }
+ assert.equal(map.canViewPath('/patrol',{isPlatformAdmin:true}),true);
+});
