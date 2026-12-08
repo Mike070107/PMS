@@ -8,6 +8,8 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import shutil
+import tempfile
 import urllib.request
 import uuid
 
@@ -20,7 +22,14 @@ def main():
     parser.add_argument("apk", type=Path)
     parser.add_argument("--check-only", action="store_true")
     args = parser.parse_args()
-    apk = args.apk.resolve(strict=True)
+    # aapt on Windows cannot open a localized APK basename. Freeze exactly the
+    # bytes that are inspected, hashed and eventually uploaded.
+    with tempfile.TemporaryDirectory(prefix="pms-staff-release-") as staging:
+        apk = Path(staging) / "candidate.apk"
+        shutil.copyfile(args.apk.resolve(strict=True), apk)
+        publish(apk, args.check_only)
+
+def publish(apk, check_only):
     sdk = Path(os.environ["ANDROID_HOME"]) / "build-tools"
     build = max((d for d in sdk.iterdir() if re.fullmatch(r"[0-9.]+", d.name)), key=lambda d:tuple(map(int,d.name.split("."))))
     suffix = ".exe" if os.name == "nt" else ""
@@ -29,7 +38,7 @@ def main():
     if not found or found[1] != PACKAGE or "application-debuggable" in badging:
         sys.exit("Requires a release build of " + PACKAGE)
     signer = build / ("apksigner.bat" if os.name == "nt" else "apksigner")
-    verified = subprocess.check_output([str(signer),"verify","--print-certs",str(apk)], encoding="utf-8")
+    verified = subprocess.check_output([str(signer),"verify","--print-certs",apk.name], cwd=apk.parent, encoding="utf-8")
     cert = re.search(r"certificate SHA-256 digest: ([a-f0-9]{64})",verified)
     if not cert or "CN=Android Debug" in verified:
         sys.exit("A verified release signing identity is required")
@@ -38,7 +47,7 @@ def main():
                     sha256=hashlib.sha256(apk.read_bytes()).hexdigest(),bytes=apk.stat().st_size,
                     file=f"staff-{code}.apk",certificateSha256=cert[1])
     print(json.dumps(manifest,ensure_ascii=False))
-    if args.check_only:
+    if check_only:
         return
     opts = ["-o","BatchMode=yes","-o","ConnectTimeout=12","-i",str(Path.home()/".ssh/pms_repair_key.pem")]
     stage = "/tmp/pms-staff-" + uuid.uuid4().hex + ".apk"
