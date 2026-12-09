@@ -8784,3 +8784,10 @@
 - 自上次（d28fd6aa）以来上线的相关提交：
   - 2adf0b52 feat: add employee WeChat sign-in, native patrol layouts and visible update feedback
 
+## 2026-12-09 09:47 · web · c1189573
+
+- 包：`pms-web-20261209-094053.tar.gz`
+- 提交：c1189573 fix(deploy): support a bounded timeout override for slow release hosts
+- 自上次（d28fd6aa）以来上线的相关提交：
+  - edd160e1 fix(web): align patrol access with tenant grants and redesign patrol workspace
+
