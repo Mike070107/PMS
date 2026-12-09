@@ -113,7 +113,8 @@ function run(command, timeout = 180000) {
 }
 export function build(target, commit) {
   assertSource(target,commit);
-  return cachedBuild({root:ROOT,target,commit,inputHash:fingerprint(target),env:process.env,execute:run});
+  return cachedBuild({root:ROOT,target,commit,inputHash:fingerprint(target),env:process.env,
+    execute:command => target === 'web' ? run(command, 15 * 60_000) : run(command)});
 }
 function packageCache(command,target,commit,mode,artifact) {
   if (!['full','fast','web'].includes(mode) || (target==='web') !== (mode==='web')) throw Error('invalid package mode');
