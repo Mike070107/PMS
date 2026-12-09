@@ -239,3 +239,6 @@
     min-width: 0;
   }
 }
+
+.patrolPage input[aria-invalid='true'] { border-color: #ac332b; }
+.patrolPage small.patrolError { color: #ac332b; }

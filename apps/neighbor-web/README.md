@@ -92,4 +92,4 @@ location = /beta/index.html {
 
 ## 地点巡检地图
 
-构建 Web 时设置 `VITE_AMAP_JS_KEY` 为高德 Web 端（JS API）Key。高德安全密钥由反向代理保存，浏览器默认通过同域 `/_AMapService` 访问代理，也可用 `VITE_AMAP_SERVICE_HOST` 指定已配置的代理地址。部署配置见[高德安全密钥说明](https://lbs.amap.com/api/javascript-api-v2/guide/abc/jscode)。未配置 Key 时使用原有卫星底图。巡检路线和手机轨迹按 WGS84 存储，显示在高德底图时转换为 GCJ-02。
+在「安保巡检 → 巡检配置」保存当前公司的高德 Web 端（JS API）Key 和配套安全密钥。修改需要地点巡检与系统设置编辑权限。安全密钥加密存储在租户配置中，SDK 服务请求由 PMS 同域代理签名。未配置时显示备用卫星底图。巡检路线按 WGS84 存储，高德展示使用 GCJ-02。

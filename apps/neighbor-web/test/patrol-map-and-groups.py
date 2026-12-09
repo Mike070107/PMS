@@ -30,6 +30,7 @@ with sync_playwright() as p:
         groups = []
         tasks = []
         calls = []
+        map_settings = dict(webKey="", configured=False, canEdit=True)
 
         def mock(route):
             path = route.request.url.split('/api/v1/')[-1].split('?')[0]
@@ -39,6 +40,14 @@ with sync_playwright() as p:
                 data = {'id': 1, 'role': 'staff', 'name': '巡检验收员', 'access': access}
             elif path == 'patrol/setup':
                 data = {'communities': [{'id': 9, 'name': '隔离园区'}], 'employees': [{'id': 1, 'name': '甲'}, {'id': 2, 'name': '乙'}], 'groups': groups}
+            elif path == 'patrol/map-settings':
+                if route.request.method == 'POST':
+                    body = route.request.post_data_json
+                    assert body['securityCode'] == 'c'*32
+                    map_settings.update(webKey=body['webKey'],configured=True)
+                data = map_settings
+            elif path == 'patrol/map-runtime':
+                data = {'webKey':''}
             elif path == 'patrol/groups':
                 d = route.request.post_data_json
                 groups.append(dict(id=1, **d))
@@ -117,6 +126,22 @@ with sync_playwright() as p:
         area.get_by_text('园区晚班 · 巡检报告').wait_for()
         assert 'patrol/tasks/1/report' in calls
         assert area.locator('output').inner_text() == distance
+        page.goto(f'http://127.0.0.1:{server.server_port}/beta/patrol-settings')
+        form = page.locator('.patrolPage')
+        button = form.get_by_role('button',name='保存地图配置')
+        button.click()
+        expect(form.locator('[aria-invalid="true"]')).to_have_count(2)
+        key_input = form.get_by_label('Web 端 Key',exact=False)
+        secret_input = form.get_by_label('安全密钥',exact=False)
+        key_input.fill('b'*32)
+        secret_input.fill('c'*32)
+        button.click()
+        expect(form.get_by_role('status')).to_contain_text('配置已保存')
+        expect(secret_input).to_have_value('')
+        page.reload()
+        expect(key_input).to_have_value('b'*32)
+        expect(secret_input).to_have_value('')
+        assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
         print('PASS', w, h, flush=True)
         page.close()
     b.close()

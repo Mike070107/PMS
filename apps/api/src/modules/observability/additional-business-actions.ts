@@ -4,6 +4,7 @@
  * 请求受理不等于设备执行完成、消息送达或纸张打印完成。
  */
 const TEMPLATES: ReadonlyArray<readonly [string, string, string, string, string]> = [
+  ["POST", "/patrol/map-settings", "patrol_map_settings_save", "保存巡检地图配置", "安保巡检"],
   ["POST", "/access-card-issuance/plate-reviews", "post_access_card_issuance_plate_reviews", "提交车牌审核申请", "门禁与停车"],
   ["POST", "/access-card-issuance/plate-reviews/:id/decision", "post_access_card_issuance_plate_reviews_id_decision", "登记车牌审核决定", "门禁与停车"],
   ["POST", "/access-card-issuance/shops/:shopId/cards/:cardId", "post_access_card_issuance_shops_id_cards_id", "绑定商铺门禁卡", "门禁与停车"],

@@ -19,7 +19,7 @@ export const PAGE_ACCESS = [
   { paths: ['/maint'], keys: ['maintenance-orders', 'maintenance-inspect'] },
   { paths: ['/experience'], keys: ['experience-notes'] },
   { paths: ['/purchase', '/stock'], keys: ['inventory'] },
-  { paths: ['/patrol'], keys: ['patrol'] },
+  { paths: ['/patrol','/patrol-settings'], keys: ['patrol'] },
   { paths: ['/stocktakes'], keys: ['stocktakes'] },
   { paths: ['/materials'], keys: ['materials'] },
   { paths: ['/houses'], keys: ['properties'] },

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { gcj02ToWgs84 } from '@pms/shared-types';
 import PatrolAmap, { wujing } from './PatrolAmap';
+import { request } from '@/lib/api';
 export type Coord = { lat: number; lng: number };
 const tile = 256;
 function world(p: Coord, z: number) {
@@ -27,6 +28,16 @@ export interface PatrolMapProps {
 const [lng, lat] = gcj02ToWgs84(...wujing);
 export default function PatrolMap(props: PatrolMapProps) {
   const [failed, setFailed] = useState(false);
+  const [config,setConfig] = useState<{webKey:string;serviceHost?:string}>();
+  const [error,setError] = useState('');
+  const [attempt,retry] = useState(0);
+  useEffect(() => {
+    let live = true;
+    setError('');
+    request<{webKey:string;serviceHost?:string}>({url:'/patrol/map-runtime'}).then(c => {if(live)setConfig(c);})
+      .catch(e => {if(live)setError(e.message || '读取地图配置失败');});
+    return () => {live=false};
+  },[attempt]);
   const fallback = useCallback(() => setFailed(true), []);
   // Same local ground-distance approximation as the patrol coverage calculation.
   const meters = props.route.reduce((sum, p, i, points) => {
@@ -37,7 +48,10 @@ export default function PatrolMap(props: PatrolMapProps) {
   return <>
     <p><strong>计划线路全长 <output>{Math.round(meters).toLocaleString('zh-CN')} 米</output></strong>　{props.route.length} 个折点</p>
     {failed && <p role="status">高德地图未能加载，已切换到备用卫星地图。 <button type="button" onClick={() => setFailed(false)}>重试高德</button></p>}
-    {import.meta.env.VITE_AMAP_JS_KEY && !failed ? <PatrolAmap {...props} onFailure={fallback}/> : <SatelliteMap {...props}/>}
+    {error && <p role="alert">{error} <button type="button" onClick={()=>retry(n=>n+1)}>重试读取配置</button></p>}
+    {!config && !error && <p role="status">正在读取高德地图配置…</p>}
+    {config && !config.webKey && <small>尚未配置高德地图，当前显示备用卫星图。请在「安保巡检 → 巡检配置」填写凭据。</small>}
+    {config?.webKey && config.serviceHost && !failed ? <PatrolAmap {...props} webKey={config.webKey} serviceHost={config.serviceHost} onFailure={fallback}/> : (config || error) && <SatelliteMap {...props}/>}
   </>;
 }
 function SatelliteMap({route, segments = [], markers = [], onPick}: PatrolMapProps) {

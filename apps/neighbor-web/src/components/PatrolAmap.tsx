@@ -22,15 +22,23 @@ interface SDK {
 declare global {
   interface Window { AMap?: SDK; _AMapSecurityConfig?: { serviceHost: string } }
 }
+let loadedIdentity = '';
 let loading: Promise<SDK> | undefined;
-function loadMap() {
+function loadMap(webKey: string, serviceHost: string) {
+  const identity = webKey + ':' + serviceHost;
+  if (loadedIdentity && loadedIdentity !== identity) {
+    // The SDK binds credentials globally. Start a new document before switching tenants or keys.
+    location.reload();
+    return Promise.reject(Error('正在切换高德地图配置'));
+  }
+  loadedIdentity = identity;
   if (window.AMap) return Promise.resolve(window.AMap);
   if (!loading) loading = new Promise<SDK>((resolve, reject) => {
     const script = document.createElement('script');
     const fail = () => { clearTimeout(timer); script.remove(); loading = undefined; reject(Error('高德地图加载失败')); };
     const timer = window.setTimeout(fail, 12000);
-    window._AMapSecurityConfig = {serviceHost: import.meta.env.VITE_AMAP_SERVICE_HOST || location.origin + '/_AMapService'};
-    script.src = 'https://webapi.amap.com/maps?v=2.0&key=' + encodeURIComponent(import.meta.env.VITE_AMAP_JS_KEY);
+    window._AMapSecurityConfig = {serviceHost: location.origin + serviceHost};
+    script.src = 'https://webapi.amap.com/maps?v=2.0&key=' + encodeURIComponent(webKey);
     script.onload = () => { clearTimeout(timer); if (window.AMap) resolve(window.AMap); else fail(); };
     script.onerror = fail;
     document.head.appendChild(script);
@@ -40,7 +48,7 @@ function loadMap() {
 export const wujing: Position = [121.455367, 31.038718];
 const position = (p: Coord) => wgs84ToGcj02(p.lng, p.lat);
 const empty: never[] = [];
-export default function PatrolAmap({route, segments = empty, markers = empty, onPick, onFailure}: PatrolMapProps & {onFailure: () => void}) {
+export default function PatrolAmap({route, segments = empty, markers = empty, onPick, onFailure, webKey, serviceHost}: PatrolMapProps & {webKey:string; serviceHost:string; onFailure: () => void}) {
   const host = useRef<HTMLDivElement>(null);
   const pick = useRef(onPick);
   pick.current = onPick;
@@ -50,7 +58,7 @@ export default function PatrolAmap({route, segments = empty, markers = empty, on
   useEffect(() => {
     let active = true;
     let map: MapView | undefined;
-    loadMap().then(sdk => {
+    loadMap(webKey,serviceHost).then(sdk => {
       if (!active || !host.current) return;
       map = new sdk.Map(host.current, {center: initial, zoom: initial === wujing ? 15 : 17, scrollWheel: true, doubleClickZoom: false,
         layers: [new sdk.TileLayer.Satellite(), new sdk.TileLayer.RoadNet()]});
@@ -61,7 +69,7 @@ export default function PatrolAmap({route, segments = empty, markers = empty, on
       setView({sdk,map});
     }).catch(() => { if (active) onFailure(); });
     return () => { active = false; map?.destroy(); };
-  }, [initial,onFailure]);
+  }, [initial,onFailure,webKey,serviceHost]);
   useEffect(() => {
     if (!view) return;
     const {sdk,map} = view;
