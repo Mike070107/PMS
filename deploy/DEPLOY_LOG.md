@@ -8791,3 +8791,11 @@
 - 自上次（d28fd6aa）以来上线的相关提交：
   - edd160e1 fix(web): align patrol access with tenant grants and redesign patrol workspace
 
+## 2026-12-09 10:23 · api · 84576834
+
+- 包：`pms-api-fast-20261209-101530.tar.gz`
+- 提交：84576834 在安保巡检下配置公司高德卫星地图并代理地图服务
+- 自上次（2adf0b52）以来上线的相关提交：
+  - 84576834 在安保巡检下配置公司高德卫星地图并代理地图服务
+  - 0dbf7837 限定巡检班组人员并在吴泾巡检地图实时计算路线长度
+
