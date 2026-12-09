@@ -5,6 +5,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { DataSource, QueryResult } from 'typeorm';
 import { Broadcaster } from 'typeorm/subscriber/Broadcaster';
 import {
+  PatrolGroup,
   PatrolPlan,
   PatrolTask,
   PatrolRun,
@@ -19,7 +20,7 @@ test('共用班次冻结成员、缺项可重巡、任一人合格完成、同�
   try {
     const source = new DataSource({
       type: 'postgres',
-      entities: [User, PatrolPlan, PatrolTask, PatrolRun],
+      entities: [User, PatrolGroup, PatrolPlan, PatrolTask, PatrolRun],
     });
     await (source as any).buildMetadatas();
     function runner(connection: any): any {
@@ -91,6 +92,17 @@ test('共用班次冻结成员、缺项可重巡、任一人合格完成、同�
       communityIds: [9],
       pages: { 'app:staff-login': rights, 'app:patrol': rights },
     } as unknown as ResolvedAccess;
+    const groupService = new PatrolService(source, accessService);
+    groupService.project = async () => ({id:9,officeId:4}) as any;
+    groupService.roster = async () => [{id:1,name:'甲'}, {id:2,name:'乙'}] as any;
+    const draft = {communityId:9,name:'夜班',members:[1,2]};
+    const created = await groupService.saveGroup(actor(1),a,draft);
+    const updated = await groupService.saveGroup(actor(1),a,{...draft,members:[2]});
+    assert.ok(created.group.id > 0);
+    assert.deepEqual(updated.group,{id:created.group.id,name:'夜班',members:[2]});
+    await assert.rejects(groupService.saveGroup(actor(1),a,{...draft,members:[3]}), /管理处/);
+    const stored = await source.manager.findOneByOrFail(PatrolGroup,{id:created.group.id});
+    assert.deepEqual(stored.members,[2]);
     const now = Date.now(),
       date = new Date(now + 28800000).toISOString().slice(0, 10);
     await pg.exec(

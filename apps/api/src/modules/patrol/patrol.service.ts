@@ -77,7 +77,7 @@ export class PatrolService {
     if (!c) throw new ForbiddenException('不在小区工作范围内');
     return c;
   }
-  async roster(u: AuthUser, c: Community) {
+  async roster(u: AuthUser, c: Community, actingOfficeId?: number | null) {
     let office = c.officeId;
     if (!office && c.parentId)
       office =
@@ -86,12 +86,19 @@ export class PatrolService {
             .getRepository(Community)
             .findOneBy({ tenantId: this.tenant(u), id: c.parentId })
         )?.officeId ?? null;
-    const assignments = await this.db
-      .getRepository(StaffAssignment)
-      .findBy({ tenantId: this.tenant(u) });
+    if (!office || (actingOfficeId && actingOfficeId !== office)) return [];
+    const tenantId = this.tenant(u);
+    const assignments = await this.db.getRepository(StaffAssignment).findBy({ tenantId, officeId: office });
+    if (!assignments.length) return [];
+    const [login, view, execute] = await Promise.all([
+      this.accessService.userIdsWithPermission(tenantId, 'app:staff-login', 'view'),
+      this.accessService.userIdsWithPermission(tenantId, 'app:patrol', 'view'),
+      this.accessService.userIdsWithPermission(tenantId, 'app:patrol', 'edit'),
+    ]).then(lists => lists.map(ids => new Set(ids)));
     const memberIds = assignments
-      .filter((s) => s.officeId === null || s.officeId === office)
-      .map((s) => s.userId);
+      .map((s) => s.userId)
+      .filter(id => login.has(id) && view.has(id) && execute.has(id));
+    if (!memberIds.length) return [];
     return this.db.getRepository(User).find({
       where: {
         tenantId: this.tenant(u),
@@ -106,11 +113,14 @@ export class PatrolService {
   async setup(u: AuthUser, a: ResolvedAccess, id: number) {
     const communities = await this.communities(u, a);
     if (!id) return { communities, groups: [], employees: [] };
-    const c = await this.project(u, a, id);
-    const groups = await this.db
-      .getRepository(PatrolGroup)
-      .findBy({ tenantId: this.tenant(u), communityId: id });
-    return { communities, groups, employees: await this.roster(u, c) };
+    const c = communities.find(item => item.id === id);
+    if (!c) throw new ForbiddenException('不在小区工作范围内');
+    const [groups, employees] = await Promise.all([
+      this.db.getRepository(PatrolGroup).findBy({ tenantId: this.tenant(u), communityId: id }),
+      this.roster(u, c, a.actingOfficeId),
+    ]);
+    const eligible = new Set(employees.map(item => item.id));
+    return { communities, groups: groups.map(g => ({ ...g, members:g.members.filter(id => eligible.has(id)) })), employees };
   }
   async saveGroup(
     u: AuthUser,
@@ -118,7 +128,7 @@ export class PatrolService {
     v: { communityId: number; name: string; members: number[] },
   ) {
     const c = await this.project(u, a, v?.communityId);
-    const employees = await this.roster(u, c);
+    const employees = await this.roster(u, c, a.actingOfficeId);
     if (
       typeof v.name !== 'string' ||
       !v.name.trim() ||
@@ -126,18 +136,20 @@ export class PatrolService {
       !ids(v.members) ||
       v.members.some((id) => !employees.some((e) => e.id === id))
     )
-      throw new BadRequestException('请填写组名，并选择本项目在职员工');
-    await this.db.getRepository(PatrolGroup).upsert(
+      throw new BadRequestException('请填写组名，并选择当前管理处已获巡检执行权限的在职员工');
+    const name = v.name.trim();
+    const members = [...new Set(v.members)];
+    const saved = await this.db.getRepository(PatrolGroup).upsert(
       {
         tenantId: this.tenant(u),
         communityId: c.id,
-        name: v.name.trim(),
-        members: [...new Set(v.members)],
+        name,
+        members,
         updatedBy: u.id,
       },
       ['tenantId', 'communityId', 'name'],
     );
-    return { saved: true };
+    return { saved: true, group: { id: Number(saved.identifiers[0].id), name, members } };
   }
   async publish(u: AuthUser, a: ResolvedAccess, v: PlanInput) {
     const c = await this.project(u, a, v?.communityId);
@@ -162,7 +174,9 @@ export class PatrolService {
     });
     if (groups.length !== new Set(v.groups).size)
       throw new BadRequestException('班组不存在');
-    const eligible = new Set((await this.roster(u, c)).map((x) => x.id));
+    const eligible = new Set((await this.roster(u, c, a.actingOfficeId)).map((x) => x.id));
+    if (groups.some(group => !group.members.some(id => eligible.has(id))))
+      throw new BadRequestException('所选班组中有班组没有可执行巡检的成员，请先调整班组');
     const members = [...new Set(groups.flatMap((g) => g.members))].filter(
       (id) => eligible.has(id),
     );

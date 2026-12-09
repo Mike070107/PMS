@@ -1,4 +1,6 @@
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { gcj02ToWgs84 } from '@pms/shared-types';
+import PatrolAmap, { wujing } from './PatrolAmap';
 export type Coord = { lat: number; lng: number };
 const tile = 256;
 function world(p: Coord, z: number) {
@@ -16,21 +18,33 @@ function coord(x: number, y: number, z: number): Coord {
     lat: (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / size))) * 180) / Math.PI,
   };
 }
-export default function PatrolMap({
-  route,
-  segments = [],
-  markers = [],
-  onPick,
-}: {
+export interface PatrolMapProps {
   route: Coord[];
   segments?: Coord[][];
   markers?: number[];
   onPick?: (p: Coord) => void;
-}) {
+}
+const [lng, lat] = gcj02ToWgs84(...wujing);
+export default function PatrolMap(props: PatrolMapProps) {
+  const [failed, setFailed] = useState(false);
+  const fallback = useCallback(() => setFailed(true), []);
+  // Same local ground-distance approximation as the patrol coverage calculation.
+  const meters = props.route.reduce((sum, p, i, points) => {
+    if (!i) return sum;
+    const a = points[i-1];
+    return sum + 111195 * Math.hypot(p.lat-a.lat, (p.lng-a.lng)*Math.cos(a.lat*Math.PI/180));
+  }, 0);
+  return <>
+    <p><strong>计划线路全长 <output>{Math.round(meters).toLocaleString('zh-CN')} 米</output></strong>　{props.route.length} 个折点</p>
+    {failed && <p role="status">高德地图未能加载，已切换到备用卫星地图。 <button type="button" onClick={() => setFailed(false)}>重试高德</button></p>}
+    {import.meta.env.VITE_AMAP_JS_KEY && !failed ? <PatrolAmap {...props} onFailure={fallback}/> : <SatelliteMap {...props}/>}
+  </>;
+}
+function SatelliteMap({route, segments = [], markers = [], onPick}: PatrolMapProps) {
   const [center, setCenter] = useState<Coord>(
-      route[0] || { lat: 30.25, lng: 120.16 },
+      route[0] || { lat, lng },
     ),
-    [zoom, setZoom] = useState(17),
+    [zoom, setZoom] = useState(route.length ? 17 : 15),
     [note, setNote] = useState(''), [imageryLoaded,setImageryLoaded]=useState(false), [retry,setRetry]=useState(0);
   const down = useRef<{ x: number; y: number; cx: number; cy: number } | null>(
     null,
@@ -64,6 +78,28 @@ export default function PatrolMap({
     const [x, y] = world(p, zoom);
     return [x - x0, y - y0];
   };
+  const svg = useRef<SVGSVGElement>(null);
+  useEffect(() => {
+    const el = svg.current;
+    if (!el) return;
+    let delta = 0;
+    function wheel(e: WheelEvent) {
+      e.preventDefault();
+      delta += e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 440 : 1);
+      if (Math.abs(delta) < 32) return;
+      const next = Math.max(3, Math.min(20, zoom - Math.sign(delta)));
+      delta = 0;
+      if (next === zoom) return;
+      const r = el!.getBoundingClientRect();
+      const dx = ((e.clientX-r.left)/r.width - 0.5)*800;
+      const dy = ((e.clientY-r.top)/r.height - 0.5)*440;
+      const factor = 2 ** (next-zoom);
+      setCenter(coord((cx+dx)*factor-dx,(cy+dy)*factor-dy,next));
+      setZoom(next);
+    }
+    el.addEventListener('wheel',wheel,{passive:false});
+    return () => el.removeEventListener('wheel',wheel);
+  }, [cx,cy,zoom]);
   function locate() {
     navigator.geolocation?.getCurrentPosition(
       (r) => {
@@ -93,6 +129,7 @@ export default function PatrolMap({
         )}
       </div>
       <svg
+        ref={svg}
         viewBox="0 0 800 440"
         style={{ width: '100%', background: '#43574b', touchAction: 'none' }}
         aria-label="卫星地图，拖动浏览，点击添加线路折点"

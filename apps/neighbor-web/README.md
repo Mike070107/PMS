@@ -89,3 +89,7 @@ location = /beta/index.html {
 - 装控件的行放不下时**整体换行**（`flex-wrap: wrap`），不要把控件压窄；网格列用 `minmax(0, 1fr)` 或 `repeat(auto-fit, minmax(…, 1fr))`，别给放一排选项的列定死窄宽度。
 - 长文本（地址、域名、错误信息）在自己的盒子里换行或省略，不能撑破卡片/弹窗。
 - 交付前自查：页面地址后加 `?layoutcheck=1`（开发环境默认开启），溢出或被挤换行的元素会标红虚线，并在控制台 `[layoutcheck]` 列出；`window.__layoutIssues` 为空才算过。检测逻辑在 `src/lib/layoutGuard.ts`。
+
+## 地点巡检地图
+
+构建 Web 时设置 `VITE_AMAP_JS_KEY` 为高德 Web 端（JS API）Key。高德安全密钥由反向代理保存，浏览器默认通过同域 `/_AMapService` 访问代理，也可用 `VITE_AMAP_SERVICE_HOST` 指定已配置的代理地址。部署配置见[高德安全密钥说明](https://lbs.amap.com/api/javascript-api-v2/guide/abc/jscode)。未配置 Key 时使用原有卫星底图。巡检路线和手机轨迹按 WGS84 存储，显示在高德底图时转换为 GCJ-02。

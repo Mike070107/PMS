@@ -61,6 +61,10 @@ export default function Patrol() {
       groups: [],
     }),
     [tasks, setTasks] = useState<Task[]>([]),
+    [taskState, setTaskState] = useState<'loading'|'ready'|'failed'>('loading'),
+    [taskError, setTaskError] = useState(''),
+    [taskRefresh, retryTasks] = useState(0),
+    [notice, setNotice] = useState(''),
     [report, setReport] = useState<Report>(),
     [runId, setRun] = useState(0),
     [err, setErr] = useState(''),
@@ -86,16 +90,11 @@ export default function Patrol() {
     setLoadState('loading');
     setTasks([]);
     setSetup((s) => ({ ...s, employees: [], groups: [] }));
-    Promise.all([
-      call<Setup>('setup?communityId=' + community),
-      community
-        ? call<Task[]>('tasks?communityId=' + community)
-        : Promise.resolve([]),
-    ])
-      .then(([s, t]) => {
+    call<Setup>('setup?communityId=' + community)
+      .then(s => {
         if (!live) return;
         setSetup(s);
-        setTasks(t);
+
         if (!community && s.communities.length)
           setCommunity(s.communities[0].id);
         else setLoadState('ready');
@@ -112,7 +111,21 @@ export default function Patrol() {
       live = false;
     };
   }, [community, refresh]);
+  useEffect(() => {
+    if (tab !== '任务报告' || !community || loadState !== 'ready') return;
+    let live = true;
+    setTaskState('loading');
+    setTaskError('');
+    call<Task[]>('tasks?communityId=' + community).then(rows => {
+      if (live) { setTasks(rows); setTaskState('ready'); }
+    }).catch(e => {
+      if (live) { setTaskState('failed'); setTaskError(e.message); }
+    });
+    return () => { live = false; };
+  }, [tab, community, loadState, taskRefresh]);
   function switchProject(id: number) {
+    setNotice('');
+    setTaskState('loading');
     setCommunity(id);
     setSelected([]);
     setGroupName('');
@@ -125,15 +138,31 @@ export default function Patrol() {
     if (busy) return;
     const f = new FormData(e.currentTarget);
     setBusy(true);
+    setNotice('');
     setErr('');
     try {
       if (tab === '班组人员') {
         if (!selected.length) throw Error('请勾选在职员工');
-        await call('groups', {
-          communityId: community,
-          name: groupName,
-          members: selected,
-        });
+        const draft = { communityId: community, name: groupName.trim(), members: [...selected] };
+        let group: Group | undefined;
+        try {
+          const result = await call<{group?: Group}>('groups', draft);
+          group = result.group;
+        } catch (e) {
+          if (!(e instanceof ApiError) || (e.code !== -1 && !e.networkFailure && (!e.httpStatus || e.httpStatus < 500))) throw e;
+        }
+        // An older API only confirms the write. A lost response can also follow a committed save.
+        if (!group) {
+          const fresh = await call<Setup>('setup?communityId=' + community).catch(() => {
+            throw Error('暂时无法确认班组是否已保存。已保留填写内容，请重新读取班组后核对。');
+          });
+          group = fresh.groups.find(g => g.name === draft.name && g.members.length === draft.members.length &&
+            draft.members.every(id => g.members.includes(id)));
+          if (!group) throw Error('未读到与本次选择一致的班组。已保留填写内容，请核对后重试。');
+        }
+        const confirmed = group;
+        setSetup(prev => ({...prev, groups: [...prev.groups.filter(g => g.id !== confirmed.id), confirmed]}));
+        setNotice('班组「' + confirmed.name + '」已保存，共 ' + confirmed.members.length + ' 人。');
         setSelected([]);
         setGroupName('');
       } else {
@@ -155,10 +184,12 @@ export default function Patrol() {
         });
         setRoute([]);
         setPoints([]);
+        setReport(undefined);
+        setTaskState('loading');
         setTab('任务报告');
         setPage(1);
       }
-      reload((n) => n + 1);
+
     } catch (e) {
       setErr((e as Error).message);
     } finally {
@@ -193,7 +224,7 @@ export default function Patrol() {
           所属小区
           <select
             value={community}
-            disabled={!setup.communities.length}
+            disabled={busy || !setup.communities.length}
             onChange={(e) => switchProject(+e.target.value)}
           >
             {!setup.communities.length && <option value={0}>{loadState==='loading'?'读取中…':'暂无可选小区'}</option>}
@@ -211,8 +242,14 @@ export default function Patrol() {
             <button
               key={t}
               aria-pressed={t === tab}
-              disabled={loadState !== 'ready' || !community}
+              disabled={busy || loadState !== 'ready' || !community}
               onClick={() => {
+                setNotice('');
+                if (t !== tab) {
+                  generation.current++;
+                  setReport(undefined);
+                  if (t === '任务报告') setTaskState('loading');
+                }
                 setTab(t);
                 setErr('');
               }}
@@ -228,14 +265,17 @@ export default function Patrol() {
           <Icon name={loadState==='denied'?'lock':'alert'} size={25}/> <strong>{loadState==='denied'?'无法读取地点巡检':loadState==='failed'?'读取失败':'操作未完成'}</strong> {err} <button onClick={() => reload((n) => n + 1)}>重新读取</button>
         </p>
       )}
-      {loadState==='loading' && <p role="status">正在读取小区和巡检任务…</p>}
+      {loadState==='loading' && <p role="status">正在读取小区与班组…</p>}
+      {notice && <p role="status" className="patrolGood">{notice}</p>}
       {loadState==='ready' && !community && <section><h2>暂无可巡检的小区</h2><p>请管理员核对员工的小区工作范围。</p></section>}
       {loadState==='ready' && !!community && tab === '任务报告' && (
         <>
           <section>
             <h2>班次任务</h2>
-            {!tasks.length && <div className="patrolEmpty"><Icon name="clipboard" size={34}/><div><b>本小区暂无班次任务</b><small>{edit?'在「新建计划」设置班组、时间和巡检线路后，班次会显示在这里。':'班组发布计划后，可在这里查看巡检结果。'}</small></div></div>}
-            {tasks.slice((page - 1) * size, page * size).map((t) => (
+            {taskState==='loading' && <p role="status">正在读取班次任务…</p>}
+            {taskState==='failed' && <p role="alert" className="patrolError">班次任务读取失败：{taskError} <button onClick={()=>retryTasks(n=>n+1)}>重试读取任务</button></p>}
+            {taskState==='ready' && !tasks.length && <div className="patrolEmpty"><Icon name="clipboard" size={34}/><div><b>本小区暂无班次任务</b><small>{edit?'在「新建计划」设置班组、时间和巡检线路后，班次会显示在这里。':'班组发布计划后，可在这里查看巡检结果。'}</small></div></div>}
+            {taskState==='ready' && tasks.slice((page - 1) * size, page * size).map((t) => (
               <div className="patrolRow" key={t.id}>
                 <div>
                   <b>{t.plan.name}</b>
@@ -254,7 +294,7 @@ export default function Patrol() {
                 <button onClick={() => show(t.id)}>查看报告</button>
               </div>
             ))}
-            {!!tasks.length && <div className="patrolTools">
+            {taskState==='ready' && !!tasks.length && <div className="patrolTools">
               <select
                 aria-label="每页条数"
                 value={size}
@@ -362,7 +402,7 @@ export default function Patrol() {
               {setup.groups.map((g) => (
                 <button
                   type="button"
-                  key={g.id}
+                  key={g.id} disabled={busy}
                   onClick={() => {
                     setGroupName(g.name);
                     setSelected(g.members);
@@ -377,17 +417,19 @@ export default function Patrol() {
               <input
                 required
                 maxLength={80}
-                value={groupName}
+                disabled={busy} value={groupName}
                 onChange={(e) => setGroupName(e.target.value)}
               />
             </label>
-            <h3>选择在职员工</h3>
+            <h3>选择巡检人员</h3>
+            <small>仅显示当前小区所属管理处已开通员工 App 登录、巡检查看和办理权限的在职员工。</small>
+            {!setup.employees.length && <p>当前管理处暂无符合条件的巡检人员。</p>}
             <div className="patrolTools">
               {setup.employees.map((p) => (
                 <label key={p.id}>
                   <input
                     type="checkbox"
-                    checked={selected.includes(p.id)}
+                    disabled={busy} checked={selected.includes(p.id)}
                     onChange={(e) =>
                       setSelected(
                         e.target.checked
@@ -400,7 +442,7 @@ export default function Patrol() {
                 </label>
               ))}
             </div>
-            <button disabled={!community || busy}>保存班组</button>
+            <button disabled={!community || busy}>{busy ? '正在保存班组…' : '保存班组'}</button>
           </section>
         </form>
       )}
@@ -449,7 +491,7 @@ export default function Patrol() {
           </section>
           <section>
             <h2>绘制线路与任务点</h2>
-            <p>拖动地图找到小区，依次点起点、转弯处和终点。</p>
+            <p>拖动地图找到小区，滚动鼠标滚轮缩放。依次点击起点、转弯处和终点，查看线路总长。</p>
             <PatrolMap
               route={route}
               markers={points.map((p) => p.vertex)}
