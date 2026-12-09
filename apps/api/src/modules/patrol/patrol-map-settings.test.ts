@@ -11,7 +11,7 @@ test('按公司加密保存高德凭据，回读脱敏，空密钥保留，轮�
     const service = new PatrolMapSettings({getRepository:()=>repo} as any);
     const config = new PatrolMapConfigController(service);
     const proxy = new PatrolMapProxyController(service);
-    const admin = {pages:{patrol:{edit:true},settings:{edit:true}}} as any;
+    const admin = {pages:{'patrol-settings':{view:true,edit:true}}} as any;
     const actor = {id:2,tenantId:9,role:'staff'};
     const webKey='a'.repeat(32), securityCode='b'.repeat(32);
     const body = {webKey,securityCode};

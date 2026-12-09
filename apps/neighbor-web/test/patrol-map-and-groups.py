@@ -19,7 +19,7 @@ class Handler(SimpleHTTPRequestHandler):
         pass
 server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
 Thread(target=server.serve_forever, daemon=True).start()
-access = {'isPlatformAdmin': False, 'isTenantAdmin': False, 'pages': {'patrol': {'view': True, 'edit': True, 'delete': False}}, 'scopeAll': True, 'communityIds': None, 'roleIds': [9]}
+access = {'isPlatformAdmin': False, 'isTenantAdmin': False, 'pages': {'patrol': {'view': True, 'edit': True, 'delete': False}, 'patrol-settings': {'view': True, 'edit': True, 'delete': False}}, 'scopeAll': True, 'communityIds': None, 'roleIds': [9]}
 token = 'fixture.' + base64.urlsafe_b64encode(json.dumps({'exp': int(time.time()) + 3600}).encode()).decode().rstrip('=') + '.test'
 with sync_playwright() as p:
     b = p.chromium.launch(channel='msedge', headless=True)

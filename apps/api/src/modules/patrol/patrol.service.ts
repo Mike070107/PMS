@@ -5,7 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { DataSource, EntityManager, In } from 'typeorm';
+import { DataSource, EntityManager, In, IsNull } from 'typeorm';
 import { Community, User, StaffAssignment } from '../../entities';
 import {
   PatrolGroup,
@@ -88,7 +88,10 @@ export class PatrolService {
         )?.officeId ?? null;
     if (!office || (actingOfficeId && actingOfficeId !== office)) return [];
     const tenantId = this.tenant(u);
-    const assignments = await this.db.getRepository(StaffAssignment).findBy({ tenantId, officeId: office });
+    const assignments = await this.db.getRepository(StaffAssignment).findBy([
+      { tenantId, officeId: office },
+      { tenantId, officeId: IsNull() },
+    ]);
     if (!assignments.length) return [];
     const [login, view, execute] = await Promise.all([
       this.accessService.userIdsWithPermission(tenantId, 'app:staff-login', 'view'),

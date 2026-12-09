@@ -68,7 +68,7 @@ export default function PatrolSettings() {
         </div>
         <p id="map-code-hint">{settings.configured?'安全密钥已保存。沿用当前 Key 时可留空，更换 Key 时请填写配套密钥。':'请使用高德开放平台同一应用的 Web 端 Key 和安全密钥，并将当前 PMS 域名加入白名单。'}</p>
         <button className="patrolPrimary" disabled={busy}>{busy?'正在保存…':'保存地图配置'}</button>
-      </form> : <p>修改配置需要地点巡检和系统设置的编辑权限。</p>}
+      </form> : <p>修改地图配置需要「巡检配置」的办理权限。</p>}
       {notice && <p role="status" className="patrolGood">{notice}</p>}
     </section>}
   </main>;

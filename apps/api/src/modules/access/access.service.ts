@@ -362,6 +362,7 @@ export class AccessService implements OnModuleInit {
     const allowedKeys = enabledPages
       ? [
           ...ADMIN_PAGE_KEYS.filter((k) => enabledPages.includes(k) || ALWAYS_ENABLED_PAGES.includes(k) ||
+            (k === 'patrol-settings' && enabledPages.includes('patrol')) ||
             // 亲情车是从「前台收费 / 停车」拆出来的新页面：开通了前台收费的公司默认可用，
             // 否则上线后存量公司的 enabled_pages 里没有这两个 key，菜单会整页消失
             ((k === 'family-cars' || k === 'family-cars-approve') && enabledPages.includes('business')) ||

@@ -209,6 +209,10 @@ test('巡检菜单与后端已解析的公司页面权限保持一致',()=>{
  for(const granted of [false,true]){
    const a={isTenantAdmin:true,scopeAll:true,pages:granted?{patrol:{view:true,edit:true}}:{}};
    assert.equal(map.canViewPath('/patrol',a),granted);
+   assert.equal(map.canViewPath('/patrol-settings',a),false);
+   const onlySettings={pages:{'patrol-settings':{view:true}}};
+   assert.equal(map.canViewPath('/patrol-settings',onlySettings),true);
+   assert.equal(map.canViewPath('/patrol',onlySettings),false);
  }
  assert.equal(map.canViewPath('/patrol',{isPlatformAdmin:true}),true);
 });

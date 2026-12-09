@@ -25,7 +25,7 @@ function tenant(u: AuthUser) {
   return u.tenantId;
 }
 function canConfigure(a: ResolvedAccess) {
-  return a.isPlatformAdmin || (!!a.pages.patrol?.edit && !!a.pages.settings?.edit);
+  return a.isPlatformAdmin || !!a.pages['patrol-settings']?.edit;
 }
 @Injectable()
 export class PatrolMapSettings {
@@ -64,16 +64,16 @@ export class PatrolMapSettings {
 export class PatrolMapConfigController {
   constructor(private settings: PatrolMapSettings) {}
   @Get('map-settings')
-  @RequirePermission('patrol','view')
+  @RequirePermission('patrol-settings','view')
   @Header('Cache-Control','private, no-store')
   async config(@CurrentUser() u:AuthUser, @CurrentAccess() a:ResolvedAccess) {
     const {webKey,cipher} = await this.settings.read(tenant(u));
     return {webKey,configured:!!(cipher && webKey),canEdit:canConfigure(a)};
   }
   @Post('map-settings')
-  @RequirePermission('patrol','edit')
+  @RequirePermission('patrol-settings','edit')
   async save(@CurrentUser() u:AuthUser, @CurrentAccess() a:ResolvedAccess, @Body() b:{webKey:string;securityCode?:string}) {
-    if (!canConfigure(a)) throw new ForbiddenException('修改地图配置需要系统设置编辑权限');
+    if (!canConfigure(a)) throw new ForbiddenException('修改地图配置需要巡检配置办理权限');
     await this.settings.save(tenant(u),u.id,b);
     return this.config(u,a);
   }

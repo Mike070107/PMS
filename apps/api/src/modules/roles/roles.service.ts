@@ -551,7 +551,8 @@ export class RolesService {
     const allowed: string[] = access.enabledPages
       ? [
           ...ADMIN_PAGE_KEYS.filter(
-            (k) => access.enabledPages!.includes(k) || ALWAYS_ENABLED_PAGES.includes(k),
+            (k) => access.enabledPages!.includes(k) || ALWAYS_ENABLED_PAGES.includes(k) ||
+              (k === 'patrol-settings' && access.enabledPages!.includes('patrol')),
           ),
           ...STAFF_APP_PAGE_KEYS,
         ]

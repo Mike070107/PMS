@@ -116,6 +116,7 @@ export const ADMIN_PAGES: AdminPageDef[] = [
     actions: [{ field: 'canEdit', label: '审核通过 / 退回' }],
   },
   { key: 'patrol', label: '地点巡检', group: '安保巡检', actions: [{ field: 'canEdit', label: '班组和计划管理' }] },
+  { key: 'patrol-settings', label: '巡检配置', group: '安保巡检', actions: [{ field: 'canEdit', label: '修改巡检配置' }] },
   { key: 'materials', label: '材料 SKU 库', group: '库存与盘点' },
   { key: 'inventory', label: '库存与采购', group: '库存与盘点' },
   {
@@ -167,7 +168,7 @@ export const PAGE_GROUPS: PageGroupDef[] = [
   { title: '车辆管理', pageKeys: ['family-cars', 'family-cars-approve'] },
   { title: '门禁管理', pageKeys: [] },
   { title: '报修养护', pageKeys: ['work-orders', 'maintenance-orders', 'maintenance-inspect', 'experience-notes'] },
-  { title: '安保巡检', pageKeys: ['patrol'] },
+  { title: '安保巡检', pageKeys: ['patrol', 'patrol-settings'] },
   { title: '库存与盘点', pageKeys: ['inventory', 'stocktakes', 'materials'] },
   { title: '分析', pageKeys: ['reports'] },
   { title: '档案', pageKeys: ['properties', 'owners', 'users', 'roles', 'offices'] },

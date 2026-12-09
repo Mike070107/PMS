@@ -19,7 +19,8 @@ export const PAGE_ACCESS = [
   { paths: ['/maint'], keys: ['maintenance-orders', 'maintenance-inspect'] },
   { paths: ['/experience'], keys: ['experience-notes'] },
   { paths: ['/purchase', '/stock'], keys: ['inventory'] },
-  { paths: ['/patrol','/patrol-settings'], keys: ['patrol'] },
+  { paths: ['/patrol'], keys: ['patrol'] },
+  { paths: ['/patrol-settings'], keys: ['patrol-settings'] },
   { paths: ['/stocktakes'], keys: ['stocktakes'] },
   { paths: ['/materials'], keys: ['materials'] },
   { paths: ['/houses'], keys: ['properties'] },
@@ -45,7 +46,7 @@ export function canViewPath(pathname: string, access: AdminAccess | null | undef
   if (page && 'fullTenantAdminOnly' in page) return access?.isTenantAdmin === true && access.scopeAll === true;
   if (!page || !access) return false;
   if (access.isPlatformAdmin) return true;
-  if (page.keys.some(key => key === 'patrol')) return access.pages?.patrol?.view === true;
+  if (page.keys.some(key => key === 'patrol' || key === 'patrol-settings')) return page.keys.some(key => access.pages?.[key]?.view === true);
   if (access.isTenantAdmin) return true;
   return page.keys.some(key => access.pages?.[key]?.view === true);
 }

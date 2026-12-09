@@ -422,7 +422,7 @@ export default function Patrol() {
               />
             </label>
             <h3>选择巡检人员</h3>
-            <small>仅显示当前小区所属管理处已开通员工 App 登录、巡检查看和办理权限的在职员工。</small>
+            <small>仅显示工作范围覆盖本管理处（含全部管理处），且已开通员工 App 登录、巡检查看和执行权限的在职员工。</small>
             {!setup.employees.length && <p>当前管理处暂无符合条件的巡检人员。</p>}
             <div className="patrolTools">
               {setup.employees.map((p) => (

@@ -431,6 +431,7 @@ test('intranet 标准迁移可重复 up 且 down 移除，历史 settings 角色
  * 以后新加页面漏进 PAGE_GROUPS 会在这里直接失败。
  */
 test('页面注册表：每个后台页面在 PAGE_GROUPS 里有且仅有一个归属', () => {
+  assert.equal(pageGroupOf('patrol-settings'), '安保巡检', '巡检配置必须能在业务角色和模板矩阵中单独授权');
   const grouped = PAGE_GROUPS.flatMap((group) => group.pageKeys);
   assert.equal(new Set(grouped).size, grouped.length, '同一页面不能出现在两个分组');
   assert.deepEqual([...grouped].sort(), [...ADMIN_PAGE_KEYS].sort(), 'ADMIN_PAGE_KEYS 与分组定义必须一一对应');

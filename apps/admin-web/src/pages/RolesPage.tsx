@@ -43,6 +43,7 @@ const { Title, Text } = Typography;
 function isPageEnabled(pageKey: string, enabledPages: string[] | null | undefined): boolean {
   if (!enabledPages) return true;
   if (enabledPages.includes(pageKey) || ALWAYS_ENABLED_PAGES.includes(pageKey)) return true;
+  if (pageKey === 'patrol-settings' && enabledPages.includes('patrol')) return true;
   return pageKey === 'meters' && (enabledPages.includes('fees') || enabledPages.includes('business'));
 }
 
