@@ -107,6 +107,11 @@ export function assertVersionIncrease(current, published) {
 }
 const commandTimings = [];
 function run(command, timeout = 180000) {
+  // Slow release hosts can take longer for both compilation and database regressions.
+  // Keep the normal deadline unless the operator explicitly selects a longer bound.
+  const requested = Number(process.env.PMS_RELEASE_TIMEOUT_SECONDS || 0);
+  if (Number.isInteger(requested) && requested > 0 && requested <= 1800)
+    timeout = Math.max(timeout, requested * 1000);
   const startedAt = new Date().toISOString(), start = Date.now(); let passed = false;
   try { execSync(command, { cwd: ROOT, stdio: 'inherit', timeout }); passed = true; }
   finally { const phase = { command, startedAt, elapsedMs: Date.now()-start, passed }; commandTimings.push(phase); record(join(EVIDENCE,`commands-${process.pid}-timings.json`),commandTimings); console.log('[release-phase] '+JSON.stringify(phase)); }
