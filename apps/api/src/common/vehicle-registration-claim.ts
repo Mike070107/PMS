@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
 
-export const VEHICLE_CLAIM_CONFLICT = '该车牌已有不兼容的登记，请联系有权限的管理人员核对';
+export const VEHICLE_CLAIM_CONFLICT = '此车牌在系统中已存在，不能重复新增。';
 export const REVERSED_INTAKE_RELEASED = '已红冲未入库，解除登记占用';
 export const normalizedPlateSql = (column: string) => `regexp_replace(upper(${column}), '[[:space:]·.．・]', '', 'g')`;
 export async function lockVehicleRegistration(manager: EntityManager, tenantId: number, plate: string) {

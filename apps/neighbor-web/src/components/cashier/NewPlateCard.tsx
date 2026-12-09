@@ -34,6 +34,7 @@ export interface Intake {
   familyCarId: number | null;
   familyReview?: { status: FamilyStage; managerNote: string; managerReviewedAt: string | null } | null;
   inputSource?: 'owner' | 'office';
+  duplicatePlate?: string | null;
   dataVersion?: number;
   officeConfirmedVersion?: number | null;
   registrationTerm?: RegistrationTerm | null;
@@ -91,8 +92,9 @@ export default function NewPlateCard({ intake: it, house, rules, targets: target
   const [qr, setQr] = useState(it.qr ?? null);
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
-  const [existingPlate, setExistingPlate] = useState('');
-  const showExistingPlate = !!existingPlate && isExistingPlateMessage(err);
+  const [failedPlate, setExistingPlate] = useState('');
+  const existingPlate = isExistingPlateMessage(err) ? failedPlate : it.duplicatePlate || '';
+  const showExistingPlate = !!existingPlate && it.status !== 'void' && (!err || isExistingPlateMessage(err));
   const [note, setNote] = useState('');
   const [ask, setAsk] = useState<'' | 'reupload' | 'void'>('');
   const [converting, setConverting] = useState(false);
@@ -216,7 +218,7 @@ export default function NewPlateCard({ intake: it, house, rules, targets: target
     try { const x = await fn(); acceptResponse(x); if (label !== '显示二维码') { setAsk(''); setNote(''); } }
     catch (e) {
       const message = e instanceof Error ? e.message : `${label}失败`;
-      setExistingPlate(it.kind === 'paid' && isExistingPlateMessage(message) ? edit.plate.trim() : '');
+      setExistingPlate(isExistingPlateMessage(message) ? (edit.plate || it.plate).replace(/[\s·.．・]/g, '').toUpperCase() : '');
       setErr(message);
       if (rethrow) throw e;
     }
@@ -435,7 +437,7 @@ export default function NewPlateCard({ intake: it, house, rules, targets: target
                 <div className="np-files">{it.files.map(f => <IntakeAttachment key={f.fileUrl} file={f}/>)}</div>
               </div>
               <button type="button" className="btn p" disabled={!!busy || savingGarages || (!defaultStaffMode && (plateInvalid || phoneInvalid || relationInvalid))} data-charge-next onClick={submitStaffFields}>{busy === '保存登记' ? '保存中…' : '保存资料，进入预览'}</button>
-              {showExistingPlate && <ExistingPlateNotice key={existingPlate} plate={existingPlate} intake={it} message={err} />}
+              {showExistingPlate && it.status !== 'submitted' && <ExistingPlateNotice key={existingPlate} plate={existingPlate} intake={it} message={err} onVoided={row => { setExistingPlate(''); setErr(''); acceptResponse(row); }} />}
             </fieldset> : null}
           </section> : null}
       {it.reused ? <div className="note2">已继续原登记 #{it.id}，未新增单据；原资料及收款关联保留。</div> : null}
@@ -556,8 +558,8 @@ export default function NewPlateCard({ intake: it, house, rules, targets: target
               </div>
             </div>
           ) : null}
-          {showExistingPlate ? (!staffMode || !canStaff) && <ExistingPlateNotice key={existingPlate} plate={existingPlate} intake={it} message={err} />
-            : err ? <div className="note2" role="alert" style={{ color: 'var(--dang)', marginTop: 8 }}><Icon name="alert" />{err}</div> : null}
+          {showExistingPlate ? (it.status === 'submitted' || !staffMode || !canStaff || it.homeUpload) && <ExistingPlateNotice key={existingPlate} plate={existingPlate} intake={it} message={err} onVoided={row => { setExistingPlate(''); setErr(''); acceptResponse(row); }} />
+            : err && !(it.status === 'void' && isExistingPlateMessage(err)) ? <div className="note2" role="alert" style={{ color: 'var(--dang)', marginTop: 8 }}><Icon name="alert" />{err}</div> : null}
           {okMsg ? <div className="note2" style={{ marginTop: 8 }}><Icon name="check" />{okMsg}</div> : null}
 
           {/* 结果 */}

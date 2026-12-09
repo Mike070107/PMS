@@ -1390,15 +1390,7 @@ ORDER BY COALESCE([out_Time], [Int_Time]) DESC;";
             using (var transaction = connection.BeginTransaction(IsolationLevel.Serializable))
             {
                 // 旧软件也可能并发建档；表锁保护编号分配+插入，不能先查后在另一个事务中插入。
-                var existing = new List<string>();
-                using (var names = connection.CreateCommand())
-                {
-                    names.Transaction = transaction;
-                    names.CommandText = "SELECT owner_Name FROM dbo.P_Owner WITH (TABLOCKX,HOLDLOCK) WHERE owner_Name=@room OR owner_Name LIKE @prefix";
-                    Add(names, "@room", SqlDbType.VarChar, 20, room);
-                    Add(names, "@prefix", SqlDbType.VarChar, 24, room + "/%");
-                    using (var reader = names.ExecuteReader()) while (reader.Read()) existing.Add(Convert.ToString(reader[0]));
-                }
+                var existing = LockedBindingNames(connection, transaction, room);
                 var before = ReadBindingVehicle(connection, transaction, plate);
                 if (!String.IsNullOrEmpty(task.sourceRecordId) && task.sourceRecordId != Value(before, "P_id"))
                     throw new InvalidOperationException("车牌的车辆记录已变化，请重新查询再绑定");
@@ -1428,24 +1420,7 @@ ORDER BY COALESCE([out_Time], [Int_Time]) DESC;";
                 else
                 {
                     var targetRoom = NextBindingRoom(room, existing);
-                    using (var insert = connection.CreateCommand())
-                    {
-                        insert.Transaction = transaction;
-                        insert.CommandText = @"
-DECLARE @created TABLE (id NVARCHAR(30));
-IF COLUMNPROPERTY(OBJECT_ID(N'dbo.P_Owner'), 'UserID', 'IsIdentity') = 1
- INSERT INTO dbo.P_Owner(owner_Name,owner_Add,owner_Tel,owner_Sex,owner_depa,Owner_Image)
- OUTPUT INSERTED.UserID INTO @created VALUES(@room,@address,@phone,0,@marker,'');
-ELSE
- INSERT INTO dbo.P_Owner(UserID,owner_Name,owner_Add,owner_Tel,owner_Sex,owner_depa,Owner_Image)
- OUTPUT INSERTED.UserID INTO @created SELECT ISNULL(MAX(CONVERT(BIGINT,UserID)),0)+1,@room,@address,@phone,0,@marker,'' FROM dbo.P_Owner;
-SELECT id FROM @created;";
-                        Add(insert, "@room", SqlDbType.VarChar, 20, targetRoom);
-                        Add(insert, "@address", SqlDbType.VarChar, 80, room);
-                        Add(insert, "@phone", SqlDbType.VarChar, 80, phone);
-                        Add(insert, "@marker", SqlDbType.VarChar, 50, marker);
-                        targetId = Convert.ToString(insert.ExecuteScalar(), CultureInfo.InvariantCulture);
-                    }
+                    targetId = InsertBindingOwner(connection, transaction, targetRoom, room, phone, marker);
                     target = ReadBindingOwner(connection, transaction, targetId);
                     if (Value(target, "owner_Name") != targetRoom || (Value(target, "owner_Tel") ?? "") != phone)
                         throw new InvalidOperationException("旧库住户建档读回不一致，已撤销本次操作");
@@ -1464,6 +1439,42 @@ SELECT id FROM @created;";
                 }
                 transaction.Commit();
                 return BindingResult(after, oldOwner, target, oldId, targetId);
+            }
+        }
+
+        private static List<string> LockedBindingNames(SqlConnection connection, SqlTransaction transaction, string room)
+        {
+            var existing = new List<string>();
+            using (var names = connection.CreateCommand())
+            {
+                names.Transaction = transaction;
+                names.CommandText = "SELECT owner_Name FROM dbo.P_Owner WITH (TABLOCKX,HOLDLOCK) WHERE owner_Name=@room OR owner_Name LIKE @prefix";
+                Add(names, "@room", SqlDbType.VarChar, 20, room);
+                Add(names, "@prefix", SqlDbType.VarChar, 24, room + "/%");
+                using (var reader = names.ExecuteReader()) while (reader.Read()) existing.Add(Convert.ToString(reader[0]));
+            }
+            return existing;
+        }
+
+        private static string InsertBindingOwner(SqlConnection connection, SqlTransaction transaction, string targetRoom, string room, string phone, string marker)
+        {
+            using (var insert = connection.CreateCommand())
+            {
+                insert.Transaction = transaction;
+                insert.CommandText = @"
+DECLARE @created TABLE (id NVARCHAR(30));
+IF COLUMNPROPERTY(OBJECT_ID(N'dbo.P_Owner'), 'UserID', 'IsIdentity') = 1
+ INSERT INTO dbo.P_Owner(owner_Name,owner_Add,owner_Tel,owner_Sex,owner_depa,Owner_Image)
+ OUTPUT INSERTED.UserID INTO @created VALUES(@room,@address,@phone,0,@marker,'');
+ELSE
+ INSERT INTO dbo.P_Owner(UserID,owner_Name,owner_Add,owner_Tel,owner_Sex,owner_depa,Owner_Image)
+ OUTPUT INSERTED.UserID INTO @created SELECT ISNULL(MAX(CONVERT(BIGINT,UserID)),0)+1,@room,@address,@phone,0,@marker,'' FROM dbo.P_Owner;
+SELECT id FROM @created;";
+                Add(insert, "@room", SqlDbType.VarChar, 20, targetRoom);
+                Add(insert, "@address", SqlDbType.VarChar, 80, room);
+                Add(insert, "@phone", SqlDbType.VarChar, 80, phone);
+                Add(insert, "@marker", SqlDbType.VarChar, 50, marker);
+                return Convert.ToString(insert.ExecuteScalar(), CultureInfo.InvariantCulture);
             }
         }
 
@@ -1810,15 +1821,18 @@ SELECT id FROM @created;";
                         }
                         var after = ReadBindingVehicle(connection, transaction, plate);
                         bool profileChanged = false;
+                        var expectedOwnerId = Value(after, "Owner_ID");
+                        if (before != null && Value(before, "Owner_ID") != expectedOwnerId)
+                            throw new InvalidOperationException("调整通道后绑定住户意外变化");
                         if (manual && wants.Length > 0)
                         {
-                            profileChanged = SyncGarageProfile(connection, transaction, ownerColumns, source, after, payload);
+                            profileChanged = SyncGarageProfile(connection, transaction, ownerColumns, source, after, payload, out expectedOwnerId);
                             after = ReadBindingVehicle(connection, transaction, plate);
                             if (!Object.Equals(after["Sart_Time"], source["Sart_Time"]) || !Object.Equals(after["End_Time"], source["End_Time"]))
                                 throw new InvalidOperationException("车库有效期读回不一致");
                         }
                         AssertGarageSelection(after, requested, database);
-                        if (before != null && Value(before, "Owner_ID") != Value(after, "Owner_ID"))
+                        if (expectedOwnerId != Value(after, "Owner_ID"))
                             throw new InvalidOperationException("授权后绑定住户发生变化，已撤销该库本次修改");
                         if (database == "parking2" && selectedMainSpace != null && (Value(after, "P_Spaces") ?? "").Trim() != selectedMainSpace)
                             throw new InvalidOperationException("大车库车位号读回不一致，已撤销该库本次修改");
@@ -1842,7 +1856,7 @@ SELECT id FROM @created;";
         }
 
         private static bool SyncGarageProfile(SqlConnection connection, SqlTransaction transaction, List<ParkingColumn> columns,
-            Dictionary<string, object> source, Dictionary<string, object> vehicle, Dictionary<string, object> payload)
+            Dictionary<string, object> source, Dictionary<string, object> vehicle, Dictionary<string, object> payload, out string expectedOwnerId)
         {
             var desired = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) {
                 { "owner_Name", LegacyOwnerRoom(payload) }, { "owner_Add", Value(payload, "ownerAddress") },
@@ -1851,7 +1865,16 @@ SELECT id FROM @created;";
             var nameColumn = ResolveOwnerColumn(columns, "name", null);
             if (nameColumn != null) desired[nameColumn.Name] = Clean(Value(payload, "ownerName"));
             var ownerId = Value(vehicle, "Owner_ID");
+            expectedOwnerId = ownerId;
             var owner = ReadBindingOwner(connection, transaction, ownerId);
+            var desiredRoom = desired["owner_Name"];
+            var oldBinding = Value(owner, "owner_Name") ?? "";
+            if (Regex.IsMatch(desiredRoom, @"^(198|228)/\d{1,2}/\d{2,4}$") && oldBinding != desiredRoom)
+            {
+                desired["owner_Name"] = oldBinding.StartsWith(desiredRoom + "/", StringComparison.Ordinal) &&
+                    Regex.IsMatch(oldBinding.Substring(desiredRoom.Length + 1), @"^\d+$")
+                    ? oldBinding : NextBindingRoom(desiredRoom, LockedBindingNames(connection, transaction, desiredRoom));
+            }
             bool changed = false;
             using (var command = connection.CreateCommand())
             {
@@ -1865,10 +1888,39 @@ SELECT id FROM @created;";
                 if (assignments.Count > 0)
                 {
                     command.CommandText = "UPDATE dbo.P_Owner SET " + String.Join(",", assignments.ToArray()) +
-                        " WHERE UserID=@owner AND NOT EXISTS (SELECT 1 FROM dbo.Car_Issue WHERE Owner_ID=@owner AND P_id<>@issue)";
+                        " WHERE UserID=@owner AND NOT EXISTS (SELECT 1 FROM dbo.Car_Issue WHERE Owner_ID=@owner AND P_id<>@issue); SELECT @@ROWCOUNT";
                     Add(command, "@owner", SqlDbType.Int, 0, ownerId);
                     Add(command, "@issue", SqlDbType.Int, 0, vehicle["P_id"]);
-                    command.ExecuteNonQuery();
+                    if (Convert.ToInt32(command.ExecuteScalar()) == 0)
+                    {
+                        // Shared owner: give only this vehicle its own binding, keeping the other vehicles intact.
+                        var room = CanonicalBindingRoom(LegacyOwnerRoom(payload));
+                        var bindingName = NextBindingRoom(room, LockedBindingNames(connection, transaction, room));
+                        ownerId = InsertBindingOwner(connection, transaction, bindingName, desired["owner_Add"] ?? room,
+                            desired["owner_Tel"] ?? Value(owner, "owner_Tel") ?? "", "PMS授权");
+                        using (var bind = Procedure(connection, transaction, "Up_PakIssue"))
+                        {
+                            AddBindingProcedureParameters(bind, vehicle, bindingName);
+                            bind.ExecuteNonQuery();
+                        }
+                        var rebound = ReadBindingVehicle(connection, transaction, Value(vehicle, "P_plate"));
+                        if (Value(rebound, "Owner_ID") != ownerId || Value(rebound, "P_id") != Value(vehicle, "P_id"))
+                            throw new InvalidOperationException("授权车辆换绑读回不一致");
+                        foreach (var key in new[] { "End_Time", "Sart_Time", "Car_Money", "Car_Deposit", "Car_Zt", "Car_ID", "P_Color", "Car_Lei", "Car_Beand", "Car_Brand", "P_note", "P_Spaces", "P_Effective", "P_Download" })
+                            if (Value(vehicle, key) != Value(rebound, key))
+                                throw new InvalidOperationException("授权换绑意外改变车辆字段 " + key);
+                        expectedOwnerId = ownerId;
+                        desired["owner_Name"] = bindingName;
+                        if (nameColumn != null && desired[nameColumn.Name] != null)
+                        using (var updateName = connection.CreateCommand())
+                        {
+                            updateName.Transaction = transaction;
+                            updateName.CommandText = "UPDATE dbo.P_Owner SET " + QuoteColumn(nameColumn.Name) + "=@name WHERE UserID=@id";
+                            Add(updateName, "@name", SqlDbType.NVarChar, 100, desired[nameColumn.Name]);
+                            Add(updateName, "@id", SqlDbType.Int, 0, ownerId);
+                            updateName.ExecuteNonQuery();
+                        }
+                    }
                     var verified = ReadBindingOwner(connection, transaction, ownerId);
                     if (desired.Any(pair => pair.Value != null && Clean(Value(verified, pair.Key)) != Clean(pair.Value)))
                         throw new InvalidOperationException("旧库住户资料读回不一致或该住户由其他车辆共用，请核对");

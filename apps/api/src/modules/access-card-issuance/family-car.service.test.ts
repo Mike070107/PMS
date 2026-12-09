@@ -207,7 +207,7 @@ test('完整流程：登记 → 业主扫码填信息上传 → 办公室审核 
 
   // 同一车牌不能再登记
   const q2 = await check('豫GQ3N07');
-  await assert.rejects(family.create({ houseId: 502, plate: '豫GQ3N07', duplicateCheckQueryId: q2.id, carOwnerName: 'x', carOwnerPhone: '13800001111', relation: '子女', garages: ['phase2'] }, office), /该车牌已有不兼容的登记/);
+  await assert.rejects(family.create({ houseId: 502, plate: '豫GQ3N07', duplicateCheckQueryId: q2.id, carOwnerName: 'x', carOwnerPhone: '13800001111', relation: '子女', garages: ['phase2'] }, office), /此车牌在系统中已存在，不能重复新增/);
 });
 
 test('办公室本地上传、要求补资料重新生成二维码、作废', async () => {
@@ -236,10 +236,10 @@ test('办公室本地上传、要求补资料重新生成二维码、作废', as
 test('车牌已是别户亲情车或住户车时禁止登记；查重过期必须重查', async () => {
   const other = setup([{ database: 'parking2', fields: { pPlate: '豫GZ9999', OwnerName: '228/9/101', CarBrand: '亲情车' } }]);
   const q = await other.check('豫GZ9999');
-  await assert.rejects(other.family.create({ houseId: 502, plate: '豫GZ9999', duplicateCheckQueryId: q.id, ownerFill: true, garages: ['phase2'] }, office), (error: Error) => { assert.match(error.message, /已有不兼容/); assert.doesNotMatch(error.message, /228|101|9\/101/); return true; });
+  await assert.rejects(other.family.create({ houseId: 502, plate: '豫GZ9999', duplicateCheckQueryId: q.id, ownerFill: true, garages: ['phase2'] }, office), (error: Error) => { assert.match(error.message, /在系统中已存在，不能重复新增/); assert.doesNotMatch(error.message, /228|101|9\/101/); return true; });
   const resident = setup([{ database: 'parking2', fields: { pPlate: '豫GZ9999', OwnerName: '228/6/502', CarBrand: '住户车' } }]);
   const q2 = await resident.check('豫GZ9999');
-  await assert.rejects(resident.family.create({ houseId: 502, plate: '豫GZ9999', duplicateCheckQueryId: q2.id, ownerFill: true, garages: ['phase2'] }, office), (error: Error) => { assert.match(error.message, /已有不兼容/); assert.doesNotMatch(error.message, /228|住户车/); return true; });
+  await assert.rejects(resident.family.create({ houseId: 502, plate: '豫GZ9999', duplicateCheckQueryId: q2.id, ownerFill: true, garages: ['phase2'] }, office), (error: Error) => { assert.match(error.message, /在系统中已存在，不能重复新增/); assert.doesNotMatch(error.message, /228|住户车/); return true; });
   const same = setup([{ database: 'parking2', fields: { pPlate: '豫GZ9999', OwnerName: '228/6/502', CarBrand: '亲情车' } }]);
   const q3 = await same.check('豫GZ9999');
   const renewed = await same.family.create({ houseId: 502, plate: '豫GZ9999', duplicateCheckQueryId: q3.id, ownerFill: true, garages: ['phase2'] }, office);
@@ -276,7 +276,7 @@ test('审批时查重已过期：先等新的只读查询，冲突时保持原�
   const refreshed = repos.query.rows[2];
   Object.assign(refreshed, { status: 'completed', completedAt: new Date(), rows: [{ database: 'parking2', fields: { pPlate: '豫GA1234', OwnerName: '228/9/101', CarBrand: '亲情车' } }] });
   const conflict = (await family.get(car.id, office)).lastError!;
-  assert.match(conflict, /已有不兼容/);
+  assert.match(conflict, /在系统中已存在，不能重复新增/);
   assert.doesNotMatch(conflict, /228|9\/101|亲情车/);
   assert.equal(operations.length, 0, '执行前查重出现冲突必须等待处理');
   refreshed.rows = [];

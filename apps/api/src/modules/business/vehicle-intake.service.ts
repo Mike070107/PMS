@@ -7,7 +7,7 @@ import { createHash, createHmac, randomBytes } from 'node:crypto';
 import * as QRCode from 'qrcode';
 import { Brackets, EntityManager, In, IsNull, Like, MoreThan, Raw, Repository } from 'typeorm';
 import { AuthUser } from '../../common/current-user.decorator';
-import { CANCELLED_PLATE_RELEASED, releaseConfirmedParkingIntakes, claimVehicleRegistration, releaseVehicleRegistration, lockVehicleRegistration, normalizedPlateSql, REVERSED_INTAKE_RELEASED } from '../../common/vehicle-registration-claim';
+import { VEHICLE_CLAIM_CONFLICT, CANCELLED_PLATE_RELEASED, releaseConfirmedParkingIntakes, claimVehicleRegistration, releaseVehicleRegistration, lockVehicleRegistration, normalizedPlateSql, REVERSED_INTAKE_RELEASED } from '../../common/vehicle-registration-claim';
 import { reviseVehicleMaterial } from '../../common/vehicle-registration-material';
 import { normalizeRegistrationTerm, type VehicleRegistrationTerm } from '../../common/vehicle-registration-term';
 import {
@@ -66,6 +66,15 @@ export interface ReviewIntakeInput {
   duplicateCheckQueryId?: number;
 }
 
+const DUPLICATE_NOTICE = '重复车牌待作废';
+const DUPLICATE_TIMEOUT = '本次重复登记将在1小时后自动作废。';
+function pendingDuplicate(row: VehicleIntake) {
+  const last = row.log?.slice().reverse().find(entry => entry.action === DUPLICATE_NOTICE);
+  return ['waiting', 'submitted', 'reupload'].includes(row.status) && !row.transactionId && !row.familyCarId &&
+    last?.duplicateVersion === (row.dataVersion ?? 0) && last.note && (!row.plate || normalizeFamilyPlate(row.plate) === last.note)
+    ? last : null;
+}
+
 /**
  * 车牌办理单（扫码自填）：
  * 收银台生成二维码 → 业主手机填车牌、车主电话、上传资料（可拍下二维码回家再填，1 小时内有效）
@@ -79,7 +88,7 @@ export class VehicleIntakeService {
   private inTransaction = false;
   private afterCommit?: Array<() => void>;
 
-  private async locked<T>(id: number, user: AuthUser, access: ResolvedAccess | undefined, work: (service: VehicleIntakeService) => Promise<T>): Promise<T> {
+  private async locked<T>(id: number, user: AuthUser, access: ResolvedAccess | undefined, work: (service: VehicleIntakeService) => Promise<T>, attemptedPlate?: string): Promise<T> {
     const afterCommit: Array<() => void> = [];
     const result = await this.repo.manager.transaction(async (manager) => {
       const repo = manager.getRepository(VehicleIntake);
@@ -90,10 +99,29 @@ export class VehicleIntakeService {
       const service: VehicleIntakeService = Object.assign(Object.create(this), {
         repo, txnRepo: manager.getRepository(BusinessTransaction), logRepo: manager.getRepository(BusinessLog), inTransaction: true, afterCommit,
       });
-      return work(service);
+      const run = async () => ({ ok: true as const, value: await work(service) });
+      if (attemptedPlate === undefined) return run();
+      await manager.query('SAVEPOINT intake_duplicate_check');
+      try { return await run(); }
+      catch (error) {
+        if (!(error instanceof BadRequestException) || !(error.message === VEHICLE_CLAIM_CONFLICT ||
+            error.message.startsWith('该车牌已有车辆档案，') || error.message.startsWith('该车牌已有登记，') ||
+            error.message === '该车牌已属于另一户，不能代登记或改绑')) throw error;
+        const plate = normalizeFamilyPlate(attemptedPlate || row.plate);
+        if (!isValidFamilyPlate(plate) || row.transactionId || row.familyCarId ||
+            !['waiting','submitted','reupload'].includes(row.status) || (row.plate && normalizeFamilyPlate(row.plate) !== plate)) throw error;
+        await manager.query('ROLLBACK TO SAVEPOINT intake_duplicate_check');
+        afterCommit.length = 0;
+        if (pendingDuplicate(row)?.note !== plate) {
+          row.log = [...row.log, { ...await this.entry(user, DUPLICATE_NOTICE, plate), duplicateVersion: row.dataVersion ?? 0 }];
+          await repo.save(row);
+        }
+        return { ok: false as const };
+      }
     });
     afterCommit.forEach((run) => run());
-    return result;
+    if (!result.ok) throw new BadRequestException(VEHICLE_CLAIM_CONFLICT + DUPLICATE_TIMEOUT);
+    return result.value;
   }
 
   /** Payment creation, audit and intake attachment must share this row lock and transaction. */
@@ -136,6 +164,35 @@ export class VehicleIntakeService {
       ) INSERT INTO expired_vehicle_intake_operations(tenant_id,operation_key,house_id,request_hash)
         SELECT tenant_id,operation_key,house_id,request_hash FROM removed ON CONFLICT DO NOTHING`,[keys]);
       await manager.query('DELETE FROM vehicle_intakes WHERE id = ANY($1::int[])',[keys]);
+    });
+  }
+
+  @Cron('*/1 * * * *')
+  async expireDuplicateIntakes() {
+    const rows: Array<{ id: number; tenant_id: number; plate: string }> = await this.repo.manager.query(
+      `SELECT id, tenant_id, marker->>'note' AS plate FROM vehicle_intakes
+       CROSS JOIN LATERAL (SELECT item AS marker FROM jsonb_array_elements(log) WITH ORDINALITY e(item, n)
+         WHERE item->>'action' = $1 ORDER BY n DESC LIMIT 1) pending
+       WHERE status IN ('waiting','submitted','reupload') AND transaction_id IS NULL AND family_car_id IS NULL
+       AND (plate = '' OR plate = marker->>'note') AND (marker->>'duplicateVersion')::int = data_version
+       AND (marker->>'at')::timestamptz <= CURRENT_TIMESTAMP - INTERVAL '1 hour'
+       ORDER BY id LIMIT 500`, [DUPLICATE_NOTICE]);
+    for (const row of rows) {
+      try { await this.voidDuplicate(row.id, row.plate, { id: 0, tenantId: row.tenant_id } as AuthUser, undefined, true); }
+      catch (error) { this.logger.warn(`重复登记 #${row.id} 定时处理失败：${error instanceof Error ? error.message : '未知错误'}`); }
+    }
+  }
+
+  async voidDuplicate(id: number, plate: string, user: AuthUser, access?: ResolvedAccess, timed = false) {
+    return this.locked(id, user, access, async service => {
+      const row = await service.load(id, user, access);
+      const marker = pendingDuplicate(row);
+      if (row.status === 'void') return service.view(row);
+      if (!marker || marker.note !== normalizeFamilyPlate(plate) || (timed && Date.parse(marker.at) + 3_600_000 > Date.now())) {
+        if (timed) return;
+        throw new BadRequestException('登记资料已变化，请刷新后核对');
+      }
+      return service.review(id, {decision:'void', note: marker.note + (timed ? ' 重复登记提示已满1小时' : ' 查询原车，作废本次重复登记')}, user, access);
     });
   }
 
@@ -425,7 +482,7 @@ export class VehicleIntakeService {
   }
 
   async prepareHomeUpload(id: number, input: Record<string, unknown>, user: AuthUser, access?: ResolvedAccess) {
-    if (!this.inTransaction) return this.locked(id, user, access, service => service.prepareHomeUpload(id, input, user, access));
+    if (!this.inTransaction) return this.locked(id, user, access, service => service.prepareHomeUpload(id, input, user, access), String(input?.plate || ''));
     const row = await this.load(id, user, access);
     await this.assertUnlinked(row);
     if (row.kind !== 'paid' || !['waiting','reupload'].includes(row.status)) throw new BadRequestException('仅待补资料的付费登记可先收款');
@@ -542,7 +599,7 @@ export class VehicleIntakeService {
       !row.officeConfirmedVersion && !row.registrationTerm && !row.files?.length && !row.materialHistory?.length &&
       !row.garages?.length && !Object.keys(row.garageNumbers ?? {}).length &&
       row.vehicleClass === (row.kind === 'paid' ? this.cls(undefined) : '') &&
-      row.log?.length === 1 && ['生成新办车牌扫码登记', '生成亲情车扫码登记'].includes(row.log[0].action);
+      row.log?.filter(entry => entry.action !== DUPLICATE_NOTICE).length === 1 && ['生成新办车牌扫码登记', '生成亲情车扫码登记'].includes(row.log[0].action);
   }
 
   async resumeOriginal(id: number, originalId: number, plate: string, user: AuthUser, access?: ResolvedAccess): Promise<{ id: number }> {
@@ -566,7 +623,7 @@ export class VehicleIntakeService {
   }
 
   async review(id: number, input: ReviewIntakeInput, user: AuthUser, access?: ResolvedAccess) {
-    if (!this.inTransaction) return this.locked(id, user, access, (service) => service.review(id, input, user, access));
+    if (!this.inTransaction) return this.locked(id, user, access, (service) => service.review(id, input, user, access), input?.decision === 'approve' ? input.plate ?? '' : undefined);
     const row = await this.load(id, user, access);
     if (!['approve', 'reupload', 'void'].includes(input?.decision)) throw new BadRequestException('审核决定无效');
     if (input.expectedVersion !== undefined && input.expectedVersion !== (row.dataVersion ?? 0)) throw new BadRequestException('登记资料已更新，请刷新后重新审核');
@@ -691,7 +748,7 @@ export class VehicleIntakeService {
 
   /** Authenticated office input. Never impersonates the bearer-token owner endpoint. */
   async saveOffice(id: number, input: OfficeIntakeInput, files: Express.Multer.File[] | undefined, user: AuthUser, access?: ResolvedAccess) {
-    if (!this.inTransaction) return this.locked(id, user, access, service => service.saveOffice(id, input, files, user, access));
+    if (!this.inTransaction) return this.locked(id, user, access, service => service.saveOffice(id, input, files, user, access), input?.plate ?? '');
     const row = await this.load(id, user, access);
     if (!input || !/^[A-Za-z0-9_-]{16,100}$/.test(input.operationKey || '')) throw new BadRequestException('请提供办公室保存操作编号');
     if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 0 || typeof input.confirm !== 'boolean') throw new BadRequestException('资料版本或确认状态无效，请刷新登记');
@@ -895,7 +952,7 @@ export class VehicleIntakeService {
 
   /** 工作人员代填复用同一登记单与校验，不创建车辆、不创建收款流水。 */
   async staffSubmit(id: number, body: Record<string, unknown>, user: AuthUser, access?: ResolvedAccess) {
-    if (!this.inTransaction) return this.locked(id, user, access, s => s.staffSubmit(id, body, user, access));
+    if (!this.inTransaction) return this.locked(id, user, access, s => s.staffSubmit(id, body, user, access), String(body?.plate || ''));
     const row = await this.load(id, user, access);
     await this.assertUnlinked(row);
     if (this.isHomeUpload(row)) throw new BadRequestException('已选择住户回家补交，请使用本次二维码填写上传');
@@ -1058,7 +1115,7 @@ export class VehicleIntakeService {
     const txn = row.transactionId ? await this.txnRepo.findOne({ where: { id: row.transactionId, tenantId: row.tenantId } }) : null;
     const now = Date.now();
     return {
-      untouchedDraft: this.isUntouchedDraft(row), canConfigureApproved: this.canConfigureApproved(row), canReleaseReversed: this.canReleaseReversed(row, txn), homeUpload: this.isHomeUpload(row), id: row.id, kind: row.kind, status: row.status, houseId: row.houseId, shopBuildingId: row.shopBuildingId ?? null, communityId: row.communityId, houseLabel: row.houseLabel,
+      duplicatePlate: pendingDuplicate(row)?.note ?? null, untouchedDraft: this.isUntouchedDraft(row), canConfigureApproved: this.canConfigureApproved(row), canReleaseReversed: this.canReleaseReversed(row, txn), homeUpload: this.isHomeUpload(row), id: row.id, kind: row.kind, status: row.status, houseId: row.houseId, shopBuildingId: row.shopBuildingId ?? null, communityId: row.communityId, houseLabel: row.houseLabel,
       ownerName: row.ownerName, ownerPhone: row.ownerPhone,
       plate: row.plate, contactName: row.contactName, contactPhone: row.contactPhone, relation: row.relation, vehicleClass: row.vehicleClass,
       garages: row.garages, garageNumbers: row.garageNumbers,

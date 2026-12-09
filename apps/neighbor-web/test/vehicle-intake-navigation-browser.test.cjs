@@ -521,11 +521,12 @@ for (const width of [1920, 390]) test('旧库下载状态与注销操作位置 '
   try {
     await page.goto(f.origin + '/vehicles');
     const search = page.locator('.hsearch input');
-    for (const [term, state, expected] of [['6407', 0, '旧库下载正常'], ['6408', '1', '旧库待下载'], ['6409', null, '旧库下载状态未知']]) {
+    for (const [term, state, expected] of [['6407', 0, '旧库下载正常'], ['6408', '1', '旧库待下载'], ['6409', null, '旧库下载状态未知'], ['6410', 1, '通道已标记下载']]) {
       await page.evaluate(([term, state]) => {
-        window.__queryResults = { [term]: { rows: [{ database: 'parking2', fields: { P_plate: '沪AEH' + term, Car_Zt: state, P_Effective: '000000001010101010101', P_Download: '0'.repeat(21) } }] } };
+        window.__queryResults = { [term]: { rows: [{ database: 'parking2', fields: { P_plate: '沪AEH' + term, Car_Zt: state, P_Effective: '000000001010101010101', P_Download: term === '6410' ? '000000001010101010101' : '0'.repeat(21) } }] } };
       }, [term, state]);
       await search.fill(term); await search.press('Enter');
+      await page.getByText('展开', {exact:true}).first().click();
       await page.locator('.veh-garages').getByText('已授权 · ' + expected, {exact:true}).first().waitFor();
       assert.equal(await page.locator('.veh-garages').getByText('已授权 · ' + expected, {exact:true}).count(), 2);
     }

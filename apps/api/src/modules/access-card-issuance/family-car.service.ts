@@ -565,7 +565,7 @@ export class FamilyCarService {
     const checkAge = Date.now() - new Date(check.completedAt).getTime();
     if (!Number.isFinite(checkAge) || checkAge < 0 || checkAge > 5 * 60_000) throw new BadRequestException('车牌查重结果时间无效或已超过 5 分钟，请重新查重');
     const outcome = classifyPlateCheck(check.rows, plate, house.roomKey);
-    if (outcome.mode === 'conflict') throw new BadRequestException('该车牌已有不兼容的登记，请联系有权限的管理人员核对');
+    if (outcome.mode === 'conflict') throw new BadRequestException(VEHICLE_CLAIM_CONFLICT);
 
     let car = await this.repo.save(this.repo.create({
       tenantId,
@@ -971,7 +971,7 @@ export class FamilyCarService {
     }
     if (normalizeFamilyPlate(check.term) !== car.plate) throw new BadRequestException('执行查重结果与当前车牌不一致');
     const outcome = classifyPlateCheck(check.rows, car.plate, roomKey(car.lane, car.buildingNo, car.roomNo));
-    if (outcome.mode === 'conflict') { await this.setError(car, '该车牌已有不兼容的登记，请联系有权限的管理人员核对'); return false; }
+    if (outcome.mode === 'conflict') { await this.setError(car, VEHICLE_CLAIM_CONFLICT); return false; }
     car.mode = outcome.mode;
     car.lastError = null;
     await this.repo.save(car);

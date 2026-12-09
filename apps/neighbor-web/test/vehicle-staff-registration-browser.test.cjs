@@ -215,6 +215,17 @@ test('family choice keeps conversion safeguards and local submission needs no at
     assert.equal(await p.evaluate(() => window.__current().relation), '父母');
     assert.equal(await p.evaluate(() => window.__current().ownerPhone), '13900000000');
     await screenshot(p, 'family-no-attachment-375.png');
+    await p.evaluate(() => { window.__existingPlate = true; });
+    await button(p, '提交经理审核').click();
+    await p.getByText('车牌沪A12345在系统中已存在，不能重复新增。', {exact:true}).waitFor();
+    const lookup = p.getByRole('link', {name:'去车辆管理查询沪A12345'});
+    const popup = p.waitForEvent('popup');
+    await lookup.click();
+    const lookupPage = await popup;
+    await lookupPage.waitForURL(url => url.pathname === '/vehicles' && url.searchParams.get('plate') === '沪A12345');
+    await lookupPage.close();
+    await p.waitForFunction(() => window.__current().status === 'void');
+    assert.equal(await p.evaluate(() => window.__calls.filter(c => c.url === '/vehicle-intakes/71/void-duplicate' && c.data.plate === '沪A12345').length), 1);
   } finally { await f.close(); }
 });
 

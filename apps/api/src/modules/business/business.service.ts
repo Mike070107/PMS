@@ -809,19 +809,25 @@ export class BusinessService {
     if (!access || dto.ownerId != null || dto.vehicleId != null || !/^[\u4e00-\u9fff][A-Z][A-Z0-9]{5,6}$/.test(plate))
       throw new BadRequestException('请按完整车牌查询现场车辆后办理');
     const systems = dto.parkingSystems ?? [];
-    const queryId = systems[0]?.queryId;
-    if (!queryId || dto.expectedAmountCents == null ||
-        systems.some(sys => sys.kind !== 'local' || !sys.database || sys.queryId !== queryId) ||
-        new Set(systems.map(sys => sys.database)).size !== systems.length)
+    const locals = systems.filter(sys => sys.kind === 'local');
+    const clouds = systems.filter(sys => sys.kind === 'deliyun');
+    const queryId = locals[0]?.queryId ?? clouds[0]?.queryId;
+    if (!queryId || dto.expectedAmountCents == null || clouds.length > 1 ||
+        clouds.some(sys => sys.park !== '枫桦景苑' || sys.queryId != null && sys.queryId !== queryId) ||
+        locals.some(sys => !sys.database || sys.queryId !== queryId) ||
+        new Set(locals.map(sys => sys.database)).size !== locals.length)
       throw new BadRequestException('请重新查询车牌，并选择要续期的现场停车库');
     const query = await manager.getRepository(ParkingQuery).findOneBy({
       id: queryId, tenantId, queryKind: 'vehicle', status: 'completed', createdBy: user.id, term: plate,
     });
     if (!query?.completedAt) throw new BadRequestException('现场车辆查询不可用，请重新查询车牌');
     const rule = await this.findRule(tenantId, dto.ruleId, dto.serviceType);
-    const allowedNames = PARKING_TARGETS.filter(target => target.system === 'local' && target.database === systems[0].database)
+    const matchedDatabases = query.rows.filter(row => parkingPlateFromFields(row.fields) === plate).map(row => row.database);
+    const evidenceDb = locals[0]?.database ?? matchedDatabases.find(db => db === 'parking1' || db === 'parking2');
+    if (!evidenceDb) throw new BadRequestException('缺少现场同牌记录，请重新查询');
+    const allowedNames = PARKING_TARGETS.filter(target => target.system === 'local' && target.database === evidenceDb)
       .flatMap(target => target.communities);
-    const phase = systems.some(sys => sys.database === 'parking1') ? '一期' : '二期';
+    const phase = (locals.length ? locals.some(sys => sys.database === 'parking1') : evidenceDb === 'parking1') ? '一期' : '二期';
     const communities = (await this.communityRepo.findBy({ tenantId, name: In([...new Set(allowedNames)]) }));
     const scope = scopeCommunityIds(access);
     const permitted = communities.filter(community => !scope || scope.includes(community.id));
@@ -829,7 +835,7 @@ export class BusinessService {
       : permitted.length === 1 ? permitted : permitted.filter(community => community.name.endsWith(phase));
     if (choices.length !== 1) throw new ForbiddenException('当前收费规则或现场停车库不在可办理的小区范围');
     const selectedKeys = new Set<string>();
-    const selected = systems.map(sys => {
+    const selected: NonNullable<CompleteBusinessDto['parkingSystems']> = locals.map(sys => {
       const rows = query.rows.filter(row => row.database === sys.database && parkingPlateFromFields(row.fields) === plate);
       if (rows.length !== 1 || parkingExactFieldValue(rows[0].fields, ['P_id']) !== sys.sourceRecordId ||
           !/^[1-9]\d*$/.test(sys.sourceRecordId || ''))
@@ -848,6 +854,16 @@ export class BusinessService {
       available.forEach(key => selectedKeys.add(key));
       return { ...sys, label: target.short ?? target.label, previousEndDate };
     });
+    if (clouds.length) {
+      const civil = targetsForCommunity(choices[0].name).find(t => t.key === 'deliyun:枫桦景苑');
+      if (!civil) throw new ForbiddenException('人防车库不在本次收费范围');
+      const found = await this.deliyun.findVehiclesByPlate(plate, civil.deliyunPark);
+      const hits = found.rows.filter(row => normPlate(row.plate) === plate);
+      if (hits.length !== 1 || !hits[0].civilDefenseAuthorized || !hits[0].endDate)
+        throw new BadRequestException('人防车牌授权或有效期未能核实，请重新查询');
+      selectedKeys.add(civil.key);
+      selected.push({kind:'deliyun', park:civil.deliyunPark, label:civil.short ?? civil.label, targetKey:civil.key, previousEndDate:hits[0].endDate.slice(0,10)});
+    }
     const config = rule.config as ParkingRuleConfig | null;
     const ruleTargets = config?.parkingTargets ?? (config?.parkingTarget ? [config.parkingTarget] : []);
     if (ruleTargets.length && !ruleTargets.some(key => selectedKeys.has(key)))

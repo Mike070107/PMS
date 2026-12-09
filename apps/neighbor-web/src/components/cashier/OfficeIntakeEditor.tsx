@@ -87,7 +87,7 @@ export default function OfficeIntakeEditor({ intake, onSaved }: { intake: Intake
     } catch (error) {
       if (mounted.current) {
         const message = error instanceof Error ? error.message : '保存失败，请重试；已填写内容和选择的资料都还在';
-        setExistingPlate(intake.kind === 'paid' && isExistingPlateMessage(message) ? plate.trim() : '');
+        setExistingPlate(isExistingPlateMessage(message) ? plate.trim().toUpperCase() : '');
         setErr(message);
       }
     } finally {
@@ -147,7 +147,7 @@ export default function OfficeIntakeEditor({ intake, onSaved }: { intake: Intake
         <button type="button" className="btn g sm" disabled={!!busy} onClick={reset}>恢复已保存内容</button>
         <span className="muted">{keep.length + picks.length} 份资料</span>
       </div>
-      {err && existingPlate && isExistingPlateMessage(err) ? <ExistingPlateNotice key={existingPlate} plate={existingPlate} intake={intake} message={err} />
+      {err && existingPlate && isExistingPlateMessage(err) ? <ExistingPlateNotice key={existingPlate} plate={existingPlate} intake={intake} message={err} onVoided={row => { setExistingPlate(''); setErr(''); onSaved(row); }} />
         : err ? <div className="note2" role="alert" style={{ color: 'var(--dang)', marginTop: 8 }}><Icon name="alert" />{err}</div> : null}
       {ok ? <div className="note2" role="status" style={{ marginTop: 8 }}><Icon name="check" />{ok}</div> : null}
     </div> : null}

@@ -29,6 +29,7 @@ export interface VehicleIntakeFile {
 }
 
 export interface VehicleIntakeLog {
+  duplicateVersion?: number;
   /** Server-authenticated staff submission only; public submissions never set this. */
   attachmentsOptional?: boolean;
   at: string;

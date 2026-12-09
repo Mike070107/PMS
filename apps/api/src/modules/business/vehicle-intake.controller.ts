@@ -105,6 +105,12 @@ export class VehicleIntakeController {
     return this.service.setGarages(id, body?.garages, body?.garageNumbers, user, access);
   }
 
+  @Post(':id/void-duplicate')
+  @RequirePermission([...VIEW, ...MANAGER_REVIEW], 'edit')
+  voidDuplicate(@Param('id', ParseIntPipe) id: number, @Body('plate') plate: string, @CurrentUser() user: AuthUser, @CurrentAccess() access: ResolvedAccess) {
+    return this.service.voidDuplicate(id, String(plate || ''), user, access);
+  }
+
   @Post(':id/release-reversed')
   @RequirePermission('business', 'edit')
   releaseReversed(@Param('id', ParseIntPipe) id: number, @Body() body: { parkingChecked?: boolean }, @CurrentUser() user: AuthUser, @CurrentAccess() access: ResolvedAccess) {

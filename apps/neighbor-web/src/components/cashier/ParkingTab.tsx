@@ -34,7 +34,7 @@ export interface ParkTarget { key: string; label: string; short?: string; system
 export interface ParkHouse { id: number | null; shopBuildingId?: number; communityId: number | null; lane?: string | null; buildingNo: string; roomNo: string; communityName?: string | null; owner?: { id: number | null; name?: string | null; phone?: string | null } | null }
 export type SystemRef =
   | { kind: 'local'; database: 'parking1' | 'parking2'; sourceRecordId: string; previousEndDate: string | null; label: string; queryId?: number; targetKey?: string }
-  | { kind: 'deliyun'; park: string; label: string };
+  | { kind: 'deliyun'; park: string; label: string; queryId?: number };
 interface RecordedPayment {
   txnNo: string; paidAt: string; amountCents: number; startDate: string | null; endDate: string | null;
 }
@@ -184,9 +184,25 @@ export default function ParkingTab({ house, rules, onCart, initialPlate, selecte
     setLookupDone(false);
     setHh(null); setHhErr(''); setLocal({ state: 'idle', rows: [] }); setPlateRows([]); setPicked([]); setCarts({}); onCart([], false);
     // 德立云（household-parking）可能十几秒；本地旧库查询不依赖它，先发出去，谁先回谁先显示
-    const household = house.id == null ? Promise.resolve(undefined) : request<Household>({ url: '/business/household-parking', query: { houseId: house.id }, timeout: 40000 })
-      .then((r) => { if (alive) setHh(r); return r; })
-      .catch((e) => { if (alive) setHhErr(e instanceof Error ? e.message : '查询失败'); });
+    const household = (async () => {
+      const data = house.id == null ? undefined : await request<Household>({ url: '/business/household-parking', query: { houseId: house.id }, timeout: 40000 });
+      if (!alive) return;
+      const civilTarget = data?.targets.find(t => t.key === PAID_GARAGE_KEYS.civil);
+      if (renewalOnly && initialPlate && (plateOnly || civilTarget)) {
+        const found = await accessCardIssuance.deliyunVehiclesByPlate(initialPlate);
+        if (!alive) return;
+        const exact = found.rows.filter(row => normPlate(row.plate) === normPlate(initialPlate));
+        if (exact.length > 1) throw new Error('人防同牌记录不唯一，请核对后再续期');
+        const base = data ?? {room:'', roomTerm:null, targets:[], localDatabases:['parking1','parking2'], deliyun:[]};
+        const combined = { ...base, deliyun: [...base.deliyun.filter(d => d.targetKey !== PAID_GARAGE_KEYS.civil),
+          {targetKey:PAID_GARAGE_KEYS.civil, label:'二期人防车库', park:'枫桦景苑', ok:true, error:null,
+            rows:exact.filter(row => row.civilDefenseAuthorized)}] };
+        setHh(combined);
+        return combined;
+      }
+      if (data) setHh(data);
+      return data;
+    })().catch(e => { if (alive) setHhErr(e instanceof Error ? e.message : '查询失败'); });
     void (async () => {
       {
         setLocal({ state: 'loading', rows: [] });
@@ -333,7 +349,7 @@ export default function ParkingTab({ house, rules, onCart, initialPlate, selecte
           key: `deliyun:${d.park}:${r.id}`, system: 'deliyun', label: d.label, targetKey: d.targetKey,
           // 枫桦景苑人防接口将车位号保存在 cardNo，新办回读也校验此字段。
           spaceChoices, propertySpace: civil ? space : null, space, spaceFromNote: false, endDate: day(r.endDate), garages: r.garageNames || [],
-          ref: { kind: 'deliyun', park: d.park, label: d.label },
+          ref: { kind: 'deliyun', park: d.park, label: d.label, ...(plateOnly ? {queryId: (plateRows.find(row => normPlate(field(row.fields, /^p_plate$/i) || '') === normPlate(r.plate)) as {queryId?:number} | undefined)?.queryId} : {}) },
         });
       }
     }
@@ -377,9 +393,9 @@ export default function ParkingTab({ house, rules, onCart, initialPlate, selecte
   useEffect(() => {
     const keys = [...(focusedIntake ? [] : picked), ...chargeKeys];
     const items = keys.map((pl) => carts[pl]).filter((c): c is ParkingCart => !!c);
-    onCart(items, keys.length > 0 && items.length === keys.length && (!picked.length || local.state === 'done' || local.state === 'partial'));
+    onCart(items, (!renewalOnly || !!hh && !hhErr) && keys.length > 0 && items.length === keys.length && (!picked.length || local.state === 'done' || local.state === 'partial'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [picked, carts, chargeKeys.join(','), focusedIntake?.id, local.state]);
+  }, [picked, carts, chargeKeys.join(','), focusedIntake?.id, local.state, renewalOnly, hh, hhErr]);
   const updateIntake = useCallback((x: Intake) => { setIntakes((l) => l.map((i) => (i.id === x.id ? x : i))); onIntakeChange?.(x); }, [onIntakeChange]);
   const dropIntake = useCallback((id: number) => { setIntakes((l) => l.filter((i) => i.id !== id)); setCart(`新办#${id}`, null); }, [setCart]);
   const pickedCars = cars.filter((c) => c.lots.length && picked.includes(c.plate));
@@ -389,7 +405,7 @@ export default function ParkingTab({ house, rules, onCart, initialPlate, selecte
   /* ───── 渲染 ───── */
   const deliyunFails = hh?.deliyun.filter((d) => !d.ok) ?? [];
   const loadingAny = (!plateOnly && !hh) || local.state === 'loading';
-  const noSystem = hh && !hh.targets.length;
+  const noSystem = !plateOnly && hh && !hh.targets.length;
 
   return (
     <div className="parking-household" style={{ marginTop: 16 }}>
@@ -454,7 +470,7 @@ export default function ParkingTab({ house, rules, onCart, initialPlate, selecte
       {pickedCars.length ? (
         <div style={{ marginTop: 12, display: 'grid', gap: 10 }}>
           {pickedCars.map((c) => <div key={c.plate}>
-            <CarRenewal car={c} rules={rules} house={house} onCart={setCart} collectionDate={collectionDate} onRemove={() => toggle(c.plate)} vehicleClass={draftClasses[c.plate] ?? tags[c.plate] ?? ''} onClass={async v => setDraftClasses(t => ({ ...t, [c.plate]: v }))} />
+            <CarRenewal car={c} allowCart={!renewalOnly || (!!hh && !hhErr && lookupDone)} rules={rules} house={house} onCart={setCart} collectionDate={collectionDate} onRemove={() => toggle(c.plate)} vehicleClass={draftClasses[c.plate] ?? tags[c.plate] ?? ''} onClass={async v => setDraftClasses(t => ({ ...t, [c.plate]: v }))} />
             {((!renewalOnly && hh) || plateOnly) && local.state === 'done' && <CashierVehicleActions car={c} onChanged={() => {
               onCart([], false);
               setCarts({});

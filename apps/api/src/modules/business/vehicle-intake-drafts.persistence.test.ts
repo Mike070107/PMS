@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import { UnsubmittedVehicleDraftExpiry1797000000000 } from '../../migrations/1797000000000-UnsubmittedVehicleDraftExpiry';
 import { VehicleRegistrationClaims1796500000000 } from '../../migrations/1796500000000-VehicleRegistrationClaims';
 import 'reflect-metadata';
@@ -244,6 +245,36 @@ test('QR draft operations: transactional reuse, replay, expiry, history, isolati
     assert.deepEqual(await resume(), { id: shop.id });
     assert.equal((await service.get(blank.id, user)).status, 'void');
     assert.equal((await service.get(shop.id, user)).status, 'approved');
+    // The failed registration writes are rolled back; the duplicate notice commits separately within the row lock.
+    const collision = Object.assign(Object.create(service), {
+      assertNewPlate: async () => { throw new BadRequestException('该车牌已有登记，请核对原登记及收款流水，不可重复新办'); }
+    }) as VehicleIntakeService;
+    for (const timed of [false, true]) {
+      const duplicate = await service.create({ ...shopInput, anotherVehicle:true, operationKey:key(timed ? 427 : 426) }, user);
+      const attempt = () => collision.prepareHomeUpload(duplicate.id, {plate:'沪A12345', formBase:shopInput.formBase}, user);
+      await assert.rejects(attempt(), /1小时后自动作废/);
+      await assert.rejects(attempt(), /1小时后自动作废/);
+      const marked = await service.get(duplicate.id,user);
+      assert.equal(marked.duplicatePlate,'沪A12345');
+      assert.equal(marked.log.filter(e=>e.action === '重复车牌待作废').length,1);
+      await service.expireDuplicateIntakes();
+      assert.equal((await service.get(duplicate.id,user)).status,'waiting');
+      await assert.rejects(service.voidDuplicate(duplicate.id,'沪A99999',user), /已变化/);
+      await db.query('UPDATE vehicle_intakes SET data_version=data_version+1 WHERE id=$1',[duplicate.id]);
+      await assert.rejects(service.voidDuplicate(duplicate.id,'沪A12345',user), /已变化/);
+      await db.query('UPDATE vehicle_intakes SET data_version=data_version-1,transaction_id=42 WHERE id=$1',[duplicate.id]);
+      await assert.rejects(service.voidDuplicate(duplicate.id,'沪A12345',user), /已变化/);
+      await db.query('UPDATE vehicle_intakes SET transaction_id=NULL WHERE id=$1',[duplicate.id]);
+      if (timed) {
+        await db.query("UPDATE vehicle_intakes SET log=jsonb_set(log,'{-1,at}',to_jsonb((now()-interval '61 minutes')::text)) WHERE id=$1",[duplicate.id]);
+        await service.expireDuplicateIntakes();
+      } else {
+        await service.voidDuplicate(duplicate.id,'沪A12345',user);
+        await service.voidDuplicate(duplicate.id,'沪A12345',user);
+      }
+      assert.equal((await service.get(duplicate.id,user)).status,'void');
+      assert.equal((await service.get(shop.id,user)).status,'approved');
+    }
     const cashier = Object.assign(Object.create(service), { txnRepo: { findOne: async () => null } }) as VehicleIntakeService;
     await assert.rejects(cashier.claimForPayment(shop.id, undefined, user, undefined, undefined, 22), /原登记不一致/);
     await assert.rejects(cashier.claimForPayment(shop.id, 5, user, undefined, undefined, 21), /原登记不一致/);

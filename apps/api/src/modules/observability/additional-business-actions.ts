@@ -22,6 +22,7 @@ const TEMPLATES: ReadonlyArray<readonly [string, string, string, string, string]
   ["POST", "/vehicle-intakes/:id/staff-submit", "post_vehicle_intakes_id_staff_submit", "工作人员代填车辆登记", "车辆管理"],
   ["POST", "/vehicle-intakes/:id/files", "post_vehicle_intakes_id_files", "更新车辆登记附件", "车辆管理"],
   ["POST", "/vehicle-intakes/:id/kind", "post_vehicle_intakes_id_kind", "变更车辆登记类型", "车辆管理"],
+  ["POST", "/vehicle-intakes/:id/void-duplicate", "post_vehicle_intakes_id_void_duplicate", "作废重复车辆登记", "车辆管理"],
   ["POST", "/vehicle-intakes/:id/resume-original/:originalId", "post_vehicle_intakes_id_resume_original_id", "恢复原车辆登记", "车辆管理"],
   ["PUT", "/fees/baiwang/account", "put_fees_baiwang_account", "更新百旺开票账户", "收费"],
   ["POST", "/fees/baiwang/cashier/:id/preview", "post_fees_baiwang_cashier_id_preview", "预览收银开票资料", "收费"],

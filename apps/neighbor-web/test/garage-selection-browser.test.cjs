@@ -14,6 +14,9 @@ test('real authorization entry and registration share mandatory isolated parking
  const state=()=>page.evaluate(()=>structuredClone(window.__garage));const shot=async name=>{await page.waitForFunction(()=>[...document.querySelectorAll('.ant-modal')].filter(e=>e.offsetParent!==null).every(e=>!/zoom-(appear|enter)/.test(e.className)));return page.screenshot({path:path.join(out,`${name}.png`),fullPage:true,animations:'disabled'});};
  async function open(entry='adjust',scenario='success',width=1440){await page.setViewportSize({width,height:1000});await page.goto(`${origin}/?entry=${entry}&scenario=${scenario}`);if(entry==='adjust'){await page.locator('.hsearch input').first().fill('沪ATEST01');await page.getByRole('button',{name:'查询',exact:true}).click();await page.getByText('展开',{exact:true}).first().click();await page.locator('.veh-card').first().getByRole('button',{name:'调整车库授权',exact:true}).click();await page.getByRole('button',{name:'保存车库授权',exact:true}).waitFor();}else await page.locator('.np-garage-option').first().waitFor();}
 
+ await page.goto(origin + '/vehicles?plate=' + encodeURIComponent('沪ATEST01'));
+ await page.locator('.veh-card').first().waitFor();
+ assert.equal(await page.locator('.hsearch input').first().inputValue(),'沪ATEST01');
  for (const [field,width] of [['Owner__owner_Name',1440],['Owner__owner_Add',375]]) {
    await page.setViewportSize({width,height:800}); await page.goto(origin);
    await page.evaluate(field => {
@@ -31,6 +34,17 @@ test('real authorization entry and registration share mandatory isolated parking
  }
  const box=label=>page.getByRole('checkbox',{name:new RegExp(label)}).last();
  async function pick(label,no){await box(label).click();const modal=page.locator('.ant-modal-content');await modal.waitFor();assert.equal(await modal.getByRole('button',{name:'确认车位'}).isDisabled(),true);if(no.startsWith('A')){assert.equal(await modal.getByRole('radio',{name:'R-012',exact:true}).count(),0);assert.equal(await modal.getByRole('radio',{name:/A-099/}).isDisabled(),true);}else assert.equal(await modal.getByRole('radio',{name:'A-021',exact:true}).count(),0);await modal.getByRole('radio',{name:no,exact:true}).check();await modal.getByRole('button',{name:'确认车位'}).click();await modal.waitFor({state:'hidden'});assert.equal(await box(label).isChecked(),true);assert.equal(await box('二期地面').isChecked(),true);}
+ await open('adjust','differentRooms',375);
+ await page.getByRole('button',{name:'保存车库授权'}).click();
+ await page.getByText('请选择要统一使用的房号',{exact:true}).waitFor();
+ assert.equal((await state()).tasks.length,0);
+ await page.getByLabel('勾选车库统一使用的房号').selectOption('parking1');
+ await page.getByRole('button',{name:'保存车库授权'}).click();
+ await page.waitForFunction(()=>window.__garage.tasks.some(t=>t.kind==='update_garages'));
+ const selectedTask=(await state()).tasks.find(t=>t.kind==='update_garages');
+ assert.equal(selectedTask.database,'parking1');
+ assert.equal(selectedTask.payload.ownerRoom,'198/27/201');
+ assert.equal(selectedTask.payload.ownerAddress,'198/27/201');
  for (const scenario of ['keepCivil','removeAll']) {
    await open('adjust',scenario);
    await box('一期地面').uncheck();

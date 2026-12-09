@@ -7,7 +7,7 @@ export const targets = [
 export const seed: any = { id: 71, untouchedDraft: true, kind: 'paid', status: 'waiting', houseId: 5, communityId: 3, houseLabel: '枫桦景苑二期/228弄3号502', ownerName: '合成业主', ownerPhone: '13900000000', plate: '', contactName: '', contactPhone: '', relation: '', vehicleClass: '住户车-1', garages: [], garageNumbers: {}, expiresAt: '2099-11-11T23:59:00+08:00', qrValid: true, submittedAt: null, openedAt: null, reviewedAt: null, reviewNote: '', files: [], transaction: null, familyCarId: null, createdAt: '2026-11-17T08:00:00+08:00', qr: { url: 'https://mock.invalid/fixture-only', dataUrl: '/sample.png' }, log: [] };
 let current = structuredClone(seed);
 w.__calls = []; w.__current = () => structuredClone(current); w.__failGarage = false; w.__failReview = false; w.__holdSubmit = false;
-export const accessCardIssuance = {};
+export const accessCardIssuance = { createParkingQuery: async () => ({ id: 14, status: 'completed' }) };
 export const address = {};
 export async function request(o: any): Promise<any> {
   w.__calls.push(structuredClone(o)); const d = o.data || {};
@@ -34,7 +34,9 @@ export async function request(o: any): Promise<any> {
     if (w.__failGarage) throw Error('合成：授权保存失败，输入已保留');
     current = { ...current, ...d };
   }
+  if (o.url.endsWith('/void-duplicate')) current = { ...current, status: 'void' };
   if (o.url.endsWith('/review')) {
+    if (w.__existingPlate) throw Error('此车牌在系统中已存在，不能重复新增。本次重复登记将在1小时后自动作废。');
     if (w.__failReview) throw Error('合成：车位已关联其他车辆或房号，不能抢占');
     current = { ...current, ...d, status: 'approved', reviewedAt: '2026-11-17T09:01:00+08:00', log: [...current.log, { at: '2026-11-17T09:01:00+08:00', userId: 1, userName: '合成工作人员', action: '关联车位档案', note: 'main/B12' }] };
   }

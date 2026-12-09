@@ -7,10 +7,16 @@ import { Sheet, toast } from '@/components/ui';
 import Icon from '@/components/Icon';
 import HousePicker, { type PickedHouse } from '@/components/HousePicker';
 import { useAddressTree } from '@/lib/address-tree';
+import { parkingRoomAddress } from '@pms/shared-types';
 import { field, GARAGES, garageState } from '@/lib/parking-fields';
 import { propertyCarBillingClass, readPlateBillingClass } from './propertyCarBilling';
 import { can } from '@/lib/perm';
 import { freshParkingQuery, freshRows, runOnTargets, pidOf, ymd, createIdempotencyKey, dbShort } from '@/lib/parking-ops';
+
+function legacyRoom(row: ParkingQueryRow) {
+  const room = field(row.fields, 'room', true);
+  return parkingRoomAddress(room, row.database)?.key || room;
+}
 
 type CloudState = 'loading' | DeliyunVehicle | null | undefined;
 
@@ -127,11 +133,19 @@ export function GaragesSheet({ plate, rows, cloud, onClose, onDone }: OpProps) {
   const [log, setLog] = useState<string[]>([]);
   const [err, setErr] = useState('');
 
-  const source = targets.find(t => t.database === 'parking2' && (sel.has('phase2') || sel.has('main'))) || targets.find(t => t.database === 'parking1') || targets[0];
-  const house = source?.pmsMatch?.house;
-  const pmsRoom = house && [house.lane, house.buildingNo, house.roomNo].every(value => /^\d+$/.test(String(value)))
-    ? [house.lane, Number(house.buildingNo), Number(house.roomNo)].join('/') : '';
-  const ownerRoom = pmsRoom || field(source?.fields, 'room', true) || '';
+  const [chosenDatabase, setChosenDatabase] = useState('');
+  const profiles = targets.map(row => {
+    const house = row.pmsMatch?.house;
+    const room = house && [house.lane, house.buildingNo, house.roomNo].every(value => /^\d+$/.test(String(value)))
+      ? [house.lane, Number(house.buildingNo), Number(house.roomNo)].join('/')
+      : legacyRoom(row);
+    return { row, room };
+  });
+  const roomConflict = new Set(profiles.map(p => p.room).filter(Boolean)).size > 1;
+  const profile = roomConflict ? profiles.find(p => p.row.database === chosenDatabase)
+    : profiles.find(p => p.room && p.row.database === 'parking2' && (sel.has('phase2') || sel.has('main'))) || profiles.find(p => p.room);
+  const source = profile?.row;
+  const ownerRoom = profile?.room || '';
   const oldDbSel = [...sel].filter((k) => k !== 'civil');
   const prevOldDb = GARAGES.filter((g) => g.key !== 'civil' && garageState(rows, g).authorized).map((g) => g.key);
   const toggle = (k: string) => {
@@ -148,7 +162,7 @@ export function GaragesSheet({ plate, rows, cloud, onClose, onDone }: OpProps) {
     if (space.garage === 'civil') civilTouched.current = true;
     setSel(new Set(next)); setNums(n => ({ ...n, [space.garage]: space.spaceNo })); setSpaceGarage(null);
   };
-  const keepCivil = oldDbSel.length === 0 && sel.has('civil') && civilV?.civilDefenseAuthorized &&
+  const keepCivil = !roomConflict && oldDbSel.length === 0 && sel.has('civil') && civilV?.civilDefenseAuthorized &&
     (nums.civil || '') === (civilV.parkingSpace || '');
   const needsChoices = sel.has('main') || (sel.has('civil') && !keepCivil);
   const missingSpace = needsChoices && (['main', 'civil'] as const).some(g => sel.has(g) && !spaceSource.rows.some(s => s.garage === g && s.spaceNo === nums[g] && !s.unavailableReason));
@@ -163,6 +177,7 @@ export function GaragesSheet({ plate, rows, cloud, onClose, onDone }: OpProps) {
     // 只有勾了人防才需要德立云状态；只改一期/二期/大车库时不查德立云也能保存
     const needCivil = sel.has('civil');
     if ((needCivil || !oldDbSel.length) && !cloudKnown) { setErr('请等人防状态查回再提交'); return; }
+    if (sel.size && roomConflict && !profile) { setErr('请选择要统一使用的房号'); return; }
     if (oldDbSel.length && !ownerRoom) { setErr('读不到房号，无法调整授权，请在旧页处理'); return; }
     if (mixing && end1 && end2 && end1 !== end2) { setErr(`一期(${end1})和二期(${end2})到期日不一致，请先续期同步再一起授权`); return; }
     if (spaceGarage || missingSpace || (needsChoices && (spaceSource.loading || spaceSource.error))) { setErr('请先从对应车库档案选定有效车位号'); return; }
@@ -178,11 +193,11 @@ export function GaragesSheet({ plate, rows, cloud, onClose, onDone }: OpProps) {
     if (localToRemove.some(row => !pidOf(row.fields)) || new Set(localToRemove.map(row => row.database)).size !== localToRemove.length)
       throw new Error('本地车牌记录不唯一或缺少编号，请核对后办理');
     // 旧库：一个操作里现场助手会跨 parking1/parking2 处理（提交到任一现存库即可）
-    if (oldDbSel.length) {
+    if (oldDbSel.length && source) {
       setLog((l) => [...l, '正在写旧库车库授权…']);
       const r = await runOnTargets([source], 'update_garages', (row) => ({
         plate, ownerRoom, garages: oldDbSel, previousGarages: prevOldDb.join(','), sourceDatabase: row.database,
-        ownerAddress: pmsRoom || undefined, ownerName: row.pmsMatch?.name || undefined, ownerPhone: row.pmsMatch?.phone || undefined,
+        ownerAddress: ownerRoom || undefined, ownerName: row.pmsMatch?.name || undefined, ownerPhone: row.pmsMatch?.phone || undefined,
         spaceSelection: 1, selectedGarages: [...sel], garageNumbers: garageNumbersFor([...sel], nums),
       }), { batchKey: batch.current, onLog: (l) => setLog((x) => [...x, l]) });
       if (!r.ok) { setErr(r.error || '车库授权失败'); setRunning(false); return; }
@@ -195,8 +210,8 @@ export function GaragesSheet({ plate, rows, cloud, onClose, onDone }: OpProps) {
       try {
         const result = await accessCardIssuance.setDeliyunCivilDefenseAuthorization({
           plate, authorized: wantCivil, ownerRoom: /^\d+\/\d+\/\d+$/.test(ownerRoom) ? ownerRoom : undefined,
-          ownerPhone: field(rows.find(r => r.database === 'parking2')?.fields, 'phone', true) || targets.find(r => r.pmsMatch?.phone)?.pmsMatch?.phone,
-          parkingSpace: nums.civil?.trim() || undefined, vehicleId: civilV?.id, endDate: end2 || (sel.has('phase2') ? end1 : '') || undefined,
+          ownerPhone: source?.pmsMatch?.phone || field(source?.fields, 'phone', true) || undefined,
+          parkingSpace: nums.civil?.trim() || undefined, vehicleId: civilV?.id, endDate: ymd(field(source?.fields, 'expiry')) || undefined,
           idempotencyKey: `${batch.current}-deliyun`,
         });
         if (result.status !== 'completed') throw new Error(result.error || '人防任务尚未完成，请核对原任务');
@@ -236,7 +251,7 @@ export function GaragesSheet({ plate, rows, cloud, onClose, onDone }: OpProps) {
       const databases = new Set(oldDbSel.map(key => key === 'phase1' ? 'parking1' : 'parking2'));
       const selectedRows = [...databases].sort().map(database => {
         const matches = latest.filter(row => row.database === database);
-        if (matches.length !== 1 || !pidOf(matches[0].fields) || field(matches[0].fields,'room',true) !== ownerRoom)
+        if (matches.length !== 1 || !pidOf(matches[0].fields) || legacyRoom(matches[0]) !== ownerRoom)
           throw new Error('车库授权已办理，车辆记录或房号有变化，产权车收费档位待核对');
         return matches[0];
       });
@@ -248,7 +263,7 @@ export function GaragesSheet({ plate, rows, cloud, onClose, onDone }: OpProps) {
       const [confirmed, savedClass] = await Promise.all([freshRows(plate), readPlateBillingClass(plate)]);
       if (savedClass !== billingClass || selectedRows.some(row => !confirmed.some(current =>
         current.database === row.database && pidOf(current.fields) === pidOf(row.fields) &&
-        field(current.fields,'identity') === '住户车' && field(current.fields,'room',true) === ownerRoom))) {
+        field(current.fields,'identity') === '住户车' && legacyRoom(current) === ownerRoom))) {
         setErr('车库授权已办理，车辆身份或产权车收费档位读回不一致，请核对原任务');
         return;
       }
@@ -265,6 +280,12 @@ export function GaragesSheet({ plate, rows, cloud, onClose, onDone }: OpProps) {
       subtitle={targets.map((t) => dbShort(t.database)).join(' + ')} width={560}>
       <div style={{ padding: '4px 2px' }}>
         <div className="note" style={{ marginBottom: 12, fontSize: 13 }}>{needsChoices ? '本次收费档位：产权车' : '请选择允许通行的车库。'}</div>
+        {roomConflict && sel.size > 0 && <label className="field">勾选车库统一使用的房号
+          <select value={chosenDatabase} disabled={running || submitted} onChange={e => { setChosenDatabase(e.target.value); setErr(''); }}>
+            <option value="">请选择房号</option>
+            {profiles.filter(p => p.room).map(p => <option key={p.row.database} value={p.row.database}>{p.room}（{dbShort(p.row.database)}）</option>)}
+          </select>
+        </label>}
         <div className="veh-garages" style={{ marginBottom: 14 }}>
           {GARAGES.map((g) => {
             const on = sel.has(g.key);

@@ -3,6 +3,11 @@ import { accessCardIssuance as base, fixtureRows } from './preservation-browser-
 const scenario = new URLSearchParams(location.search).get('scenario') || 'success';
 const bits = (on: number[]) => Array.from({ length: 256 }, (_, i) => on.includes(i + 1) ? '1' : '0').join('');
 fixtureRows[0].fields.P_Effective = bits([5, 7]); fixtureRows[1].fields.P_Effective = bits([]);
+if (scenario === 'differentRooms') {
+  fixtureRows[0].fields.Owner__owner_Name = '198/27/201';
+  fixtureRows[1].fields.Owner__owner_Name = '228-17-1001';
+  fixtureRows[1].fields.P_Effective = bits([9, 11, 13]);
+}
 const fixture = { calls: [] as any[], tasks: [] as any[], released: false, choicesReleased: false, retries: 0 };
 (window as any).__garage = fixture;
 const choices = [

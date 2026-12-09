@@ -64,6 +64,7 @@ test('所有 Controller 写接口均有明确中文业务动作及筛选模块�
     ["POST", "/vehicle-intakes/:id/files"],
     ["POST", "/vehicle-intakes/:id/kind"],
     ["POST", "/vehicle-intakes/:id/release-reversed"],
+    ["POST", "/vehicle-intakes/:id/void-duplicate"],
     ["POST", "/vehicle-intakes/:id/resume-original/:originalId"],
     ["PUT", "/fees/baiwang/account"],
     ["POST", "/fees/baiwang/cashier/:id/preview"],

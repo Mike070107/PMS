@@ -6,7 +6,7 @@ import { request } from '@pms/api-client';
 import type { Intake } from './NewPlateCard';
 
 export function isExistingPlateMessage(message: string) {
-  return message.startsWith('该车牌已有登记，') ||
+  return message.startsWith('此车牌在系统中已存在，不能重复新增。') || message.startsWith('该车牌已有登记，') ||
     message.startsWith('该车牌已有车辆档案，') ||
     message.startsWith('该车牌已有不兼容的登记，');
 }
@@ -31,12 +31,22 @@ export function ReleaseReversedRegistration({ intakeId, onReleased }: { intakeId
   </div>;
 }
 
-export default function ExistingPlateNotice({ plate, intake, message }: { plate: string; intake: Intake; message: string }) {
+export default function ExistingPlateNotice({ plate, intake, message, onVoided }: { plate: string; intake: Intake; message: string; onVoided: (row: Intake) => void }) {
   const [original, setOriginal] = useState<Intake | null>(null);
   const [released, setReleased] = useState(false);
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const pendingVoid = intake.duplicatePlate === plate || message.includes('本次重复登记将在1小时后自动作废');
+  const voidOnLookup = async () => {
+    if (!pendingVoid || busy) return;
+    setBusy(true); setError('');
+    try {
+      const row = await request<Intake>({ method: 'POST', url: `/vehicle-intakes/${intake.id}/void-duplicate`, data: { plate } });
+      onVoided(row);
+    } catch (e) { setError(e instanceof Error ? e.message : '作废失败，请重新查询以重试'); }
+    finally { setBusy(false); }
+  };
   const resume = async () => {
     if (!original || busy) return;
     setBusy(true); setError('');
@@ -63,8 +73,11 @@ export default function ExistingPlateNotice({ plate, intake, message }: { plate:
   return <div className="note2 existing-plate-notice" role="status">
     <Icon name="alert" />
     <div>
-      <div>{plate} 已有登记。{original?.canReleaseReversed ? '原收款已红冲。核实原车库未入库后，可解除原登记占用，再保存本次资料。' : '核对原登记或车辆档案后继续办理。'}</div>
+      <div>车牌{plate}在系统中已存在，不能重复新增。</div>
+      {pendingVoid && <div>点击查询后将作废本次新增登记；未点击时，系统会在提示满 1 小时后自动作废。</div>}
+      {original?.canReleaseReversed && <div>原收款已红冲。核实原车库未入库后，可解除原登记占用，再保存本次资料。</div>}
       <div className="existing-plate-actions">
+        <Link className="btn" to={`/vehicles?plate=${key}`} target="_blank" rel="noopener noreferrer" onClick={() => void voidOnLookup()} onAuxClick={e => { if (e.button === 1) void voidOnLookup(); }}>去车辆管理查询{plate}</Link>
         {intake.untouchedDraft && original?.kind === intake.kind && !original.familyCarId &&
           (original.status !== 'approved' || (original.kind === 'paid' && !original.transaction)) &&
           <button type="button" className="btn p" disabled={busy} onClick={() => void resume()}>继续原登记并撤销本张空单</button>}

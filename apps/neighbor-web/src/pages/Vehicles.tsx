@@ -336,7 +336,7 @@ function VehicleCard({ plate, rows, cloud, onChanged, expanded, onToggle }: { ex
           } else if (st.authorized && st.legacyDownloadStatus === 'normal') {
             tag = { text: '已授权 · 旧库下载正常', cls: 's-done' };
           } else if (st.authorized && st.legacyDownloadStatus === 'pending') {
-            tag = { text: '已授权 · 旧库待下载', cls: 's-warn' };
+            tag = st.downloaded ? { text: '已授权 · 通道已标记下载', cls: 's-done' } : { text: '已授权 · 旧库待下载', cls: 's-warn' };
           } else if (st.authorized && st.downloaded) {
             tag = { text: '已授权 · 旧库标记已下载', cls: 's-done' };
           } else if (st.authorized) {
