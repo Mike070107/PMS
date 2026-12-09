@@ -1723,14 +1723,27 @@ SELECT id FROM @created;";
             // 在任何库提交前先校验车位，避免先改一期、后发现二期参数缺失。
             var selectedMainSpace = SelectedMainSpace(payload, requested, "parking2");
             var results = new List<Dictionary<string, object>>();
+            bool manual = Number(payload, "spaceSelection", 0) == 1 && Number(payload, "familyReviewId", 0) == 0;
             Dictionary<string, object> source = null;
             using (var sourceConnection = new SqlConnection(ConnectionString(config, password, task.database)))
             {
                 sourceConnection.Open();
+                var sourceNameColumn = manual ? ResolveOwnerColumn(LoadColumns(sourceConnection, "dbo", "P_Owner"), "name", null) : null;
                 using (var sourceTransaction = sourceConnection.BeginTransaction(IsolationLevel.Serializable))
                 {
                     source = TryReadBindingVehicle(sourceConnection, sourceTransaction, plate);
                     if (source != null && !String.IsNullOrEmpty(task.sourceRecordId)) AssertVehicleRecord(task, source);
+                    if (manual)
+                    {
+                        if (source == null || !(source["Sart_Time"] is DateTime) || !(source["End_Time"] is DateTime))
+                            throw new InvalidOperationException("源车辆或有效期缺失，请重新查询");
+                        var owner = ReadBindingOwner(sourceConnection, sourceTransaction, Value(source, "Owner_ID"));
+                        if (sourceNameColumn != null && Clean(Value(payload, "ownerName")) == null)
+                            payload["ownerName"] = Value(owner, sourceNameColumn.Name);
+                        if (Clean(Value(payload, "ownerAddress")) == null)
+                            payload["ownerAddress"] = Clean(Value(owner, "owner_Add")) ?? LegacyOwnerRoom(payload);
+                        if (Clean(Value(payload, "ownerPhone")) == null) payload["ownerPhone"] = Value(owner, "owner_Tel");
+                    }
                     sourceTransaction.Commit();
                 }
             }
@@ -1740,6 +1753,7 @@ SELECT id FROM @created;";
                 using (var connection = new SqlConnection(ConnectionString(config, password, database)))
                 {
                     connection.Open();
+                    var ownerColumns = manual ? LoadColumns(connection, "dbo", "P_Owner") : null;
                     using (var transaction = connection.BeginTransaction(IsolationLevel.Serializable))
                     {
                         var before = TryReadBindingVehicle(connection, transaction, plate);
@@ -1795,6 +1809,14 @@ SELECT id FROM @created;";
                             activate.ExecuteNonQuery();
                         }
                         var after = ReadBindingVehicle(connection, transaction, plate);
+                        bool profileChanged = false;
+                        if (manual && wants.Length > 0)
+                        {
+                            profileChanged = SyncGarageProfile(connection, transaction, ownerColumns, source, after, payload);
+                            after = ReadBindingVehicle(connection, transaction, plate);
+                            if (!Object.Equals(after["Sart_Time"], source["Sart_Time"]) || !Object.Equals(after["End_Time"], source["End_Time"]))
+                                throw new InvalidOperationException("车库有效期读回不一致");
+                        }
                         AssertGarageSelection(after, requested, database);
                         if (before != null && Value(before, "Owner_ID") != Value(after, "Owner_ID"))
                             throw new InvalidOperationException("授权后绑定住户发生变化，已撤销该库本次修改");
@@ -1806,7 +1828,7 @@ SELECT id FROM @created;";
                         results.Add(new Dictionary<string, object> {
                             { "database", database },
                             { "existed", before != null },
-                            { "changed", before == null || Value(before, "P_Effective") != Value(after, "P_Effective") || Value(before, "P_Spaces") != Value(after, "P_Spaces") },
+                            { "changed", before == null || profileChanged || Value(before, "P_Effective") != Value(after, "P_Effective") || Value(before, "P_Spaces") != Value(after, "P_Spaces") },
                             { "parkingSpace", Value(after, "P_Spaces") },
                             { "issueId", Value(after, "P_id") },
                             { "effective", Value(after, "P_Effective") },
@@ -1817,6 +1839,54 @@ SELECT id FROM @created;";
                 }
             }
             return new Dictionary<string, object> { { "verified", true }, { "plate", plate }, { "garages", String.Join(",", requested.ToArray()) }, { "databases", results } };
+        }
+
+        private static bool SyncGarageProfile(SqlConnection connection, SqlTransaction transaction, List<ParkingColumn> columns,
+            Dictionary<string, object> source, Dictionary<string, object> vehicle, Dictionary<string, object> payload)
+        {
+            var desired = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) {
+                { "owner_Name", LegacyOwnerRoom(payload) }, { "owner_Add", Value(payload, "ownerAddress") },
+                { "owner_Tel", Clean(Value(payload, "ownerPhone")) }
+            };
+            var nameColumn = ResolveOwnerColumn(columns, "name", null);
+            if (nameColumn != null) desired[nameColumn.Name] = Clean(Value(payload, "ownerName"));
+            var ownerId = Value(vehicle, "Owner_ID");
+            var owner = ReadBindingOwner(connection, transaction, ownerId);
+            bool changed = false;
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                var assignments = new List<string>();
+                foreach (var entry in desired.Where(pair => pair.Value != null))
+                {
+                    var column = columns.First(c => c.Name.Equals(entry.Key, StringComparison.OrdinalIgnoreCase));
+                    AddOwnerAssignment(command, assignments, column, "field" + assignments.Count, Value(owner, entry.Key), entry.Value);
+                }
+                if (assignments.Count > 0)
+                {
+                    command.CommandText = "UPDATE dbo.P_Owner SET " + String.Join(",", assignments.ToArray()) +
+                        " WHERE UserID=@owner AND NOT EXISTS (SELECT 1 FROM dbo.Car_Issue WHERE Owner_ID=@owner AND P_id<>@issue)";
+                    Add(command, "@owner", SqlDbType.Int, 0, ownerId);
+                    Add(command, "@issue", SqlDbType.Int, 0, vehicle["P_id"]);
+                    command.ExecuteNonQuery();
+                    var verified = ReadBindingOwner(connection, transaction, ownerId);
+                    if (desired.Any(pair => pair.Value != null && Clean(Value(verified, pair.Key)) != Clean(pair.Value)))
+                        throw new InvalidOperationException("旧库住户资料读回不一致或该住户由其他车辆共用，请核对");
+                    changed = true;
+                }
+            }
+            if (Object.Equals(vehicle["Sart_Time"], source["Sart_Time"]) && Object.Equals(vehicle["End_Time"], source["End_Time"])) return changed;
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText = "UPDATE dbo.Car_Issue SET Sart_Time=@start,End_Time=@end WHERE P_id=@issue AND P_plate=@plate";
+                Add(command, "@start", SqlDbType.DateTime, 0, source["Sart_Time"]);
+                Add(command, "@end", SqlDbType.DateTime, 0, source["End_Time"]);
+                Add(command, "@issue", SqlDbType.Int, 0, vehicle["P_id"]);
+                Add(command, "@plate", SqlDbType.VarChar, 50, vehicle["P_plate"]);
+                command.ExecuteNonQuery();
+            }
+            return true;
         }
 
         private static void DeleteGaragePlate(SqlConnection connection, SqlTransaction transaction, string plate,
@@ -1908,7 +1978,7 @@ SELECT id FROM @created;";
             using (var command = connection.CreateCommand())
             {
                 command.Transaction = transaction;
-                command.CommandText = "SELECT UserID,owner_Name,owner_Add,owner_Tel,owner_depa FROM dbo.P_Owner WHERE UserID=@id";
+                command.CommandText = "SELECT * FROM dbo.P_Owner WHERE UserID=@id";
                 Add(command, "@id", SqlDbType.VarChar, 30, id);
                 return ReadSingleBindingRow(command, "旧库住户");
             }

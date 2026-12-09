@@ -386,9 +386,10 @@ test('已有车补房号人员和两个车库，保留原授权和备注，并�
   mock.requiredGarageIds = async () => ['28','31'];
   mock.ensureOwnerRoom = async () => 'person';
   mock.findVehiclesByPlate = async () => ({rows:[{id:'v1', ownerName:'228/53/1401', civilDefenseAuthorized:!!written, cardNo:'75'}]});
-  mock.vehicleDetail = async () => ({...original, ...written});
+  mock.vehicleDetail = async () => ({...original, ...written, endTime:original.endTime});
   mock.h5Post = async (path: string, payload: Record<string, any>) => {
-    assert.equal(path, '/pma/card/updateCard'); written = payload; return {ecode:0};
+    if (path === '/pma/card/saveCycpayBatch') { original.endTime = endOfDayEpoch(payload.endDate); return {ecode:0}; }
+    assert.equal(path, '/pma/card/updateCard'); written = {...payload, endTime:original.endTime}; return {ecode:0};
   };
   await service.setCivilDefenseAuthorization({plate:'沪TEST01', vehicleId:'v1', authorized:true, ownerRoom:'228/53/1401', endDate:'2027-01-31'});
   assert.deepEqual(written!.pgIds,['99','28','31']);
@@ -396,6 +397,6 @@ test('已有车补房号人员和两个车库，保留原授权和备注，并�
   assert.equal(written!.money,0);
   assert.equal(written!.remark,original.remark);
   assert.equal(written!.beginTime,original.beginTime);
-  assert.equal(written!.endTime,endOfDayEpoch('2027-01-31'));
+  assert.equal(original.endTime,endOfDayEpoch('2027-01-31'));
   assert.deepEqual(deliyunCreatedVehicleMismatches({...written,pgIds:['99','31']},written!),['授权车库']);
 });

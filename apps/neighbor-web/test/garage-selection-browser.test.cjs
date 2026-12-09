@@ -54,6 +54,12 @@ test('real authorization entry and registration share mandatory isolated parking
    assert.equal((await state()).tasks.length,2);
    assert.equal((await state()).calls.filter(call=>call.url?.endsWith('/parking/deregistrations')).length,1);
  }
+ await open('adjust','existingProfile');
+ await page.getByRole('button',{name:'保存车库授权',exact:true}).click();
+ await page.waitForFunction(()=>window.__garage.calls.some(c=>c.name==='setDeliyunCivilDefenseAuthorization'));
+ const existingProfile=(await state()).calls.find(c=>c.name==='setDeliyunCivilDefenseAuthorization').data;
+ assert.equal(existingProfile.vehicleId,'cloud1');
+ assert.equal(existingProfile.endDate,'2027-01-31');
  // Cancel and Escape must not close the parent drawer or accidentally authorize.
  await open();await box('二期大车库').click();await page.locator('.ant-modal-content').waitFor();await page.getByRole('textbox',{name:'搜索车位号'}).press('Escape');await page.locator('.ant-modal-content').waitFor({state:'hidden'});assert.equal(await box('二期大车库').isChecked(),false);assert.equal(await page.getByRole('button',{name:'保存车库授权',exact:true}).count(),1);assert.equal((await state()).tasks.length,0);results.push('cancel/Escape do not authorize or close drawer');
  for(const entry of ['adjust','intake'])for(const width of [1440,375]){

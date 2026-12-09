@@ -2077,7 +2077,15 @@ export class AccessCardIssuanceService {
       const proof = await this.parkingOperationRepo.manager.getRepository(ParkingProofUpload).findOne({ where: { tenantId, plate: dto.plate.trim().toUpperCase() }, order: { createdAt: 'DESC' } });
       if (proof?.registrationId && proof.reviewStatus !== 'approved') throw new BadRequestException('亲情车资料尚未审核通过，不允许开通人防车库');
     }
-    if (existing && (!retryFailed || existing.status !== 'failed')) return this.parkingOperationResponse(existing);
+    // 已有车更新后只有日期回读失败时，允许原操作员用同一任务核对并补齐有效期。
+    const retryValidity = existing?.status === 'failed' && existing.database === 'deliyun' &&
+      existing.kind === 'update_garages' && existing.createdBy === user.id && dto.authorized &&
+      existing.lastError === '德立云更新后回读不一致：到期日期' &&
+      existing.payload.authorized === true && existing.payload.plate === dto.plate.trim().toUpperCase() &&
+      existing.payload.endDate === dto.endDate && existing.payload.ownerRoom === dto.ownerRoom &&
+      !!dto.vehicleId && existing.sourceRecordId === dto.vehicleId &&
+      (existing.payload.parkingSpace || null) === (dto.parkingSpace || null);
+    if (existing && (!(retryFailed || retryValidity) || existing.status !== 'failed')) return this.parkingOperationResponse(existing);
     if (existing) {
       const acquired = await this.parkingOperationRepo.manager.transaction(async (manager) => {
         const repo = manager.getRepository(ParkingOperation);
@@ -2424,7 +2432,7 @@ export class AccessCardIssuanceService {
       (dto.kind !== 'download_vehicle' || supportsParkingDeviceConfirmation(agent.version)) &&
       (!manualGarageChange || supportsGarageDeregistration(agent.version)) &&
       (payload.spaceSelection !== 1 || supportsGarageSpaceSelection(agent.version)));
-    if (!gateway && manualGarageChange) throw new ServiceUnavailableException('调整授权需要在线停车网关运行数据同步助手 2.6.14 或更新版本，请在现场助手检查更新');
+    if (!gateway && manualGarageChange) throw new ServiceUnavailableException('调整授权需要在线停车网关运行数据同步助手 2.6.18 或更新版本，请在现场助手检查更新');
     if (!gateway) throw new ServiceUnavailableException(needsFamilyTypeExpiry ? '修改为非亲情车类型需要现场助手 2.6.9 或更新版本，请先升级现场停车网关' : needsRangeSupport ? '本次办理需要现场助手 2.6.6 或更新版本' : payload.spaceSelection === 1 ? '选择车位调整授权需要 PMS 数据同步助手 2.5.55 及以上版本，请先更新现场助手' : requiresVehiclePreservation(dto.kind) ? '换牌和修改车型需要现场助手具备 parkingVehiclePreservationV1 原值保护能力，请先升级现场助手' : dto.payload?.identity === '亲情车' || dto.payload?.familyReviewId ? '亲情车待审核登记与自动开通需要现场助手升级到 2.5.40' : dto.kind === 'rebind_owner'
       ? '变更绑定用户需要 PMS 数据同步助手 2.5.20 及以上版本，请先更新现场助手'
       : dto.kind === 'sync_vehicle_info' ? '车辆资料复用需要 PMS 数据同步助手 2.5.23 及以上版本，请先在现场电脑升级'

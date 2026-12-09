@@ -46,10 +46,10 @@ const finish = (op: any) => {
   }
   op.status = 'completed'; return op;
 };
-let civilRegistered = ['civilExisting','keepCivil','removeAll'].includes(scenario);
-if (scenario === 'keepCivil' || scenario === 'removeAll') fixtureRows[1].fields.P_Effective = bits([9,11,13]);
+let civilRegistered = ['existingProfile','civilExisting','keepCivil','removeAll'].includes(scenario);
+if (['existingProfile','keepCivil','removeAll'].includes(scenario)) fixtureRows[1].fields.P_Effective = bits([9,11,13]);
 export const accessCardIssuance = new Proxy(base, { get(target, name) {
-  if (name === 'deliyunVehiclesByPlate') return async () => ({ rows: civilRegistered ? [{ id: 'cloud1', plate: '沪ATEST01', civilDefenseAuthorized: true, parkingSpace: 'R-OLD' }] : [] });
+  if (name === 'deliyunVehiclesByPlate') return async () => ({ rows: civilRegistered ? [{ id: 'cloud1', plate: '沪ATEST01', civilDefenseAuthorized: true, ownerName:'228/3/501', parkingSpace: scenario === 'existingProfile' ? 'R-012' : 'R-OLD' }] : [] });
   if (name === 'setDeliyunCivilDefenseAuthorization') return async (data: any) => { fixture.calls.push({ name, data }); civilRegistered = data.authorized; return { status: 'completed' }; };
   if (name === 'createParkingOperation') return async (data: any) => {
     fixture.calls.push({ name, data }); const prior = fixture.tasks.find(t => t.idempotencyKey === data.idempotencyKey); if (prior) return structuredClone(prior);

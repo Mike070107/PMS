@@ -241,10 +241,15 @@ export class DeliyunParkingService {
       return { vehicleId, plate, previousEndDate: input.previousEndDate, endDate: input.endDate, verified: true };
     if (currentEndDate !== input.previousEndDate)
       throw new BadRequestException(`德立云当前到期日已变为 ${currentEndDate || '未记录'}，请刷新后重新操作`);
+    await this.updateValidity(detail, session, vehicleId, input.endDate);
+    return { vehicleId, plate, previousEndDate: input.previousEndDate, endDate: input.endDate, verified: true };
+  }
+
+  private async updateValidity(detail: Record<string, unknown>, session: MiniappSession, vehicleId: string, endDate: string) {
     if (deliyunRelationId(detail.cardPoolId) || numberValue(detail.cardTypeId) === 7)
       throw new BadRequestException('车位池车辆的有效期属于关联车位，暂不允许从车辆续期入口修改');
 
-    const payload = buildDeliyunRenewalPayload(detail, session.park.unitKey, vehicleId, input.endDate);
+    const payload = buildDeliyunRenewalPayload(detail, session.park.unitKey, vehicleId, endDate);
     const updateResponse = await this.h5Post('/pma/card/saveCycpayBatch', payload, session.token);
     this.assertSuccess(updateResponse, '德立云有效期更新失败');
 
@@ -253,9 +258,9 @@ export class DeliyunParkingService {
     const verifiedEndDate = dateOnlyFromValue(verified.endDate) || dateOnlyFromEpoch(verified.endTime);
     const preserved = ['plateNum', 'cardNo', 'pgIds', 'cardTypeId', 'carTypeId', 'peopleId', 'cprtId', 'poolId', 'money', 'beginTime', 'remark'];
     const changed = preserved.filter((key) => comparableDeliyunValue(verified[key]) !== comparableDeliyunValue(detail[key]));
-    if (verifiedEndDate !== input.endDate || changed.length)
+    if (verifiedEndDate !== endDate || changed.length)
       throw new ServiceUnavailableException('德立云已接受更新，但回读到期日不一致；请刷新核对，暂勿重复提交');
-    return { vehicleId, plate, previousEndDate: input.previousEndDate, endDate: input.endDate, verified: true };
+    return verified;
   }
 
   async changePlate(input: { vehicleId: string; plate: string; newPlate: string; originalSpace?: string },
@@ -336,16 +341,19 @@ export class DeliyunParkingService {
         const response = await this.h5Post('/pma/card/deleteCard', { unitKey: session.park.unitKey, id: row.id }, session.token);
         this.assertSuccess(response, '德立云车辆删除失败');
       } else {
-        const detail = await this.vehicleDetail(row.id, session);
+        let detail = await this.vehicleDetail(row.id, session);
         if (normalizePlate(stringValue(detail.plateNum)) !== plate)
           throw new BadRequestException('车牌已变化，请刷新核对');
         if (!input.endDate || !isDateOnly(input.endDate))
           throw new BadRequestException('缺少旧停车库截止日期');
+        const currentEnd = dateOnlyFromValue(detail.endDate) || dateOnlyFromEpoch(detail.endTime);
+        if (currentEnd !== input.endDate)
+          detail = await this.updateValidity(detail, session, row.id, input.endDate);
         const peopleId = await this.ensureOwnerRoom(input.ownerRoom, session, input.ownerPhone);
         const payload = {
           ...buildDeliyunGarageAuthorizationPayload(detail, session.park.unitKey, row.id, '', true),
           pgIds: Array.from(new Set([...stringList(detail.pgIds), ...garageIds])),
-          peopleId, money: 0, endTime: endOfDayEpoch(input.endDate),
+          peopleId, money: 0,
           cardNo: input.parkingSpace?.trim() || detail.cardNo || '',
         };
         updatedPayload = payload;
@@ -406,6 +414,8 @@ export class DeliyunParkingService {
       const mismatches = deliyunCreatedVehicleMismatches(detail, updatedPayload);
       for (const key of ['cprtId', 'poolId', 'cardGroupId'])
         if (comparableDeliyunValue(detail[key]) !== comparableDeliyunValue(updatedPayload[key])) mismatches.push(key);
+      if ((dateOnlyFromValue(detail.endDate) || dateOnlyFromEpoch(detail.endTime)) !== input.endDate && !mismatches.includes('到期日期'))
+        mismatches.push('到期日期');
       if (mismatches.length) throw new ServiceUnavailableException('德立云更新后回读不一致：' + mismatches.join('、'));
     }
     if (createdPayload) {

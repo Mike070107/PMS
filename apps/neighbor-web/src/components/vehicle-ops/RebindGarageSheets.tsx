@@ -127,10 +127,11 @@ export function GaragesSheet({ plate, rows, cloud, onClose, onDone }: OpProps) {
   const [log, setLog] = useState<string[]>([]);
   const [err, setErr] = useState('');
 
-  const house = targets.find(row => row.pmsMatch?.house)?.pmsMatch?.house;
+  const source = targets.find(t => t.database === 'parking2' && (sel.has('phase2') || sel.has('main'))) || targets.find(t => t.database === 'parking1') || targets[0];
+  const house = source?.pmsMatch?.house;
   const pmsRoom = house && [house.lane, house.buildingNo, house.roomNo].every(value => /^\d+$/.test(String(value)))
     ? [house.lane, Number(house.buildingNo), Number(house.roomNo)].join('/') : '';
-  const ownerRoom = pmsRoom || field(targets[0]?.fields, 'room', true) || '';
+  const ownerRoom = pmsRoom || field(source?.fields, 'room', true) || '';
   const oldDbSel = [...sel].filter((k) => k !== 'civil');
   const prevOldDb = GARAGES.filter((g) => g.key !== 'civil' && garageState(rows, g).authorized).map((g) => g.key);
   const toggle = (k: string) => {
@@ -178,10 +179,10 @@ export function GaragesSheet({ plate, rows, cloud, onClose, onDone }: OpProps) {
       throw new Error('本地车牌记录不唯一或缺少编号，请核对后办理');
     // 旧库：一个操作里现场助手会跨 parking1/parking2 处理（提交到任一现存库即可）
     if (oldDbSel.length) {
-      const srcDb = (targets[0].database as 'parking1' | 'parking2');
       setLog((l) => [...l, '正在写旧库车库授权…']);
-      const r = await runOnTargets([targets[0]], 'update_garages', (row) => ({
-        plate, ownerRoom, garages: oldDbSel, previousGarages: prevOldDb.join(','), sourceDatabase: srcDb,
+      const r = await runOnTargets([source], 'update_garages', (row) => ({
+        plate, ownerRoom, garages: oldDbSel, previousGarages: prevOldDb.join(','), sourceDatabase: row.database,
+        ownerAddress: pmsRoom || undefined, ownerName: row.pmsMatch?.name || undefined, ownerPhone: row.pmsMatch?.phone || undefined,
         spaceSelection: 1, selectedGarages: [...sel], garageNumbers: garageNumbersFor([...sel], nums),
       }), { batchKey: batch.current, onLog: (l) => setLog((x) => [...x, l]) });
       if (!r.ok) { setErr(r.error || '车库授权失败'); setRunning(false); return; }
@@ -189,13 +190,13 @@ export function GaragesSheet({ plate, rows, cloud, onClose, onDone }: OpProps) {
     }
     // 人防：期望态 ≠ 当前态时同步德立云
     const wantCivil = sel.has('civil');
-    if ((!oldDbSel.length && !wantCivil) || wantCivil !== !!civilV?.civilDefenseAuthorized || (wantCivil && !keepCivil && ownerRoom !== civilV?.ownerName) || (wantCivil && !keepCivil && nums.civil !== civilV?.parkingSpace)) {
+    if ((!oldDbSel.length && !wantCivil) || wantCivil !== !!civilV?.civilDefenseAuthorized || (wantCivil && !keepCivil)) {
       setLog((l) => [...l, `正在${wantCivil ? '开通' : '关闭'}人防（德立云）…`]);
       try {
         const result = await accessCardIssuance.setDeliyunCivilDefenseAuthorization({
           plate, authorized: wantCivil, ownerRoom: /^\d+\/\d+\/\d+$/.test(ownerRoom) ? ownerRoom : undefined,
           ownerPhone: field(rows.find(r => r.database === 'parking2')?.fields, 'phone', true) || targets.find(r => r.pmsMatch?.phone)?.pmsMatch?.phone,
-          parkingSpace: nums.civil?.trim() || undefined, vehicleId: civilV?.id, endDate: end2 || undefined,
+          parkingSpace: nums.civil?.trim() || undefined, vehicleId: civilV?.id, endDate: end2 || (sel.has('phase2') ? end1 : '') || undefined,
           idempotencyKey: `${batch.current}-deliyun`,
         });
         if (result.status !== 'completed') throw new Error(result.error || '人防任务尚未完成，请核对原任务');
