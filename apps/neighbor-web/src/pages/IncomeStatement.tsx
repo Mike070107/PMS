@@ -1,5 +1,6 @@
 import './IncomeStatement.css';
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import DateInput from '@/components/DateInput';
 import { money, payLabel } from '@/lib/format';
 import { useSession } from '@/lib/auth';
@@ -68,6 +69,20 @@ export default function IncomeStatement({purchases=false}:{purchases?:boolean}){
  const headers=purchases?['序号','车牌号','续费月份','金额（元）','室号']:['序','收费日期','房号地址','车牌号','费用时段','收款方式','金额（元）','备注'];
  const cells=(r:Data['rows'][number],i:number)=>purchases?[i+1,r.plate||'未记录',r.period||'未记录',r.amountCents/100,r.address||'未记录']:[i+1,r.paidAt,r.address||'—',r.plate||'—',r.period||'—',r.paymentMethod?(line.origin==='MIS'?r.paymentMethod:payLabel(r.paymentMethod)):'—',r.amountCents/100,r.remark||''];
  const [exportError,setExportError]=useState('');const live=useRef(detailKey);live.current=detailKey;
+ const [printKey,setPrintKey]=useState('');
+ const printing=purchases&&printKey===key;
+ function printToday(){
+  const today=beijing(),dates=[today,today],nextRev=rev+1;
+  setPrintKey(JSON.stringify([scope,dates,nextRev,purchases]));
+  setRange(dates);retry(nextRev);
+ }
+ useEffect(()=>{
+  if(!printing)return;
+  if(typeof summary==='string'||data?.error){setPrintKey('');return}
+  if(!data||typeof summary!=='object')return;
+  window.print();
+  setPrintKey('');
+ },[printing,summary,data]);
  async function download(){if(!data||data.error||typeof summary!=='object')return;
   try{const {Workbook}=await import('exceljs');if(live.current!==detailKey)return;const wb=new Workbook(),ws=wb.addWorksheet('明细');ws.addRow([title,line.label,line.origin,...range]);ws.addRow(headers);data.rows.forEach((r,i)=>ws.addRow(cells(r,i)));const total=ws.addRow(['合计']);total.getCell(purchases?4:7).value=summary.amount/100;ws.getColumn(purchases?4:7).numFmt='#,##0.00';ws.columns.forEach(c=>{c.width=20});const bytes=await wb.xlsx.writeBuffer();if(live.current!==detailKey)return;const url=URL.createObjectURL(new Blob([bytes]));const a=document.createElement('a');a.href=url;a.download=[title,line.label,line.origin,...range].join('_')+'.xlsx';a.click();setTimeout(()=>URL.revokeObjectURL(url),5000);setExportError('')}
   catch{setExportError('导出失败，请重试')}
@@ -94,8 +109,16 @@ export default function IncomeStatement({purchases=false}:{purchases?:boolean}){
    return <tr key={category}><th scope="row">{lines[Math.max(mis,pms)].label}</th>{sourceCells(mis)}{sourceCells(pms)}<td className={delta?'statement-difference':''}>{delta===null?'—':formatAmount(delta)}</td></tr>
  })}</tbody></table><small>差额按本系统金额减去 MIS 金额计算。横线表示该项没有对应数据。</small>
  <table className="t statement-summary"><caption>临时停车费 · 出场应收（元）</caption><thead><tr><th>项目</th><th>笔数</th><th>应收金额</th></tr></thead><tbody>{lines.map((l,i)=>l.phase&&<tr key={l.phase}><th scope="row">{l.origin}</th>{sourceCells(i)}</tr>)}</tbody></table></section>}
- <section id="statement-detail" className="card statement-tables" style={{marginTop:16,padding:16,overflowX:'auto'}}><header className="ph"><div><h2>{purchases?range[0]:line.label+' · '+line.origin+'明细'}</h2>{typeof summary==='object'&&<span>{summary.total} 笔 · 合计 {money(summary.amount/100)}</span>}</div><button className="btn" disabled={!data||!!data.error||!data.rows.length} onClick={()=>void download()}>导出 Excel</button></header>
+ <section id="statement-detail" className="card statement-tables" style={{marginTop:16,padding:16,overflowX:'auto'}}><header className="ph"><div><h2>{purchases?range[0]:line.label+' · '+line.origin+'明细'}</h2>{typeof summary==='object'&&<span>{summary.total} 笔 · 合计 {money(summary.amount/100)}</span>}</div><div className="statement-actions">{purchases&&<button className="btn p" disabled={printing} onClick={printToday}>{printing?'正在准备打印…':'打印今日清单'}</button>}<button className="btn" disabled={!data||!!data.error||!data.rows.length} onClick={()=>void download()}>导出 Excel</button></div></header>
  {exportError&&<p role="alert">{exportError}</p>}
  {typeof summary==='string'?<p role="alert">{summary}</p>:!data?<p>正在读取明细…</p>:data.error?<p role="alert">{data.error}</p>:<><table className={purchases?'t statement-purchases':'t'}><thead><tr>{headers.map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{data.rows.slice((page-1)*pageSize,page*pageSize).map((r,j)=><tr key={j}>{cells(r,(page-1)*pageSize+j).map((v,i)=><td key={i} className={i===(purchases?3:6)?'statement-money':undefined}>{i===(purchases?3:6)?formatAmount(r.amountCents):v}</td>)}</tr>)}</tbody>{purchases&&typeof summary==='object'&&<tfoot><tr><th colSpan={3}>全部合计</th><th className="statement-money">{formatAmount(summary.amount)}</th><td/></tr></tfoot>}</table>{!data.rows.length&&<p>所选期间暂无记录</p>}{data.rows.length>10&&<nav className="statement-pager" aria-label="明细分页"><label>每页 <select value={pageSize} onChange={e=>{setPageSize(Number(e.target.value));setPage(1)}}>{[10,50,100].map(n=><option value={n} key={n}>{n}</option>)}</select> 条</label><span>共 {data.rows.length} 条</span><button className="btn" disabled={page===1} onClick={()=>setPage(page-1)}>上一页</button> {page} / {Math.ceil(data.rows.length/pageSize)} <button className="btn" disabled={page*pageSize>=data.rows.length} onClick={()=>setPage(page+1)}>下一页</button></nav>}</>}
- </section></>;
+ </section>
+ {printing&&data&&!data.error&&typeof summary==='object'&&createPortal(
+  <article className="berth-print-report">
+   <h1>{title}</h1><p>收款日期 {range[0]}　共 {summary.total} 笔</p>
+   <table><thead><tr>{headers.map(h=><th key={h} scope="col">{h}</th>)}</tr></thead>
+   <tbody>{data.rows.map((r,j)=><tr key={j}>{cells(r,j).map((v,i)=><td key={i}>{i===3?formatAmount(r.amountCents):v}</td>)}</tr>)}</tbody></table>
+   <p className="berth-print-total">全部合计（元） {formatAmount(summary.amount)}</p>
+  </article>,document.body)}
+ </>;
 }

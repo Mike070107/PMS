@@ -16,3 +16,18 @@
 .statement-purchases tbody td:nth-child(2) {font-weight:600}
 .statement-purchases thead th:nth-child(4) {text-align:right}
 .statement-purchases tfoot th {border-top:2px solid #b8c9d8;font-weight:700}
+
+.statement-actions {display:flex;gap:8px;flex-wrap:wrap}
+.berth-print-report {display:none}
+@media print {
+ body:has(> .berth-print-report) > :not(.berth-print-report) {display:none !important}
+ body:has(> .berth-print-report) {display:block;height:auto;overflow:visible;background:white}
+ .berth-print-report {display:block;color:black;font:11pt/1.5 sans-serif}
+ body > .berth-print-report,body > .berth-print-report * {visibility:visible !important}
+ .berth-print-report h1 {text-align:center;font-size:16pt}
+ .berth-print-report table {border-collapse:collapse;width:100%}
+ .berth-print-report :is(th,td) {border:1px solid #777;padding:4pt;text-align:left;overflow-wrap:anywhere}
+ .berth-print-report tr {break-inside:avoid}
+ .berth-print-report :is(th,td):nth-child(4),.berth-print-total {text-align:right;font-variant-numeric:tabular-nums}
+ .berth-print-total {font-weight:bold}
+}

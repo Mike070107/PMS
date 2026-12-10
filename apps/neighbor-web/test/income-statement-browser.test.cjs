@@ -30,6 +30,41 @@ test('每日泊位购卡逐页核对、换日、跨页导出，与分项收入�
    await page.getByRole('button',{name:'下一页'}).click();
    await page.getByText('车牌11',{exact:true}).waitFor();
    await page.getByRole('button',{name:'下一页'}).click();await page.getByText('车牌21',{exact:true}).waitFor();
+   if(daily){
+    const today=await page.locator('#statement-detail h2').innerText();
+    await page.locator('input').click();
+    await page.locator('.ant-picker-cell-in-view:not(.ant-picker-cell-selected) .ant-picker-cell-inner').first().click();
+    await page.getByText('车牌1',{exact:true}).waitFor();
+    assert.notEqual(await page.locator('#statement-detail h2').innerText(),today);
+    await page.setViewportSize({width:375,height:568});
+    const cashierPrintCss=require('node:fs').readFileSync(path.join(app,'src/styles/apartment-cashier.css'),'utf8');
+    await page.emulateMedia({media:'print'});
+    await page.evaluate(css=>{
+     window.print=()=>{
+      const style=document.createElement('style');
+      style.textContent=css;
+      document.head.append(style);
+      const report=document.querySelector('.berth-print-report');
+      window.printed={
+       rows:report.querySelectorAll('tbody tr').length,
+       text:report.innerText,
+       visible:getComputedStyle(report.querySelector('td')).visibility,
+       shell:getComputedStyle(document.querySelector('#app')).display
+      };
+      style.remove();
+     };
+    },cashierPrintCss);
+    await page.getByRole('button',{name:'打印今日清单'}).click();
+    await page.waitForFunction(()=>window.printed);
+    const printed=await page.evaluate(()=>window.printed);
+    assert.equal(printed.shell,'none');
+    assert.equal(printed.visible,'visible');
+    assert.equal(printed.rows,21);
+    assert.ok(printed.text.includes(today));
+    assert.match(printed.text,/车牌21/);
+    assert.match(printed.text,/3,150.00/);
+    await page.emulateMedia({media:'screen'});
+   }
    for(const size of ['50','100']){await page.getByRole('combobox').selectOption(size);assert.equal(await page.locator('#statement-detail tbody tr').count(),21);assert.equal(await page.getByRole('button',{name:'下一页'}).isDisabled(),true);}
    const event=page.waitForEvent('download');await page.getByRole('button',{name:'导出 Excel'}).click();
    const dl=await event;const {Workbook}=require('exceljs');const wb=new Workbook();await wb.xlsx.readFile(await dl.path());
