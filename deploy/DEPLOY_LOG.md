@@ -8868,3 +8868,9 @@
 - 自上次（4542dd1e）以来上线的相关提交：
   - 8b634c6e 支持打印当日全部泊位费购卡清单
 
+## 2026-12-12 09:38 · assistant · 4c82de28
+
+- 提交：4c82de28 Return read-only phase-one download details for exact plate queries
+- 自上次（bd214853）以来上线的相关提交：
+  - 4c82de28 Return read-only phase-one download details for exact plate queries
+
