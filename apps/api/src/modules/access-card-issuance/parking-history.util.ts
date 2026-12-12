@@ -23,6 +23,14 @@ const PARKING_GARAGE_CHANNELS = [
   { database: 'parking2', label: '二期大车库', channels: [15, 17, 19, 21] },
 ] as const;
 
+export function parkingDownloadsCovered(database: string, effective: unknown, download: unknown): boolean {
+  if (typeof effective !== 'string' || typeof download !== 'string' || download.length !== effective.length ||
+      !/^[01]+$/.test(effective) || !/^[01]+$/.test(download)) return false;
+  const channels = PARKING_GARAGE_CHANNELS.filter(garage => garage.database === database)
+    .flatMap(garage => [...garage.channels]).filter(channel => effective[channel - 1] === '1');
+  return channels.length > 0 && channels.every(channel => download[channel - 1] === '1');
+}
+
 /**
  * 历史表保留旧停车系统原始 256 位通道串，接口展示时再翻译为车库名称。
  * 旧系统中已经停用的人防通道不参与解释；二期人防权限只以德立云车牌数据为准。

@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { AccessCardIssuanceService } from '../access-card-issuance/access-card-issuance.service';
 import { BusinessExecutionService } from './business-execution.service';
 import { Building, House, VehicleIntake } from '../../entities';
 import { legacyRegistrationProfile } from './parking-registration-profile';
@@ -55,7 +56,7 @@ test('亲情车型仍须走独立凭证审核，不借付费新车绕过校验',
 
 test('新办已审核收款进入新增队列，旧库回读后下发设备，设备确认前不报生效',async()=>{
  const h=fixture();await h.s.runOne(90);assert.equal(h.ops[0]?.kind,'add_vehicle','不能再直接转人工');assert.equal(h.ops[0].payload.amount,300);assert.equal(h.ops[0].payload.ownerRoom,'228/3/502');assert.equal(h.ops[0].payload.effective[8],'1');assert.notEqual(h.txn.externalSyncStatus,'synced');
- h.ops[0].status='completed';h.ops[0].result={verified:true,plate:'沪TEST01',issueId:'301',endDate:'2026-12-31',effective:h.ops[0].payload.effective,state:1};await h.s.runOne(90);assert.equal(h.ops[1]?.kind,'download_vehicle');assert.notEqual(h.txn.externalSyncStatus,'synced');h.ops[1].status='completed';h.ops[1].result={verified:true,deviceVerification:'confirmed',plate:'沪TEST01',issueId:'301'};await h.s.runOne(90);assert.equal(h.txn.externalSyncStatus,'synced');assert.equal(h.ops.length,2);
+ h.ops[0].status='completed';h.ops[0].result={verified:true,plate:'沪TEST01',issueId:'301',endDate:'2026-12-31',effective:h.ops[0].payload.effective,state:1};await h.s.runOne(90);assert.equal(h.ops[1]?.kind,'download_vehicle');assert.notEqual(h.txn.externalSyncStatus,'synced');h.ops[1].status='completed';h.ops[1].result={verified:true,deviceVerification:'confirmed',effective:h.ops[0].payload.effective,download:h.ops[0].payload.effective,plate:'沪TEST01',issueId:'301',endDate:'2026-12-31',channelEvidenceVersion:1};await h.s.runOne(90);assert.equal(h.txn.externalSyncStatus,'synced');assert.equal(h.ops.length,2);
 });
 
 test('审核未通过、跨户或非原收款登记不能开通',async()=>{for(const patch of [{status:'submitted'},{houseId:8},{transactionId:91},{plate:'沪OTHER1'}]){const h=fixture();Object.assign(h.intake,patch);await h.s.runOne(90);assert.equal(h.ops.length,0);assert.equal(h.txn.externalSyncStatus,'manual');}});
@@ -70,7 +71,7 @@ test('枫桦人防新办复用专用接口，仅本地设备完成后开通并�
  const h=fixture();h.intake.garages=['local:phase2_parking','deliyun:枫桦景苑'];h.txn.startDate=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());h.intake.garageNumbers={civil:'MF12'};let calls=0,found:any[]=[];
  h.s.deliyun={findVehiclesByPlate:async()=>({rows:found}),setCivilDefenseAuthorization:async(p:any)=>{calls++;assert.equal(p.ownerRoom,'228/3/502');assert.equal(p.parkingSpace,'MF12');found=[{id:'88',plate:'沪TEST01',ownerName:'228/3/502',cardNo:'MF12',endDate:'2026-12-31',civilDefenseAuthorized:true}];return {vehicleId:'88',plate:'沪TEST01',authorized:true,created:true,verified:true}}};
  h.s.opRepo.create=(v:any)=>v;h.s.opRepo.save=async(v:any)=>{if(!v.id){v.id=h.ops.length+1;h.ops.push(v)}return v};
- await h.s.runOne(90);assert.equal(h.ops[0]?.kind,'add_vehicle');assert.equal(calls,0);h.ops[0].status='completed';h.ops[0].result={verified:true,plate:'沪TEST01',issueId:'301',endDate:'2026-12-31',effective:h.ops[0].payload.effective,state:1};await h.s.runOne(90);assert.equal(calls,0);h.ops[1].status='completed';h.ops[1].result={verified:true,deviceVerification:'confirmed'};await h.s.runOne(90);assert.equal(calls,1);assert.equal(h.txn.externalSyncStatus,'synced');await h.s.runOne(90);assert.equal(calls,1);
+ await h.s.runOne(90);assert.equal(h.ops[0]?.kind,'add_vehicle');assert.equal(calls,0);h.ops[0].status='completed';h.ops[0].result={verified:true,plate:'沪TEST01',issueId:'301',endDate:'2026-12-31',effective:h.ops[0].payload.effective,state:1};await h.s.runOne(90);assert.equal(calls,0);h.ops[1].status='completed';h.ops[1].result={verified:true,deviceVerification:'confirmed',effective:h.ops[0].payload.effective,download:h.ops[0].payload.effective,plate:'沪TEST01',issueId:'301',endDate:'2026-12-31',channelEvidenceVersion:1};await h.s.runOne(90);assert.equal(calls,1);assert.equal(h.txn.externalSyncStatus,'synced');await h.s.runOne(90);assert.equal(calls,1);
 });
 
 test('civil registration preserves uncertain operations and never blindly resubmits',async()=>{const h=fixture();h.txn.startDate=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());let writes=0;h.s.opRepo.create=(v:any)=>v;h.s.opRepo.save=async(v:any)=>{if(!v.id){v.id=h.ops.length+1;h.ops.push(v)}return v};h.s.deliyun={findVehiclesByPlate:async()=>({rows:[]}),setCivilDefenseAuthorization:async()=>{writes++;throw Error('fixture unknown outcome')}};const a=await h.s.runCivilRegistration(h.txn,'\u6caaTEST01','228/3/502','MF12','2026-12-31');assert.equal(a.status,'manual');const b=await h.s.runCivilRegistration(h.txn,'\u6caaTEST01','228/3/502','MF12','2026-12-31');assert.equal(b.status,'manual');assert.equal(writes,1);assert.equal(h.ops.length,1);});
@@ -93,11 +94,13 @@ test('设备超时后人工重试实时核对原车，不重复新增或收费',
  h.setQuery({id:8,status:'pending',term:'沪TEST01',rows:[]});await h.s.runOne(90);
  assert.equal(h.txn.externalSyncStatus,'queued');
  h.setQuery({id:8,status:'completed',term:'沪TEST01',rows:[{database:'parking2',fields}]});await h.s.runOne(90);
- assert.equal(h.txn.externalSyncStatus,'manual');assert.match(h.txn.snapshot.execution.lastError,/尚未确认下载正常/);
- await h.s.retry(90,{tenantId:1,id:8});
- fields.Car_Zt=0; // 旧软件正常时不会回填 P_Download
+ assert.equal(h.txn.externalSyncStatus,'queued');assert.equal(h.ops.length,3);
+ fields.Car_Zt=0;fields.P_Download=bits;
  await h.s.runOne(90);
- assert.equal(h.txn.externalSyncStatus,'synced');assert.equal(h.ops.length,2);
+ assert.equal(h.txn.externalSyncStatus,'queued');assert.equal(h.ops.length,3);
+ h.ops[2].status='completed';h.ops[2].result={verified:true,deviceVerification:'confirmed',channelEvidenceVersion:1,plate:'沪TEST01',issueId:'301',endDate:'2026-12-31',effective:bits,download:bits};
+ await h.s.runOne(90);
+ assert.equal(h.txn.externalSyncStatus,'synced');assert.equal(h.ops.length,3);
 });
 
 test('729商铺沿用原收款流水新增停车登记，重复执行只保留一个任务', async () => {
@@ -141,4 +144,38 @@ test('不同小区同号店铺按选中的房产读取，公寓保留楼栋、�
  }
  const wrong=fixture();wrong.house.building.communityId=7;
  await wrong.s.runOne(90);assert.equal(wrong.ops.length,0);
+});
+
+test('旧助手返回 confirmed 但下载位未齐时保存失败回执并释放任务', async () => {
+  for (const download of ['0000000', '0000100', '0000001']) {
+    const task: any = { id: 1, kind: 'download_vehicle', database: 'parking1', payload: { effective: '0000101' },
+      status: 'running', leaseAgentKey: 'gateway', leaseExpiresAt: new Date() };
+    const repo = { findOne: async () => task, save: async (record: unknown) => assert.equal(record, task) };
+    const manager = { getRepository: () => repo };
+    const service = Object.assign(Object.create(AccessCardIssuanceService.prototype), {
+      authenticateAgent: async () => ({ kind: 'parking_gateway', agentKey: 'gateway', tenantId: 1 }),
+      parkingOperationRepo: { manager: { transaction: (run: (m: typeof manager) => unknown) => run(manager) } },
+    });
+    await service.reportParkingOperation('gateway', 'fixture', { taskId: 1, result: 'success',
+      values: { verified: true, deviceVerification: 'confirmed', effective: '0000101', download } });
+    assert.equal(task.status, 'failed');
+    assert.equal(task.leaseAgentKey, null);
+    assert.equal(task.result.deviceVerification, 'unconfirmed');
+    assert.equal(task.result.download, download);
+  }
+});
+
+test('已续期且下载未确认时只复用一笔设备任务，保留续费流水',async()=>{
+ const h=fixture();delete h.txn.snapshot.intake;delete h.txn.snapshot.parking.newVehicle;
+ const sys={kind:'local',database:'parking2',sourceRecordId:'77',previousEndDate:'2026-11-30',label:'二期'};
+ const bits='0000000010101'.padEnd(256,'0');
+ h.ops.push({id:1,tenantId:1,status:'completed',kind:'renew_vehicle',result:{verified:true,plate:'沪TEST01',issueId:'77',effective:bits,endDate:'2026-12-31'}});
+ const state={steps:[{key:'local:parking2:77',status:'waiting',operationId:1}]};
+ await h.s.runSystems(h.txn,state,'on',1,'沪TEST01','2026-12-31',[sys]);
+ assert.equal(h.ops[1]?.kind,'download_vehicle');assert.equal(h.txn.externalSyncStatus,'queued');
+ await h.s.runSystems(h.txn,h.txn.snapshot.execution,'on',2,'沪TEST01','2026-12-31',[sys]);
+ assert.equal(h.ops.length,2);assert.equal(h.txn.snapshot.execution.steps[0].operationId,1);
+ h.ops[1].status='completed';h.ops[1].result={verified:true,plate:'沪TEST01',issueId:'77',effective:bits,download:bits,deviceVerification:'confirmed',endDate:'2026-12-31',channelEvidenceVersion:1};
+ await h.s.runSystems(h.txn,h.txn.snapshot.execution,'on',3,'沪TEST01','2026-12-31',[sys]);
+ assert.equal(h.txn.externalSyncStatus,'synced');
 });

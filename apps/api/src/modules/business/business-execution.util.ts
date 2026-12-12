@@ -128,6 +128,7 @@ export interface ExecutionStep {
   kind: 'local' | 'deliyun';
   status: 'pending' | 'waiting' | 'done' | 'manual' | 'failed' | 'dry_run';
   operationId?: number | null;
+  downloadOperationId?: number;
   note?: string | null;
   previousEndDate?: string;
   targetEndDate?: string;

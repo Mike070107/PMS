@@ -1,3 +1,4 @@
+import { parkingDownloadsCovered } from '../access-card-issuance/parking-history.util';
 import { CANCELLED_PLATE_RELEASED } from '../../common/vehicle-registration-claim';
 import { Injectable, Logger, NotFoundException, BadRequestException, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -106,8 +107,8 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
     if (receipt.kind === 'query') {
       due.andWhere("t.snapshot->'execution'->>'registrationQueryId' = :receiptId", { receiptId: String(receipt.id) });
     } else {
-      due.andWhere("(t.snapshot->'execution'->>'operationId' = :receiptId OR t.snapshot->'execution'->'steps' @> CAST(:step AS jsonb))",
-        { receiptId: String(receipt.id), step: JSON.stringify([{ operationId: receipt.id }]) });
+      due.andWhere("(t.snapshot->'execution'->>'operationId' = :receiptId OR t.snapshot->'execution'->'steps' @> CAST(:step AS jsonb) OR t.snapshot->'execution'->'steps' @> CAST(:deviceStep AS jsonb))",
+        { receiptId: String(receipt.id), step: JSON.stringify([{ operationId: receipt.id }]), deviceStep: JSON.stringify([{ downloadOperationId: receipt.id }]) });
     }
     // nextAt 是等待轮询时间；已收到对应回执即可继续。runOne 仍按原子状态条件领取。
     for (const { id } of await due.orderBy('t.id', 'ASC').limit(20).getRawMany<{ id: number }>()) {
@@ -361,6 +362,26 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
       lastError: errors.join('；') || null });
   }
 
+  private async confirmDatedDownload(txn: BusinessTransaction, step: ExecutionStep, database: 'parking1' | 'parking2',
+    plate: string, issue: string, endDate: string, mode: SyncMode, effective?: string, purpose = 'renew-download') {
+    const idempotencyKey = `biz:${txn.txnNo}:${purpose}:${database}:${issue}`;
+    const prior = await this.opRepo.findOne({ where: { tenantId: txn.tenantId, idempotencyKey } });
+    if (!prior && mode !== 'on') { step.status = 'dry_run'; step.note = '将核对续期后的设备下发'; return; }
+    const task = prior ?? await this.issuance.createParkingOperation({ database, kind: 'download_vehicle', sourceRecordId: issue,
+      idempotencyKey, payload: { plate, endDate, ...(effective ? { effective } : {}), businessTxnNo: txn.txnNo } },
+      { id: txn.createdBy ?? 0, tenantId: txn.tenantId } as AuthUser);
+    step.downloadOperationId = task.id;
+    const result = task.result;
+    if (task.status === 'completed' && result?.verified === true && result.channelEvidenceVersion === 1 &&
+        result.deviceVerification === 'confirmed' && result.plate === plate && String(result.issueId) === issue &&
+        result.endDate === endDate && (!effective || result.effective === effective) &&
+        parkingDownloadsCovered(database, result.effective, result.download)) {
+      step.status = 'done'; step.note = `有效期至 ${endDate}，各授权通道已回读`; return;
+    }
+    step.status = task.status === 'pending' || task.status === 'running' ? 'waiting' : 'manual';
+    step.note = `有效期已回读，设备下发任务 #${task.id} ${step.status === 'waiting' ? '等待逐机确认' : '缺少有效的逐机回执'}`;
+  }
+
   private async runSystems(txn: BusinessTransaction, prev: ExecutionState, mode: SyncMode, attempts: number,
     plate: string, targetEndDate: string | null, systems: ParkingSystemRef[]) {
     const legacyStart = (txn.snapshot?.parking as { legacyStartDate?: string } | undefined)?.legacyStartDate;
@@ -408,8 +429,8 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
               step.status = 'manual';
               step.note = `现场助手回读到期日 ${actual || '未返回'}，本次提交到期日 ${targetEndDate || '未填写'}，请核对旧库有效期和车辆类别`;
             } else {
-              step.status = 'done';
-              step.note = `已续到 ${targetEndDate}（现场助手已回读）`;
+              await this.confirmDatedDownload(txn, step, sys.database, plate, sys.sourceRecordId, targetEndDate, mode,
+                typeof op.result?.effective === 'string' ? op.result.effective : undefined);
             }
             continue;
           }
@@ -418,7 +439,9 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
         }
         const plan = planLocalRenewal({ previousEndDate: sys.previousEndDate, targetEndDate });
         if (plan.action === 'manual') { step.status = 'manual'; step.note = plan.reason ?? null; continue; }
-        if (plan.action === 'noop' && !legacyStart && !renewalIdentity) { step.status = 'done'; step.note = plan.reason ?? null; continue; }
+        if (plan.action === 'noop' && !legacyStart && !renewalIdentity && targetEndDate) {
+          await this.confirmDatedDownload(txn, step, sys.database, plate, sys.sourceRecordId, targetEndDate, mode); continue;
+        }
         if (mode !== 'on') { step.status = 'dry_run'; step.note = `将经现场助手把 ${(sys.previousEndDate || '无到期日').slice(0, 10)} 续到 ${targetEndDate}`; continue; }
         const created = await this.issuance.createParkingOperation({
           database: sys.database, kind: 'renew_vehicle', sourceRecordId: sys.sourceRecordId,
@@ -547,10 +570,15 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
         if (database === 'parking2') registrationPhone = String(result.ownerPhone || result.phone || intake.contactPhone || registrationPhone || '');
         let download: (Pick<ParkingOperation, 'id' | 'status' | 'result'> & { lastError?: string | null }) | null = await this.opRepo.findOne({ where: { tenantId: txn.tenantId, idempotencyKey: `biz:${txn.txnNo}:register-download:${database}` } });
         if (!download) download = await this.issuance.createParkingOperation({ database, kind: 'download_vehicle', sourceRecordId: String(result.issueId),
-          idempotencyKey: `biz:${txn.txnNo}:register-download:${database}`, payload: { plate, effective: bits, businessTxnNo: txn.txnNo } }, user);
+          idempotencyKey: `biz:${txn.txnNo}:register-download:${database}`, payload: { plate, effective: bits, endDate, businessTxnNo: txn.txnNo } }, user);
         step.operationId = download.id; step.note = '旧库已新增并回读，等待停车设备下发确认';
         if (download.status === 'failed') { step.status = 'manual'; step.note = download.lastError || '设备下发失败，旧库登记保留，禁止重复新增'; }
-        if (download.status === 'failed' && prev.recheckRegistrationDownload) {
+        const confirmed = download.result?.verified === true && download.result?.deviceVerification === 'confirmed' &&
+          download.result?.channelEvidenceVersion === 1 && download.result.plate === plate &&
+          String(download.result.issueId) === String(result.issueId) && download.result.endDate === endDate &&
+          download.result.effective === bits && parkingDownloadsCovered(database, bits, download.result?.download);
+        if ((download.status === 'failed' || (download.status === 'completed' && !confirmed)) && prev.recheckRegistrationDownload) {
+          step.status = 'manual';
           const queryId = prev.downloadQueryIds?.[database];
           const query = queryId ? await this.issuance.getParkingQuery(queryId, user)
             : await this.issuance.createParkingQuery({ term: plate, database }, user);
@@ -572,15 +600,9 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
             step.note = '现场登记与原任务的车辆、期限或授权不一致，请核对';
             continue;
           }
-          // Add_DownloadCard sets Car_Issue.Car_Zt to zero after the final successful channel receipt.
-          if (String(fields.car_zt) !== '0') {
-            step.note = '已核对旧库登记，旧系统尚未确认下载正常';
-          } else {
-            step.status = 'done'; step.note = '已重新核对，旧库登记与所选通道下载状态一致';
-          }
-        }
-        if (download.status === 'completed') {
-          if (download.result?.verified === true && download.result?.deviceVerification === 'confirmed') { step.status = 'done'; step.note = `已新增至 ${endDate}，旧库回读及停车设备下发确认完成`; }
+          await this.confirmDatedDownload(txn, step, database, plate, String(result.issueId), endDate, mode, bits, 'registration-recheck');
+        } else if (download.status === 'completed') {
+          if (confirmed) { step.status = 'done'; step.note = `已新增至 ${endDate}，旧库回读及停车设备下发确认完成`; }
           else { step.status = 'manual'; step.note = '设备任务结束但没有有效设备确认，不能标为已生效'; }
         }
       }

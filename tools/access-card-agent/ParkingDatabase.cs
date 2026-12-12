@@ -933,7 +933,7 @@ ORDER BY q.Download_ID,q.Car_Zt,q.D_State,q.Car_ID";
                             (payload.ContainsKey("startDate") && Value(added, "startDate") != Value(payload, "startDate")))
                             throw new InvalidOperationException("新增有效期回读不一致，已撤销登记");
                         transaction.Commit();
-                        return added;
+                        return effective.IndexOf('1') >= 0 ? FinishStandaloneDispatch(connection, task, added, plate, admin) : added;
                     }
                 }
                 if (task.kind == "renew_vehicle")
@@ -963,7 +963,7 @@ ORDER BY q.Download_ID,q.Car_Zt,q.D_State,q.Car_ID";
                                 Convert.ToString(RawVehicleIdentity(before)) == Value(receipt, "identity"))
                             {
                                 transaction.Rollback();
-                                return receipt;
+                                return FinishStandaloneDispatch(connection, task, receipt, plate, admin);
                             }
                             throw new InvalidOperationException("原续期流水已有执行凭据，现场数据已变化，请核对原流水");
                         }
@@ -1021,7 +1021,7 @@ ORDER BY q.Download_ID,q.Car_Zt,q.D_State,q.Car_ID";
                             throw new InvalidOperationException("续期后有效期或车辆类别回读不一致，已撤销");
                         SaveVehicleSnapshot(journal, result);
                         transaction.Commit();
-                        return result;
+                        return FinishStandaloneDispatch(connection, task, result, plate, admin);
                     }
                 }
                 if (task.kind == "rebind_owner") return RebindParkingOwner(connection, task, payload);
@@ -1070,7 +1070,7 @@ ORDER BY q.Download_ID,q.Car_Zt,q.D_State,q.Car_ID";
                 if (task.kind == "download_vehicle")
                 {
                     var sent = new HashSet<int>();
-                    var issue = ExecuteDownloadVehicle(connection, payload, plate, admin, null, null, sent);
+                    var issue = ExecuteDownloadVehicle(connection, payload, plate, admin, task.sourceRecordId, null, sent, task.database);
                     return WaitForDownloadConfirmation(connection, plate, task.database, 60000, payload, admin, issue, sent);
                 }
                 throw new InvalidOperationException("不支持的停车操作：" + task.kind);
@@ -2380,39 +2380,54 @@ ORDER BY ID DESC";
             return new Dictionary<string, object> { { "verified", true }, { "procedure", procedure }, { "message", label + "已提交，等待设备回执" } };
         }
 
+        private static Dictionary<string, object> FinishStandaloneDispatch(SqlConnection connection, ParkingOperationTask task,
+            Dictionary<string, object> receipt, string plate, string admin)
+        {
+            // Paid renewals have a separately persisted download task and retain the original charge reference.
+            if (task.payload != null && !String.IsNullOrEmpty(Value(task.payload, "businessTxnNo"))) return receipt;
+            try
+            {
+                var sent = new HashSet<int>();
+                var issue = ExecuteDownloadVehicle(connection, task.payload, plate, admin, Value(receipt, "issueId"), null, sent, task.database);
+                var confirmed = WaitForDownloadConfirmation(connection, plate, task.database, 60000, task.payload, admin, issue, sent);
+                foreach (var field in confirmed) receipt[field.Key] = field.Value;
+            }
+            catch (Exception ex)
+            {
+                // The registration/charge has already committed. Only dispatch may be retried.
+                receipt["deviceVerification"] = "unconfirmed";
+                receipt["deviceError"] = ex.Message;
+            }
+            return receipt;
+        }
+
         private static string ExecuteDownloadVehicle(SqlConnection connection, Dictionary<string, object> payload, string plate, string admin,
-            string originalIssue, HashSet<int> retryCandidates, HashSet<int> sent)
+            string originalIssue, HashSet<int> retryCandidates, HashSet<int> sent, string database)
         {
             using (var transaction = connection.BeginTransaction(IsolationLevel.Serializable))
             {
                 var vehicle = ReadBindingVehicle(connection, transaction, plate);
                 var issue = Value(vehicle, "P_id");
-                if (retryCandidates != null && (String.IsNullOrEmpty(originalIssue) || originalIssue != issue))
+                if (!String.IsNullOrEmpty(originalIssue) && originalIssue != issue)
                     throw new InvalidOperationException("车辆记录已变更，已停止补发");
-                var parameters = ProcedureParameters(connection, transaction, "Add_DownloadCard");
-                var hasMachine = parameters.Any(item => NormalizeName(item.Name) == "downloadid");
-                var channels = hasMachine ? DownloadMachineIds(Value(vehicle, "P_Effective")) : new[] { 0 };
+                var expectedEffective = Value(payload, "effective");
+                if (!String.IsNullOrEmpty(expectedEffective) && expectedEffective != Value(vehicle, "P_Effective"))
+                    throw new InvalidOperationException("旧库授权通道与本次任务不一致，已停止下发");
+                if (Value(payload, "endDate") != null && Value(payload, "endDate") != SqlDay(vehicle["End_Time"]))
+                    throw new InvalidOperationException("到期日已变更，已停止本次设备下发");
+                var channels = ManagedDownloadChannels(Value(vehicle, "P_Effective"), database);
                 foreach (var channel in channels)
                 {
                     if (retryCandidates != null && (!retryCandidates.Contains(channel) ||
                         !CanRetryDownload(connection, transaction, plate, channel, issue))) continue;
-                    var mapped = new Dictionary<string, object>(payload);
-                    mapped["downloadid"] = channel;
-                    var downloading = new Dictionary<string, object>(vehicle, StringComparer.OrdinalIgnoreCase);
-                    downloading["Car_Zt"] = 1; // 待下载，不把原正常状态0传入过程冒充下载成功。
-                    using (var command = Procedure(connection, transaction, "Add_DownloadCard"))
+                    using (var command = connection.CreateCommand())
                     {
-                        AddDownloadProcedureParameters(command, parameters, downloading, mapped, plate, admin);
+                        command.Transaction = transaction;
+                        command.CommandText = PrepareChannelSql;
+                        Add(command, "@plate", SqlDbType.VarChar, 50, plate);
+                        Add(command, "@id", SqlDbType.Int, 0, vehicle["P_id"]);
+                        Add(command, "@machine", SqlDbType.Int, 0, channel);
                         command.ExecuteNonQuery();
-                    }
-                    if (hasMachine)
-                    using (var check = connection.CreateCommand())
-                    {
-                        check.Transaction = transaction;
-                        check.CommandText = "SELECT COUNT(*) FROM dbo.Car_Download WHERE Plate=@plate AND Download_ID=@machine AND Car_Zt=1";
-                        Add(check, "@plate", SqlDbType.VarChar, 50, plate);
-                        Add(check, "@machine", SqlDbType.Int, 0, channel);
-                        if (Convert.ToInt32(check.ExecuteScalar()) < 1) throw new InvalidOperationException("机号 " + channel + " 未读到待下载任务，已撤销本次下发");
                     }
                     sent.Add(channel);
                 }
@@ -2420,6 +2435,63 @@ ORDER BY ID DESC";
                 return issue;
             }
         }
+
+        // The legacy UI creates the plate release and a dated per-machine queue entry.
+        // Add_DownloadCard by itself only resets state on existing rows, leaving stale dates.
+        internal const string PrepareChannelSql = @"
+DECLARE @park int,@code int,@card varchar(20),@starts datetime,@ends datetime,@type int;
+IF (SELECT COUNT(*) FROM (SELECT DISTINCT c.Pak_ID,s.P_ID FROM P_System s JOIN P_syscom c ON c.PakUser=s.P_userID WHERE s.K_ID=@machine) mapping)<>1
+BEGIN RAISERROR('Ambiguous machine mapping',16,1); RETURN; END;
+SELECT @park=c.Pak_ID,@code=s.P_ID-1 FROM P_System s JOIN P_syscom c ON c.PakUser=s.P_userID WHERE s.K_ID=@machine;
+IF (SELECT COUNT(*) FROM Car_Issue v JOIN Card_temp c ON c.Card_ID=v.Car_ID WHERE v.P_id=@id AND v.P_plate=@plate)<>1
+BEGIN RAISERROR('Ambiguous plate card',16,1); RETURN; END;
+SELECT @card=c.Card_IC,@starts=v.Sart_Time,@ends=v.End_Time,@type=v.Car_Lei FROM Car_Issue v JOIN Card_temp c ON c.Card_ID=v.Car_ID
+ WHERE v.P_id=@id AND v.P_plate=@plate AND SUBSTRING(v.P_Effective,@machine,1)='1';
+IF @card IS NULL OR LEFT(@card,2)='DE' OR @starts IS NULL OR @ends IS NULL OR @type IS NULL
+BEGIN RAISERROR('Invalid plate or dates',16,1); RETURN; END;
+IF NOT EXISTS(SELECT 1 FROM Car_Release WHERE Pak_plate=@plate AND Pak_Release=@machine)
+ EXEC dbo.Add_Release @plate,1,@machine,@park;
+IF EXISTS(SELECT 1 FROM Car_Release WHERE Pak_plate=@plate AND Pak_Release=@machine AND (ISNULL(Pak_Status,-1)<>1 OR ISNULL(Pak_ID,-1)<>@park OR ISNULL(Pak_CoedID,-1)<>@code)) OR NOT EXISTS
+ (SELECT 1 FROM Car_Release WHERE Pak_plate=@plate AND Pak_Release=@machine AND Pak_ID=@park AND Pak_CoedID=@code AND Pak_Status=1)
+BEGIN RAISERROR('Conflicting channel release',16,1); RETURN; END;
+IF NOT EXISTS(SELECT 1 FROM Car_Download WHERE Plate=@plate AND Download_ID=@machine)
+ EXEC dbo.H_Add_DownloadCard @plate,@card,1,@machine,@starts,@ends,@type;
+ELSE BEGIN
+ IF (SELECT COUNT(*) FROM Car_Download WHERE Plate=@plate AND Download_ID=@machine)<>1 OR NOT EXISTS
+  (SELECT 1 FROM Car_Download WHERE Plate=@plate AND Download_ID=@machine AND Car_ID=@card AND Car_Zt IN(0,1))
+ BEGIN RAISERROR('Conflicting queue or pending removal',16,1); RETURN; END;
+ UPDATE Car_Download SET D_Stratime=@starts,D_Endtime=@ends,Car_Type=@type WHERE Plate=@plate AND Download_ID=@machine;
+ EXEC dbo.Add_DownloadCard @plate,@card,1,@machine,@starts,@ends,@type;
+END;
+IF NOT EXISTS(SELECT 1 FROM Car_Download WHERE Plate=@plate AND Download_ID=@machine AND Car_ID=@card AND Car_Zt=1
+ AND D_Stratime=@starts AND D_Endtime=@ends AND Car_Type=@type)
+BEGIN RAISERROR('Pending queue verification failed',16,1); RETURN; END;";
+
+        internal static int[] ManagedDownloadChannels(string effective, string database)
+        {
+            var managed = ManagedGarageChannels(database);
+            var result = DownloadMachineIds(effective).Where(managed.Contains).ToArray();
+            if (result.Length == 0) throw new InvalidOperationException("没有可下发的现行通道");
+            return result;
+        }
+
+        // Commit the legacy mask only when each freshly queued row has been processed,
+        // with the same plate, release, card and validity as the current registration.
+        internal const string ConfirmChannelSql = @"
+IF (SELECT COUNT(*) FROM Car_Download WHERE Plate=@plate AND Download_ID=@machine)<>1 OR
+ EXISTS(SELECT 1 FROM Car_Release r WHERE r.Pak_plate=@plate AND r.Pak_Release=@machine AND (ISNULL(r.Pak_Status,-1)<>1 OR NOT EXISTS
+ (SELECT 1 FROM P_System s JOIN P_syscom c ON c.PakUser=s.P_userID WHERE s.K_ID=@machine AND s.P_ID-1=r.Pak_CoedID AND c.Pak_ID=r.Pak_ID))) OR NOT EXISTS(
+ SELECT 1 FROM Car_Issue v JOIN Card_temp c ON c.Card_ID=v.Car_ID
+ JOIN Car_Download q ON q.Plate=v.P_plate AND q.Car_ID=c.Card_IC
+ JOIN Car_Release r ON r.Pak_plate=v.P_plate AND r.Pak_Release=q.Download_ID
+ JOIN P_System s ON s.K_ID=r.Pak_Release AND s.P_ID-1=r.Pak_CoedID
+ JOIN P_syscom sysc ON sysc.PakUser=s.P_userID AND sysc.Pak_ID=r.Pak_ID
+ WHERE v.P_id=@id AND v.P_plate=@plate AND q.Download_ID=@machine AND q.Car_Zt=0 AND q.D_State=0
+ AND r.Pak_Status=1 AND q.D_Stratime=v.Sart_Time AND q.D_Endtime=v.End_Time AND q.Car_Type=v.Car_Lei
+ AND SUBSTRING(v.P_Effective,@machine,1)='1' AND LEN(v.P_Download)=LEN(v.P_Effective)
+ AND v.P_Download NOT LIKE '%[^01]%')
+BEGIN RAISERROR('Channel receipt or registration changed',16,1); RETURN; END;
+UPDATE Car_Issue SET P_Download=STUFF(P_Download,@machine,1,'1') WHERE P_id=@id AND P_plate=@plate AND SUBSTRING(P_Download,@machine,1)='0';";
 
         // Recheck under the same lock as the vendor procedure. A stale card, duplicate queue row,
         // completed download or pending deletion must never be reset as a retry.
@@ -2539,9 +2611,12 @@ ORDER BY ID DESC";
             }
             var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
             int[] missing = new int[0];
+            var pendingDetails = new string[0];
             do
             {
                 var vehicle = VerifyVehicle(connection, plate, "设备下载确认");
+                if (issue != Value(vehicle, "issueId") || !sent.SetEquals(ManagedDownloadChannels(Value(vehicle, "effective"), database)))
+                    throw new InvalidOperationException("回读时车辆登记或授权通道已变更，已停止确认");
                 var confirmed = new HashSet<int>();
                 var exhausted = new HashSet<int>();
                 using (var command = connection.CreateCommand())
@@ -2556,23 +2631,51 @@ ORDER BY ID DESC";
                             if (reader.GetInt32(2) == 1) exhausted.Add(channel);
                         }
                 }
-                missing = MissingDownloadMachineIds(Value(vehicle, "effective"), confirmed, database);
+                if (sent.All(confirmed.Contains))
+                {
+                    using (var transaction = connection.BeginTransaction(IsolationLevel.Serializable))
+                    {
+                        var current = VerifyVehicle(connection, plate, "设备回执", transaction);
+                        if (issue != Value(current, "issueId") || Value(vehicle, "effective") != Value(current, "effective") ||
+                            (Value(payload, "endDate") != null && Value(payload, "endDate") != Value(current, "endDate")))
+                            throw new InvalidOperationException("登记、期限或通道已变更，设备回执未确认");
+                        foreach (var channel in sent)
+                        using (var command = connection.CreateCommand())
+                        {
+                            command.Transaction = transaction;
+                            command.CommandText = ConfirmChannelSql;
+                            Add(command, "@plate", SqlDbType.VarChar, 50, plate);
+                            Add(command, "@id", SqlDbType.Int, 0, Convert.ToInt32(issue, CultureInfo.InvariantCulture));
+                            Add(command, "@machine", SqlDbType.Int, 0, channel);
+                            command.ExecuteNonQuery();
+                        }
+                        vehicle = VerifyVehicle(connection, plate, "逐机下载位", transaction);
+                        transaction.Commit();
+                    }
+                }
+                missing = MissingDownloadMachineIds(Value(vehicle, "effective"), confirmed, Value(vehicle, "download"), database);
                 if (missing.Length == 0)
                     return new Dictionary<string, object>
                     {
                         { "verified", true },
                         { "deviceVerification", "confirmed" },
+                        { "plate", plate }, { "issueId", issue },
                         { "retryChannels", retried.OrderBy(id => id).ToArray() },
+                        { "channelEvidenceVersion", 1 }, { "endDate", Value(vehicle, "endDate") },
                         { "effective", Value(vehicle, "effective") },
                         { "download", Value(vehicle, "download") },
                         { "message", "旧停车系统已确认全部授权通道下载完成" }
                     };
+                var bits = Value(vehicle, "download") ?? "";
+                pendingDetails = missing.Select(channel => channel + "号机：队列" +
+                    (confirmed.Contains(channel) ? "已处理" : "未确认") + "，下载位=" +
+                    (channel <= bits.Length ? bits[channel - 1].ToString() : "缺失")).ToArray();
                 exhausted = RetryDownloadChannels(missing, sent, exhausted, retried);
                 if (exhausted.Count > 0 && DateTime.UtcNow < deadline)
-                    ExecuteDownloadVehicle(connection, payload, plate, admin, issue, exhausted, retried);
+                    ExecuteDownloadVehicle(connection, payload, plate, admin, issue, exhausted, retried, database);
                 if (DateTime.UtcNow < deadline) Thread.Sleep(2000);
             } while (DateTime.UtcNow < deadline);
-            throw new InvalidOperationException("控制器在60秒内未确认下载完成，未确认通道：" + String.Join("、", missing) + (retried.Count == 0 ? "" : "；已补发一次的通道：" + String.Join("、", retried.OrderBy(id => id))) + "；任务已保留，可排查现场下载服务后重新下发");
+            throw new InvalidOperationException("旧库队列和车辆下载位在60秒内未全部确认，未确认通道：" + String.Join("、", missing) + "（" + String.Join("；", pendingDetails) + "）" + (retried.Count == 0 ? "" : "；已补发一次的通道：" + String.Join("、", retried.OrderBy(id => id))) + "；任务已保留，可排查现场下载服务后重新下发");
         }
 
         internal static HashSet<int> RetryDownloadChannels(int[] missing, HashSet<int> sent, HashSet<int> exhausted, HashSet<int> retried)
@@ -2580,16 +2683,16 @@ ORDER BY ID DESC";
             return new HashSet<int>(missing.Where(id => sent.Contains(id) && exhausted.Contains(id) && !retried.Contains(id)));
         }
 
-        internal static int[] MissingDownloadMachineIds(string effective, HashSet<int> confirmed, string database)
+        internal static int[] MissingDownloadMachineIds(string effective, HashSet<int> confirmed, string download, string database)
         {
             var authorized = DownloadMachineIds(effective);
             var managed = String.Equals(database, "parking1", StringComparison.OrdinalIgnoreCase)
                 ? new HashSet<int>(GarageChannels("phase1"))
                 : new HashSet<int>(GarageChannels("phase2").Concat(GarageChannels("main")));
-            return authorized.Where(delegate(int channel)
-            {
-                return managed.Contains(channel) && !confirmed.Contains(channel);
-            }).ToArray();
+            var targets = authorized.Where(managed.Contains).ToArray();
+            if (targets.Length == 0) throw new InvalidOperationException("没有可确认的现行授权通道");
+            var validBits = download != null && download.Length == effective.Length && download.All(bit => bit == '0' || bit == '1');
+            return targets.Where(channel => !confirmed.Contains(channel) || !validBits || download[channel - 1] != '1').ToArray();
         }
 
         internal sealed class ProcedureParameter { public string Name; public SqlDbType Type; public int Size; public bool IsOutput; }

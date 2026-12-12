@@ -114,6 +114,7 @@ import { effectiveAgentStatus, orderAgentsByAvailability } from './agent-status'
 import { DeliyunParkingService } from './deliyun-parking.service';
 import {
   formatParkingGarageAuthorization,
+  parkingDownloadsCovered,
   normalizeParkingSourceRecordId,
 } from './parking-history.util';
 import type {
@@ -2934,10 +2935,32 @@ export class AccessCardIssuanceService {
             throw new BadRequestException('助手没有返回与本次选择一致的车辆授权类型，不能标为成功');
           }
         }
+        if ((task.kind === 'renew_vehicle' || task.kind === 'add_vehicle') && dto.values?.deviceVerification === 'unconfirmed') {
+          task.status = 'failed';
+          task.result = { ...dto.values, registrationCommitted: true };
+          task.lastError = ('登记已保存，只需重试设备下发：' + String(dto.values.deviceError || '逐机回执不完整')).slice(0, 500);
+          task.completedAt = now;
+          task.leaseAgentKey = null;
+          task.leaseExpiresAt = null;
+          await repo.save(task);
+          return;
+        }
         if (task.kind === 'download_vehicle') {
           const values = dto.values ?? {};
-          if (values.verified !== true || textValue(values.deviceVerification) !== 'confirmed') {
-            throw new BadRequestException('助手没有确认 P_Download 已覆盖全部现行授权通道，不能标为成功');
+          if (values.verified !== true || values.deviceVerification !== 'confirmed' || values.channelEvidenceVersion !== 1 ||
+              plateKey(values.plate) !== plateKey(task.payload.plate) ||
+              (task.sourceRecordId && String(values.issueId) !== task.sourceRecordId) ||
+              (task.payload.endDate && values.endDate !== task.payload.endDate) ||
+              (task.payload.effective && values.effective !== task.payload.effective) ||
+              !parkingDownloadsCovered(task.database, values.effective, values.download)) {
+            task.status = 'failed';
+            task.lastError = '旧库回执未确认全部授权通道的下载位，请核对原任务';
+            task.result = { ...values, verified: false, deviceVerification: 'unconfirmed' };
+            task.completedAt = now;
+            task.leaseAgentKey = null;
+            task.leaseExpiresAt = null;
+            await repo.save(task);
+            return;
           }
         }
         task.status = 'completed'; task.result = dto.values ?? { verified: true }; task.lastError = null; task.completedAt = now;

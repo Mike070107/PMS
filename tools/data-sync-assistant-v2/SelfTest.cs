@@ -1099,8 +1099,15 @@ namespace Pms.DataSyncAssistant
             var effectiveChannels = new String('0', 256).ToCharArray();
             effectiveChannels[8] = effectiveChannels[10] = effectiveChannels[12] = effectiveChannels[22] = effectiveChannels[24] = '1';
             var confirmed = new HashSet<int> { 9, 23, 25 };
-            if (!ParkingDatabase.MissingDownloadMachineIds(new String(effectiveChannels), confirmed, "parking2").SequenceEqual(new[] { 11, 13 }))
+            if (!ParkingDatabase.MissingDownloadMachineIds(new String(effectiveChannels), confirmed, new String(effectiveChannels), "parking2").SequenceEqual(new[] { 11, 13 }))
                 throw new InvalidOperationException("控制器确认必须逐一覆盖二期现行授权通道，并忽略已退役人防通道23/25");
+            var phaseOneQueue = new HashSet<int> { 5, 7 };
+            foreach (var bits in new[] { "", "0000000", "0000100", "0000001", "0000101" })
+            {
+                var expectedMissing = new[] { 5, 7 }.Where(id => bits.Length < id || bits[id - 1] != '1');
+                if (!ParkingDatabase.MissingDownloadMachineIds("0000101", phaseOneQueue, bits, "parking1").SequenceEqual(expectedMissing))
+                    throw new InvalidOperationException("一期队列已处理时仍须逐机核对车辆下载位");
+            }
             using (var downloadCommand = new System.Data.SqlClient.SqlCommand("dbo.Add_DownloadCard"))
             {
                 var perMachine = new Dictionary<string, object> { { "downloadid", 3 } };
