@@ -8874,3 +8874,10 @@
 - 自上次（bd214853）以来上线的相关提交：
   - 4c82de28 Return read-only phase-one download details for exact plate queries
 
+## 2026-12-13 01:51 · api · 9becc4ac
+
+- 包：`pms-api-fast-20261213-014809.tar.gz`
+- 提交：9becc4ac Verify garage releases and dated per-machine downloads for parking registrations and renewals
+- 自上次（4542dd1e）以来上线的相关提交：
+  - 9becc4ac Verify garage releases and dated per-machine downloads for parking registrations and renewals
+
