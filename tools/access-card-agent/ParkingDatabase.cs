@@ -609,8 +609,50 @@ ORDER BY COALESCE([out_Time], [Int_Time]) DESC;";
                     var includeHistory = plan.Kind == ParkingSearchKind.Plate && rows.Count <= 4;
                     AttachPlateChangeTimes(connection, rows, includeHistory);
                     if (includeHistory) AttachRenewalHistory(connection, rows);
+                    if (includeHistory && String.Equals(database, config.ParkingPhase1Database, StringComparison.OrdinalIgnoreCase))
+                    {
+                        foreach (var row in rows.Where(r => Value(r.fields, "P_plate") == plan.ExactPlate))
+                            AttachPhaseOneDownloadDetails(connection, row);
+                    }
                     return rows;
                 }
+            }
+        }
+
+        private static void AttachPhaseOneDownloadDetails(SqlConnection connection, ParkingSearchRow row)
+        {
+            // Read the vendor queue only for an exact plate lookup. Keep a schema or permission
+            // failure distinguishable from an empty queue, without losing the vehicle result.
+            var details = new Dictionary<int, List<string>> { { 5, new List<string>() }, { 7, new List<string>() } };
+            try
+            {
+                using (var command = connection.CreateCommand())
+                {
+                    command.CommandTimeout = 4;
+                    command.CommandText = @"SELECT q.Download_ID,q.Car_Zt,q.D_State,
+CASE WHEN EXISTS (SELECT 1 FROM dbo.Card_temp c WHERE c.Card_ID=v.Car_ID AND c.Card_IC=q.Car_ID) THEN 1 ELSE 0 END,
+CASE WHEN q.Car_ID=v.Car_ID THEN 1 ELSE 0 END,COUNT(*) OVER(PARTITION BY q.Download_ID)
+FROM dbo.Car_Download q INNER JOIN dbo.Car_Issue v ON v.P_plate=q.Plate AND v.P_id=@issue
+WHERE q.Plate=@plate AND q.Download_ID IN (5,7)
+ORDER BY q.Download_ID,q.Car_Zt,q.D_State,q.Car_ID";
+                    Add(command, "@plate", SqlDbType.VarChar, 50, Value(row.fields, "P_plate"));
+                    Add(command, "@issue", SqlDbType.Int, 0, Convert.ToInt32(row.fields["P_id"], CultureInfo.InvariantCulture));
+                    using (var reader = command.ExecuteReader())
+                        while (reader.Read())
+                        {
+                            var list = details[Convert.ToInt32(reader[0])];
+                            if (list.Count == 0) list.Add("rows=" + reader[5]);
+                            if (list.Count <= 3) list.Add(String.Format(CultureInfo.InvariantCulture,
+                                "Car_Zt={0},D_State={1},mappedCard={2},issueCard={3}",
+                                reader.IsDBNull(1) ? "NULL" : reader[1], reader.IsDBNull(2) ? "NULL" : reader[2], reader[3], reader[4]));
+                        }
+                }
+                foreach (var item in details)
+                    row.fields["PmsMeta__DownloadMachine" + item.Key] = item.Value.Count == 0 ? "rows=0" : String.Join(" | ", item.Value.ToArray());
+            }
+            catch (SqlException error)
+            {
+                row.fields["PmsMeta__DownloadQueryError"] = "SQL " + error.Number.ToString(CultureInfo.InvariantCulture);
             }
         }
 
@@ -3155,6 +3197,7 @@ ORDER BY c.column_id;";
             public ParkingSearchKind Kind { get; set; }
             public List<string> Patterns { get; set; }
             public string HouseLane { get; set; }
+            public string ExactPlate { get; set; }
         }
 
         private sealed class ParkingSearchColumn
@@ -3215,7 +3258,7 @@ ORDER BY c.column_id;";
 
             var compact = Regex.Replace(term, @"\s+", "").ToUpperInvariant();
             if (Regex.IsMatch(compact, @"^[\u4e00-\u9fff][A-Z][A-Z0-9挂学警港澳]{5,6}$"))
-                return SinglePattern(ParkingSearchKind.Plate, "%" + EscapeLike(compact) + "%");
+                return new ParkingSearchPlan { Kind = ParkingSearchKind.Plate, ExactPlate = compact, Patterns = new List<string> { "%" + EscapeLike(compact) + "%" } };
 
             var digits = Regex.Replace(term, @"[\s-]", "");
             // 纯数字 4~11 位：既可能是车牌尾号也可能是电话 —— 一个入口同时在车牌列和电话列里模糊匹配。
