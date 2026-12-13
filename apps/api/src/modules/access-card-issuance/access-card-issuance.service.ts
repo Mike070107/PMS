@@ -2845,7 +2845,8 @@ export class AccessCardIssuanceService {
         throw new BadRequestException('当前助手没有原值保护能力，不能上报敏感车辆任务');
       if (requiresVehiclePreservation(task.kind) && task.expected.preservationAgentKey !== agent.agentKey)
         throw new BadRequestException('此车辆任务必须由保存原值快照的原助手上报');
-      if (task.status === 'completed' && dto.result === 'success' && requiresVehiclePreservation(task.kind)) {
+      const receiptSaved = task.status === 'completed' || (task.status === 'failed' && task.kind === 'change_plate' && task.result?.billingNeedsReview === true);
+      if (receiptSaved && dto.result === 'success' && requiresVehiclePreservation(task.kind)) {
         assertPreservedReceipt(task, dto.values ?? {});
         for (const section of ['before', 'after']) {
           const original = task.result?.[section] as Record<string, unknown> | undefined;
@@ -2893,7 +2894,23 @@ export class AccessCardIssuanceService {
           if (existing) await tags.update(existing.id, {vehicleClass, updatedBy:task.createdBy});
           else await tags.insert({tenantId:task.tenantId, plate, vehicleClass, createdBy:task.createdBy, updatedBy:task.createdBy});
         }
-        if (task.kind === 'change_plate') await preservePlateBilling(task, manager.getRepository(ParkingPlateTag), repo);
+        if (task.kind === 'change_plate') {
+          try {
+            await preservePlateBilling(task, manager.getRepository(ParkingPlateTag), repo);
+          } catch (error) {
+            // Billing validation rejects before any tag mutation. Keep the verified field receipt
+            // so a PMS conflict never causes another physical plate change.
+            if (!(error instanceof BadRequestException)) throw error;
+            task.status = 'failed';
+            task.result = { ...dto.values, billingNeedsReview: true };
+            task.lastError = ('旧库换牌已回读成功，PMS 收费档位待核对：' + error.message).slice(0, 500);
+            task.completedAt = now;
+            task.leaseAgentKey = null;
+            task.leaseExpiresAt = null;
+            await repo.save(task);
+            return;
+          }
+        }
         if (task.kind === 'add_vehicle' && task.payload.requiresProofReview) {
           const values = dto.values ?? {};
           if (values.verified !== true || Number(values.state) !== 0 || String(values.effective || '') !== '0'.repeat(256))

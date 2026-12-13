@@ -209,6 +209,22 @@ test('unknown target provenance and original billing drift never overwrite categ
   await assert.rejects(() => preservePlateBilling(f.first, f.tags, f.ops));
   f.rows.pop(); f.rows[0].vehicleClass = '其他档'; await assert.rejects(() => preservePlateBilling(f.first, f.tags, f.ops));
 });
+test('旧库已换牌但新牌收费档位冲突时保留回执并停止重复执行', async () => {
+  const f = billingFixture();
+  f.rows.push({id:11, plate:'测B12345', vehicleClass:'亲情车', houseId:8});
+  const op = f.first;
+  op.leaseAgentKey = 'gateway';
+  const service: any = Object.create(AccessCardIssuanceService.prototype);
+  service.authenticateAgent = async () => ({tenantId:2,kind:'parking_gateway',agentKey:'gateway',capabilities:{parkingVehiclePreservationV1:true}});
+  const repo = {...f.ops, findOne:async()=>op, save:async()=>op};
+  service.parkingOperationRepo = {manager:{transaction:async(run:any)=>run({getRepository:(entity:any)=>entity.name==='ParkingPlateTag'?f.tags:repo})}};
+  await service.reportParkingOperation('gateway','token',{taskId:op.id,result:'success',values:receipt()});
+  assert.equal(op.status,'failed'); assert.equal(op.result.verified,true); assert.equal(op.leaseAgentKey,null);
+  assert.match(op.lastError,/旧库换牌已回读成功/);
+  await service.reportParkingOperation('gateway','token',{taskId:op.id,result:'success',values:receipt()});
+  assert.equal(op.status,'failed');
+  assert.equal(f.rows[1].vehicleClass,'亲情车');
+});
 test('no original category never fabricates a default or copies another plate category', async () => {
   const f = billingFixture(false); await preservePlateBilling(f.first, f.tags, f.ops); assert.equal(f.rows.length, 0);
   f.rows.push({ id: 20, plate: '测B12345', vehicleClass: '住户车-1', houseId: 7 });
