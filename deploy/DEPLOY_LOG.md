@@ -8887,3 +8887,10 @@
 - 自上次（4c82de28）以来上线的相关提交：
   - 9becc4ac Verify garage releases and dated per-machine downloads for parking registrations and renewals
 
+## 2026-12-13 10:04 · api · cc24cc78
+
+- 包：`pms-api-fast-20261213-100031.tar.gz`
+- 提交：cc24cc78 Keep verified plate change receipts when billing reconciliation needs review
+- 自上次（9becc4ac）以来上线的相关提交：
+  - cc24cc78 Keep verified plate change receipts when billing reconciliation needs review
+
