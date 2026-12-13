@@ -359,6 +359,7 @@ export interface ParkingOwnerUpdate {
 
 export type ParkingOperationKind = 'add_vehicle' | 'renew_vehicle' | 'change_plate' | 'rebind_owner' | 'update_garages' | 'update_vehicle_type' | 'download_vehicle' | 'sync_vehicle_info' | 'delete_vehicle';
 export interface ParkingOperation {
+  continuationVerified?: boolean;
   id: number;
   kind: ParkingOperationKind;
   database: 'parking1' | 'parking2' | 'deliyun';

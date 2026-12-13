@@ -212,3 +212,16 @@ test('cashier commit links one receipt to exactly the selected reader; rejected 
     await assert.rejects(business.complete({...dto,workstationId:'issuer-b'},user),/资料已变化/);
   } finally {await pg.close()}
 });
+
+test('原批次捷顺冲突仅恢复归档，重复继续保留写卡和门禁回执',async()=>{
+  const item:any={id:3,batchId:1,cardStatus:'card_completed',icCardNo:'EXAMPLE',accessStatus:'uploaded',legacySyncStatus:'conflict'};
+  let saves=0,events=0;
+  const repo={findOne:async()=>item,save:async()=>{saves++;}};
+  const manager={getRepository:()=>repo};
+  const service:any=Object.assign(Object.create(AccessCardIssuanceService.prototype),{
+    itemRepo:{manager:{transaction:(fn:any)=>fn(manager)}},getBatch:async()=>({id:1}),
+    recordIssueEvent:async()=>{events++;}});
+  for(let i=0;i<2;i++)await service.retryLegacyArchive(1,3,user,{});
+  assert.equal(item.legacySyncStatus,'waiting_retry');assert.equal(item.cardStatus,'card_completed');
+  assert.equal(item.accessStatus,'uploaded');assert.equal(saves,1);assert.equal(events,1);
+});

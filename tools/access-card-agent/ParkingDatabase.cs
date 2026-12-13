@@ -967,6 +967,9 @@ ORDER BY q.Download_ID,q.Car_Zt,q.D_State,q.Car_ID";
                             }
                             throw new InvalidOperationException("原续期流水已有执行凭据，现场数据已变化，请核对原流水");
                         }
+                        var resumePreviousEnd = Value(payload, "resumePreviousEnd");
+                        if (!String.IsNullOrEmpty(resumePreviousEnd) && SqlDay(before["End_Time"]) != resumePreviousEnd)
+                            throw new InvalidOperationException("原单核对后到期日期发生变化，未重做续期，请刷新回执");
                         if (identity != null && identity != Value(before, before.ContainsKey("Car_Beand") ? "Car_Beand" : "Car_Brand"))
                         {
                             if (identity != "住户车" && identity != "租户车" && identity != "亲情车")
@@ -2424,6 +2427,7 @@ ORDER BY ID DESC";
                     {
                         command.Transaction = transaction;
                         command.CommandText = PrepareChannelSql;
+                        Add(command, "@selective", SqlDbType.Bit, 0, String.Equals(Value(payload, "selectiveDownload"), "true", StringComparison.OrdinalIgnoreCase));
                         Add(command, "@plate", SqlDbType.VarChar, 50, plate);
                         Add(command, "@id", SqlDbType.Int, 0, vehicle["P_id"]);
                         Add(command, "@machine", SqlDbType.Int, 0, channel);
@@ -2449,11 +2453,17 @@ SELECT @card=c.Card_IC,@starts=v.Sart_Time,@ends=v.End_Time,@type=v.Car_Lei FROM
  WHERE v.P_id=@id AND v.P_plate=@plate AND SUBSTRING(v.P_Effective,@machine,1)='1';
 IF @card IS NULL OR LEFT(@card,2)='DE' OR @starts IS NULL OR @ends IS NULL OR @type IS NULL
 BEGIN RAISERROR('Invalid plate or dates',16,1); RETURN; END;
-IF NOT EXISTS(SELECT 1 FROM Car_Release WHERE Pak_plate=@plate AND Pak_Release=@machine)
+DECLARE @hadRelease bit=0;
+IF EXISTS(SELECT 1 FROM Car_Release WHERE Pak_plate=@plate AND Pak_Release=@machine) SET @hadRelease=1;
+IF @hadRelease=0
  EXEC dbo.Add_Release @plate,1,@machine,@park;
 IF EXISTS(SELECT 1 FROM Car_Release WHERE Pak_plate=@plate AND Pak_Release=@machine AND (ISNULL(Pak_Status,-1)<>1 OR ISNULL(Pak_ID,-1)<>@park OR ISNULL(Pak_CoedID,-1)<>@code)) OR NOT EXISTS
  (SELECT 1 FROM Car_Release WHERE Pak_plate=@plate AND Pak_Release=@machine AND Pak_ID=@park AND Pak_CoedID=@code AND Pak_Status=1)
 BEGIN RAISERROR('Conflicting channel release',16,1); RETURN; END;
+IF @selective=1 AND @hadRelease=1 AND (SELECT COUNT(*) FROM Car_Download WHERE Plate=@plate AND Download_ID=@machine)=1
+ AND EXISTS(SELECT 1 FROM Car_Download WHERE Plate=@plate AND Download_ID=@machine AND Car_ID=@card
+ AND D_Stratime=@starts AND D_Endtime=@ends AND Car_Type=@type AND
+ ((Car_Zt=0 AND D_State=0) OR (Car_Zt=1 AND D_State IN(0,1,2)))) RETURN;
 IF NOT EXISTS(SELECT 1 FROM Car_Download WHERE Plate=@plate AND Download_ID=@machine)
  EXEC dbo.H_Add_DownloadCard @plate,@card,1,@machine,@starts,@ends,@type;
 ELSE BEGIN

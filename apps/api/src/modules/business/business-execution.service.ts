@@ -1,3 +1,4 @@
+import { pendingParkingOperationCountSql } from '../access-card-issuance/pending-garage';
 import { parkingDownloadsCovered } from '../access-card-issuance/parking-history.util';
 import { CANCELLED_PLATE_RELEASED } from '../../common/vehicle-registration-claim';
 import { Injectable, Logger, NotFoundException, BadRequestException, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
@@ -50,6 +51,7 @@ export interface ExecutionState {
   finishedAt?: string | null;
   /** 一辆车要在多套停车系统一起续期时，每套一步 */
   steps?: ExecutionStep[];
+  resumeToken?: string;
   recheckRegistrationDownload?: boolean;
   downloadQueryIds?: Record<string, number>;
   registrationQueryId?: number | null;
@@ -164,6 +166,7 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
     if (!txn) throw new NotFoundException('流水不存在');
     if (scope && (txn.communityId == null || !scope.includes(txn.communityId))) throw new BadRequestException('这笔不在你的管理范围内');
     if (!['manual', 'failed', 'dry_run'].includes(txn.externalSyncStatus)) throw new BadRequestException('只有转人工、失败或演练的单可以标记已办好');
+    if ((txn.snapshot?.execution as ExecutionState | undefined)?.steps?.some(s=>s.kind==='local' && s.status!=='done')) throw new BadRequestException('旧库或设备回执尚未确认，请点继续未完成步骤核对原单');
     const text = (note || '').trim().slice(0, 200);
     if (!text) throw new BadRequestException('请写明在哪个系统怎么办好的，供审计');
     const execution = { ...((txn.snapshot?.execution as object) || {}), manualDone: { by: user.id, at: new Date().toISOString(), note: text }, lastError: null, nextAt: null };
@@ -176,9 +179,10 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
     return { id, externalSyncStatus: 'synced' as const };
   }
 
-  async retry(id: number, user: AuthUser) {
+  async retry(id: number, user: AuthUser, scope: number[] | null = null) {
     const txn = await this.txnRepo.findOne({ where: { id, tenantId: user.tenantId! } });
     if (!txn) throw new NotFoundException('流水不存在');
+    if (scope && (txn.communityId == null || !scope.includes(txn.communityId))) throw new BadRequestException('这笔不在你的管理范围内');
     if (txn.serviceType !== BusinessServiceType.PARKING_MONTHLY) throw new BadRequestException('这笔业务还没有接入自动执行');
     if (!RETRYABLE_BY_HAND.includes(txn.externalSyncStatus as ExternalSyncStatus) && txn.externalSyncStatus !== 'mocked') {
       throw new BadRequestException(`当前状态「${txn.externalSyncStatus}」不能重试`);
@@ -186,7 +190,7 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
     const prev = (txn.snapshot?.execution as ExecutionState | undefined) ?? null;
     // 保留各系统步骤：已完成的不重做，只重跑失败/转人工的那几套
     const steps = prev?.steps?.map((s) => (s.status === 'done' || s.status === 'waiting' ? s : { ...s, status: 'pending' as const }));
-    const execution: ExecutionState = { connector: 'deliyun', mode: this.mode(), attempts: 0, nextAt: null, lastError: null, operationId: prev?.operationId ?? null, recheckRegistrationDownload: true, ...(steps ? { steps } : {}) };
+    const execution: ExecutionState = { ...prev, resumeToken: new Date().toISOString(), downloadQueryIds: {}, connector: 'deliyun', mode: this.mode(), attempts: 0, nextAt: null, lastError: null, operationId: prev?.operationId ?? null, recheckRegistrationDownload: true, ...(steps ? { steps } : {}) };
     const claimed = await this.txnRepo.update({ id, tenantId: txn.tenantId, externalSyncStatus: txn.externalSyncStatus }, { externalSyncStatus: 'queued', // eslint-disable-next-line @typescript-eslint/no-explicit-any
       snapshot: { ...(txn.snapshot || {}), execution } as any, updatedBy: user.id });
     if (!claimed.affected) throw new BadRequestException('状态已变化，请刷新');
@@ -363,13 +367,26 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async confirmDatedDownload(txn: BusinessTransaction, step: ExecutionStep, database: 'parking1' | 'parking2',
-    plate: string, issue: string, endDate: string, mode: SyncMode, effective?: string, purpose = 'renew-download') {
+    plate: string, issue: string, endDate: string, mode: SyncMode, effective?: string, purpose = 'renew-download', resumeToken?: string) {
     const idempotencyKey = `biz:${txn.txnNo}:${purpose}:${database}:${issue}`;
     const prior = await this.opRepo.findOne({ where: { tenantId: txn.tenantId, idempotencyKey } });
     if (!prior && mode !== 'on') { step.status = 'dry_run'; step.note = '将核对续期后的设备下发'; return; }
-    const task = prior ?? await this.issuance.createParkingOperation({ database, kind: 'download_vehicle', sourceRecordId: issue,
-      idempotencyKey, payload: { plate, endDate, ...(effective ? { effective } : {}), businessTxnNo: txn.txnNo } },
+    let task = prior ?? await this.issuance.createParkingOperation({ database, kind: 'download_vehicle', sourceRecordId: issue,
+      idempotencyKey, payload: { plate, endDate, ...(effective ? { effective } : {}), ...(purpose === 'registration-recheck' ? { selectiveDownload: true } : {}), businessTxnNo: txn.txnNo } },
       { id: txn.createdBy ?? 0, tenantId: txn.tenantId } as AuthUser);
+    if (resumeToken && mode === 'on' && (task.status === 'failed' ||
+        (task.status === 'completed' && !(task.result?.verified === true && task.result.channelEvidenceVersion === 1 &&
+          task.result.deviceVerification === 'confirmed' && task.result.plate === plate && String(task.result.issueId) === issue &&
+          task.result.endDate === endDate && (!effective || task.result.effective === effective) &&
+          parkingDownloadsCovered(database, task.result.effective, task.result.download))))) {
+      const previous = step.downloadOperationId && step.downloadOperationId !== task.id
+        ? await this.opRepo.findOne({ where: { id: step.downloadOperationId, tenantId: txn.tenantId } }) : null;
+      if (previous && previous.status !== 'failed') task = previous;
+      else task = await this.issuance.createParkingOperation({ database, kind: 'download_vehicle', sourceRecordId: issue,
+        idempotencyKey: `${idempotencyKey}:resume:${resumeToken}`, payload: { plate, endDate, ...(effective ? { effective } : {}),
+          businessTxnNo: txn.txnNo, selectiveDownload: true, originalDownloadId: prior?.id } },
+        { id: txn.createdBy ?? 0, tenantId: txn.tenantId } as AuthUser);
+    }
     step.downloadOperationId = task.id;
     const result = task.result;
     if (task.status === 'completed' && result?.verified === true && result.channelEvidenceVersion === 1 &&
@@ -394,7 +411,7 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
     for (const sys of systems) {
       const key = stepKey(sys);
       const was = old.get(key);
-      const step: ExecutionStep = { key, label: sys.label, kind: sys.kind, status: 'pending', operationId: was?.operationId ?? null, note: null };
+      const step: ExecutionStep = { ...was, key, label: sys.label, kind: sys.kind, status: 'pending', operationId: was?.operationId ?? null, note: null };
       steps.push(step);
       if (was?.status === 'done') { Object.assign(step, was); continue; }
       try {
@@ -430,22 +447,56 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
               step.note = `现场助手回读到期日 ${actual || '未返回'}，本次提交到期日 ${targetEndDate || '未填写'}，请核对旧库有效期和车辆类别`;
             } else {
               await this.confirmDatedDownload(txn, step, sys.database, plate, sys.sourceRecordId, targetEndDate, mode,
-                typeof op.result?.effective === 'string' ? op.result.effective : undefined);
+                typeof op.result?.effective === 'string' ? op.result.effective : undefined, 'renew-download', prev.resumeToken);
             }
             continue;
           }
           if (op && (op.status === 'pending' || op.status === 'running')) { step.status = 'waiting'; step.note = '现场助手处理中'; continue; }
-          if (op?.status === 'failed') { step.status = 'failed'; step.note = op.lastError || '现场助手执行失败'; step.operationId = null; continue; }
+          if (op?.status === 'failed') {
+            step.status = 'manual';
+            step.note = `续期任务 #${op.id}：${op.lastError || '现场未返回成功回执'}。请核对这辆车的有效期，再继续原流水。`;
+            if (!prev.recheckRegistrationDownload || !targetEndDate) continue;
+            const user = { id: txn.createdBy ?? 0, tenantId: txn.tenantId } as AuthUser;
+            const queryId = prev.downloadQueryIds?.[key];
+            const query = queryId ? await this.issuance.getParkingQuery(queryId, user)
+              : await this.issuance.createParkingQuery({ term: plate, database: sys.database }, user);
+            prev = { ...prev, downloadQueryIds: { ...prev.downloadQueryIds, [key]: query.id } };
+            if (['pending','running'].includes(query.status)) {
+              step.status = 'waiting'; step.note = `正在按原任务 #${op.id} 核对旧库日期`; continue;
+            }
+            if (query.status !== 'completed' || query.term !== plate) {
+              step.note = query.error || '旧库查询未完成，请检查现场助手后再次继续'; continue;
+            }
+            const matches = query.rows.filter(r => r.database === sys.database)
+              .map(r => Object.fromEntries(Object.entries(r.fields).map(([k,v]) => [k.toLowerCase(),v])))
+              .filter(f => String(f.p_plate || '').trim().toUpperCase() === plate);
+            const fields = matches.length === 1 ? matches[0] : null;
+            if (!fields || String(fields.p_id) !== sys.sourceRecordId || Number(fields.car_zt) !== 1) {
+              step.note = '原车辆登记已变化，请在车辆档案核对车牌、状态及归属'; continue;
+            }
+            const actual = String(fields.end_time || '').slice(0,10);
+            if (actual !== targetEndDate && prev.resumeToken &&
+                await this.issuance.resumeOriginalRenewal(op.id,txn.tenantId,sys.sourceRecordId,plate,actual,targetEndDate,prev.resumeToken,txn.updatedBy ?? txn.createdBy ?? 0)){
+              step.status='waiting';step.note=`仍为原到期日，已恢复原续期任务 #${op.id}`;continue;
+            }
+            if (actual !== targetEndDate || (legacyStart && String(fields.sart_time || '').slice(0,10) !== legacyStart)
+              || (renewalIdentity && (fields.car_beand ?? fields.car_brand) !== renewalIdentity)) {
+              step.note = `旧库到期日 ${actual || '未知'}，原单到期日 ${targetEndDate}。请在车辆档案核对日期、类别和原收费回执，修正后继续核对。`; continue;
+            }
+            await this.confirmDatedDownload(txn, step, sys.database, plate, sys.sourceRecordId, targetEndDate, mode, String(fields.p_effective || ''), 'renew-download', prev.resumeToken);
+            continue;
+          }
+          if (!op) { step.status = 'manual'; step.note = `找不到原续期任务 #${step.operationId}，请核对原流水和旧库日期`; continue; }
         }
         const plan = planLocalRenewal({ previousEndDate: sys.previousEndDate, targetEndDate });
         if (plan.action === 'manual') { step.status = 'manual'; step.note = plan.reason ?? null; continue; }
         if (plan.action === 'noop' && !legacyStart && !renewalIdentity && targetEndDate) {
-          await this.confirmDatedDownload(txn, step, sys.database, plate, sys.sourceRecordId, targetEndDate, mode); continue;
+          await this.confirmDatedDownload(txn, step, sys.database, plate, sys.sourceRecordId, targetEndDate, mode, undefined, 'renew-download', prev.resumeToken); continue;
         }
         if (mode !== 'on') { step.status = 'dry_run'; step.note = `将经现场助手把 ${(sys.previousEndDate || '无到期日').slice(0, 10)} 续到 ${targetEndDate}`; continue; }
         const created = await this.issuance.createParkingOperation({
           database: sys.database, kind: 'renew_vehicle', sourceRecordId: sys.sourceRecordId,
-          idempotencyKey: `biz:${txn.txnNo}:${key}:${attempts}`,
+          idempotencyKey: `biz:${txn.txnNo}:${key}:1`,
           payload: { plate, ...(renewalIdentity ? { renewalIdentity, vehicleClass: paidClass } : {}), ...(legacyStart ? { startDate: legacyStart } : {}), endDate: targetEndDate, previousEndDate: (sys.previousEndDate || '').slice(0, 10), amount: amounts[locals.indexOf(sys)] / 100, businessTxnNo: txn.txnNo },
         } as never, { id: txn.createdBy ?? 0, tenantId: txn.tenantId } as unknown as AuthUser);
         step.operationId = Number((created as { id?: number }).id) || null;
@@ -600,7 +651,7 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
             step.note = '现场登记与原任务的车辆、期限或授权不一致，请核对';
             continue;
           }
-          await this.confirmDatedDownload(txn, step, database, plate, String(result.issueId), endDate, mode, bits, 'registration-recheck');
+          await this.confirmDatedDownload(txn, step, database, plate, String(result.issueId), endDate, mode, bits, 'registration-recheck', prev.resumeToken);
         } else if (download.status === 'completed') {
           if (confirmed) { step.status = 'done'; step.note = `已新增至 ${endDate}，旧库回读及停车设备下发确认完成`; }
           else { step.status = 'manual'; step.note = '设备任务结束但没有有效设备确认，不能标为已生效'; }
@@ -716,7 +767,7 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
             WHERE h.id=f.house_id AND b.community_id=ANY($2)))
       ) + (SELECT count(*) FROM parking_operations p WHERE ($6 OR $7) AND p.tenant_id=$1
         AND p.database='plate-review' AND p.status IN ('review','approved','failed')
-        AND ($2::int[] IS NULL OR p.expected->'communityIds' <@ to_jsonb($2::int[]))) + count(*) AS count
+        AND ($2::int[] IS NULL OR p.expected->'communityIds' <@ to_jsonb($2::int[]))) + CASE WHEN $6 THEN ${pendingParkingOperationCountSql} ELSE 0 END + count(*) AS count
       FROM business_transactions t
       WHERE t.tenant_id = $1 AND ($2::int[] IS NULL OR t.community_id = ANY($2))
         AND (($6 AND t.service_type = 'parking_monthly' AND t.external_sync_status = ANY($3)) OR ($7 AND t.external_sync_status='review'))

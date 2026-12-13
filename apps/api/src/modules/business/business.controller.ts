@@ -204,8 +204,8 @@ export class BusinessController {
   /** 执行层：人工重试一笔（转人工 / 失败 / 演练 → 重新排队） */
   @Post('transactions/:id/retry-sync')
   @RequirePermission('business', 'edit')
-  retrySync(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
-    return this.execution.retry(id, user);
+  retrySync(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser, @CurrentAccess() access: ResolvedAccess) {
+    return this.execution.retry(id, user, scopeCommunityIds(access));
   }
 
   @Get('plate-tags')

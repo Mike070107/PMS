@@ -198,7 +198,7 @@ export function GaragesSheet({ plate, rows, cloud, onClose, onDone }: OpProps) {
       const r = await runOnTargets([source], 'update_garages', (row) => ({
         plate, ownerRoom, garages: oldDbSel, previousGarages: prevOldDb.join(','), sourceDatabase: row.database,
         ownerAddress: ownerRoom || undefined, ownerName: row.pmsMatch?.name || undefined, ownerPhone: row.pmsMatch?.phone || undefined,
-        spaceSelection: 1, selectedGarages: [...sel], garageNumbers: garageNumbersFor([...sel], nums),
+        spaceSelection: 1, ...(billingClass ? { pendingBillingClass: billingClass } : {}), selectedGarages: [...sel], garageNumbers: garageNumbersFor([...sel], nums),
       }), { batchKey: batch.current, onLog: (l) => setLog((x) => [...x, l]) });
       if (!r.ok) { setErr(r.error || '车库授权失败'); setRunning(false); return; }
       spaceNeedsReview = !!r.spaceNeedsReview;

@@ -317,6 +317,7 @@ export class DeliyunParkingService {
     ownerPhone?: string | null;
     parkingSpace?: string | null;
     createOnly?: boolean;
+    preserveLaterExpiry?: boolean;
   }): Promise<DeliyunCivilDefenseResult> {
     if (!this.writeEnabled()) throw new ServiceUnavailableException('德立云车库授权写入尚未启用');
     const plate = normalizePlate(input.plate);
@@ -347,7 +348,7 @@ export class DeliyunParkingService {
         if (!input.endDate || !isDateOnly(input.endDate))
           throw new BadRequestException('缺少旧停车库截止日期');
         const currentEnd = dateOnlyFromValue(detail.endDate) || dateOnlyFromEpoch(detail.endTime);
-        if (currentEnd !== input.endDate)
+        if (currentEnd !== input.endDate && !(input.preserveLaterExpiry && currentEnd && currentEnd > input.endDate))
           detail = await this.updateValidity(detail, session, row.id, input.endDate);
         const peopleId = await this.ensureOwnerRoom(input.ownerRoom, session, input.ownerPhone);
         const payload = {
@@ -414,7 +415,8 @@ export class DeliyunParkingService {
       const mismatches = deliyunCreatedVehicleMismatches(detail, updatedPayload);
       for (const key of ['cprtId', 'poolId', 'cardGroupId'])
         if (comparableDeliyunValue(detail[key]) !== comparableDeliyunValue(updatedPayload[key])) mismatches.push(key);
-      if ((dateOnlyFromValue(detail.endDate) || dateOnlyFromEpoch(detail.endTime)) !== input.endDate && !mismatches.includes('到期日期'))
+      const verifiedEnd = dateOnlyFromValue(detail.endDate) || dateOnlyFromEpoch(detail.endTime);
+      if (verifiedEnd !== input.endDate && !(input.preserveLaterExpiry && verifiedEnd && input.endDate && verifiedEnd > input.endDate) && !mismatches.includes('到期日期'))
         mismatches.push('到期日期');
       if (mismatches.length) throw new ServiceUnavailableException('德立云更新后回读不一致：' + mismatches.join('、'));
     }

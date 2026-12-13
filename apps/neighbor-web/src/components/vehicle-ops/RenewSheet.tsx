@@ -211,6 +211,9 @@ export default function RenewSheet({
   };
 
   const validateLocal = (op: ParkingOperation, target: RenewalPlan['locals'][number], plan: RenewalPlan) => {
+    if (op.status==='completed' && !op.continuationVerified && (op.result?.deviceVerification==='unconfirmed' ||
+        (op.payload.requireChannelReceipt===true && (op.result?.deviceVerification!=='confirmed'||op.result?.channelEvidenceVersion!==1))))
+      throw new Error(`旧库日期已更新，任务 #${op.id} 的授权通道尚未全部确认。请在待处理的「车辆档案续期」继续设备步骤`);
     if (!Number.isFinite(target.amount) || !op.payload || op.payload.endDate !== plan.endDate || op.payload.startDate !== plan.startDate || op.payload.billingClass !== plan.billingClass || (plan.startDate && op.status === 'completed' && op.result?.startDate !== plan.startDate) || Number(op.payload.amount) !== target.amount)
       throw new Error(`原任务 #${op.id} 的日期或金额与原提交不一致，必须到办理记录人工核对，不会解锁或再次收费`);
   };
@@ -226,9 +229,9 @@ export default function RenewSheet({
         const local = plan.locals.find(target => target === t);
         if (local) validateLocal(op, local, plan);
         else if (!op.payload || op.payload.endDate !== plan.endDate) throw new Error(`原人防任务 #${op.id} 日期不一致，必须人工核对`);
-        t.status = op.status;
+        t.status = op.continuationVerified?'completed':op.status;
         setLog(l => [...l, `原任务 #${op.id}：${op.status}`]);
-        if (op.status !== 'completed') complete = false;
+        if (t.status !== 'completed') complete = false;
       }
       storePlan(plan);
       setCanRetryCivil(plan.locals.every(t => t.status === 'completed') && plan.civil?.status === 'failed');

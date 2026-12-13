@@ -242,6 +242,28 @@ export class AccessCardIssuanceController {
     return this.service.getParkingOwnerUpdate(id, user);
   }
 
+  @Get('parking/pending-renewals')
+  @RequirePermission('business','view')
+  pendingRenewals(@CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess) {
+    return this.service.pendingStandaloneRenewals(user,access);
+  }
+  @Post('parking/pending-renewals/:id/continue')
+  @RequirePermission('business','edit')
+  continueRenewal(@Param('id',ParseIntPipe) id:number,@Body() body:{queryId?:number},@CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess) {
+    return this.service.continueStandaloneRenewal(id,body.queryId,user,access);
+  }
+
+  @Get('parking/pending-garages')
+  @RequirePermission('business','view')
+  pendingGarages(@CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess) {
+    return this.service.pendingGarageAdjustments(user,access);
+  }
+  @Post('parking/pending-garages/:id/continue')
+  @RequirePermission('business','edit')
+  continueGarage(@Param('id',ParseIntPipe) id:number,@Body() body:{room?:string;space?:string;queryId?:number},@CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess) {
+    return this.service.continueGarageAdjustment(id,body,user,access);
+  }
+
   @Post('parking/operations')
   @RequirePermission('business', 'edit')
   createParkingOperation(@Body() dto: CreateParkingOperationDto, @CurrentUser() user: AuthUser, @CurrentAccess() access: ResolvedAccess) {
@@ -593,9 +615,16 @@ export class AccessCardIssuanceController {
   retryAccessUpload(
     @Param('batchId', ParseIntPipe) batchId: number,
     @Param('itemId', ParseIntPipe) itemId: number,
-    @CurrentUser() user: AuthUser,
+    @CurrentUser() user: AuthUser, @CurrentAccess() access: ResolvedAccess,
   ) {
-    return this.service.retryAccessUpload(batchId, itemId, user);
+    return this.service.retryAccessUpload(batchId, itemId, user, access);
+  }
+
+  @Post('batches/:batchId/items/:itemId/retry-legacy')
+  @RequirePermission('business','edit')
+  retryLegacy(@Param('batchId',ParseIntPipe) batchId:number,@Param('itemId',ParseIntPipe) itemId:number,
+    @CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess) {
+    return this.service.retryLegacyArchive(batchId,itemId,user,access);
   }
 
   @Post('batches/:id/simulate-next')

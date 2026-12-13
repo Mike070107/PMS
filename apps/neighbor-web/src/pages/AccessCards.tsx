@@ -602,6 +602,20 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
   const [issuer, setIssuer] = useState<{ id: string; name: string; resourceId?: string } | null>(null);
   const [qty, setQty] = useState(1);
   const [batch, setBatch] = useState<AccessCardIssueBatch | null>(null);
+  const batchId = new URLSearchParams(window.location.search).get('batchId');
+  useEffect(() => {
+    if (historyHouse || !batchId || !/^\d+$/.test(batchId)) return;
+    let active = true;
+    (async () => {
+      const original = await accessCardIssuance.batch(Number(batchId));
+      const { house } = await accessCardIssuance.houseContext(original.houseId);
+      if (!active) return;
+      setPicked({ ...house, houseId: house.id, buildingText: house.buildingNo, text: house.displayAddress,
+        shortText: house.displayAddress, ownerName: null, ownerPhone: null, ownerId: null });
+      setBatch(original);
+    })().catch(e => { if (active) setErr(e.message || '原发卡批次读取失败，请刷新'); });
+    return () => { active = false; };
+  }, [batchId, historyHouse]);
   const [busy, setBusy] = useState('');
   const timer = useRef<number | null>(null);
   const createIntent = useRef<{ signature: string; key: string } | null>(null);
@@ -1122,6 +1136,11 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
                             <td className="nw"><span className={`tag ${as.tone}`} title={rawTitle(it.accessStatus)}>{as.text}</span></td>
                             <td className="nw"><span className={`tag ${ls.tone}`} title={rawTitle(it.legacySyncStatus)}>{ls.text}</span></td>
                             <td className="nw">
+                              {it.legacySyncStatus==='conflict' && <div>请先核对捷顺中的 IC 卡号与房号。{canEdit && <button className="btn sm" disabled={!!busy} onClick={async()=>{
+                                setBusy('legacy-'+it.id);
+                                try {setBatch(await request<AccessCardIssueBatch>({method:'POST',url:`/access-card-issuance/batches/${batch.id}/items/${it.id}/retry-legacy`}));toast('已交回原捷顺归档任务');}
+                                catch(e){toast(e instanceof Error?e.message:'请刷新原批次回执');}finally{setBusy('');}
+                              }}>仅继续捷顺归档</button>}</div>}
                               {canEdit && canRetry ? <button className="btn g sm" disabled={busy === `retry-${it.id}`} onClick={() => void retryAccess(it)}><Icon name="refresh" size={15} />重试下发</button> : null}
                             </td>
                           </tr>

@@ -15,7 +15,7 @@ async function fixture(query=''){
  return{loader:'js',contents:`const p=new URLSearchParams(location.search);window.__calls=[];window.__fail=p.has('error');window.__delay=p.has('slow')?500:0;window.__status='submitted';
  const seed={id:61,kind:'paid',status:'submitted',houseId:1,houseLabel:'示例小区/198弄/示例室',ownerName:'示例住户',ownerPhone:'',plate:'示例车牌61',contactName:'示例车主',contactPhone:'',relation:'',vehicleClass:'示例类别',garages:['phase1'],garageNumbers:{},expiresAt:'2099-11-11T23:59:00+08:00',qrValid:true,openedAt:'2026-11-11T09:01:00+08:00',submittedAt:'2026-11-11T09:05:00+08:00',reviewedAt:null,reviewNote:'',files:[],transaction:null,familyCarId:null,createdAt:'2026-11-11T09:00:00+08:00'};
  export const address={tree:async()=>[]};export const uploadBlobTo=async()=>{throw Error('unexpected upload')};
- export const accessCardIssuance={pendingIssues:async()=>{window.__calls.push({url:'/access-card-issuance/batches/pending',method:'GET'});return {rows:[]}},readiness:async()=>({agents:[],deliyun:{configured:false,connected:false}})};
+ export const accessCardIssuance={deliyunVehiclesByPlate:async()=>({rows:[{endDate:'2027-01-31',parkingSpace:'MF12',civilDefenseAuthorized:true}]}),pendingIssues:async()=>{window.__calls.push({url:'/access-card-issuance/batches/pending',method:'GET'});return {rows:[]}},readiness:async()=>({agents:[],deliyun:{configured:false,connected:false}})};
  export async function request({url,method='GET',query,data={}}){window.__calls.push({url,method,query,data});
  if(url.startsWith('/business/')&&url!=='/business/reviews'&&p.has('manager'))throw Error('示例403：收费页面未授权');
  if(url==='/access-card-issuance/plate-reviews/987/steps')return {steps:[{id:73,database:'parking1',status:'completed',verified:true},{id:74,database:'parking2',status:'running',verified:false}]};
@@ -30,6 +30,9 @@ async function fixture(query=''){
  if(url==='/access-card-issuance/plate-reviews' && p.has('readback'))return [{id:987,status:'approved',payload:{plate:'示例旧牌',newPlate:'示例新牌'},createdAt:seed.createdAt,result:{checkedAt:seed.createdAt},lastError:'系统正在核对人防回执（第 1 次）'}];
  if(url==='/access-card-issuance/plate-reviews')return p.has('plateReview')&&!window.__plateApproved?[{id:987,status:'review',payload:{plate:'鲁P1750F',newPlate:window.__correctedPlate||'沪APP2086'},createdAt:seed.createdAt}]:[];
  if(url==='/access-card-issuance/plate-reviews/987/decision' && method==='POST'){window.__plateApproved=true;return {};}
+ if(url==='/access-card-issuance/parking/pending-garages/94/continue'){window.__garageDone=true;return {message:'原人防步骤已核对'};}
+ if(url==='/access-card-issuance/parking/pending-garages')return p.has('garage')&&!window.__garageDone?[{id:94,plate:'沪TEST01',legacyId:93,legacyStatus:'completed',civilId:94,civilStatus:'failed',civilError:'到期日期回读不一致',room:'228/1/201',space:'MF12',endDate:'2026-12-31',authorized:'true'}]:[];
+ if(url==='/fees/mis/parking/requests'||url==='/access-card-issuance/parking/pending-renewals')return [];
  if(url==='/business/execution/pending')return p.has('noTxn')?[]:[{id:9,txnNo:'EXAMPLE',serviceType:'parking',amountCents:100,createdAt:seed.createdAt,endDate:null,externalSyncStatus:'awaiting_docs',snapshot:{intake:{id:61}}}];
  if(url==='/family-cars/87/manager-review' && method==='POST' && data.expectedVersion===2){window.familyApproved=true;return {};}
  if(url==='/family-cars' || url==='/family-cars/87'){
@@ -198,4 +201,28 @@ test('待审单可修改，执行中的原单能逐库核对及定位车辆',asy
    assert.equal(await dialog.getByRole('link',{name:'新牌车辆档案'}).getAttribute('href'),'/vehicles?plate='+encodeURIComponent('示例新牌'));
    assert.equal(await dialog.getByLabel('更正新车牌').count(),0);
  }finally{await f.close();}
+});
+
+test('授权原单显示两套回执，宽屏和窄屏均可核对人防并修改车位', async()=>{
+  const f=await fixture('?garage=1');
+  try {
+    for(const size of [{width:1440,height:900},{width:390,height:640}]){
+      await f.page.setViewportSize(size);
+      const section=f.page.getByRole('region',{name:'车库授权待办'});
+      await section.getByText(/旧库 #93/).waitFor();
+      await section.getByRole('button',{name:'查看 / 继续授权'}).click();
+      const dialog=f.page.getByRole('dialog');
+      await dialog.getByText(/2027-01-31/).waitFor();
+      await dialog.getByLabel('人防车位号').fill('MF13');
+      assert.equal(await dialog.getByRole('button',{name:'仅继续人防步骤'}).isEnabled(),true);
+      assert.equal(await dialog.getByRole('button',{name:'继续原旧库任务'}).count(),0);
+      await f.page.keyboard.press('Escape');await dialog.waitFor({state:'hidden'});
+    }
+    await f.page.getByRole('button',{name:'查看 / 继续授权'}).click();
+    await f.page.getByRole('dialog').getByLabel('人防车位号').fill('MF13');
+    await f.page.getByRole('button',{name:'仅继续人防步骤'}).click();
+    await f.page.getByText('原人防步骤已核对').waitFor();
+    assert.equal(await f.page.getByRole('button',{name:'查看 / 继续授权'}).count(),0);
+    assert.deepEqual(f.errors,[]);
+  } finally {await f.close();}
 });

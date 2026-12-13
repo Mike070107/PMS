@@ -179,3 +179,49 @@ test('已续期且下载未确认时只复用一笔设备任务，保留续费�
  await h.s.runSystems(h.txn,h.txn.snapshot.execution,'on',3,'沪TEST01','2026-12-31',[sys]);
  assert.equal(h.txn.externalSyncStatus,'synced');
 });
+
+test('续办保留成功车库，原续期报错但日期已生效时只补设备步骤',async()=>{
+  const h=fixture(), plate='沪TEST01', end='2026-12-31', bits='0000101';
+  const systems=[{kind:'local',label:'一期',database:'parking1',sourceRecordId:'42'},
+    {kind:'deliyun',label:'人防',park:'枫桦景苑'}];
+  h.ops.push({id:1,kind:'renew_vehicle',status:'failed',lastError:'回执超时'});
+  h.setQuery({id:7,status:'completed',term:plate,rows:[{database:'parking1',fields:{
+    P_plate:plate,P_id:42,End_Time:end,Car_Zt:1,P_Effective:bits}}]});
+  const state={recheckRegistrationDownload:true,resumeToken:'operator-1',steps:[
+    {key:'local:parking1:42',operationId:1,status:'pending'},
+    {key:'deliyun:枫桦景苑',status:'done',operationId:66}]};
+  const run=()=>h.s.runSystems(h.txn,h.txn.snapshot.execution || state,'on',1,plate,end,systems);
+  await run();assert.equal(h.ops.length,2);assert.equal(h.ops[1].kind,'download_vehicle');
+  h.ops[1].status='failed';await run();assert.equal(h.ops[2].payload.selectiveDownload,true);
+  await run();assert.equal(h.ops.length,3);
+  h.ops[2].status='completed';h.ops[2].result={verified:true,channelEvidenceVersion:1,deviceVerification:'confirmed',
+    issueId:'42',plate,endDate:end,effective:bits,download:bits};
+  await run();assert.equal(h.txn.externalSyncStatus,'synced');
+  assert.equal(h.txn.snapshot.execution.steps[0].operationId,1);
+  assert.equal(h.txn.snapshot.execution.steps[1].operationId,66);
+});
+
+test('仅补办原人防授权，保留后续续到的较晚日期',async()=>{
+  const s:any=Object.create(AccessCardIssuanceService.prototype);
+  s.pendingGarageAdjustments=async()=>[{plate:'沪TEST01',legacyId:1,legacyStatus:'completed',civilId:2,civilStatus:'failed',
+    room:'228/1/201',space:'MF12',endDate:'2026-12-31'}];
+  s.parkingOperationRepo={findOneByOrFail:async()=>({id:2,payload:{authorized:true},idempotencyKey:'original-deliyun',sourceRecordId:'17'})};
+  s.deliyun={findVehiclesByPlate:async()=>({rows:[{id:'17',endDate:'2027-01-31'}]})};
+  let sent:any;s.setDeliyunCivilDefenseAuthorization=async(dto:any)=>{sent=dto;return {status:'completed'};};
+  await s.continueGarageAdjustment(2,{},{tenantId:1,id:6},{});
+  assert.equal(sent.idempotencyKey,'original-deliyun');assert.equal(sent.endDate,'2027-01-31');
+  assert.equal(sent.parkingSpace,'MF12');
+  s.deliyun.findVehiclesByPlate=async()=>({rows:[{id:'replacement'}]});
+  await assert.rejects(()=>s.continueGarageAdjustment(2,{},{tenantId:1,id:6},{}),/编号已变化/);
+});
+
+test('原续期只能由原助手按原车、原日期恢复一次',async()=>{
+  const s:any=Object.create(AccessCardIssuanceService.prototype);
+  const op:any={sourceRecordId:'42',payload:{plate:'沪TEST01',endDate:'2027-01-31',previousEndDate:'2026-12-31'},
+    expected:{renewalAgentKey:'original-agent'},lastError:'回执超时'};
+  let count=0;s.parkingOperationRepo={findOneBy:async()=>op,update:async(_:any,change:any)=>{count++;Object.assign(op,change);return {affected:1};}};
+  s.agentRepo={findOneBy:async()=>({status:'online',enabled:true,lastSeenAt:new Date(),capabilities:{parkingSelectiveDownloadV1:true}})};
+  const run=(end:string)=>s.resumeOriginalRenewal(1,1,'42','沪TEST01',end,'2027-01-31','once',9);
+  assert.equal(await run('2026-11-30'),false);assert.equal(await run('2026-12-31'),true);
+  assert.equal(await run('2026-12-31'),false);assert.equal(count,1);assert.equal(op.payload.selectiveDownload,true);
+});

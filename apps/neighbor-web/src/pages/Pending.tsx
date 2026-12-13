@@ -1,10 +1,12 @@
+import PendingStandaloneRenewals from '@/components/parking/PendingStandaloneRenewals';
+import PendingGarageAdjustments from '@/components/parking/PendingGarageAdjustments';
 import PlateReviewHandling from '@/components/parking/PlateReviewHandling';
 import ParkingRequestRows from '@/components/cashier/ParkingRequestRows';
 import { registrationTitle } from '@/components/cashier/RegistrationPermit';
 import { formatBeijingDateTime } from '@pms/shared-types';
 import { Modal } from 'antd';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { accessCardIssuance, request } from '@pms/api-client';
 import type { AccessCardPendingIssue, AccessCardReadiness } from '@pms/api-client';
 import { accessStatusLabel, legacyStatusLabel } from '@/lib/access-card-status';
@@ -32,6 +34,7 @@ const nextStep: Record<string, string> = {
   review: '经理审核收费金额与续期原因', awaiting_docs: '联系业主补交资料，再由办公室审核',
 };
 interface Execution {
+  steps?: Array<{key:string;label:string;kind:string;status:string;operationId?:number;downloadOperationId?:number;note?:string;targetEndDate?:string}>;
   mode?: 'off' | 'dry-run' | 'on'; attempts?: number; nextAt?: string | null; lastError?: string | null;
   planned?: { vehicleId: string; previousEndDate: string; endDate: string } | null; finishedAt?: string | null;
   result?: { action?: string; systems?: string[]; endDate?: string | null } | null;
@@ -85,6 +88,7 @@ export default function Pending() {
 
 function PendingQueues() {
   const canViewBusiness = can('business', 'view');
+  const canViewMis=canViewBusiness||can('fees','view')||can('app:approve-business-manager','view')||can('app:approve-manager','view');
   const nav = useNavigate();
   const canViewIntakes = INTAKE_PERMISSIONS.some(key => can(key, 'view'));
   const canReviewIntakes = INTAKE_PERMISSIONS.some(key => can(key, 'edit'));
@@ -280,12 +284,15 @@ function PendingQueues() {
 
   const retry = async (t: Txn) => {
     setBusy(t.id);
-    try { await request({ method: 'POST', url: `/business/transactions/${t.id}/retry-sync` }); toast('已重新排队'); setTimeout(load, 1500); }
+    try { await request({ method: 'POST', url: `/business/transactions/${t.id}/retry-sync` }); toast('已按原收款流水继续办理'); setTimeout(load, 1500); }
     catch (e) { toast(e instanceof Error ? e.message : '重试失败'); }
     finally { setBusy(null); }
   };
 
   // 自动执行转人工的单：在停车系统里人工办好后登记，留审计
+  const [renewalVisible,setRenewalVisible]=useState(canViewBusiness);
+  const [garageVisible,setGarageVisible]=useState(canViewBusiness);
+  const [misVisible,setMisVisible]=useState(true);
   const [doneFor, setDoneFor] = useState<{ id: number; note: string } | null>(null);
   const markDone = async (t: Txn, note: string) => {
     setBusy(t.id);
@@ -308,7 +315,7 @@ function PendingQueues() {
           <small>{item.roomKey} · 申请 #{item.id}{item.lastError ? ` · ${item.lastError}` : ''}</small>
           <div className="pending-next">下一步 · {nextStep[status]}</div>
           <RecentAction entry={item.latestAction} /></div>
-        <button className="btn sm" aria-label={`查看亲情车申请 ${item.plate}`} onClick={() => nav('/family-cars?detail=' + item.id + '&plate=' + encodeURIComponent(item.plate))}>查看申请</button>
+        <button className="btn sm" aria-label={`查看亲情车申请 ${item.plate}`} onClick={() => nav('/family-cars?detail=' + item.id + '&plate=' + encodeURIComponent(item.plate))}>{status==='blocked'?'处理未完成的开通步骤':status==='returned'?'修改被退回的资料':'查看申请'}</button>
       </div>)}
       {group.total > group.rows.length && <button className="btn sm" onClick={() => nav('/family-cars?status=' + status)}>查看全部 {group.total} 笔亲情车申请</button>}
     </>;
@@ -324,7 +331,7 @@ function PendingQueues() {
     { icon: 'check' as IconName, tone: 'amber', v: groups.dry.length, section: 'dry', k: '演练待正式写入' },
     { icon: 'cpu' as IconName, tone: 'red', v: badAgents.length + (deliyunDown ? 1 : 0), section: 'devices', k: '设备 / 助手异常' },
   ];
-  const hasAny = plateReviews.length || plateError || executionError || reviewError || deviceError || (canViewBusiness && (txns === null || ready === null || cardIssues === null)) || (canViewFamily && (!familyLoaded || familyError || familyGroups.some(group => group.total))) || (canViewIntakes && (intakeLoading || intakeError || intakes?.length || awaitingPayment.length || awaitingSubmission.length)) || groups.review.length || groups.docs.length || groups.needHand.length || groups.inFlight.length || groups.dry.length || badAgents.length || deliyunDown || (cardIssues?.length ?? 0) || cardIssuesError;
+  const hasAny = (canViewBusiness && (garageVisible || renewalVisible)) || (canViewMis && misVisible) || plateReviews.length || plateError || executionError || reviewError || deviceError || (canViewBusiness && (txns === null || ready === null || cardIssues === null)) || (canViewFamily && (!familyLoaded || familyError || familyGroups.some(group => group.total))) || (canViewIntakes && (intakeLoading || intakeError || intakes?.length || awaitingPayment.length || awaitingSubmission.length)) || groups.review.length || groups.docs.length || groups.needHand.length || groups.inFlight.length || groups.dry.length || badAgents.length || deliyunDown || (cardIssues?.length ?? 0) || cardIssuesError;
 
   const row = (t: Txn) => {
     const s = ST[t.externalSyncStatus] || ST.queued;
@@ -348,6 +355,15 @@ function PendingQueues() {
           <b>{t.snapshot?.intake ? '新办车牌' : '停车续期'} {plate} <span className={`tag ${s.tag}`}>{s.t}</span></b>
           <div className="pending-next">下一步 · {nextStep[t.externalSyncStatus]}</div>
           <small>{t.txnNo} · 续至 {t.endDate || '—'} · 收款 {formatBeijingDateTime(t.createdAt, 'MM-DD HH:mm')}{why ? <> · <span className="why">{why}</span></> : null}</small>
+          {ex?.steps?.map(step=><div key={step.key} className="pending-next"><b>{step.label}</b> · {{
+            done:'已完成',waiting:'等待原任务回执',pending:'待执行',manual:'需人工核对',failed:'执行未完成',dry_run:'演练完成'
+          }[step.status] || step.status}{step.operationId?' · 原任务 #'+step.operationId:''}{step.downloadOperationId?' · 通道下发 #'+step.downloadOperationId:''}
+            {step.note && <small>{step.note}</small>}
+            {['manual','failed'].includes(step.status) && <small>{step.downloadOperationId?'请检查现场下载服务及授权通道，再继续设备确认。':
+              step.kind==='deliyun'?'请对照人防车辆档案中的车牌和到期日，修正后继续原流水。':'请核对原车辆的房号、类别、到期日和旧库回执。'}</small>}
+          </div>)}
+          {plate && canViewBusiness && <Link className="btn sm" to={'/vehicles?plate='+encodeURIComponent(plate)}>核对 / 修改车辆档案</Link>}
+          {t.externalSyncStatus==='rejected' && <Link className="btn sm" to={'/records?q='+encodeURIComponent(t.txnNo)}>核对原收款与退款</Link>}
           <RecentAction entry={ex?.finishedAt ? { at: ex.finishedAt, action: ex.lastError || s.t } : { at: t.createdAt, action: '登记收款' }} />
         </div>
         {t.externalSyncStatus === 'review' && canReview ? (
@@ -364,8 +380,8 @@ function PendingQueues() {
             </div>
           )
         ) : null}
-        {canRetry ? <button className="btn sm" disabled={busy === t.id} onClick={() => retry(t)}><Icon name="refresh" size={16} />{t.externalSyncStatus === 'dry_run' ? '重新执行' : '重试'}</button> : null}
-        {['manual', 'failed'].includes(t.externalSyncStatus) ? (doneFor?.id === t.id ? (
+        {canRetry && can('business','edit') ? <button className="btn sm" disabled={busy === t.id} onClick={() => retry(t)}><Icon name="refresh" size={16} />{t.externalSyncStatus === 'dry_run' ? '按原单正式执行' : '继续未完成步骤'}</button> : null}
+        {can('business','edit') && !ex?.steps?.some(step=>step.kind==='local' && step.status!=='done') && ['manual', 'failed'].includes(t.externalSyncStatus) ? (doneFor?.id === t.id ? (
           <div style={{ display: 'flex', gap: 6 }}>
             <input className="in" style={{ height: 36, width: 240 }} autoFocus placeholder="在哪个系统怎么办好的（记入日志）" value={doneFor.note} onChange={(e) => setDoneFor({ id: t.id, note: e.target.value })} />
             <button className="btn sm p" disabled={busy === t.id || !doneFor.note.trim()} onClick={() => void markDone(t, doneFor.note.trim())}>确认</button>
@@ -404,7 +420,6 @@ function PendingQueues() {
         </> : !choiceError && <p role="status">正在读取收费类别…</p>}
         {choiceError && <p role="alert">{choiceError} <button className="btn sm" onClick={()=>setReloadChoices(n=>n+1)}>重新读取</button></p>}
       </Modal>
-      <ParkingRequestRows pending />
       <div className="ph" style={{ marginBottom: 14 }}>
         <div><h1 style={{ fontSize: 22 }}>待处理</h1><p>查看未完成事项、当前进度及下一步操作</p></div>
       </div>
@@ -416,6 +431,10 @@ function PendingQueues() {
           </a>
         ))}
       </nav>
+
+      {canViewBusiness && <PendingStandaloneRenewals onVisible={setRenewalVisible}/>}
+      {canViewBusiness && <PendingGarageAdjustments onVisible={setGarageVisible}/>}
+      {canViewMis && <ParkingRequestRows pending onVisible={setMisVisible} />}
 
       {(executionError || reviewError || deviceError) && <p role="alert">部分待办读取失败：{[executionError && '收款执行', reviewError && '经理审核', deviceError && '设备状态'].filter(Boolean).join('、')}。<button className="btn sm" onClick={load}>重新读取</button></p>}
       {plateError && <p role="alert">换牌待办：{plateError}</p>}
@@ -432,11 +451,11 @@ function PendingQueues() {
                 <b>{issue.roomLabel} · 第 {issue.sequence} 张 <span className={`tag ${access.tone}`}>{access.text}</span></b>
                 <div className="pending-next">下一步 · {issue.offlineBuildings.length
                   ? `门禁主板离线（${issue.offlineBuildings.join('、')} 号楼），系统每小时自动重试下发，无需重复写卡`
-                  : '核对失败原因，在发卡页只重试未完成步骤'}</div>
+                  : issue.legacySyncStatus==='conflict'?'请核对捷顺中的 IC 卡号和房号，进入原批次后点「仅继续捷顺归档」':issue.legacySyncStatus==='waiting_retry'?'捷顺归档已排队，请在原批次核对归档回执':'核对失败原因，在发卡页只重试未完成步骤'}</div>
                 <small>IC {issue.icCardNo || '—'}{issue.wgCardNo ? ` · WG ${issue.wgCardNo}` : ''} · 捷顺 {legacy.text} · 尝试 {issue.attempts} 次{issue.lastAutoRetryAt ? ` · 上次自动重试 ${formatBeijingDateTime(issue.lastAutoRetryAt, 'MM-DD HH:mm')}` : ''}{issue.nextRetryAt ? ` · 下次自动重试 ${formatBeijingDateTime(issue.nextRetryAt, 'MM-DD HH:mm')}` : ''}</small>
                 {issue.lastError ? <small style={{ color: 'var(--dang)' }}>{issue.lastError}</small> : null}
               </div>
-              <button className="btn sm" style={{ marginLeft: 'auto' }} onClick={() => nav('/access-cards')}>去发卡页查看</button>
+              <button className="btn sm" style={{ marginLeft: 'auto' }} onClick={() => nav('/access-cards?batchId='+issue.batchId)}>处理原发卡批次</button>
             </div>
           );
         })}

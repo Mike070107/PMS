@@ -1,3 +1,4 @@
+import { pendingGarageSql, pendingStandaloneRenewalsSql } from './pending-garage';
 import { Interval } from '@nestjs/schedule';
 import { retireConfirmedPlate } from '../../common/vehicle-registration-claim';
 import { legacyRegistrationProfile } from '../business/parking-registration-profile';
@@ -2217,7 +2218,7 @@ export class AccessCardIssuanceService {
     return this.parkingOperationResponse(await this.parkingOperationRepo.save(task));
   }
 
-  async setDeliyunCivilDefenseAuthorization(dto: SetDeliyunCivilDefenseAuthorizationDto, user: AuthUser, retryFailed = false) {
+  async setDeliyunCivilDefenseAuthorization(dto: SetDeliyunCivilDefenseAuthorizationDto, user: AuthUser, retryFailed = false, resumeGarage = false) {
     const tenantId = this.requireTenant(user);
     const idempotencyKey = dto.idempotencyKey.trim();
     const existing = await this.parkingOperationRepo.findOne({ where: { tenantId, idempotencyKey } });
@@ -2239,6 +2240,10 @@ export class AccessCardIssuanceService {
         const repo = manager.getRepository(ParkingOperation);
         const locked = await repo.findOne({ where: { id: existing.id, tenantId }, lock: { mode: 'pessimistic_write' } });
         if (!locked || locked.status !== 'failed') return false;
+        if (resumeGarage) {
+          locked.expected={...locked.expected,previousRequest:locked.payload,previousError:locked.lastError,correctedBy:user.id,correctedAt:new Date().toISOString()};
+          locked.payload={...locked.payload,ownerRoom:dto.ownerRoom,parkingSpace:dto.parkingSpace,beginDate:dto.beginDate,endDate:dto.endDate};
+        }
         locked.status = 'running'; locked.attempt += 1; locked.lastError = null; locked.completedAt = null;
         await repo.save(locked); Object.assign(existing, locked); return true;
       });
@@ -2261,6 +2266,7 @@ export class AccessCardIssuanceService {
       task.result = await this.deliyun.setCivilDefenseAuthorization({
         plate: dto.plate,
         authorized: dto.authorized,
+        preserveLaterExpiry: resumeGarage,
         ownerRoom: dto.ownerRoom, ownerPhone: dto.ownerPhone,
         parkingSpace: dto.parkingSpace,
         vehicleId: dto.vehicleId,
@@ -2540,6 +2546,7 @@ export class AccessCardIssuanceService {
       return this.parkingOperationResponse(existing);
     }
     const payload = normalizeParkingOperationPayload(dto.payload);
+    if(dto.kind==='renew_vehicle' && idempotencyKey.startsWith('pms-renew-v1-')) payload.requireChannelReceipt=true;
     if (access && dto.kind === 'renew_vehicle' && Number(payload.amount) > 0)
       throw new BadRequestException('收费续期请通过收银台登记实收，生成 PMS 办理流水后执行');
     const billingClass = payload.billingClass ?? payload.propertyBillingClass;
@@ -2578,8 +2585,10 @@ export class AccessCardIssuanceService {
       (dto.kind !== 'sync_vehicle_info' || supportsParkingVehicleSync(agent.version)) &&
       (!['update_garages', 'update_vehicle_type', 'download_vehicle'].includes(dto.kind) || supportsParkingAuthorizationFixes(agent.version)) &&
       (dto.kind !== 'download_vehicle' || supportsParkingDeviceConfirmation(agent.version)) &&
+      (payload.selectiveDownload !== true || agent.capabilities?.parkingSelectiveDownloadV1 === true) &&
       (!manualGarageChange || supportsGarageDeregistration(agent.version)) &&
       (payload.spaceSelection !== 1 || supportsGarageSpaceSelection(agent.version)));
+    if (!gateway && payload.selectiveDownload === true) throw new ServiceUnavailableException('仅补发未确认通道需要在线的 2.6.24 或更新现场助手，请先在设备管理核对版本');
     if (!gateway && manualGarageChange) throw new ServiceUnavailableException('调整授权需要在线停车网关运行数据同步助手 2.6.18 或更新版本，请在现场助手检查更新');
     if (!gateway) throw new ServiceUnavailableException(needsFamilyTypeExpiry ? '修改为非亲情车类型需要现场助手 2.6.9 或更新版本，请先升级现场停车网关' : needsRangeSupport ? '本次办理需要现场助手 2.6.6 或更新版本' : payload.spaceSelection === 1 ? '选择车位调整授权需要 PMS 数据同步助手 2.5.55 及以上版本，请先更新现场助手' : requiresVehiclePreservation(dto.kind) ? '换牌和修改车型需要现场助手具备 parkingVehiclePreservationV1 原值保护能力，请先升级现场助手' : dto.payload?.identity === '亲情车' || dto.payload?.familyReviewId ? '亲情车待审核登记与自动开通需要现场助手升级到 2.5.40' : dto.kind === 'rebind_owner'
       ? '变更绑定用户需要 PMS 数据同步助手 2.5.20 及以上版本，请先更新现场助手'
@@ -2748,6 +2757,163 @@ export class AccessCardIssuanceService {
       idempotencyKey: `family-review-${id}-civil`,
     }, user, true) : null;
     return { reviewStatus: 'approved' as const, operation, cloudOperation };
+  }
+
+  async resumeOriginalRenewal(id:number,tenantId:number,sourceId:string,plate:string,currentEnd:string,targetEnd:string,token:string,operator:number,manager?:EntityManager) {
+    const repo=manager?.getRepository(ParkingOperation) ?? this.parkingOperationRepo;
+    const op=await repo.findOneBy({id,tenantId,kind:'renew_vehicle',status:'failed'});
+    if(!op||op.sourceRecordId!==sourceId||op.payload.plate!==plate||op.payload.endDate!==targetEnd||
+       op.payload.previousEndDate!==currentEnd||currentEnd===targetEnd||!op.expected?.renewalAgentKey||op.expected.resumeToken===token)return false;
+    const agent=await this.agentRepo.findOneBy({tenantId,agentKey:String(op.expected.renewalAgentKey),enabled:true});
+    if(!agent || effectiveAgentStatus(agent)!=='online' || agent.capabilities?.parkingSelectiveDownloadV1!==true)
+      throw new ConflictException('请将执行原续期的现场助手更新到 2.6.24 并恢复在线，再继续原任务');
+    const updated=await repo.update({id,tenantId,status:'failed'}, {
+      status:'pending',leaseAgentKey:null,leaseExpiresAt:null,completedAt:null,updatedBy:operator,
+      expected:{...op.expected,resumeToken:token,previousError:op.lastError || ''},
+      payload:{...op.payload,selectiveDownload:true,resumePreviousEnd:currentEnd}});
+    return !!updated.affected;
+  }
+
+  pendingStandaloneRenewals(user:AuthUser,access:ResolvedAccess) {
+    return this.parkingOperationRepo.manager.query(pendingStandaloneRenewalsSql,[this.requireTenant(user),scopeCommunityIds(access),null]);
+  }
+
+  async continueStandaloneRenewal(id:number,queryId:number|undefined,user:AuthUser,access:ResolvedAccess) {
+    const tenantId=this.requireTenant(user);
+    return this.parkingOperationRepo.manager.transaction(async manager=>{
+      const repo=manager.getRepository(ParkingOperation);
+      const task=await repo.findOne({where:{id,tenantId,kind:'renew_vehicle'},lock:{mode:'pessimistic_write'}});
+      if(!task || !(await manager.query(pendingStandaloneRenewalsSql,[tenantId,scopeCommunityIds(access),id])).length)
+        throw new ConflictException('原续期单已变化，请刷新待处理');
+      if(task.status==='pending'||task.status==='running')return {message:'原续期任务仍在执行，请检查现场助手并刷新回执'};
+      const plate=String(task.payload.plate),end=String(task.payload.endDate),issue=task.sourceRecordId;
+      if(!issue)throw new ConflictException('原回执缺少车辆编号，请在车辆档案核对');
+      if(task.database==='deliyun'){
+        const live=(await this.deliyun.findVehiclesByPlate(plate,'枫桦景苑')).rows;
+        if(live.length!==1||live[0].id!==issue||!live[0].civilDefenseAuthorized)
+          throw new ConflictException('人防登记或授权已变化，请在车辆档案核对归属');
+        if(live[0].endDate!==end){
+          if(live[0].endDate!==task.payload.previousEndDate || end<=String(live[0].endDate))
+            throw new ConflictException(`人防现到期日 ${live[0].endDate}，原单目标 ${end}，请核对后续办理记录`);
+          await this.deliyun.renewVehicle({vehicleId:issue,plate,previousEndDate:live[0].endDate!,endDate:end});
+        }
+      }else{
+        const q=await this.parkingQueryRepo.findOneBy({id:queryId || -1,tenantId});
+        const found=q?.rows.filter(r=>r.database===task.database && plateKey(parkingSnapshotValues(r.fields).plate)===plate) || [];
+        if(!q||q.status!=='completed'||q.term!==plate||!q.completedAt||Date.now()-q.completedAt.getTime()>300000||found.length!==1 ||
+           String(parkingSourceRecordId(found[0].fields))!==issue)throw new ConflictException('当前旧库车辆编号与原单不一致，请在车辆档案核对');
+        const f=Object.fromEntries(Object.entries(found[0].fields).map(([k,v])=>[k.toLowerCase(),v]));
+        const actual=String(f.end_time || '').slice(0,10);
+        if(Number(f.car_zt)!==1 || (task.payload.startDate && String(f.sart_time || '').slice(0,10)!==task.payload.startDate) ||
+           (task.payload.renewalIdentity && (f.car_beand ?? f.car_brand)!==task.payload.renewalIdentity))
+          throw new ConflictException('原车辆的有效状态、开始日期或授权类型与本单不一致，请核对车辆档案');
+        if(actual!==end && await this.resumeOriginalRenewal(id,tenantId,issue,plate,actual,end,new Date().toISOString(),user.id,manager))
+          return {message:`已将原续期任务 #${id} 交回原现场助手，沿用原流水`};
+        if(actual!==end)throw new ConflictException(`旧库到期日 ${actual}，原单目标 ${end}。请核对原收费回执，修正车辆有效期后再继续`);
+        const previous=task.expected?.resumeDownloadId?await repo.findOneBy({id:Number(task.expected.resumeDownloadId),tenantId}):null;
+        if(previous && ['pending','running'].includes(previous.status))return {message:`有效期已确认，等待原设备任务 #${previous.id} 回执`};
+        const result=previous?.result;
+        if(!previous||previous.status!=='completed'||!result||result.verified!==true||result.channelEvidenceVersion!==1||
+          result.deviceVerification!=='confirmed'||result.endDate!==end||result.plate!==plate||String(result.issueId)!==issue||
+          result.effective!==f.p_effective||!parkingDownloadsCovered(task.database,result.effective,result.download)){
+          const child=await this.createParkingOperation({database:task.database as 'parking1'|'parking2',kind:'download_vehicle',sourceRecordId:issue,
+            idempotencyKey:`renew-resume:${id}:${previous?.id || 0}`,payload:{plate,endDate:end,effective:f.p_effective,selectiveDownload:true}},user,access,false,manager);
+          task.expected={...task.expected,resumeDownloadId:child.id};await repo.save(task);
+          return {message:`有效期已确认，仅核对未完成的通道，设备任务 #${child.id}`};
+        }
+      }
+      task.expected={...task.expected,resumeVerifiedAt:new Date().toISOString(),resumeVerifiedBy:user.id};
+      await repo.save(task);return {message:`原续期单 #${id} 已核对生效`};
+    });
+  }
+
+  async pendingGarageAdjustments(user:AuthUser,access:ResolvedAccess,id?:number) {
+    return this.parkingOperationRepo.manager.query(pendingGarageSql,[this.requireTenant(user),scopeCommunityIds(access),id??null]);
+  }
+
+  async continueGarageAdjustment(id:number,input:{room?:string;space?:string;queryId?:number},user:AuthUser,access:ResolvedAccess) {
+    const tenantId=this.requireTenant(user);
+    const [item]=await this.pendingGarageAdjustments(user,access,id);
+    if(!item) throw new ConflictException('授权单已变化，请刷新列表查看最新任务');
+    const room=String(input.room || item.room || '').trim();
+    if (!/^\d+\/\d+\/\d+$/.test(room)) throw new BadRequestException('请核对车主房号，填写弄/楼/室');
+    if(item.legacyId && item.legacyStatus!=='completed') {
+      if(item.legacyStatus!=='failed') throw new ConflictException('旧库助手正在执行，请等待原任务回执');
+      const query=await this.parkingQueryRepo.findOneBy({id:input.queryId || -1,tenantId});
+      const matches=query?.rows.filter(r=>r.database===item.sourceDb && plateKey(parkingSnapshotValues(r.fields).plate)===item.plate) || [];
+      if(!query || query.status!=='completed' || plateKey(query.term)!==item.plate || !query.completedAt ||
+        Date.now()-query.completedAt.getTime()>300000 || matches.length!==1 || String(parkingSourceRecordId(matches[0].fields))!==item.sourceId)
+        throw new ConflictException('原车库的车辆记录已变化或无法唯一确认，请到车辆档案核对后再继续');
+      await this.parkingOperationRepo.manager.transaction(async manager=>{
+        const repo=manager.getRepository(ParkingOperation);
+        const task=await repo.findOne({where:{id:item.legacyId,tenantId,status:'failed'},lock:{mode:'pessimistic_write'}});
+        if(!task || !(await manager.query(pendingGarageSql,[tenantId,scopeCommunityIds(access),id])).length) throw new ConflictException('任务状态已变化，请刷新');
+        task.expected={...task.expected,previousGarageAttempt:{attempt:task.attempt,error:task.lastError,by:user.id,at:new Date().toISOString()}};
+        task.payload={...task.payload,ownerRoom:room,...(room!==item.room?{ownerAddress:room}:{})};
+        task.status='pending';task.attempt=0;task.completedAt=null;task.lastError=null;task.leaseAgentKey=null;task.leaseExpiresAt=null;task.updatedBy=user.id;
+        await repo.save(task);
+      });
+      return {message:'已将原旧库任务交给现场助手核对'};
+    }
+    if(item.billingDb && (item.civilStatus==='completed' || (!item.civilId && !item.space && !item.endDate))) {
+      const parent=await this.parkingOperationRepo.findOneByOrFail({tenantId,id:item.legacyId});
+      const selected=Array.isArray(parent.payload.selectedGarages)?parent.payload.selectedGarages:[];
+      if(!selected.includes('civil') || item.civilStatus==='completed'){
+        const query=await this.parkingQueryRepo.findOneBy({id:input.queryId || -1,tenantId});
+        const matches=query?.rows.filter(r=>r.database===item.billingDb && plateKey(parkingSnapshotValues(r.fields).plate)===item.plate) || [];
+        if(!query||query.status!=='completed'||query.term!==item.plate||!query.completedAt||Date.now()-query.completedAt.getTime()>300000||
+          matches.length!==1||parkingSnapshotValues(matches[0].fields,item.billingDb).room!==item.legacyRoom)
+          throw new ConflictException('请在车辆档案核对收费档位所对应的车库、车牌和房号');
+        const sourceId=String(parkingSourceRecordId(matches[0].fields) || '');
+        if(!sourceId)throw new ConflictException('无法确定车库车辆编号，请刷新原车辆档案');
+        const dbs=[...new Set(selected.filter(g=>g!=='civil').map(g=>g==='phase1'?'parking1':'parking2'))].sort();
+        if(item.billingId){
+          if(item.billingStatus!=='failed')return {message:`收费档位任务 #${item.billingId} 等待回执`};
+          const original=await this.parkingOperationRepo.findOneByOrFail({tenantId,id:item.billingId});
+          if(original.sourceRecordId!==sourceId)throw new ConflictException('收费档位的原车辆编号已变化，请先核对登记');
+          const changed=await this.parkingOperationRepo.update({tenantId,id:original.id,status:'failed'},{
+            status:'pending',completedAt:null,leaseAgentKey:null,leaseExpiresAt:null,updatedBy:user.id,
+            expected:{...original.expected,previousError:original.lastError || '',recheckedAt:new Date().toISOString()}});
+          if(!changed.affected)throw new ConflictException('原档位任务已变化，请刷新');
+          return {message:`仅继续原收费档位任务 #${item.billingId}`};
+        }
+        if(!['产权车','产权车位'].includes(item.billingClass))throw new ConflictException('请在车辆档案核对本单的产权车收费档位');
+        const op=await this.createParkingOperation({database:item.billingDb,kind:'update_vehicle_type',sourceRecordId:sourceId,
+          idempotencyKey:item.batch+'-type'+(dbs.length>1?'-'+item.billingDb:''),
+          payload:{plate:item.plate,ownerRoom:item.legacyRoom,identity:'住户车',...(dbs[dbs.length-1]===item.billingDb?{billingClass:item.billingClass}:{})}},user,access);
+        return {message:`仅继续${item.billingDb==='parking1'?'一期':'二期'}收费档位任务 #${op.id}`};
+      }
+    }
+    if(item.civilId && item.civilStatus!=='failed') throw new ConflictException('人防正在办理，请刷新原任务回执');
+    const original=await this.parkingOperationRepo.findOneByOrFail({id:item.civilId || item.legacyId,tenantId});
+    const want=item.civilId ? original.payload.authorized===true : true;
+    const space=String(input.space ?? item.space ?? '').trim();
+    if(want && space && space!==item.space) validateSelectedSpaces(['civil'],{civil:space},(await this.parkingSpaceChoices(user,access)).rows);
+    const cloud=await this.deliyun.findVehiclesByPlate(item.plate,'枫桦景苑');
+    if(cloud.rows.length>1) throw new ConflictException('人防存在多条同牌档案，请先在德立云核对车辆归属');
+    const live=cloud.rows[0];
+    if(!want && live && !original.sourceRecordId)
+      throw new ConflictException('原单没有记录需取消授权的人防车辆编号，请在车辆档案核对当前登记后办理');
+    if(original.sourceRecordId && item.civilId && live && live.id!==original.sourceRecordId)
+      throw new ConflictException('人防车辆编号已变化，请核对现有档案');
+    if(item.civilId && !live && want && /已建档|已接受|更新后/.test(original.lastError || ''))
+      throw new ConflictException('原回执显示已建档，但人防当前查不到该车，请核对是否已注销');
+    let end=String(item.endDate || ''), begin=String(original.payload.beginDate || '');
+    if(!item.civilId || (want && !live)){
+      const q=await this.parkingQueryRepo.findOneBy({tenantId,id:input.queryId || -1});
+      const matches=q?.rows.filter(r=>r.database===item.sourceDb && plateKey(parkingSnapshotValues(r.fields).plate)===item.plate) || [];
+      if(!q || q.status!=='completed' || plateKey(q.term)!==item.plate || !q.completedAt || Date.now()-q.completedAt.getTime()>300000 ||
+        matches.length!==1 || String(parkingSourceRecordId(matches[0].fields))!==item.sourceId)
+        throw new ConflictException('请先核对原旧库车辆编号及有效期，暂未提交人防操作');
+      const fields=Object.fromEntries(Object.entries(matches[0].fields).map(([k,v])=>[k.toLowerCase(),v]));
+      end=String(fields.end_time || '').slice(0,10);begin=String(fields.sart_time || '').slice(0,10);
+    }
+    if(live?.endDate && live.endDate>end) end=live.endDate;
+    const result=await this.setDeliyunCivilDefenseAuthorization({plate:item.plate,authorized:want,ownerRoom:room,parkingSpace:space,
+      vehicleId:live?.id,beginDate:begin || undefined,endDate:end || undefined,remark:String(original.payload.remark || ''),
+      idempotencyKey:item.civilId?original.idempotencyKey:original.idempotencyKey+'-deliyun'},user,true,true);
+    if(result.status!=='completed') throw new ConflictException(result.error || '人防尚未返回成功回执，请刷新原任务');
+    return {message:'人防授权已回读，旧库授权沿用原回执'};
   }
 
   async getParkingOperation(id: number, user: AuthUser) {
@@ -2942,6 +3108,7 @@ export class AccessCardIssuanceService {
         .andWhere("(task.kind <> 'renew_vehicle' OR task.expected->>'renewalAgentKey' IS NULL OR task.expected->>'renewalAgentKey' = :renewalAgentKey)", {renewalAgentKey:agent.agentKey})
         .andWhere(canSyncVehicleInfo ? '1=1' : "task.kind <> 'sync_vehicle_info'")
         .andWhere(canUseAuthorizationFixes ? '1=1' : "task.kind NOT IN ('update_garages', 'update_vehicle_type', 'download_vehicle')")
+        .andWhere(agent.capabilities?.parkingSelectiveDownloadV1 === true ? '1=1' : "COALESCE(task.payload->>'selectiveDownload','') <> 'true'")
         .andWhere(canConfirmParkingDevice ? '1=1' : "task.kind <> 'download_vehicle'")
         .andWhere(supportsGarageSpaceSelection(agent.version) ? '1=1' : "COALESCE(task.payload->>'spaceSelection', '') <> '1'")
         .andWhere(supportsGarageDeregistration(agent.version) ? '1=1' :
@@ -3433,7 +3600,7 @@ export class AccessCardIssuanceService {
     return {
       id: task.id, kind: task.kind, database: task.database, sourceRecordId: task.sourceRecordId,
       pmsUserId: task.pmsUserId, status: task.status, attempt: task.attempt, payload: task.payload,
-      result: task.result, error: task.status === 'failed' ? task.lastError : null,
+      continuationVerified: !!task.expected?.resumeVerifiedAt, result: task.result, error: task.status === 'failed' ? task.lastError : null,
       requestedAt: task.requestedAt, completedAt: task.completedAt, rollbackOfOperationId: task.rollbackOfOperationId,
     };
   }
@@ -4869,7 +5036,26 @@ export class AccessCardIssuanceService {
   }
 
   /** 只重试楼栋门禁控制器下发，不重复写实体卡或旧库人员数据。 */
-  async retryAccessUpload(batchId: number, itemId: number, user: AuthUser) {
+  async retryLegacyArchive(batchId:number,itemId:number,user:AuthUser,access:ResolvedAccess) {
+    const tenantId=this.requireTenant(user);
+    await this.getBatch(batchId,user,undefined,access);
+    return this.itemRepo.manager.transaction(async manager=>{
+      const repo=manager.getRepository(AccessCardIssueItem);
+      const item=await repo.findOne({where:{id:itemId,batchId,tenantId},lock:{mode:'pessimistic_write'}});
+      if(!item||item.cardStatus!=='card_completed'||!item.icCardNo)throw new ConflictException('请核对原批次实卡写入回执');
+      if(item.legacySyncStatus==='conflict'){
+        if(item.leaseExpiresAt && item.leaseExpiresAt.getTime()>Date.now())throw new ConflictException('原任务正在执行，请稍后刷新回执');
+        item.legacySyncStatus='waiting_retry';item.updatedBy=user.id;
+        await repo.save(item);
+        await this.recordIssueEvent(manager,{tenantId,batchId,itemId,step:'legacy_sync',status:'started',
+          message:'操作员核对后继续原捷顺归档',detail:{previousError:item.lastErrorMessage}});
+      }
+      return this.getBatch(batchId,user,manager,access);
+    });
+  }
+
+  async retryAccessUpload(batchId: number, itemId: number, user: AuthUser, access?:ResolvedAccess) {
+    if(access)await this.getBatch(batchId,user,undefined,access);
     const tenantId = this.requireTenant(user);
     const item = await this.itemRepo.findOne({ where: { id: itemId, batchId, tenantId } });
     if (!item) throw new NotFoundException('发卡记录不存在');
