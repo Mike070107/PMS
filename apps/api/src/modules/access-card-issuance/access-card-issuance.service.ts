@@ -12,7 +12,7 @@ import { StandardCardIssuanceService } from '../local-integrations/standard-card
 import { parkingReceiptCommitted } from './parking-receipts';
 import { requiresVehiclePreservation, validatePreservedOperation, assertPreservedReceipt, familyTypeExpiryDate, plateKey } from './parking-vehicle-preservation';
 import { hasLaterParkingPayment, LATER_PARKING_PAYMENT, type ParkingValidityReversal } from '../business/parking-validity-reversal';
-import { syncFamilyPlate, originalCivilCard, changeLinkedSpacePlate, moveLinkedSpace, preservePlateBilling, removeLinkedSpacePlate, syncLinkedSpaceDetails, syncPmsPlateBindings } from './parking-plate-billing';
+import { PlateBillingConflict, syncFamilyPlate, originalCivilCard, changeLinkedSpacePlate, moveLinkedSpace, preservePlateBilling, removeLinkedSpacePlate, syncLinkedSpaceDetails, syncPmsPlateBindings } from './parking-plate-billing';
 import { ParkingPlateTag } from '../../entities/parking-plate-tag.entity';
 import { loadAddressTreeLite, resolveAddressForTenant } from '../../common/address-lookup';
 import {
@@ -1912,6 +1912,65 @@ export class AccessCardIssuanceService {
     });
   }
 
+  async plateBillingChoice(id: number, user: AuthUser, access: ResolvedAccess, selection?: { vehicleClass: string; revision: string }) {
+    const tenantId = this.requireTenant(user);
+    return this.parkingOperationRepo.manager.transaction(async manager => {
+      const repo = manager.getRepository(ParkingOperation);
+      const parent = await repo.findOne({where:{id,tenantId,database:'plate-review'},lock:{mode:'pessimistic_write'}});
+      if (!parent) throw new NotFoundException('换牌申请不存在');
+      this.assertPlateReviewScope(parent.expected.communityIds as number[], access);
+      if (selection && parent.result?.billingChoice === selection.vehicleClass && parent.result?.billingChoiceRevision === selection.revision)
+        return {saved:true};
+      const legacy = parent.status === 'failed' && parent.lastError?.startsWith('旧库换牌已回读成功，PMS 收费档位待核对');
+      if (!(parent.status === 'approved' && parent.result?.billingChoicePending) && !legacy)
+        throw new ConflictException('申请状态已变化，请刷新待处理列表');
+      const ids = parent.payload.ids as number[];
+      const children = await repo.findBy({tenantId,id:In(ids),kind:'change_plate'});
+      if (!children.length || children.length !== ids.length || !children.some(child => child.result?.billingNeedsReview))
+        throw new ConflictException('缺少原车库回执');
+      for (const child of children) {
+        if (child.payload.batchId !== parent.payload.batchId || child.payload.plate !== parent.payload.plate ||
+            child.payload.newPlate !== parent.payload.newPlate || !(child.status === 'completed' || (legacy && child.status === 'failed' && child.result?.billingNeedsReview)))
+          throw new ConflictException('请先核对同批次其余车库任务');
+        assertPreservedReceipt(child, child.result ?? {});
+      }
+      const plate = String(parent.payload.plate), newPlate = String(parent.payload.newPlate);
+      const tags = manager.getRepository(ParkingPlateTag);
+      const rows = await tags.find({where:{tenantId,plate:In([plate,newPlate])},order:{id:'ASC'},lock:{mode:'pessimistic_write'}});
+      const oldTag = rows.find(row => row.plate === plate), newTag = rows.find(row => row.plate === newPlate);
+      const revision = JSON.stringify(rows.map(row => [row.id,row.plate,row.vehicleClass,row.houseId,row.updatedAt]));
+      const rules = await manager.getRepository(BusinessRule).findBy({tenantId,enabled:true,serviceType:BusinessServiceType.PARKING_MONTHLY});
+      const communities = parent.expected.communityIds as number[];
+      const options = [...new Set(rules.filter(rule => rule.communityId == null || communities.includes(rule.communityId))
+        .map(rule => rule.config?.vehicleClass).filter((value): value is string => typeof value === 'string' && !!value))].sort();
+      if (!selection) return {oldClass:oldTag?.vehicleClass ?? null,newClass:newTag?.vehicleClass ?? null,options,revision};
+      if (selection.revision !== revision) throw new ConflictException('收费类别刚刚发生变化，请重新打开选择窗口');
+      if (!options.includes(selection.vehicleClass)) throw new BadRequestException('请选择当前管理范围内启用的收费类别');
+      const target = newTag ?? oldTag ?? tags.create({tenantId, createdBy:user.id});
+      target.vehicleClass = selection.vehicleClass;
+      target.plate = newPlate;
+      target.houseId ??= oldTag?.houseId ?? null;
+      target.updatedBy = user.id;
+      await tags.save(target);
+      if (oldTag && newTag) await tags.remove(oldTag);
+      for (const child of children.filter(row => row.result?.billingNeedsReview)) {
+        child.status = 'completed';
+        child.lastError = null;
+        child.result = {...child.result, billingNeedsReview:false, billingChoice:selection.vehicleClass};
+        if (!child.result.pmsBindings) child.result.pmsBindings = await syncPmsPlateBindings(child,manager,repo);
+        await repo.save(child);
+      }
+      parent.status = 'approved';
+      parent.lastError = null;
+      parent.completedAt = null;
+      parent.updatedBy = user.id;
+      parent.result = {...parent.result,billingChoicePending:false,billingChoice:selection.vehicleClass,billingChoiceRevision:revision,
+        billingChoiceBy:user.id,billingChoiceAt:new Date().toISOString()};
+      await repo.save(parent);
+      return {saved:true};
+    });
+  }
+
   async confirmPlateReview(id: number, note: string, user: AuthUser, access: ResolvedAccess) {
     if (typeof note !== 'string' || !note.trim() || note.trim().length > 500)
       throw new BadRequestException('请填写 1 至 500 字的现场核对结果');
@@ -1926,7 +1985,7 @@ export class AccessCardIssuanceService {
       const ids = parent.payload.ids as number[];
       const children = await repo.findBy({tenantId,id:In(ids),kind:'change_plate'});
       const cloud = parent.payload.cloudId ? await repo.findOneBy({tenantId,database:'deliyun',kind:'change_plate',idempotencyKey:parent.payload.batchId+'-deliyun'}) : null;
-      if (children.length !== ids.length || children.some(c => c.status !== 'completed') ||
+      if (children.length !== ids.length || children.some(c => c.status !== 'completed' || c.result?.billingNeedsReview) ||
           (parent.payload.cloudId && (cloud?.status !== 'completed' || cloud.result?.verified !== true)))
         throw new BadRequestException('仍缺少原换牌任务的成功回执，请先核对执行结果');
       const now = new Date();
@@ -1953,7 +2012,7 @@ export class AccessCardIssuanceService {
     for(const candidate of pending) await this.parkingOperationRepo.manager.transaction(async manager=>{
       const repo=manager.getRepository(ParkingOperation);
       const parent=await repo.findOne({where:{id:candidate.id,status:candidate.status},lock:{mode:'pessimistic_write',onLocked:'skip_locked'}});
-      if (!parent) return;
+      if (!parent || parent.result?.billingChoicePending) return;
       if (parent.status === 'failed' && parent.lastError !== legacyError) {
         if (parent.result?.plateCardCheckedAt || !parent.lastError?.startsWith('车位绑定无法匹配：') ||
             !parent.lastError.endsWith('，车库回读车位 ' + parent.payload.plate)) return;
@@ -2012,6 +2071,12 @@ export class AccessCardIssuanceService {
             task.result = {...task.result,pmsBindings:{status:'synced',civilSpace:updated.spaceNo ?? null}};
             await repo.save(task);
           }
+        }
+        if (children.some(child => child.result?.billingNeedsReview) && !parent.result?.billingChoice) {
+          parent.result = {...parent.result, billingChoicePending:true, checkedAt:new Date().toISOString()};
+          parent.lastError = '请选择新车牌收费类别';
+          await repo.save(parent);
+          return;
         }
         for (const child of children) {
           const bindings = child.result?.pmsBindings as {status?:string;warnings?:string[]} | undefined;
@@ -2883,6 +2948,7 @@ export class AccessCardIssuanceService {
               (task.payload.renewalIdentity && values.identity !== task.payload.renewalIdentity))
             throw new BadRequestException('旧库车辆类别或有效期与本次提交不一致');
         }
+        let billingConflict: string | null = null;
         let previousBillingClass: string | null = null;
         const billingClass = task.payload.billingClass ?? task.payload.propertyBillingClass;
         if ((task.kind === 'update_vehicle_type' || task.kind === 'renew_vehicle') && billingClass) {
@@ -2901,14 +2967,17 @@ export class AccessCardIssuanceService {
             // Billing validation rejects before any tag mutation. Keep the verified field receipt
             // so a PMS conflict never causes another physical plate change.
             if (!(error instanceof BadRequestException)) throw error;
-            task.status = 'failed';
-            task.result = { ...dto.values, billingNeedsReview: true };
-            task.lastError = ('旧库换牌已回读成功，PMS 收费档位待核对：' + error.message).slice(0, 500);
-            task.completedAt = now;
-            task.leaseAgentKey = null;
-            task.leaseExpiresAt = null;
-            await repo.save(task);
-            return;
+            if (!(error instanceof PlateBillingConflict)) {
+              task.status = 'failed';
+              task.result = {...dto.values};
+              task.lastError = '旧库已换牌，请核对原任务资料：' + error.message;
+              task.completedAt = now;
+              task.leaseAgentKey = null;
+              task.leaseExpiresAt = null;
+              await repo.save(task);
+              return;
+            }
+            billingConflict = error.message;
           }
         }
         if (task.kind === 'add_vehicle' && task.payload.requiresProofReview) {
@@ -2981,6 +3050,7 @@ export class AccessCardIssuanceService {
           }
         }
         task.status = 'completed'; task.result = dto.values ?? { verified: true }; task.lastError = null; task.completedAt = now;
+        if (billingConflict) task.result = { ...task.result, billingNeedsReview: true, billingConflict };
         if (task.kind === 'change_plate') task.result = { ...task.result, pmsBindings: await syncPmsPlateBindings(task, manager, repo) };
         if (task.kind === 'update_garages' && task.payload.spaceSelection === 1) {
           const spaceNo = textValue((task.payload.garageNumbers as Record<string, unknown>)?.main);

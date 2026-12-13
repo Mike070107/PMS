@@ -1,7 +1,8 @@
 import ParkingRequestRows from '@/components/cashier/ParkingRequestRows';
 import { registrationTitle } from '@/components/cashier/RegistrationPermit';
 import { formatBeijingDateTime } from '@pms/shared-types';
-import { useEffect, useMemo, useState } from 'react';
+import { Modal } from 'antd';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { accessCardIssuance, request } from '@pms/api-client';
 import type { AccessCardPendingIssue, AccessCardReadiness } from '@pms/api-client';
@@ -173,18 +174,34 @@ function PendingQueues() {
     window.addEventListener('focus', refresh);
     return () => { ++revision; clearInterval(timer); window.removeEventListener('focus', refresh); };
   }, [canViewFamily, intakeRefresh]);
-  type PlateReview = {id:number;status:string;payload:{plate:string;newPlate:string};createdAt:string;lastError?:string;result?:{reviewedAt?:string;checkedAt?:string}};
+  type PlateReview = {id:number;status:string;payload:{plate:string;newPlate:string};createdAt:string;lastError?:string;result?:{reviewedAt?:string;checkedAt?:string;billingChoicePending?:boolean}};
   const [plateReviews,setPlateReviews]=useState<PlateReview[]>([]);
   const [plateError,setPlateError]=useState('');
   const canReadPlates=['business','app:approve-manager','app:approve-business-manager'].some(key=>can(key,'view'));
   const refreshPlates=()=>{if(canReadPlates) void request<PlateReview[]>({url:'/access-card-issuance/plate-reviews'}).then(rows=>{setPlateReviews(rows);setPlateError('');}).catch(e=>setPlateError(e instanceof Error?e.message:'换牌待办读取失败'));};
   const [confirmPlate,setConfirmPlate]=useState<number|null>(null);
   const [plateNote,setPlateNote]=useState('');
+  const needsClass = (r:PlateReview) => !!r.result?.billingChoicePending || (r.status==='failed' && !!r.lastError?.startsWith('旧库换牌已回读成功，PMS 收费档位待核对'));
+  const [choice,setChoice] = useState<PlateReview|null>(null);
+  const [choices,setChoices] = useState<{oldClass:string|null;newClass:string|null;options:string[];revision:string}|null>(null);
+  const [selectedClass,setSelectedClass] = useState('');
+  const [choiceError,setChoiceError] = useState('');
+  const [reloadChoices,setReloadChoices] = useState(0);
+  const prompted = useRef(new Set<number>());
+  useEffect(()=>{
+    if (!choice) return;
+    let active = true;
+    setChoices(null);setChoiceError('');setSelectedClass('');
+    request<NonNullable<typeof choices>>({url:'/access-card-issuance/plate-reviews/'+choice.id+'/billing-choice'})
+      .then(data=>{if(active)setChoices(data);}).catch(e=>{if(active)setChoiceError(e instanceof Error?e.message:'读取收费类别失败');});
+    return ()=>{active=false;};
+  },[choice,reloadChoices]);
   const plateRows=(status:string)=>plateReviews.filter(r=>r.status===status).map(r=><div className="pendRow" key={'plate-'+r.id}>
     <div className="pm"><b>变更车牌 {r.payload.plate} → {r.payload.newPlate}</b>
     <div className="pending-next">{status==='review'?'下一步 · 经理核对新旧车牌后审核':status==='approved'?(r.lastError || '已通过 · 等待车库回读'):'需核对 · '+r.lastError}</div>
     <RecentAction entry={{at:r.result?.checkedAt || r.result?.reviewedAt || r.createdAt,action:r.result?.checkedAt?'系统核对换牌回执':r.result?.reviewedAt?'经理审核通过':'提交换牌申请'}} /></div>
-    {status==='failed' && canReview && (confirmPlate!==r.id
+    {needsClass(r) && canReview && <button className="btn sm p" onClick={()=>setChoice(r)}>选择收费类别</button>}
+    {status==='failed' && !needsClass(r) && canReview && (confirmPlate!==r.id
       ? <button className="btn sm" onClick={()=>{setConfirmPlate(r.id);setPlateNote('');}}>人工确认</button>
       : <form onSubmit={async event=>{
         event.preventDefault();
@@ -209,6 +226,11 @@ function PendingQueues() {
 
   // 收费类经理审核：新 key 或拆分前的旧 key 任一命中
   const canReview = can('app:approve-business-manager', 'edit') || can('app:approve-manager', 'edit');
+  useEffect(()=>{
+    if (!canReview || choice) return;
+    const next = plateReviews.find(row=>needsClass(row) && !prompted.current.has(row.id));
+    if (next) {prompted.current.add(next.id);setChoice(next);}
+  },[plateReviews,canReview,choice]);
   const [reviews, setReviews] = useState<Txn[]>([]);
   const [rejecting, setRejecting] = useState<{ id: number; reason: string } | null>(null);
   const [executionError, setExecutionError] = useState(false);
@@ -352,6 +374,29 @@ function PendingQueues() {
 
   return (
     <>
+      <Modal open={!!choice} title="选择新车牌收费类别" okText="确认并继续换牌" cancelText="稍后处理"
+        confirmLoading={busy!==null} okButtonProps={{disabled:!choices || !selectedClass || !!choiceError}}
+        closable={busy===null} maskClosable={false} keyboard={busy===null} cancelButtonProps={{disabled:busy!==null}}
+        onCancel={()=>{if(busy===null)setChoice(null);}}
+        onOk={async()=>{
+          if(!choice || !choices || !selectedClass || busy!==null)return;
+          setBusy(choice.id);
+          try {
+            await request({method:'POST',url:'/access-card-issuance/plate-reviews/'+choice.id+'/billing-choice',
+              data:{vehicleClass:selectedClass,revision:choices.revision}});
+            setChoice(null);refreshPlates();toast('收费类别已保存，原换牌单继续办理');
+          }catch(e){setChoiceError(e instanceof Error?e.message:'保存失败');}finally{setBusy(null);}
+        }}>
+        <p>{choice?.payload.plate} → {choice?.payload.newPlate}</p>
+        {choices ? <>
+          <p>旧牌收费类别：{choices.oldClass || '未设置'}　新牌收费类别：{choices.newClass || '未设置'}</p>
+          <label>新牌采用的收费类别 <select value={selectedClass} disabled={busy!==null} onChange={e=>setSelectedClass(e.target.value)}>
+            <option value="">请选择</option>{choices.options.map(option=><option key={option}>{option}</option>)}
+          </select></label>
+          {!choices.options.length && <p role="alert">当前管理范围没有启用的停车收费类别。</p>}
+        </> : !choiceError && <p role="status">正在读取收费类别…</p>}
+        {choiceError && <p role="alert">{choiceError} <button className="btn sm" onClick={()=>setReloadChoices(n=>n+1)}>重新读取</button></p>}
+      </Modal>
       <ParkingRequestRows pending />
       <div className="ph" style={{ marginBottom: 14 }}>
         <div><h1 style={{ fontSize: 22 }}>待处理</h1><p>查看未完成事项、当前进度及下一步操作</p></div>

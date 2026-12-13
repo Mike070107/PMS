@@ -218,6 +218,8 @@ export async function syncPmsPlateBindings(task: ParkingOperation, manager: Enti
 
 /** Source tag stays effective during split-plate partial success; temporary target tag is
  * removed only when every server-observed source has a verified successful task. */
+export class PlateBillingConflict extends BadRequestException {}
+
 export async function preservePlateBilling(task: ParkingOperation, tags: Repository<ParkingPlateTag>, operations: Repository<ParkingOperation>) {
   if (!Object.prototype.hasOwnProperty.call(task.expected, 'billingTag')) throw new BadRequestException('旧换牌任务没有服务端类别快照，不能确认成功');
   const oldPlate = String(task.payload.plate), newPlate = String(task.payload.newPlate);
@@ -227,7 +229,7 @@ export async function preservePlateBilling(task: ParkingOperation, tags: Reposit
   let oldTag = locked.find(tag => tag.plate === oldPlate), newTag = locked.find(tag => tag.plate === newPlate);
   const original = task.expected.billingTag as { id: number; vehicleClass: string; houseId: number | null } | null;
   if (!original) {
-    if (oldTag || newTag) throw new BadRequestException('换牌期间出现新的 PMS 类别，禁止覆盖，请核对原任务');
+    if (oldTag || newTag) throw new PlateBillingConflict('换牌期间出现新的 PMS 类别，禁止覆盖，请核对原任务');
     return;
   }
   // Query after obtaining the source-tag lock, so concurrent database reports observe
@@ -244,10 +246,10 @@ export async function preservePlateBilling(task: ParkingOperation, tags: Reposit
     (item.id === task.id || (item.status === 'completed' && item.result?.verified === true && item.result?.preserved === true))));
   const matches = (tag: ParkingPlateTag) => tag.vehicleClass === original.vehicleClass && tag.houseId === original.houseId;
   const provisionalId = task.expected.billingTargetTagId ?? siblings.find(item => item.expected.billingTargetTagId)?.expected.billingTargetTagId;
-  if (oldTag && (oldTag.id !== original.id || !matches(oldTag))) throw new BadRequestException('原 PMS 类别已改变，禁止覆盖');
-  if (newTag && (!matches(newTag) || (newTag.id !== original.id && newTag.id !== provisionalId))) throw new BadRequestException('新车牌 PMS 类别冲突，禁止覆盖');
+  if (oldTag && (oldTag.id !== original.id || !matches(oldTag))) throw new PlateBillingConflict('原 PMS 类别已改变，禁止覆盖');
+  if (newTag && (!matches(newTag) || (newTag.id !== original.id && newTag.id !== provisionalId))) throw new PlateBillingConflict('新车牌 PMS 类别冲突，禁止覆盖');
   if (!oldTag) {
-    if (!complete || !newTag || newTag.id !== original.id) throw new BadRequestException('原 PMS 类别关联异常，请核对原批次');
+    if (!complete || !newTag || newTag.id !== original.id) throw new PlateBillingConflict('原 PMS 类别关联异常，请核对原批次');
     return;
   }
   if (complete) {

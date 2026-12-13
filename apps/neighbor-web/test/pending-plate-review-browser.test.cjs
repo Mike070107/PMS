@@ -19,6 +19,11 @@ async function fixture(query=''){
  export async function request({url,method='GET',query,data={}}){window.__calls.push({url,method,query,data});
  if(url.startsWith('/business/')&&url!=='/business/reviews'&&p.has('manager'))throw Error('示例403：收费页面未授权');
  if(url==='/access-card-issuance/plate-reviews/987/confirm' && method==='POST'){window.__plateApproved=true;return {};}
+ if(p.has('billingChoice') && url==='/access-card-issuance/plate-reviews')return window.__plateApproved?[]:[{id:987,status:'approved',payload:{plate:'示例旧牌',newPlate:'示例新牌'},result:{billingChoicePending:true},createdAt:seed.createdAt}];
+ if(url==='/access-card-issuance/plate-reviews/987/billing-choice'){
+   if(method==='POST'){window.__plateApproved=true;return {saved:true};}
+   return {oldClass:'租户车',newClass:'产权车',options:['租户车','产权车'],revision:'rev'};
+ }
  if(url==='/access-card-issuance/plate-reviews' && p.has('manualPlate'))return window.__plateApproved?[]:[{id:987,status:'failed',payload:{plate:'旧牌',newPlate:'新牌'},createdAt:seed.createdAt,lastError:'需现场核实车位'}];
  if(url==='/access-card-issuance/plate-reviews' && p.has('readback'))return [{id:987,status:'approved',payload:{plate:'示例旧牌',newPlate:'示例新牌'},createdAt:seed.createdAt,result:{checkedAt:seed.createdAt},lastError:'系统正在核对人防回执（第 1 次）'}];
  if(url==='/access-card-issuance/plate-reviews')return p.has('plateReview')&&!window.__plateApproved?[{id:987,status:'review',payload:{plate:'鲁P1750F',newPlate:'沪APP2086'},createdAt:seed.createdAt}]:[];
@@ -153,5 +158,23 @@ test('人工核对有说明才可办结并从待办消失',async()=>{
   await submit.click();
   await f.page.getByText('需核对 · 需现场核实车位').waitFor({state:'detached'});
   assert.equal(await f.page.evaluate(()=>window.__plateApproved),true);
+ }finally{await f.close();}
+});
+
+test('待处理自动弹出收费类别，暂缓可重开并按原单继续',async()=>{
+ const f=await fixture('?billingChoice=1');
+ try{
+   const dialog=f.page.getByRole('dialog');
+   await dialog.waitFor();
+   assert.ok(await dialog.getByText(/租户车.*新牌收费类别/).isVisible());
+   assert.ok(await dialog.getByRole('button',{name:'确认并继续换牌'}).isDisabled());
+   await dialog.getByRole('button',{name:'稍后处理'}).click();
+   await f.page.setViewportSize({width:375,height:600});
+   await f.page.getByRole('button',{name:'选择收费类别'}).click();
+   await dialog.getByRole('combobox').selectOption('租户车');
+   await dialog.getByRole('button',{name:'确认并继续换牌'}).click();
+   await f.page.getByRole('button',{name:'选择收费类别'}).waitFor({state:'detached'});
+   assert.deepEqual(await f.page.evaluate(()=>window.__calls.filter(x=>x.method==='POST').map(x=>[x.url,x.data])),
+     [['/access-card-issuance/plate-reviews/987/billing-choice',{vehicleClass:'租户车',revision:'rev'}]]);
  }finally{await f.close();}
 });

@@ -216,13 +216,13 @@ test('旧库已换牌但新牌收费档位冲突时保留回执并停止重复�
   op.leaseAgentKey = 'gateway';
   const service: any = Object.create(AccessCardIssuanceService.prototype);
   service.authenticateAgent = async () => ({tenantId:2,kind:'parking_gateway',agentKey:'gateway',capabilities:{parkingVehiclePreservationV1:true}});
-  const repo = {...f.ops, findOne:async()=>op, save:async()=>op};
-  service.parkingOperationRepo = {manager:{transaction:async(run:any)=>run({getRepository:(entity:any)=>entity.name==='ParkingPlateTag'?f.tags:repo})}};
+  const repo = {...f.ops, create:(x:any)=>x, findOne:async()=>op, save:async()=>op};
+  service.parkingOperationRepo = {manager:{transaction:async(run:any)=>run({query:async()=>[],getRepository:(entity:any)=>entity.name==='ParkingPlateTag'?f.tags:repo})}};
   await service.reportParkingOperation('gateway','token',{taskId:op.id,result:'success',values:receipt()});
-  assert.equal(op.status,'failed'); assert.equal(op.result.verified,true); assert.equal(op.leaseAgentKey,null);
-  assert.match(op.lastError,/旧库换牌已回读成功/);
+  assert.equal(op.status,'completed'); assert.equal(op.result.verified,true); assert.equal(op.leaseAgentKey,null);
+  assert.equal(op.result.billingNeedsReview,true);
   await service.reportParkingOperation('gateway','token',{taskId:op.id,result:'success',values:receipt()});
-  assert.equal(op.status,'failed');
+  assert.equal(op.status,'completed');
   assert.equal(f.rows[1].vehicleClass,'亲情车');
 });
 test('no original category never fabricates a default or copies another plate category', async () => {
@@ -342,4 +342,26 @@ test('经理审核仅从待审原单释放所有子任务，重复审核无效�
     assert.equal(parent.status,approve?'approved':'cancelled');assert.equal(parent.result.reviewerId,4);
     await assert.rejects(service.decidePlateReview(10,approve,{id:4},{}),/已处理/);
   }
+});
+
+test('选择有效类别后沿用原回执，重复确认不重复迁移，过时选择不可保存', async () => {
+  const op:any = {...task(),status:'completed',result:{...receipt(),billingNeedsReview:true,pmsBindings:{status:'synced'}}};
+  const parent:any = {id:8,status:'approved',expected:{communityIds:[1]},payload:{...payload(),ids:[1]},result:{billingChoicePending:true}};
+  const rows:any[] = [{id:10,plate:op.payload.plate,vehicleClass:'租户车',houseId:5},{id:11,plate:op.payload.newPlate,vehicleClass:'产权车',houseId:null}];
+  const tags = {find:async()=>rows, save:async()=>{}, remove:async(item:any)=>rows.splice(rows.indexOf(item),1)};
+  const repo = {findOne:async()=>parent,findBy:async()=>[op],save:async()=>{}};
+  const rules = {findBy:async()=>[{communityId:1,config:{vehicleClass:'租户车'}},{communityId:2,config:{vehicleClass:'其他管理处'}}]};
+  const service:any=Object.create(AccessCardIssuanceService.prototype);
+  service.requireTenant=()=>2;service.assertPlateReviewScope=()=>{};
+  service.parkingOperationRepo={manager:{transaction:async(fn:any)=>fn({getRepository:(entity:any)=>({ParkingOperation:repo,ParkingPlateTag:tags,BusinessRule:rules})[entity.name as 'ParkingOperation']})}};
+  const call=(selection?:any)=>service.plateBillingChoice(8,{id:33},{},selection);
+  const options=await call();
+  assert.deepEqual(options.options,['租户车']);
+  await assert.rejects(call({vehicleClass:'租户车',revision:'stale'}),/发生变化/);
+  await assert.rejects(call({vehicleClass:'其他管理处',revision:options.revision}),/启用的收费类别/);
+  const selection={vehicleClass:'租户车',revision:options.revision};
+  await call(selection); await call(selection);
+  assert.equal(rows.length,1); assert.equal(rows[0].plate,op.payload.newPlate);
+  assert.equal(rows[0].vehicleClass,'租户车'); assert.equal(parent.result.billingChoiceBy,33);
+  assert.equal(op.status,'completed'); assert.equal(op.result.billingNeedsReview,false);
 });

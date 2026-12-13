@@ -75,6 +75,16 @@ export class AccessCardIssuanceController {
   @Get('plate-reviews')
   @RequirePermission(['business','app:approve-manager','app:approve-business-manager'],'view')
   plateReviews(@CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess) { return this.service.plateReviews(user,access); }
+  @Get('plate-reviews/:id/billing-choice')
+  @RequirePermission(['app:approve-manager','app:approve-business-manager'],'edit')
+  plateBillingOptions(@Param('id',ParseIntPipe) id:number,@CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess) {
+    return this.service.plateBillingChoice(id,user,access);
+  }
+  @Post('plate-reviews/:id/billing-choice')
+  @RequirePermission(['app:approve-manager','app:approve-business-manager'],'edit')
+  savePlateBillingChoice(@Param('id',ParseIntPipe) id:number,@Body() body:{vehicleClass:string;revision:string},@CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess) {
+    return this.service.plateBillingChoice(id,user,access,{vehicleClass:body?.vehicleClass,revision:body?.revision});
+  }
   @Post('plate-reviews/:id/confirm')
   @RequirePermission(['app:approve-manager','app:approve-business-manager'],'edit')
   confirmPlateReview(@Param('id',ParseIntPipe) id:number,@Body() body:{note:string},@CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess) {
