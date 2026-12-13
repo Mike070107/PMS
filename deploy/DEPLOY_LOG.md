@@ -8894,3 +8894,11 @@
 - 自上次（9becc4ac）以来上线的相关提交：
   - cc24cc78 Keep verified plate change receipts when billing reconciliation needs review
 
+## 2026-12-13 12:06 · api · 1915ad59
+
+- 包：`pms-api-fast-20261213-120336.tar.gz`
+- 提交：1915ad59 Give each pending plate change a scoped correction and receipt handling entry
+- 自上次（cc24cc78）以来上线的相关提交：
+  - 1915ad59 Give each pending plate change a scoped correction and receipt handling entry
+  - ada26a7f Continue verified plate changes with an operator-selected billing class
+
