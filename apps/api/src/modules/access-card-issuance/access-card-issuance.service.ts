@@ -1896,7 +1896,87 @@ export class AccessCardIssuanceService {
     return qb.orderBy('t.updated_at','DESC').addOrderBy('t.id','DESC').getMany();
   }
 
-  async decidePlateReview(id:number,approve:boolean,user:AuthUser,access:ResolvedAccess) {
+  async plateReviewSteps(id:number,user:AuthUser,access:ResolvedAccess) {
+    const tenantId=this.requireTenant(user);
+    const parent=await this.parkingOperationRepo.findOneBy({id,tenantId,database:'plate-review'});
+    if(!parent) throw new NotFoundException('找不到这笔换牌单，请刷新待处理列表');
+    this.assertPlateReviewScope(parent.expected.communityIds as number[],access);
+    const ids=parent.payload.ids as number[];
+    const rows=await this.parkingOperationRepo.findBy({tenantId,id:In(ids),kind:'change_plate'});
+    const describe=(op:ParkingOperation)=>({id:op.id,database:op.database,status:op.status,
+      verified:op.result?.verified===true,reason:op.lastError || op.result?.billingConflict || null,
+      attempts:op.attempt,checkedAt:op.completedAt});
+    const steps=ids.map(taskId=>{const row=rows.find(op=>op.id===taskId);
+      return row ? describe(row) : {id:taskId,database:'legacy',status:'missing',verified:false,reason:'找不到审批单关联的原车库任务'};});
+    if(parent.payload.cloudId){
+      const cloud=await this.parkingOperationRepo.findOneBy({tenantId,database:'deliyun',kind:'change_plate',idempotencyKey:parent.payload.batchId+'-deliyun'});
+      steps.push(cloud ? describe(cloud) : {id:0,database:'deliyun',status:'not_started',verified:false,reason:'尚未生成此单的人防回执'});
+    }
+    return {steps};
+  }
+
+  async recheckPlateReview(id:number,user:AuthUser,access:ResolvedAccess) {
+    const tenantId=this.requireTenant(user);
+    return this.parkingOperationRepo.manager.transaction(async manager=>{
+      const repo=manager.getRepository(ParkingOperation);
+      const parent=await repo.findOne({where:{id,tenantId,database:'plate-review'},lock:{mode:'pessimistic_write'}});
+      if(!parent) throw new NotFoundException('找不到原换牌单');
+      this.assertPlateReviewScope(parent.expected.communityIds as number[],access);
+      if(parent.status==='approved' && parent.result?.requestedRecheckAt) return {queued:true};
+      if(parent.status!=='failed') throw new ConflictException('当前状态已变化，请刷新原单');
+      const ids=parent.payload.ids as number[];
+      const children=await repo.findBy({tenantId,id:In(ids),kind:'change_plate'});
+      if(!ids.length || children.length!==ids.length) throw new ConflictException('原车库任务缺失，请核对原单编号');
+      for(const child of children){
+        if(child.result?.billingNeedsReview) throw new ConflictException('请先选择新车牌采用的收费类别');
+        if(child.status!=='completed') throw new ConflictException('任务 #'+child.id+' 仍缺少成功回执，请查看该车库的处理说明');
+        assertPreservedReceipt(child,child.result ?? {});
+        if ((child.result?.pmsBindings as {status?:string})?.status==='review') {
+          child.result={...child.result,pmsBindings:await syncPmsPlateBindings(child,manager,repo)}; await repo.save(child);
+        }
+      }
+      if(parent.payload.cloudId && !await repo.findOneBy({tenantId,database:'deliyun',kind:'change_plate',idempotencyKey:parent.payload.batchId+'-deliyun'}))
+        throw new ConflictException('未找到原人防任务，请先核对德立云车辆档案和原单编号');
+      parent.status='approved';parent.lastError='正在重新核对原任务回执';parent.completedAt=null;
+      parent.updatedBy=user.id;parent.result={...parent.result,requestedRecheckAt:new Date().toISOString(),readbackAttempts:0,nextReadbackAt:0,recheckLegacy:true};
+      await repo.save(parent);
+      return {queued:true};
+    });
+  }
+
+  async revisePlateReview(id:number,input:{previousPlate:string;newPlate:string},user:AuthUser,access:ResolvedAccess) {
+    const tenantId=this.requireTenant(user), target=plateKey(input?.newPlate);
+    if(!/^[京津冀晋蒙辽吉黑沪苏浙皖闽赣鲁豫鄂湘粤桂琼渝川贵云藏陕甘青宁新][A-HJ-NP-Z][A-HJ-NP-Z0-9]{5,6}$/.test(target))
+      throw new BadRequestException('请填写完整的新车牌，例如沪A12345');
+    return this.parkingOperationRepo.manager.transaction(async manager=>{
+      const repo=manager.getRepository(ParkingOperation);
+      const parent=await repo.findOne({where:{id,tenantId,database:'plate-review'},lock:{mode:'pessimistic_write'}});
+      if(!parent) throw new NotFoundException('找不到这笔换牌单');
+      this.assertPlateReviewScope(parent.expected.communityIds as number[],access);
+      if(parent.status!=='review') throw new ConflictException('此单已审核，请核对原车库回执');
+      const plate=String(parent.payload.plate),previous=String(parent.payload.newPlate);
+      if(target===plate) throw new BadRequestException('新车牌与旧车牌相同，请核对新车牌');
+      if(target===previous) return {newPlate:target};
+      if(previous!==input.previousPlate) throw new ConflictException('其他人已修改新车牌，请刷新后核对');
+      for(const key of [plate,previous,target].sort()) await manager.query('SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))',[String(tenantId),key]);
+      const overlap=await repo.createQueryBuilder('t').where("t.tenant_id=:tenantId AND t.id<>:id AND t.database='plate-review' AND t.status IN ('review','approved','failed') AND (t.payload->>'plate'=:target OR t.payload->>'newPlate'=:target)",{tenantId,id,target}).getCount();
+      if(overlap) throw new ConflictException('此车牌已有另一笔换牌待办，请先核对该单');
+      if(await manager.getRepository(ParkingPlateTag).findOneBy({tenantId,plate:target}))
+        throw new ConflictException('此新牌已有收费档案，请先在车辆管理核对车牌和归属');
+      const ids=parent.payload.ids as number[];
+      const children=await repo.findBy({tenantId,id:In(ids),kind:'change_plate'});
+      if(!ids.length || children.length!==ids.length || children.some(c=>c.status!=='review' || c.attempt>0 ||
+        c.payload.plate!==plate || c.payload.newPlate!==previous || c.payload.batchId!==parent.payload.batchId))
+        throw new ConflictException('原车库任务已有变化，请刷新核对执行明细');
+      for(const child of children){child.payload={...child.payload,newPlate:target}; child.updatedBy=user.id;await repo.save(child);}
+      parent.payload={...parent.payload,newPlate:target};parent.updatedBy=user.id;
+      parent.result={...parent.result,revisedAt:new Date().toISOString(),revisedBy:user.id,previousPlate:previous};
+      await repo.save(parent);
+      return {newPlate:target};
+    });
+  }
+
+  async decidePlateReview(id:number,approve:boolean,user:AuthUser,access:ResolvedAccess,shownPlate?:string) {
     if(typeof approve!=='boolean') throw new BadRequestException('请选择审核结果');
     return this.parkingOperationRepo.manager.transaction(async manager=>{
       const repo=manager.getRepository(ParkingOperation),tenantId=this.requireTenant(user);
@@ -1904,10 +1984,12 @@ export class AccessCardIssuanceService {
       if(!parent || parent.status!=='review') throw new BadRequestException('申请已处理，请刷新');
       this.assertPlateReviewScope(parent.expected.communityIds as number[] || [],access);
       const ids=parent.payload.ids as number[];
+      if ((shownPlate || parent.result?.revisedAt) && shownPlate!==parent.payload.newPlate)
+        throw new ConflictException('新车牌已修改，请刷新后按最新车牌审核');
       const changed=await repo.update({id:In(ids),tenantId,status:'review',kind:'change_plate'}, {status:approve?'pending':'cancelled'});
       if(changed.affected!==ids.length) throw new BadRequestException('原车库任务状态已变化');
       parent.status=approve?'approved':'cancelled';parent.updatedBy=user.id;
-      parent.result={reviewedAt:new Date().toISOString(),reviewerId:user.id,approved:approve};
+      parent.result={...parent.result,reviewedAt:new Date().toISOString(),reviewerId:user.id,approved:approve};
       return repo.save(parent);
     });
   }
@@ -2030,7 +2112,7 @@ export class AccessCardIssuanceService {
           const where = {tenantId:parent.tenantId, database:'deliyun', idempotencyKey:dto.idempotencyKey};
           let task = await repo.findOneBy(where);
           if (!task) {
-            if (parent.status === 'failed' || parent.result?.readbackAttempts) throw new Error('原人防换牌记录缺失，请按原单核对车辆');
+            if (parent.status === 'failed' || parent.result?.requestedRecheckAt || parent.result?.readbackAttempts) throw new Error('原人防换牌记录缺失，请按原单核对车辆');
             await this.changeDeliyunPlate(dto, {id:parent.createdBy!,tenantId:parent.tenantId,role:'system'}, true);
             task = await repo.findOneByOrFail(where);
           }

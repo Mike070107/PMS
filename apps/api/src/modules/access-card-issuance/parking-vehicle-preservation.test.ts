@@ -365,3 +365,21 @@ test('选择有效类别后沿用原回执，重复确认不重复迁移，过�
   assert.equal(rows[0].vehicleClass,'租户车'); assert.equal(parent.result.billingChoiceBy,33);
   assert.equal(op.status,'completed'); assert.equal(op.result.billingNeedsReview,false);
 });
+
+test('待审核修改沿用全部车库任务；已领取、已审核或过时的修改均拒绝',async()=>{
+  const parent:any={id:10,status:'review',payload:{...payload(),ids:[11,12]},expected:{communityIds:[1]}};
+  const children:any[]=[11,12].map(id=>({id,status:'review',attempt:0,payload:{...payload()}}));
+  const builder={where(){return this;},getCount:async()=>0};
+  const repo={findOne:async()=>parent,createQueryBuilder:()=>builder,findBy:async()=>children,save:async()=>{}};
+  const manager={query:async()=>[],getRepository:(e:any)=>e.name==='ParkingOperation'?repo:{findOneBy:async()=>null}};
+  const service:any=Object.create(AccessCardIssuanceService.prototype);
+  service.requireTenant=()=>2;service.assertPlateReviewScope=()=>{};
+  service.parkingOperationRepo={manager:{transaction:async(fn:any)=>fn(manager)}};
+  const revise=(previousPlate:string,newPlate:string)=>service.revisePlateReview(10,{previousPlate,newPlate},{id:5},{});
+  children[0].attempt=1; await assert.rejects(revise(parent.payload.newPlate,'沪A12345'),/已有变化/);
+  children[0].attempt=0; await revise(parent.payload.newPlate,'沪A12345');
+  assert.ok(children.every(c=>c.payload.newPlate==='沪A12345' && c.status==='review'));
+  await assert.rejects(revise('沪A99999','沪A12346'),/其他人已修改/);
+  await assert.rejects(service.decidePlateReview(10,true,{id:5},{},'沪A99999'),/最新车牌审核/);
+  parent.status='approved';await assert.rejects(revise('沪A12345','沪A12346'),/已审核/);
+});

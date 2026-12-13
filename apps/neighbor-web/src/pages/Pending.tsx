@@ -1,3 +1,4 @@
+import PlateReviewHandling from '@/components/parking/PlateReviewHandling';
 import ParkingRequestRows from '@/components/cashier/ParkingRequestRows';
 import { registrationTitle } from '@/components/cashier/RegistrationPermit';
 import { formatBeijingDateTime } from '@pms/shared-types';
@@ -174,7 +175,7 @@ function PendingQueues() {
     window.addEventListener('focus', refresh);
     return () => { ++revision; clearInterval(timer); window.removeEventListener('focus', refresh); };
   }, [canViewFamily, intakeRefresh]);
-  type PlateReview = {id:number;status:string;payload:{plate:string;newPlate:string};createdAt:string;lastError?:string;result?:{reviewedAt?:string;checkedAt?:string;billingChoicePending?:boolean}};
+  type PlateReview = {id:number;status:string;payload:{plate:string;newPlate:string};createdAt:string;lastError?:string;result?:{reviewedAt?:string;checkedAt?:string;revisedAt?:string;billingChoicePending?:boolean}};
   const [plateReviews,setPlateReviews]=useState<PlateReview[]>([]);
   const [plateError,setPlateError]=useState('');
   const canReadPlates=['business','app:approve-manager','app:approve-business-manager'].some(key=>can(key,'view'));
@@ -196,10 +197,13 @@ function PendingQueues() {
       .then(data=>{if(active)setChoices(data);}).catch(e=>{if(active)setChoiceError(e instanceof Error?e.message:'读取收费类别失败');});
     return ()=>{active=false;};
   },[choice,reloadChoices]);
+  const [handlingId,setHandlingId]=useState<number|null>(null);
+  const handling=plateReviews.find(row=>row.id===handlingId);
   const plateRows=(status:string)=>plateReviews.filter(r=>r.status===status).map(r=><div className="pendRow" key={'plate-'+r.id}>
     <div className="pm"><b>变更车牌 {r.payload.plate} → {r.payload.newPlate}</b>
-    <div className="pending-next">{status==='review'?'下一步 · 经理核对新旧车牌后审核':status==='approved'?(r.lastError || '已通过 · 等待车库回读'):'需核对 · '+r.lastError}</div>
-    <RecentAction entry={{at:r.result?.checkedAt || r.result?.reviewedAt || r.createdAt,action:r.result?.checkedAt?'系统核对换牌回执':r.result?.reviewedAt?'经理审核通过':'提交换牌申请'}} /></div>
+    <div className="pending-next">{status==='review'?'下一步 · 经理核对新旧车牌后审核':status==='approved'?(r.lastError || '已通过 · 等待车库回读'):(r.lastError?'需核对 · '+r.lastError:'缺少具体回执，请打开处理详情查看各车库执行情况')}</div>
+    <RecentAction entry={{at:r.result?.checkedAt || r.result?.reviewedAt || r.result?.revisedAt || r.createdAt,action:r.result?.checkedAt?'系统核对换牌回执':r.result?.reviewedAt?'经理审核通过':r.result?.revisedAt?'已更正新车牌':'提交换牌申请'}} /></div>
+    <button className="btn sm" onClick={()=>setHandlingId(r.id)}>{canReview?'修改 / 处理':'查看处理详情'}</button>
     {needsClass(r) && canReview && <button className="btn sm p" onClick={()=>setChoice(r)}>选择收费类别</button>}
     {status==='failed' && !needsClass(r) && canReview && (confirmPlate!==r.id
       ? <button className="btn sm" onClick={()=>{setConfirmPlate(r.id);setPlateNote('');}}>人工确认</button>
@@ -217,7 +221,7 @@ function PendingQueues() {
         <button type="button" className="btn sm" disabled={busy!==null} onClick={()=>setConfirmPlate(null)}>取消</button>
       </form>)}
     {status==='review' && canReview && [true,false].map(approve=><button key={String(approve)} className="btn sm" disabled={busy!==null} onClick={async()=>{
-      setBusy(r.id);try{await request({method:'POST',url:'/access-card-issuance/plate-reviews/'+r.id+'/decision',data:{approve}});refreshPlates();}catch(e){toast(e instanceof Error?e.message:'审核失败');}finally{setBusy(null);}
+      setBusy(r.id);try{await request({method:'POST',url:'/access-card-issuance/plate-reviews/'+r.id+'/decision',data:{approve,newPlate:r.payload.newPlate}});refreshPlates();}catch(e){toast(e instanceof Error?e.message:'审核失败');}finally{setBusy(null);}
     }}>{approve?'审核通过':'驳回'}</button>)}</div>);
   const [txns, setTxns] = useState<Txn[] | null>(null);
   const [mode, setMode] = useState<Mode | null>(null);
@@ -227,10 +231,10 @@ function PendingQueues() {
   // 收费类经理审核：新 key 或拆分前的旧 key 任一命中
   const canReview = can('app:approve-business-manager', 'edit') || can('app:approve-manager', 'edit');
   useEffect(()=>{
-    if (!canReview || choice) return;
+    if (!canReview || choice || handlingId!==null) return;
     const next = plateReviews.find(row=>needsClass(row) && !prompted.current.has(row.id));
     if (next) {prompted.current.add(next.id);setChoice(next);}
-  },[plateReviews,canReview,choice]);
+  },[plateReviews,canReview,choice,handlingId]);
   const [reviews, setReviews] = useState<Txn[]>([]);
   const [rejecting, setRejecting] = useState<{ id: number; reason: string } | null>(null);
   const [executionError, setExecutionError] = useState(false);
@@ -374,6 +378,9 @@ function PendingQueues() {
 
   return (
     <>
+      {handling && <PlateReviewHandling key={handling.id} row={handling} canEdit={canReview} vehicleAccess={canViewBusiness}
+        choose={needsClass(handling) && canReview ? ()=>{setHandlingId(null);setChoice(handling);} : undefined}
+        onClose={()=>setHandlingId(null)} onSaved={refreshPlates}/>}
       <Modal open={!!choice} title="选择新车牌收费类别" okText="确认并继续换牌" cancelText="稍后处理"
         confirmLoading={busy!==null} okButtonProps={{disabled:!choices || !selectedClass || !!choiceError}}
         closable={busy===null} maskClosable={false} keyboard={busy===null} cancelButtonProps={{disabled:busy!==null}}

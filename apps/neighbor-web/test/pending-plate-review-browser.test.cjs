@@ -18,6 +18,8 @@ async function fixture(query=''){
  export const accessCardIssuance={pendingIssues:async()=>{window.__calls.push({url:'/access-card-issuance/batches/pending',method:'GET'});return {rows:[]}},readiness:async()=>({agents:[],deliyun:{configured:false,connected:false}})};
  export async function request({url,method='GET',query,data={}}){window.__calls.push({url,method,query,data});
  if(url.startsWith('/business/')&&url!=='/business/reviews'&&p.has('manager'))throw Error('示例403：收费页面未授权');
+ if(url==='/access-card-issuance/plate-reviews/987/steps')return {steps:[{id:73,database:'parking1',status:'completed',verified:true},{id:74,database:'parking2',status:'running',verified:false}]};
+ if(url==='/access-card-issuance/plate-reviews/987/revise'){window.__correctedPlate=data.newPlate;return {newPlate:data.newPlate};}
  if(url==='/access-card-issuance/plate-reviews/987/confirm' && method==='POST'){window.__plateApproved=true;return {};}
  if(p.has('billingChoice') && url==='/access-card-issuance/plate-reviews')return window.__plateApproved?[]:[{id:987,status:'approved',payload:{plate:'示例旧牌',newPlate:'示例新牌'},result:{billingChoicePending:true},createdAt:seed.createdAt}];
  if(url==='/access-card-issuance/plate-reviews/987/billing-choice'){
@@ -26,7 +28,7 @@ async function fixture(query=''){
  }
  if(url==='/access-card-issuance/plate-reviews' && p.has('manualPlate'))return window.__plateApproved?[]:[{id:987,status:'failed',payload:{plate:'旧牌',newPlate:'新牌'},createdAt:seed.createdAt,lastError:'需现场核实车位'}];
  if(url==='/access-card-issuance/plate-reviews' && p.has('readback'))return [{id:987,status:'approved',payload:{plate:'示例旧牌',newPlate:'示例新牌'},createdAt:seed.createdAt,result:{checkedAt:seed.createdAt},lastError:'系统正在核对人防回执（第 1 次）'}];
- if(url==='/access-card-issuance/plate-reviews')return p.has('plateReview')&&!window.__plateApproved?[{id:987,status:'review',payload:{plate:'鲁P1750F',newPlate:'沪APP2086'},createdAt:seed.createdAt}]:[];
+ if(url==='/access-card-issuance/plate-reviews')return p.has('plateReview')&&!window.__plateApproved?[{id:987,status:'review',payload:{plate:'鲁P1750F',newPlate:window.__correctedPlate||'沪APP2086'},createdAt:seed.createdAt}]:[];
  if(url==='/access-card-issuance/plate-reviews/987/decision' && method==='POST'){window.__plateApproved=true;return {};}
  if(url==='/business/execution/pending')return p.has('noTxn')?[]:[{id:9,txnNo:'EXAMPLE',serviceType:'parking',amountCents:100,createdAt:seed.createdAt,endDate:null,externalSyncStatus:'awaiting_docs',snapshot:{intake:{id:61}}}];
  if(url==='/family-cars/87/manager-review' && method==='POST' && data.expectedVersion===2){window.familyApproved=true;return {};}
@@ -176,5 +178,24 @@ test('待处理自动弹出收费类别，暂缓可重开并按原单继续',asy
    await f.page.getByRole('button',{name:'选择收费类别'}).waitFor({state:'detached'});
    assert.deepEqual(await f.page.evaluate(()=>window.__calls.filter(x=>x.method==='POST').map(x=>[x.url,x.data])),
      [['/access-card-issuance/plate-reviews/987/billing-choice',{vehicleClass:'租户车',revision:'rev'}]]);
+ }finally{await f.close();}
+});
+
+test('待审单可修改，执行中的原单能逐库核对及定位车辆',async()=>{
+ const f=await fixture('?plateReview=1');
+ try{
+   await f.page.getByRole('button',{name:'修改 / 处理'}).click();
+   const dialog=f.page.getByRole('dialog');
+   await dialog.getByLabel('更正新车牌').fill('沪A12345');
+   await dialog.getByRole('button',{name:'保存新车牌'}).click();
+   await f.page.getByText('变更车牌 鲁P1750F → 沪A12345').waitFor();
+   await f.page.goto(new URL('/pending?readback=1',f.page.url()).href);
+   await f.page.setViewportSize({width:375,height:600});
+   await f.page.getByRole('button',{name:'修改 / 处理'}).click();
+   await dialog.getByText('一期旧库 #73').waitFor();
+   assert.match(await dialog.innerText(),/已收到换牌成功回执/);
+   assert.match(await dialog.innerText(),/二期旧库 #74.*尚未收到成功回执/);
+   assert.equal(await dialog.getByRole('link',{name:'新牌车辆档案'}).getAttribute('href'),'/vehicles?plate='+encodeURIComponent('示例新牌'));
+   assert.equal(await dialog.getByLabel('更正新车牌').count(),0);
  }finally{await f.close();}
 });

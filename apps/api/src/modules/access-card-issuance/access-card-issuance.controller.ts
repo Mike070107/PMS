@@ -90,10 +90,25 @@ export class AccessCardIssuanceController {
   confirmPlateReview(@Param('id',ParseIntPipe) id:number,@Body() body:{note:string},@CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess) {
     return this.service.confirmPlateReview(id,body.note,user,access);
   }
+  @Get('plate-reviews/:id/steps')
+  @RequirePermission(['business','app:approve-manager','app:approve-business-manager'],'view')
+  plateReviewSteps(@Param('id',ParseIntPipe) id:number,@CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess) {
+    return this.service.plateReviewSteps(id,user,access);
+  }
+  @Post('plate-reviews/:id/recheck')
+  @RequirePermission(['app:approve-manager','app:approve-business-manager'],'edit')
+  recheckPlateReview(@Param('id',ParseIntPipe) id:number,@CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess) {
+    return this.service.recheckPlateReview(id,user,access);
+  }
+  @Post('plate-reviews/:id/revise')
+  @RequirePermission(['app:approve-manager','app:approve-business-manager'],'edit')
+  revisePlateReview(@Param('id',ParseIntPipe) id:number,@Body() body:{previousPlate:string;newPlate:string},@CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess) {
+    return this.service.revisePlateReview(id,body,user,access);
+  }
   @Post('plate-reviews/:id/decision')
   @RequirePermission(['app:approve-manager','app:approve-business-manager'],'edit')
-  decidePlateReview(@Param('id',ParseIntPipe) id:number,@Body() body:{approve:boolean},@CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess) {
-    return this.service.decidePlateReview(id,body.approve,user,access);
+  decidePlateReview(@Param('id',ParseIntPipe) id:number,@Body() body:{approve:boolean;newPlate?:string},@CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess) {
+    return this.service.decidePlateReview(id,body.approve,user,access,body.newPlate);
   }
 
   @Get('readiness')
