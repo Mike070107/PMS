@@ -8910,3 +8910,10 @@
   - 1915ad59 Give each pending plate change a scoped correction and receipt handling entry
   - ada26a7f Continue verified plate changes with an operator-selected billing class
 
+## 2026-12-18 08:50 · api · 12bed73c
+
+- 包：`pms-api-fast-20261218-084616.tar.gz`
+- 提交：12bed73c fix: 待处理按原续期、授权和发卡回执继续办理
+- 自上次（1915ad59）以来上线的相关提交：
+  - 12bed73c fix: 待处理按原续期、授权和发卡回执继续办理
+
