@@ -33,6 +33,7 @@ async function fixture(query=''){
  if(url==='/access-card-issuance/parking/pending-garages/94/continue'){window.__garageDone=true;return {message:'原人防步骤已核对'};}
  if(url==='/access-card-issuance/parking/pending-garages')return p.has('garage')&&!window.__garageDone?[{id:94,plate:'沪TEST01',legacyId:93,legacyStatus:'completed',civilId:94,civilStatus:'failed',civilError:'到期日期回读不一致',room:'228/1/201',space:'MF12',endDate:'2026-12-31',authorized:'true'}]:[];
  if(url==='/fees/mis/parking/requests'||url==='/access-card-issuance/parking/pending-renewals')return [];
+ if(url==='/business/execution/pending'&&p.has('autoDevice'))return [1,2].map(id=>({id,txnNo:'EXAMPLE'+id,createdAt:seed.createdAt,endDate:'2027-12-31',externalSyncStatus:'queued',snapshot:{vehicle:{plateNo:'示例'+id},execution:{steps:[{key:'local',kind:'local',label:'二期大车库',status:'waiting',deviceWait:true,note:'待确认通道 15、17、19、21',operationId:id,downloadOperationId:id+10}]}}}));
  if(url==='/business/execution/pending')return p.has('noTxn')?[]:[{id:9,txnNo:'EXAMPLE',serviceType:'parking',amountCents:100,createdAt:seed.createdAt,endDate:null,externalSyncStatus:'awaiting_docs',snapshot:{intake:{id:61}}}];
  if(url==='/family-cars/87/manager-review' && method==='POST' && data.expectedVersion===2){window.familyApproved=true;return {};}
  if(url==='/family-cars' || url==='/family-cars/87'){
@@ -225,4 +226,19 @@ test('授权原单显示两套回执，宽屏和窄屏均可核对人防并修�
     assert.equal(await f.page.getByRole('button',{name:'查看 / 继续授权'}).count(),0);
     assert.deepEqual(f.errors,[]);
   } finally {await f.close();}
+});
+
+test('续费已生效的设备待确认单按车库集中展示，不要求收费员重办',async()=>{
+ const f=await fixture('?autoDevice');try{
+  for(const size of [{width:1440,height:900},{width:375,height:610},{width:900,height:440}]){
+   await f.page.setViewportSize(size);
+   await f.page.getByText('二期大车库 · 2 笔续费等待设备确认').waitFor();
+   const rows=f.page.locator('.pendRow').filter({hasText:'无需重复续费'});
+   assert.equal(await rows.count(),2);
+   await rows.last().scrollIntoViewIfNeeded();
+   assert.equal(await rows.getByText('已人工办好').count(),0);
+   assert.ok(await rows.last().evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  }
+  assert.deepEqual(f.errors,[]);
+ }finally{await f.close()}
 });

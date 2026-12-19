@@ -34,7 +34,7 @@ const nextStep: Record<string, string> = {
   review: '经理审核收费金额与续期原因', awaiting_docs: '联系业主补交资料，再由办公室审核',
 };
 interface Execution {
-  steps?: Array<{key:string;label:string;kind:string;status:string;operationId?:number;downloadOperationId?:number;note?:string;targetEndDate?:string}>;
+  steps?: Array<{key:string;label:string;kind:string;status:string;operationId?:number;downloadOperationId?:number;deviceWait?:boolean;note?:string;targetEndDate?:string}>;
   mode?: 'off' | 'dry-run' | 'on'; attempts?: number; nextAt?: string | null; lastError?: string | null;
   planned?: { vehicleId: string; previousEndDate: string; endDate: string } | null; finishedAt?: string | null;
   result?: { action?: string; systems?: string[]; endDate?: string | null } | null;
@@ -333,11 +333,17 @@ function PendingQueues() {
   ];
   const hasAny = (canViewBusiness && (garageVisible || renewalVisible)) || (canViewMis && misVisible) || plateReviews.length || plateError || executionError || reviewError || deviceError || (canViewBusiness && (txns === null || ready === null || cardIssues === null)) || (canViewFamily && (!familyLoaded || familyError || familyGroups.some(group => group.total))) || (canViewIntakes && (intakeLoading || intakeError || intakes?.length || awaitingPayment.length || awaitingSubmission.length)) || groups.review.length || groups.docs.length || groups.needHand.length || groups.inFlight.length || groups.dry.length || badAgents.length || deliyunDown || (cardIssues?.length ?? 0) || cardIssuesError;
 
+  const garageWait = new Map<string, number>();
+  for (const txn of groups.inFlight) {
+    const labels = new Set(txn.snapshot?.execution?.steps?.filter(step => step.status === 'waiting' && step.deviceWait).map(step => step.label));
+    for (const label of labels) garageWait.set(label, (garageWait.get(label) ?? 0) + 1);
+  }
   const row = (t: Txn) => {
     const s = ST[t.externalSyncStatus] || ST.queued;
     const ex = t.snapshot?.execution;
     const plate = t.snapshot?.vehicle?.plateNo || '';
     const canRetry = ['manual', 'failed', 'dry_run', 'retry'].includes(t.externalSyncStatus);
+    const deviceWait = ex?.steps?.some(step => step.deviceWait && step.status === 'waiting');
     let why = '';
     const rv = t.snapshot?.review;
     if (t.externalSyncStatus === 'awaiting_docs') why = '新办车牌：款已收，等业主扫码填车牌、上传资料，办公室审核通过后自动办理';
@@ -345,6 +351,7 @@ function PendingQueues() {
     else if (t.externalSyncStatus === 'rejected') why = `驳回原因：${rv?.decisionReason || '—'}。款已收、未续期，请按原因退款或重新办理`;
     else if (t.externalSyncStatus === 'dry_run' && ex?.result?.action === 'add_vehicle') why = `演练：将在 ${(ex.result.systems || []).join('、') || '所选车库'} 新增车牌，有效期至 ${ex.result.endDate || t.endDate}`;
     else if (t.externalSyncStatus === 'dry_run' && ex?.planned) why = `将把德立云到期日 ${ex.planned.previousEndDate} → ${ex.planned.endDate}`;
+    else if (deviceWait) why = '已回读的有效期不会重复写入';
     else if (ex?.lastError) why = ex.lastError;
     else if (t.externalSyncStatus === 'retry' && ex?.nextAt) why = `第 ${ex.attempts} 次未成功，${formatBeijingDateTime(ex.nextAt, 'HH:mm')} 自动再试`;
     else if (t.externalSyncStatus === 'queued' || t.externalSyncStatus === 'running') why = '正在写入停车库（本次勾选的车库系统），完成后自动回读核对到期日';
@@ -353,7 +360,7 @@ function PendingQueues() {
         <div className={`pi ic ${s.tone}`}><Icon name="car" /></div>
         <div className="pm">
           <b>{t.snapshot?.intake ? '新办车牌' : '停车续期'} {plate} <span className={`tag ${s.tag}`}>{s.t}</span></b>
-          <div className="pending-next">下一步 · {nextStep[t.externalSyncStatus]}</div>
+          <div className="pending-next">下一步 · {deviceWait ? '系统自动核对各通道，只补发未确认的设备，无需重复续费' : nextStep[t.externalSyncStatus]}</div>
           <small>{t.txnNo} · 续至 {t.endDate || '—'} · 收款 {formatBeijingDateTime(t.createdAt, 'MM-DD HH:mm')}{why ? <> · <span className="why">{why}</span></> : null}</small>
           {ex?.steps?.map(step=><div key={step.key} className="pending-next"><b>{step.label}</b> · {{
             done:'已完成',waiting:'等待原任务回执',pending:'待执行',manual:'需人工核对',failed:'执行未完成',dry_run:'演练完成'
@@ -521,7 +528,11 @@ function PendingQueues() {
       {managerCount ? <section id="pending-manager" aria-label="待经理审核"><div className="secTitle"><Icon name="clock" size={18} style={{ color: 'var(--warn)' }} />待经理审核</div>{groups.review.map(row)}{familyRows('manager')}{plateRows('review')}</section> : null}
 
 
-      {plateReviews.some(r=>r.status==='approved') || groups.inFlight.length || familyGroup('opening')?.total ? <><div id="pending-running" className="secTitle"><Icon name="refresh" size={18} style={{ color: 'var(--acc)' }} />执行中</div>{groups.inFlight.map(row)}{familyRows('opening')}{plateRows('approved')}</> : null}
+      {plateReviews.some(r=>r.status==='approved') || groups.inFlight.length || familyGroup('opening')?.total ? <><div id="pending-running" className="secTitle"><Icon name="refresh" size={18} style={{ color: 'var(--acc)' }} />执行中</div>{Array.from(garageWait, ([label, count]) => <div key={label} className="pendRow">
+        <div className="pm"><b>{label} · {count} 笔续费等待设备确认</b>
+          <div className="pending-next">系统会自动复查。若多笔持续等待，请现场人员检查车库电脑是否开机、下载程序是否运行及相机网络。</div>
+        </div>
+      </div>)}{groups.inFlight.map(row)}{familyRows('opening')}{plateRows('approved')}</> : null}
       {groups.dry.length ? <><div id="pending-dry" className="secTitle"><Icon name="check" size={18} style={{ color: 'var(--warn)' }} />演练记录（未写入德立云）</div>{groups.dry.map(row)}</> : null}
 
       {badAgents.length || deliyunDown ? (

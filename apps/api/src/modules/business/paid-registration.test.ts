@@ -225,3 +225,60 @@ test('原续期只能由原助手按原车、原日期恢复一次',async()=>{
   assert.equal(await run('2026-11-30'),false);assert.equal(await run('2026-12-31'),true);
   assert.equal(await run('2026-12-31'),false);assert.equal(count,1);assert.equal(op.payload.selectiveDownload,true);
 });
+
+test('续费设备超时自动按原单回读，新增授权保留，缺一台不结单',async()=>{
+ const h=fixture(), plate='沪TEST01', end=h.txn.endDate, bits='000000000000001010101', more='000000001010101010101';
+ const sys={kind:'local',database:'parking2',sourceRecordId:'42',label:'二期大车库'};
+ h.txn.status='paid';h.txn.snapshot.parking={systems:[sys]};h.s.txnRepo.manager.query=async()=>[];
+ h.ops.push({id:1,kind:'renew_vehicle',database:'parking2',sourceRecordId:'42',payload:{plate,businessTxnNo:h.txn.txnNo},status:'completed',
+   result:{verified:true,issueId:'42',plate,endDate:end,effective:bits}});
+ h.txn.snapshot.execution={attempts:0,steps:[{key:'local:parking2:42',kind:'local',operationId:1,status:'waiting'}]};
+ const run=()=>h.s.runOne(90);
+ await run();assert.equal(h.ops[1].kind,'download_vehicle');
+ h.ops[1].status='failed';h.ops[1].lastError='旧库队列和车辆下载位在60秒内未全部确认，未确认通道：15、17、19、21（15号机：队列未确认）';
+ h.ops[1].completedAt=new Date();await run();assert.equal(h.txn.externalSyncStatus,'queued');assert.equal(h.ops.length,2);
+ h.ops[1].completedAt=new Date(0);
+ h.setQuery({id:7,status:'completed',term:plate,completedAt:new Date(),rows:[{database:'parking2',fields:{P_plate:plate,P_id:42,End_Time:end,Car_Zt:1,P_Effective:more}}]});
+ await run();await run();assert.equal(h.ops.length,3);assert.equal(h.ops[2].payload.selectiveDownload,true);assert.equal(h.ops[2].payload.effective,more);
+ h.ops[2].status='completed';h.ops[2].completedAt=new Date();h.ops[2].result={verified:true,channelEvidenceVersion:1,deviceVerification:'confirmed',plate,issueId:'42',endDate:end,effective:more,download:bits};
+ await run();assert.notEqual(h.txn.externalSyncStatus,'synced');
+ h.ops[2].result.download=more;await run();assert.equal(h.txn.externalSyncStatus,'synced');assert.equal(h.ops.length,3);
+ assert.equal(h.txn.snapshot.execution.steps[0].operationId,1);
+});
+
+test('历史续费设备补偿拒绝注销、替换、日期变化、减少授权、后续收款和撤销',async()=>{
+ const plate='沪TEST01',end='2026-12-31',bits='0000101';
+ for(const variant of ['removed','changed','expiry','channel','later','reversed','offline','valid']){
+  const h=fixture();h.txn.status='paid';h.s.txnRepo.manager.query=async()=>variant==='later'?[{}]:[];
+  const sys={kind:'local',database:'parking1',sourceRecordId:'42',label:'一期'};
+  h.txn.snapshot.parking={systems:[sys]};
+  if(variant==='reversed') h.txn.snapshot.reversedByTxnNo='reverse';
+  const base={database:'parking1',sourceRecordId:'42',payload:{plate,endDate:end,businessTxnNo:h.txn.txnNo}};
+  h.ops.push({...base,id:1,kind:'renew_vehicle',status:'completed',result:{plate,endDate:end,issueId:'42',effective:bits,verified:true}},
+   {...base,id:2,kind:'download_vehicle',status:'failed',lastError:'旧库授权通道与本次任务不一致，已停止下发',completedAt:new Date(0)});
+  h.txn.snapshot.execution={attempts:0,deviceRecovery:true,steps:[{key:'local:parking1:42',kind:'local',operationId:1,downloadOperationId:2,status:'manual'}]};
+  h.setQuery({id:7,status:'completed',term:plate,completedAt:new Date(),rows:[{database:'parking1',fields:{P_plate:plate,
+   P_id:variant==='changed'?43:42,End_Time:variant==='expiry'?'2027-01-31':end,Car_Zt:variant==='removed'?0:1,P_Effective:variant==='channel'?'0000100':bits}}]});
+  if(variant==='offline') h.s.issuance.createParkingQuery=async()=>{throw Error('现场助手离线')};
+  await h.s.runOne(90);
+  assert.equal(h.ops.length,variant==='valid'?3:2,variant);
+  assert.equal(h.txn.externalSyncStatus,['offline','valid'].includes(variant)?'queued':'manual',variant);
+  if(variant==='valid')assert.equal(h.ops[2].kind,'download_vehicle');
+ }
+});
+
+test('历史扫描仅接回设备未确认的已收款续费，保留已完成步骤并按快照抢占',async()=>{
+ const h=fixture(), writes:any[]=[];
+ const old={key:'local:parking1:42',kind:'local',status:'manual',operationId:8,downloadOperationId:9,
+  note:'有效期已回读，设备下发任务 #9 缺少有效的逐机回执'};
+ const txn={id:3,tenantId:1,externalSyncStatus:'manual',snapshot:{parking:{systems:[{kind:'local',database:'parking1',sourceRecordId:'42'},{kind:'deliyun',park:'人防'}]},
+  execution:{steps:[old,{kind:'deliyun',key:'deliyun:人防',status:'done',operationId:7}]}}};
+ const conflict=structuredClone(txn);conflict.snapshot.execution.steps[1].status='manual';
+ const reversed=structuredClone(txn);Object.assign(reversed.snapshot,{reversedByTxnNo:'R'});
+ h.s.txnRepo.createQueryBuilder=()=>({where(){return this},andWhere(){return this},orderBy(){return this},limit(){return this},
+  getMany:async()=>[txn,conflict,reversed],update(){return this},set(v:any){writes.push(v);return this},execute:async()=>({affected:1})});
+ await h.s.recoverDeviceBacklog();await h.s.recoverDeviceBacklog();
+ assert.equal(writes.length,1);assert.equal(writes[0].externalSyncStatus,'queued');
+ assert.deepEqual(writes[0].snapshot.execution.steps,txn.snapshot.execution.steps);
+ assert.equal(writes[0].snapshot.execution.deviceRecovery,true);assert.equal(h.ops.length,0);
+});

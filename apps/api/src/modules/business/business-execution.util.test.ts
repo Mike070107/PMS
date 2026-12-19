@@ -98,7 +98,8 @@ test('已转人工的旧库步骤重试按原流水日期派发，回读一致�
   const op = { id: 7, status: 'pending', result: {} as Record<string, unknown> };
   const service = Object.assign(Object.create(BusinessExecutionService.prototype), {
     issuance: { createParkingOperation: async (input: unknown) => { calls.push(input); return op; } },
-    opRepo: { findOne: async ({where}:any) => where.id ? op : {id:8,status:'completed',result:{
+    opRepo: { findOne: async ({where}:any) => where.id ? op : {id:8,status:'completed',kind:'download_vehicle',
+      database:'parking1',sourceRecordId:'42',payload:{plate:'测试车牌',endDate:'2027-10-31',businessTxnNo:'TEST-RENEW'},result:{
       plate:'测试车牌',issueId:'42',endDate:'2027-10-31',verified:true,deviceVerification:'confirmed',channelEvidenceVersion:1,
       effective:'0000101',download:'0000101'}} },
     finish: async (_txn: unknown, status: string, state: any) => ({ status, state }),
