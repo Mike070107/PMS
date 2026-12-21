@@ -21,6 +21,11 @@ test('历史查询失败退避，保留上次成功快照，正常回报解除�
   const send=(result:string)=>AccessCardIssuanceService.prototype.reportLegacyHistory.call(ctx,'test','test',
     {snapshotId:7,result,errorMessage:'合成查询失败',nextSequence:result==='success'?1:0} as any);
   const now=Date.now();
+  await AccessCardIssuanceService.prototype.reportLegacyHistory.call(ctx,'test','test',
+    {snapshotId:7,result:'retry',errorMessage:'房号格式无法识别：测试商铺'} as any);
+  assert.equal(snapshot.status,'error');
+  assert.equal(snapshot.leaseExpiresAt,null);
+  snapshot.leaseAgentKey='test';
   await send('retry');
   assert.equal(snapshot.status,'pending');
   assert.equal(snapshot.nextSequence,11);

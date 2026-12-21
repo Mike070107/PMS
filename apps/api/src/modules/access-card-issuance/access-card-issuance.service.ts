@@ -4549,12 +4549,14 @@ export class AccessCardIssuanceService {
         snapshot.permissionLastError = null;
       }
     } else {
-      snapshot.status = dto.result === 'retry' ? 'pending' : 'error';
+      // 旧助手对不可解析的房号也返回 retry。等待人工核对，禁止猜测对应住户。
+      const invalidRoom = dto.errorMessage?.startsWith('房号格式无法识别：');
+      snapshot.status = dto.result === 'retry' && !invalidRoom ? 'pending' : 'error';
       snapshot.lastError = dto.errorMessage || '.80 历史查询失败';
     }
     snapshot.leaseAgentKey = null;
     // 复用领取查询的到期条件，避免故障房间立即重复抢占队列。
-    snapshot.leaseExpiresAt = dto.result === 'retry' ? new Date(Date.now() + 120_000) : null;
+    snapshot.leaseExpiresAt = snapshot.status === 'pending' ? new Date(Date.now() + 120_000) : null;
     snapshot.updatedBy = null;
     await this.legacySnapshotRepo.save(snapshot);
     return { ok: true, snapshotId: snapshot.id };
