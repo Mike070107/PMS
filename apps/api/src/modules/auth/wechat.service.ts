@@ -151,7 +151,7 @@ const WXACODE_ERROR_HINTS: Record<number, string> = {
 export class WechatService {
   private readonly logger = new Logger(WechatService.name);
   private readonly tokenCache = new Map<WxAppType, { token: string; expiresAt: number }>();
-  private readonly templateCache = new Map<string, { fields: WxTemplateField[]; expiresAt: number }>();
+  private readonly templateCache = new Map<string, { title: string; fields: WxTemplateField[]; expiresAt: number }>();
 
   constructor(private readonly config: ConfigService) {}
 
@@ -408,10 +408,16 @@ export class WechatService {
    * 结果按 (appType, templateId) 缓存一小时：模板改动极少，每条通知都拉一次纯属浪费。
    * 拉不到（网络、模板不存在）抛错，交给调用方决定降级还是回显。
    */
-  async getTemplateFields(templateId: string, appType: WxAppType): Promise<WxTemplateField[]> {
+  async getTemplateFields(templateId: string, appType: WxAppType, expectedTitle?: string): Promise<WxTemplateField[]> {
     const cacheKey = `${appType}:${templateId}`;
     const cached = this.templateCache.get(cacheKey);
-    if (cached && cached.expiresAt > Date.now()) return cached.fields;
+    const verify = (item: { title: string; fields: WxTemplateField[] }) => {
+      if (expectedTitle && item.title?.trim() !== expectedTitle) {
+        throw new ServiceUnavailableException(`请选用员工端「${expectedTitle}」模板，当前微信模板标题不匹配`);
+      }
+      return item.fields;
+    };
+    if (cached && cached.expiresAt > Date.now()) return verify(cached);
 
     let token = await this.accessToken(appType);
     let resp = await this.get<WxTemplateListResp>('/wxaapi/newtmpl/gettemplate', {
@@ -437,8 +443,8 @@ export class WechatService {
       );
     }
     const fields = parseTemplateContent(hit.content);
-    this.templateCache.set(cacheKey, { fields, expiresAt: Date.now() + 60 * 60 * 1000 });
-    return fields;
+    this.templateCache.set(cacheKey, { title: hit.title, fields, expiresAt: Date.now() + 60 * 60 * 1000 });
+    return verify({ title: hit.title, fields });
   }
 
   private postSubscribe(

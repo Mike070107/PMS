@@ -1224,7 +1224,7 @@ export class FamilyCarService {
         tenantId: car.tenantId, receiverId, eventKey: 'family_car_pending_manager', title,
         // 点通知直达员工小程序的亲情车审批
         payload: { familyCarId: car.id }, page: '/pages/approvals/approvals?section=family',
-        template: 'orderUrge',
+        template: 'familyCarPending',
         templateFields: this.templateFields(car, '待经理审核', `${car.carOwnerName}（${car.relation}）亲情车待审核`),
       });
     }

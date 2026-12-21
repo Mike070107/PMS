@@ -59,7 +59,7 @@ function fixture({ confirm = true, modalError, reviewError, modalWait, reviewWai
     setData(patch) { Object.assign(this.data, patch); },
     async load() { refreshes++; this.data.familyList = []; },
   };
-  return { page, dialogs, reviews, toasts, toFamilyRow: exposed.toFamilyRow, get refreshes() { return refreshes; } };
+  return { page, wx, client, dialogs, reviews, toasts, toFamilyRow: exposed.toFamilyRow, get refreshes() { return refreshes; } };
 }
 
 function deferred() {
@@ -211,4 +211,24 @@ test('员工端所有原生弹窗确认/取消文字常量（含条件分支）�
     visit(file);
   }
   assert.deepEqual(violations, []);
+});
+
+test('亲情车只订阅待审核模板，拒绝不记额度，允许后回读', async () => {
+  const {page, wx, client} = fixture();
+  page.data.familyTemplate = 'approval';
+  const calls = [];
+  client.notifications = {
+    subscribe: async ids => calls.push(...ids),
+    subscribeState: async () => ({ approval: 2 }),
+  };
+  wx.requestSubscribeMessage = async () => ({ approval: 'reject' });
+  await page.onSubscribeFamily();
+  assert.equal(calls.length, 0);
+  wx.requestSubscribeMessage = async ({tmplIds}) => {
+    assert.deepEqual([...tmplIds], ['approval']);
+    return { approval: 'accept' };
+  };
+  await page.onSubscribeFamily();
+  assert.deepEqual(calls, ['approval']);
+  assert.match(page.data.familySubscriptionText, /剩余 2 次/);
 });

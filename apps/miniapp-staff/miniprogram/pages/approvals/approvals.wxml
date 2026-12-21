@@ -53,6 +53,10 @@
     <view class="center-chip {{category === 'all' ? 'center-chip--on' : ''}}" data-category="all" bindtap="onCenterCategory">全部 {{allCount}}</view>
     <view wx:for="{{categories}}" wx:key="key" class="center-chip {{category === item.key ? 'center-chip--on' : ''}}" data-category="{{item.key}}" bindtap="onCenterCategory">{{item.label}} {{item.count}}</view>
   </scroll-view>
+  <view wx:if="{{centerTab === 'pending' && category === 'family' && canApproveFamilyCar && familyTemplate}}" class="card">
+    <button class="btn btn--outline" bindtap="onSubscribeFamily" loading="{{subscribingFamily}}" disabled="{{subscribingFamily}}">订阅亲情车待审核通知</button>
+    <view wx:if="{{familySubscriptionText}}" class="muted mt">{{familySubscriptionText}}</view>
+  </view>
   <view wx:if="{{loadingCenter}}" class="card center-state">正在加载审批记录…</view>
   <view wx:elif="{{centerError}}" class="card center-state"><text>{{centerError}}</text><button class="btn btn--outline" bindtap="onRetryCenter">重新加载</button></view>
   <block wx:else>

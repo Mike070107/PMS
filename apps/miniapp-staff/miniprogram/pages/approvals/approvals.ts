@@ -1,4 +1,4 @@
-import { approvals, familyCars, maintenance, purchases } from '@pms/api-client';
+import { notifications, approvals, familyCars, maintenance, purchases } from '@pms/api-client';
 import { formatDateTimeCn } from '@pms/miniapp-ui';
 import { getSession } from '../../utils/session';
 import { cachedApprovalMode, rememberApprovalMode, setTabBadge, syncTabBar } from '../../utils/tabbar';
@@ -124,6 +124,9 @@ Page({
     mode: 'approvals' as 'approvals' | 'maintenance',
     /** 审批页里再分两摊：采购申请 / 亲情车。只有一摊权限的人不显示切换 */
     section: 'purchase' as 'purchase' | 'family',
+    familyTemplate: '',
+    subscribingFamily: false,
+    familySubscriptionText: '',
     canApproveFamilyCar: false,
     familyList: [] as FamilyRow[],
     familyEmpty: false,
@@ -216,6 +219,7 @@ Page({
         familyList: isPending ? rows.filter(r => r.category === 'family').map(r => toFamilyRow(r.detail as familyCars.FamilyCarDetail)) : [],
         canApprove: response.categories.some(c => c.key === 'purchase'),
         canSummarize: response.categories.some(c => c.key === 'summary'),
+        familyTemplate: session.me?.familyCarPendingTemplate || '',
         canApproveFamilyCar: response.categories.some(c => c.key === 'family'),
         selectedMap, selectedCount: Object.keys(selectedMap).length, loaded: true,
       });
@@ -240,6 +244,26 @@ Page({
   },
   onSearchInput(e: WechatMiniprogram.Input) { this.setData({ keyword: e.detail.value }); },
   onSearchCenter() { this.load(); },
+  async onSubscribeFamily() {
+    const id = this.data.familyTemplate;
+    if (!id || this.data.subscribingFamily) return;
+    this.setData({ subscribingFamily: true, familySubscriptionText: '' });
+    try {
+      const result = await wx.requestSubscribeMessage({ tmplIds: [id] });
+      if (result[id] !== 'accept') {
+        this.setData({ familySubscriptionText: '微信未授权，请在小程序设置中允许待审核通知。' });
+        return;
+      }
+      await notifications.subscribe([id]);
+      const state = await notifications.subscribeState([id]);
+      this.setData({ familySubscriptionText: state[id] > 0 ? `已订阅，剩余 ${state[id]} 次提醒` : '未查询到可用提醒，请稍后核对。' });
+    } catch {
+      this.setData({ familySubscriptionText: '未能确认订阅结果，请稍后重试。站内消息不受影响。' });
+    } finally {
+      this.setData({ subscribingFamily: false });
+    }
+  },
+
   onLoadMoreCenter() { if (!this.data.loadingCenter && this.data.centerHasMore) this.load(true); },
   onRetryCenter() { this.load(); },
   onOpenCenterDetail(e: WechatMiniprogram.BaseEvent) {

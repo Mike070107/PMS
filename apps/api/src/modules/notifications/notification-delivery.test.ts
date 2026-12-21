@@ -105,3 +105,54 @@ test('完整识别入口中卡片权限规则优先于AI的公区误判', async 
   assert.equal(result.level, 'house');
   assert.equal(result.publicArea, false);
 });
+
+test('经理审核只用专属订阅模板，不发工单催办或通用服务号', async () => {
+  const f = fixture(2);
+  let approval = '';
+  let mp = 0;
+  f.service.trySendServiceAccount = async () => { mp++; return true; };
+  f.service.settings.getSettingsByTenant = async () => ({
+    wxSubscribeTemplates: { orderUrge: 'urge', orderAssigned: 'new', familyCarPending: approval },
+  });
+  const send = () => f.service.notifyUser({ tenantId: 1, receiverId: 2, eventKey: 'family_car_pending_manager',
+    title: '待经理审核', template: 'familyCarPending', templateFields: {}, page: '/pages/approvals/approvals?section=family' });
+  await send();
+  assert.equal(f.sends(), 0);
+  approval = 'urge';
+  await send();
+  assert.equal(f.sends(), 0);
+  approval = 'review';
+  await send();
+  assert.equal(f.sends(), 1);
+  assert.equal(mp, 0);
+});
+
+test('微信模板标题校验覆盖远端和缓存，防止催办卡片误用于审批', async () => {
+  const { WechatService } = await import('../auth/wechat.service');
+  const wx: any = Object.create(WechatService.prototype);
+  wx.templateCache = new Map();
+  wx.accessToken = async () => 'fixture';
+  wx.get = async () => ({ data: [
+    { priTmplId: 'wrong', title: '工单催办通知', content: '单号：{{character_string1.DATA}}' },
+    { priTmplId: 'right', title: '待审核通知', content: '审核状态：{{phrase1.DATA}}' },
+  ] });
+  await assert.rejects(wx.getTemplateFields('wrong','staff','待审核通知'), /标题不匹配/);
+  await assert.rejects(wx.getTemplateFields('wrong','staff','待审核通知'), /标题不匹配/);
+  assert.ok((await wx.getTemplateFields('wrong','staff')).length);
+  assert.ok((await wx.getTemplateFields('right','staff','待审核通知')).length);
+});
+
+test('亲情车审核配置拒绝复用催办模板，单独更新后保留原工单配置', async () => {
+  const { SettingsService } = await import('../settings/settings.service');
+  const service: any = Object.create(SettingsService.prototype);
+  service.requireTenant = () => 1;
+  const saved: any = { orderUrge: 'urge', orderAssigned: 'new' };
+  service.getSettingsByTenant = async () => ({ wxSubscribeTemplates: saved });
+  service.getSettings = async () => ({ wxSubscribeTemplates: saved });
+  service.upsert = async (_id: number, _key: string, value: object) => Object.assign(saved, value);
+  const save = (id: string) => service.updateSettings({ wxSubscribeTemplates: { familyCarPending: id } }, { id: 3 });
+  await assert.rejects(save('urge'), /独立/);
+  await save('approval');
+  assert.equal(saved.orderUrge, 'urge');
+  assert.equal(saved.familyCarPending, 'approval');
+});

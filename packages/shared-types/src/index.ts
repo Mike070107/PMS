@@ -243,6 +243,7 @@ export interface MeResp {
   reporter?: ReporterGrant;
   /** 该物业配好的微信订阅消息模板 id，端上用它调 requestSubscribeMessage */
   subscribeTemplates?: string[];
+  familyCarPendingTemplate?: string;
   /**
    * 后台角色的权限矩阵（业主之外的身份都返回）。管理后台一直在用，
    * 员工端小程序也一律以它为准判「这个按钮给不给点」——

@@ -208,15 +208,22 @@ export class SettingsService {
       );
     }
     if (dto.wxSubscribeTemplates) {
+      const current = (await this.getSettingsByTenant(tenantId)).wxSubscribeTemplates;
+      const templates = { ...current, ...dto.wxSubscribeTemplates };
+      const pending = templates.familyCarPending?.trim() || '';
+      if (pending && [templates.orderAssigned, templates.orderOverdue, templates.orderUrge].some(id => id?.trim() === pending)) {
+        throw new BadRequestException('亲情车待审核通知须使用独立的员工端审核模板，不能使用工单模板');
+      }
       await this.upsert(
         tenantId,
         TENANT_SETTING_KEYS.WX_SUBSCRIBE_TEMPLATES,
         {
-          orderDispatched: dto.wxSubscribeTemplates.orderDispatched?.trim() ?? '',
-          orderReview: dto.wxSubscribeTemplates.orderReview?.trim() ?? '',
-          orderAssigned: dto.wxSubscribeTemplates.orderAssigned?.trim() ?? '',
-          orderOverdue: dto.wxSubscribeTemplates.orderOverdue?.trim() ?? '',
-          orderUrge: dto.wxSubscribeTemplates.orderUrge?.trim() ?? '',
+          orderDispatched: templates.orderDispatched?.trim() ?? '',
+          orderReview: templates.orderReview?.trim() ?? '',
+          orderAssigned: templates.orderAssigned?.trim() ?? '',
+          orderOverdue: templates.orderOverdue?.trim() ?? '',
+          orderUrge: templates.orderUrge?.trim() ?? '',
+          familyCarPending: pending,
         },
         user.id,
       );

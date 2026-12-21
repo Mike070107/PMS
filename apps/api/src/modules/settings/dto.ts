@@ -57,6 +57,11 @@ class WxSubscribeTemplatesDto {
   @IsString()
   @MaxLength(64)
   orderUrge?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  familyCarPending?: string;
 }
 
 class AutoReviewDto {

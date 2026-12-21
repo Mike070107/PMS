@@ -55,6 +55,7 @@ export interface WxSubscribeTemplatesSetting {
    * 留空 = 退回用 orderOverdue / orderAssigned 的模板发。
    */
   orderUrge: string;
+  familyCarPending: string;
 }
 
 export interface AutoReviewSetting {
@@ -193,6 +194,7 @@ export const DEFAULT_TENANT_SETTINGS: {
     orderAssigned: '',
     orderOverdue: '',
     orderUrge: '',
+    familyCarPending: '',
   },
   autoReview: { hours: 48 },
   // 默认 60 分钟：比这更短会把「人正在路上还没点接单」也算成漏看，

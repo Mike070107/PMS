@@ -50,6 +50,7 @@ export const TEMPLATE_APP: Record<SubscribeTemplateKey, WxAppType> = {
   orderAssigned: 'staff',
   orderOverdue: 'staff',
   orderUrge: 'staff',
+  familyCarPending: 'staff',
 };
 
 /**
@@ -218,7 +219,11 @@ export function buildTemplateData(
   ];
 
   for (const f of template) {
-    let from = LABEL_RULES.find((r) => r.test.test(f.label))?.field;
+    const approval = fields.type === '亲情车审核';
+    let from: keyof TemplateFields | undefined = approval && /车牌|车辆号码/.test(f.label) ? 'orderNo'
+      : approval && /审核人|审批人/.test(f.label) ? 'assignee'
+      : approval && /申请时间/.test(f.label) ? 'reportedAt'
+      : LABEL_RULES.find((r) => r.test.test(f.label))?.field;
     if (!from) {
       if (f.type === 'time' || f.type === 'date') from = 'time';
       else if (f.type === 'character_string' || f.type === 'letter') from = 'orderNo';
@@ -518,7 +523,7 @@ export class NotificationsService {
       // 优先走服务号：只要人关注着就能一直推，不吃订阅额度，落在聊天列表里更显眼。
       // 推成功就到此为止 —— 两条都发的话，维修工同一件事会收到两遍。
       // 只有发给员工的事件走这条路：业主是散户，不会去关注物业的服务号。
-      if (TEMPLATE_APP[input.template] === 'staff') {
+      if (input.template !== 'familyCarPending' && TEMPLATE_APP[input.template] === 'staff') {
         const viaMp = await this.trySendServiceAccount({
           tenantId: input.tenantId,
           receiverId: input.receiverId,
@@ -632,6 +637,13 @@ export class NotificationsService {
         .find(Boolean) ||
       '';
     // 物业还没在公众平台申请模板：只走站内信，不算异常
+    if (input.template === 'familyCarPending') {
+      const t = settings.wxSubscribeTemplates;
+      if (!templateId || [t.orderAssigned, t.orderOverdue, t.orderUrge].includes(templateId)) {
+        await this.recordDeliveryFailure(input.notificationId, '未配置独立的待审核通知模板，仅站内通知');
+        return;
+      }
+    }
     if (!templateId) {
       await this.recordDeliveryFailure(input.notificationId, '未配置微信通知模板，仅站内通知');
       return;
@@ -652,6 +664,10 @@ export class NotificationsService {
     });
     // 没授权或额度用完：标成 fallback，后台能看出「这条没推出去，只落了站内信」
     if (!grant || grant.remaining <= 0) {
+      if (input.template === 'familyCarPending') {
+        await this.recordDeliveryFailure(input.notificationId, '请在员工端审批中心的亲情车分类订阅待审核通知，仅站内通知');
+        return;
+      }
       await this.recordDeliveryFailure(input.notificationId, '微信订阅未授权或额度用完，请在员工小程序「我的 → 新工单提醒」重新允许；仅站内通知');
       return;
     }
@@ -659,9 +675,9 @@ export class NotificationsService {
     // 模板真实字段拉不到（网络、模板被删）：不扣额度，标 fallback
     let templateFields: WxTemplateField[];
     try {
-      templateFields = await this.wechat.getTemplateFields(templateId, appType);
+      templateFields = await this.wechat.getTemplateFields(templateId, appType, input.template === 'familyCarPending' ? '待审核通知' : undefined);
     } catch (err) {
-      this.logger.error(`拉取订阅模板字段失败（${templateId}）：${(err as Error).message}`);
+      this.logger.error(`拉取订阅模板字段失败（${input.template}）：${(err as Error).message}`);
       await this.recordDeliveryFailure(input.notificationId, '微信通知模板读取失败，仅站内通知');
       return;
     }
@@ -702,6 +718,10 @@ export class NotificationsService {
       reportedAt: time,
       dueAt: time,
     };
+    if (template === 'familyCarPending') {
+      return { ...base, orderNo: '沪A12345', type: '亲情车审核', status: '待经理审核',
+        statusShort: '待经理审核', content: '亲情车登记申请待审核', assignee: '物业经理' };
+    }
     if (template === 'orderReview') return { ...base, status: '已修好，待验收', statusShort: '待验收' };
     if (template === 'orderAssigned') {
       return { ...base, status: '新工单待接单', statusShort: '待接单', assignee: '' };
@@ -726,7 +746,7 @@ export class NotificationsService {
     if (!id) return { ok: false, error: '这一项还没填模板 ID' };
     const appType = TEMPLATE_APP[template];
     try {
-      const fields = await this.wechat.getTemplateFields(id, appType);
+      const fields = await this.wechat.getTemplateFields(id, appType, template === 'familyCarPending' ? '待审核通知' : undefined);
       const { mapping } = buildTemplateData(this.sampleFields(template), fields);
       return { ok: true, appType, fields: mapping };
     } catch (err) {
@@ -768,13 +788,13 @@ export class NotificationsService {
         ok: false,
         error:
           `你还没对这个模板点过「允许」（或额度用完了）。在${appName}小程序里` +
-          `${appType === 'owner' ? '提交一次报修' : '打开「我的」页点「新工单提醒」'}，同意后再来测。`,
+          `${template === 'familyCarPending' ? '打开「审批中心 → 待审批 → 亲情车」并订阅待审核通知' : appType === 'owner' ? '提交一次报修' : '打开「我的」页点「新工单提醒」'}，同意后再来测。`,
       };
     }
 
     let fields: WxTemplateField[];
     try {
-      fields = await this.wechat.getTemplateFields(templateId, appType);
+      fields = await this.wechat.getTemplateFields(templateId, appType, template === 'familyCarPending' ? '待审核通知' : undefined);
     } catch (err) {
       return { ok: false, error: (err as Error).message };
     }

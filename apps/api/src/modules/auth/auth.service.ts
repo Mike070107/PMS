@@ -1069,6 +1069,15 @@ export class AuthService {
         offices,
         actingOfficeId: access.actingOfficeId,
       };
+      // 审核通知单独授权，不占用工单订阅的三个名额。
+      if (authUser.tenantId && (access.isTenantAdmin || access.pages['family-cars-approve']?.edit ||
+          access.pages['app:family-car-approve']?.edit || access.pages['app:approve-business-manager']?.edit)) {
+        const settings = await this.settings.getSettingsByTenant(authUser.tenantId).catch(() => null);
+        const t = settings?.wxSubscribeTemplates;
+        if (t?.familyCarPending && ![t.orderAssigned, t.orderOverdue, t.orderUrge].includes(t.familyCarPending)) {
+          base.familyCarPendingTemplate = t.familyCarPending;
+        }
+      }
       // 会收到工单提醒的人都要拿到员工端模板：维修工收新单/催修，办公室收待派单。
       // 以前只判断 app:pool，办公室角色即使会收到待派通知，也无法在小程序里授权；
       // 只有企业超管被 isTenantAdmin 放行，正是「只有超管能收到提醒」的另一层原因。

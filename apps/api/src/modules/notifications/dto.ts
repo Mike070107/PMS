@@ -25,6 +25,7 @@ export const SUBSCRIBE_TEMPLATE_KEYS = [
   'orderAssigned',
   'orderOverdue',
   'orderUrge',
+  'familyCarPending',
 ] as const;
 
 export type SubscribeTemplateKey = (typeof SUBSCRIBE_TEMPLATE_KEYS)[number];

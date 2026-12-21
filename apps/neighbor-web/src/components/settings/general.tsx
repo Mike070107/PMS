@@ -17,7 +17,7 @@ export interface TenantSettings {
     priceInputMissPerM: number; priceInputHitPerM: number; priceOutputPerM: number;
   };
 }
-export type TemplateKey = 'orderDispatched' | 'orderReview' | 'orderAssigned' | 'orderOverdue' | 'orderUrge';
+export type TemplateKey = 'orderDispatched' | 'orderReview' | 'orderAssigned' | 'orderOverdue' | 'orderUrge' | 'familyCarPending';
 export interface PurchaseFlow { office: 'summary' | 'approve' | 'off'; manager: boolean; purchaser: boolean; skipManagerBelowYuan: number; skipPurchaserBelowYuan: number }
 export type SaveSettings = (patch: Partial<TenantSettings>, ok: string) => Promise<TenantSettings | null>;
 interface SectionProps { settings: TenantSettings; save: SaveSettings; canEdit: boolean }
@@ -122,6 +122,7 @@ const TEMPLATES: Array<{ key: TemplateKey; label: string; app: string }> = [
   { key: 'orderReview', label: '待验收通知业主', app: '业主端' },
   { key: 'orderAssigned', label: '新工单派给维修工', app: '员工端' },
   { key: 'orderOverdue', label: '超时没人接单，催办维修工', app: '员工端' },
+  { key: 'familyCarPending', label: '亲情车待经理审核（待审核通知）', app: '员工端' },
   { key: 'orderUrge', label: '办公室催修（工单详情里手动发）', app: '员工端' },
 ];
 const FIELD_FROM: Record<string, string> = { orderNo: '工单编号', type: '报修类型', status: '工单状态', content: '报修内容', assignee: '维修工', address: '报修地址', reporter: '报修人', time: '提醒时间', reportedAt: '报修时间', dueAt: '要求完成截止' };
@@ -153,7 +154,7 @@ export function SubscribeSection({ settings, save, canEdit }: SectionProps) {
         const v = tpl[t.key] || '';
         const r = result[t.key];
         return (
-          <Row key={t.key} label={t.label} hint={`${t.app}小程序的模板`}>
+          <Row key={t.key} label={t.label} hint={t.key === 'familyCarPending' ? '选用员工端「待审核通知」。未配置时只发站内信，不使用催办模板。' : `${t.app}小程序的模板`}>
             <div className="set-inline">
               <input className="in" style={{ flex: 1, minWidth: 220 }} value={v} disabled={!canEdit} placeholder="从公众平台复制模板 ID" onChange={(e) => setTpl({ ...tpl, [t.key]: e.target.value })} />
               <button className="btn" disabled={!v.trim() || !!busy} onClick={() => void run(t.key, 'check')}>{busy === `check:${t.key}` ? '校验中…' : '校验'}</button>

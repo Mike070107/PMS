@@ -157,6 +157,8 @@ test('完整流程：登记 → 业主扫码填信息上传 → 办公室审核 
   assert.equal(car.status, 'manager');
   const managerNotice = notices.find((n) => n.eventKey === 'family_car_pending_manager');
   assert.ok(managerNotice, '经理收到待审提醒');
+  assert.equal(managerNotice.template, 'familyCarPending');
+  assert.equal(managerNotice.templateFields.status, '待经理审核');
   assert.equal(managerNotice.receiverId, 30, '只勾了小程序「亲情车经理审批」也能收到提醒');
   assert.equal(managerNotice.page, '/pages/approvals/approvals?section=family', '通知点开直达亲情车审批');
   assert.equal((await family.pendingManager(manager)).length, 1);
