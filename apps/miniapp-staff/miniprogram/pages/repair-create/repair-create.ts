@@ -27,7 +27,7 @@ import { loadAddressBook } from '../../utils/address-picker';
 import { goBack, swipeBackHandlers } from '../../utils/navigation';
 import { customNavLayout } from '../../utils/custom-nav';
 import { guideHandlers } from '../../utils/guide';
-import { consumeRepairFormHandoff } from '../../utils/repair-form-handoff';
+import { consumeRepairFormHandoff, saveRepairFormHandoff } from '../../utils/repair-form-handoff';
 
 /**
  * 提交前把描述里的地址剥掉。地址已经单独放进 addressText，描述只该留故障本身。
@@ -206,14 +206,18 @@ Page({
     if (media.length) this.setData({ attachments: media });
     if (storedHandoff) {
       const detected = storedHandoff.detected;
-      this.suppressContactDefaults = true;
+      this.suppressContactDefaults = !!(storedHandoff.sourceText || storedHandoff.contactName || storedHandoff.contactPhone);
+      this.typePickedByUser = !!storedHandoff.manualType;
+      this.urgentTouched = !!storedHandoff.manualUrgent;
+      this.spotTouched = !!storedHandoff.specificLocation;
       this.contactIsDefault = false;
       this.phoneIsDefault = false;
       this.handoffRepairType = storedHandoff.repairType;
       this.predictedType = storedHandoff.repairType;
       this.setData({
         content: storedHandoff.content,
-        detected,
+        mediaPosters: storedHandoff.mediaPosters || {},
+        detected: storedHandoff.manualPlace ? null : detected,
         communityId: detected?.communityId ?? null,
         buildingId: detected?.buildingId ?? null,
         houseId: detected?.houseId ?? null,
@@ -241,8 +245,31 @@ Page({
   },
 
   // 退无可退时回 tab 页 + 左边缘右滑返回，见 utils/navigation.ts
-  focusSpeech() {
-    wx.pageScrollTo({ selector: '#intake-content', duration: 160, offsetTop: -72 });
+  switchToVoice() {
+    const d = this.data;
+    if (d.recording || d.pressing || d.uploading || d.submitting) return;
+    const selected = d.typeOptions[d.typeIndex];
+    const manualPlace = !d.detected?.matched && !!d.communityId;
+    const detected: ParsedRepairAddress | null = manualPlace ? {
+      matched: true, level: d.houseId ? 'house' : d.buildingId ? 'building' : 'community',
+      communityId: d.communityId!, buildingId: d.buildingId, houseId: d.houseId,
+      addressText: d.placeText, specificLocation: d.spotText,
+    } : d.detected;
+    saveRepairFormHandoff({
+      content: d.content, sourceText: this.handoffRaw || this.sourceSegments.join('；') || d.content,
+      attachments: d.attachments, mediaPosters: d.mediaPosters, detected, manualPlace,
+      contactName: d.contactName, contactPhone: d.contactPhone, specificLocation: d.spotText,
+      repairType: selected?.value || '', typeLabel: selected?.label, manualType: this.typePickedByUser,
+      urgent: d.urgent, manualUrgent: this.urgentTouched,
+    });
+    wx.redirectTo({ url: '/pages/quick-repair/quick-repair?handoff=1',
+      fail: () => wx.showToast({ icon: 'none', title: '切换失败，请重试' }) });
+  },
+  openPlace() {
+    const picker = this.selectComponent('#placePicker');
+    if (!picker) return wx.showToast({ icon: 'none', title: '地址选择器尚未就绪，请重试' });
+    picker.onOpen();
+    if (!this.data.bookReady && !this.data.bookLoading) void this.loadBook();
   },
   onBack() {
     this.onEdgeBack();
@@ -295,9 +322,9 @@ Page({
                 ).values(),
               ))
           : Promise.resolve([]);
-      const [book, spots] = await Promise.all([bookPromise, address.communitySpots()]);
+      const [book, spots] = await Promise.all([bookPromise, address.communitySpots().catch(() => [])]);
       this.setData({ bookReady: book.length > 0, bookLoading: false }, () => {
-        // 组件是 wx:if 出来的，setData 回调里才拿得到实例
+        // 选择器常驻页面根部，自动识别和手选切换时复用同一份地址簿。
         const picker = this.selectComponent('#placePicker');
         if (picker) picker.setBook(book, spots);
       });
@@ -323,7 +350,7 @@ Page({
             typeIndex: index,
             contentSuggestions: (types[index].keywords || []).slice(0, 8),
             contentSuggestTitle: `${types[index].label}·猜你想输`,
-            autoTypeHint: '已带入语音识别结果，可手动修改',
+            autoTypeHint: this.typePickedByUser ? '' : '已带入语音识别结果，可手动修改',
           });
         }
       }
@@ -392,7 +419,9 @@ Page({
 
   onPlacePicked(e: WechatMiniprogram.CustomEvent<PickedPlace>) {
     const picked = e.detail;
+    this.dismissedMatch = this.data.detected?.matchedText || this.dismissedMatch;
     this.setData({
+      detected: null,
       communityId: picked.communityId,
       buildingId: picked.buildingId,
       houseId: picked.houseId,
@@ -507,11 +536,11 @@ Page({
       return;
     }
     if (res.matchedText && res.matchedText === this.dismissedMatch) return;
-    const patch: Record<string, unknown> = { detected: res };
-    if (res.matched && content === this.data.content) {
+    const patch: Record<string, unknown> = { detected: this.data.communityId && !this.data.detected?.matched ? null : res };
+    if (patch.detected && res.matched && content === this.data.content) {
       patch.content = stripAddress(content, res.matchedRaw || res.matchedText);
     }
-    if (!this.spotTouched && res.matched && res.level !== 'house') {
+    if (patch.detected && !this.spotTouched && res.matched && res.level !== 'house') {
       patch.spotText = res.specificLocation || res.spotName || '';
     }
     const aiType = res.ai?.repairType;
@@ -584,7 +613,7 @@ Page({
   onDismissDetected() {
     this.dismissedMatch = this.data.detected?.matchedText || '';
     this.setData({
-      detected: null,
+      detected: null, communityId: null, buildingId: null, houseId: null, placeText: '', showSpot: false,
       ...(!this.spotTouched ? { spotText: '' } : {}),
     });
   },

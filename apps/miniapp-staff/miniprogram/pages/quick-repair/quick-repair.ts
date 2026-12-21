@@ -12,7 +12,7 @@ import {
 import { composeDetectedAddress, detectRepairAddress } from '../../utils/address-detect';
 import { goBack, swipeBackHandlers } from '../../utils/navigation';
 import { customNavLayout } from '../../utils/custom-nav';
-import { saveRepairFormHandoff } from '../../utils/repair-form-handoff';
+import { saveRepairFormHandoff, consumeRepairFormHandoff, type RepairFormHandoff } from '../../utils/repair-form-handoff';
 
 /**
  * 语音报修（员工端，2026-09-04 前叫「AI随手拍报修」）：拍一张 / 录 15 秒 + 按住说一句话，说完就能提交。
@@ -118,9 +118,23 @@ Page({
   detectTimer: 0,
   exampleAudio: null as WechatMiniprogram.InnerAudioContext | null,
 
-  onLoad() {
+  formDraft: null as RepairFormHandoff | null,
+  onLoad(q: Record<string, string>) {
     this.setData({ nav: customNavLayout() });
     this.bindSpeech();
+    const draft = q?.handoff === '1' ? consumeRepairFormHandoff() : null;
+    if (draft) {
+      this.formDraft = draft;
+      this.predictedType = draft.repairType;
+      this.urgentTouched = !!draft.manualUrgent;
+      this.segments = draft.content ? [draft.content] : [];
+      this.originalSpeechSegments = draft.sourceText ? [draft.sourceText] : [];
+      this.setData({ content: draft.content, description: draft.content, detected: draft.detected,
+        contactName: draft.contactName, contactPhone: draft.contactPhone, urgent: draft.urgent,
+        attachments: draft.attachments, mediaPosters: draft.mediaPosters || {}, typeLabel: draft.typeLabel || '' });
+      this.refreshFound();
+      this.setData({ description: draft.content, specificLocation: draft.specificLocation });
+    }
     this.loadTypes();
   },
 
@@ -314,11 +328,11 @@ Page({
     const hit = this.types.length ? classifyRepairType(text, this.types) : null;
     const contact = extractContact(text);
     const urgency = detectUrgency(text);
-    this.predictedType = hit?.repairType || '';
+    if (!this.formDraft?.manualType) this.predictedType = hit?.repairType || '';
     this.setData({
-      typeLabel: hit?.label || '',
-      contactName: contact.name || '',
-      contactPhone: contact.phone || '',
+      typeLabel: this.formDraft?.manualType ? this.data.typeLabel : hit?.label || '',
+      contactName: contact.name || this.formDraft?.contactName || '',
+      contactPhone: contact.phone || this.formDraft?.contactPhone || '',
       urgentMatched: urgency.matched,
       urgentReasonText: urgencyReason(urgency.matched),
       // 人自己定过紧急就不再自动改
@@ -335,7 +349,12 @@ Page({
     const res = await detectRepairAddress(text);
     // 结果回来时话可能已经变了，只认最新一次
     if (text !== this.data.content) return;
-    this.applyAiType(text, res);
+    if (!this.formDraft?.manualType) this.applyAiType(text, res);
+    if (!res?.matched && this.formDraft?.detected?.matched) {
+      this.setData({ detected: this.formDraft.detected });
+      this.refreshFound();
+      return;
+    }
     // 语音把小区名听成同音字（「枫桦」→「风华」）时，服务端给回正名版本。
     // 只有靠分期/弄这类数字撞上库的才会给 —— 名字是跟着数字改的，不是猜的。
     // 改完的话仍然落在可编辑的框里，人一眼能看出被改了什么、不对就自己改回去。
@@ -443,7 +462,9 @@ Page({
     saveRepairFormHandoff({
       content: this.data.description,
       sourceText: this.originalSpeechSegments.join('；') || this.data.content,
-      attachments: this.data.attachments,
+      attachments: this.data.attachments, mediaPosters: this.data.mediaPosters,
+      manualPlace: !!this.formDraft?.manualPlace && this.data.detected?.addressText === this.formDraft.detected?.addressText,
+      manualType: this.formDraft?.manualType, manualUrgent: this.urgentTouched,
       detected: this.data.detected,
       specificLocation: this.data.specificLocation,
       contactName: this.data.contactName,
