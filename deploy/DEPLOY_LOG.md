@@ -8985,3 +8985,10 @@
 - 自上次（5c365802）以来上线的相关提交：
   - 3b80bb99 feat(web): 统一收银与门禁发卡、工作站状态和金额表单，适配窄屏
 
+## 2026-12-21 13:57 · api · 7b449d56
+
+- 包：`pms-api-fast-20261221-135540.tar.gz`
+- 提交：7b449d56 Merge remote-tracking branch 'origin/main' into HEAD
+- 自上次（e767c28f）以来上线的相关提交：
+  - 160b8e4a fix(repairs): 闭门器等智能门设备归智能化，允许未匹配短句调用 AI
+
