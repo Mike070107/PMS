@@ -12,32 +12,29 @@
       <!-- 「?」= 指导层开关，见 utils/guide.ts -->
       <view class="repair-nav__side"><view class="nav-help {{guide ? 'nav-help--on' : ''}}" bindtap="onToggleGuide">?</view></view>
     </view>
-    <view wx:if="{{guide}}" class="repair-nav__subtitle">按提示填写，提交前还能修改</view>
   </view>
 
   <view class="repair-body">
-    <view class="intake-tabs" wx:if="{{hasSpeech}}">
-      <button bindtap="focusSpeech">语音输入</button><view class="active">填表报修</view>
+    <view class="intake-tabs">
+      <button bindtap="switchToVoice" disabled="{{uploading || submitting || recording || pressing}}">语音输入</button><view class="active">填表报修</view>
     </view>
     <view class="form-card">
-      <view class="section-head">
-        <view class="section-head__num">01</view>
-        <view><view class="section-head__title">报修位置</view><view wx:if="{{guide}}" class="section-head__desc">先确认位置，避免维修工跑错</view></view>
-      </view>
 
       <view id="intake-place" class="form-field {{errors.place ? 'intake-invalid' : ''}}">
-        <view class="form-label">报修位置 <text class="required">必填</text></view>
+        <view class="form-label"><image class="field-icon" src="/assets/location-pin.svg"/>报修位置 <text class="required">必填</text></view>
         <block wx:if="{{detected && detected.matched}}">
           <view class="detected-location">
             <view class="detected-location__pin"></view>
-            <view class="detected-location__text">{{detected.addressText}}</view>
+            <view class="detected-location__text" bindtap="openPlace">{{detected.addressText}}</view>
             <view class="detected-location__close" catchtap="onDismissDetected">×</view>
           </view>
-          <view class="place-success"><text>✓</text> 已自动识别对应位置，点 × 可重新选择</view>
+          <view class="place-success"><text>✓</text> 已识别，点击地址可更改</view>
         </block>
         <block wx:else>
-          <place-picker id="placePicker" compact="{{true}}" valueText="{{placeText}}" loading="{{bookLoading}}" bind:picked="onPlacePicked" bind:openchange="onPickerOpenChange" />
-          <view wx:if="{{placeText}}" class="place-success"><text>✓</text> 已选择报修位置</view>
+          <button class="place-entry" bindtap="openPlace" aria-label="选择报修位置">
+            <text class="place-value {{placeText ? '' : 'place-prompt'}}">{{placeText || (bookLoading ? '正在加载地址…' : '选择小区、楼栋或房号')}}</text>
+            <text class="field-arrow">›</text>
+          </button>
           <view class="field-error" wx:if="{{errors.place}}">{{errors.place}}</view>
           <view class="scope-hint" wx:if="{{scopeHint}}">{{scopeHint}}</view>
         </block>
@@ -51,21 +48,19 @@
     </view>
 
     <view class="form-card">
-      <view class="section-head">
-        <view class="section-head__num">02</view>
-        <view><view class="section-head__title">报修问题</view><view wx:if="{{guide}}" class="section-head__desc">可以打字，也可以按住说话</view></view>
-      </view>
 
       <view id="intake-content" class="form-field">
-        <view class="form-label">故障描述 <text class="required">必填</text></view>
-        <textarea class="fault-input {{errors.content ? 'intake-invalid' : ''}}" aria-label="故障描述" placeholder="例如：门铃按了以后，楼下单元门打不开" value="{{content}}" bindinput="onContent" />
+        <view class="form-label"><image class="field-icon" src="/assets/repair-tool.svg"/>故障描述 <text class="required">必填</text></view>
+        <textarea class="fault-input {{errors.content ? 'intake-invalid' : ''}}" aria-label="故障描述" placeholder="例如：大门闭门器坏了" value="{{content}}" bindinput="onContent" />
         <view class="field-error" wx:if="{{errors.content}}">{{errors.content}}</view>
         <view wx:if="{{recording}}" class="listening">正在听…{{partial ? ' ' + partial : ''}}</view>
+        <view class="problem-actions">
         <button wx:if="{{hasSpeech}}" class="speech-button {{recording || pressing ? 'speech-button--on' : ''}}" bindtouchstart="onSpeechStart" bindtouchend="onSpeechEnd" bindtouchcancel="onSpeechEnd" catchtouchmove="onHoldMove">
           <view class="speech-button__mic"></view>
-          <view class="speech-button__body"><view class="speech-button__title">{{recording ? '松开结束' : (pressing ? '正在准备…' : '按住说话')}}</view><view wx:if="{{guide}}" class="speech-button__desc">普通话即可，会自动填写</view></view>
+          <view class="speech-button__body"><view class="speech-button__title">{{recording ? '松开结束' : (pressing ? '正在准备…' : '按住说话')}}</view></view>
         </button>
-      <button class="intake-toggle" bindtap="toggleSuggestions">{{showSuggestions ? '收起常见问题' : '从常见问题中选择'}}</button>
+      <button class="intake-toggle" bindtap="toggleSuggestions">{{showSuggestions ? '收起常见问题' : '常见问题'}}</button>
+        </view>
       <block wx:if="{{showSuggestions}}">
         <view class="quick-tags"><text wx:for="{{contentSuggestions}}" wx:key="*this" class="quick-tag" data-text="{{item}}" bindtap="onPickContentTag">{{item}}</text></view>
       </block>
@@ -73,16 +68,16 @@
       </view>
 
 <view class="intake-kind {{errors.type ? 'intake-invalid' : ''}}" id="intake-type">
-        <view class="intake-label">报修类型 <text class="intake-required">必填</text></view>
+        <view class="intake-label"><image class="field-icon" src="/assets/repair-tag.svg"/>报修类型 <text class="intake-required">必填</text></view>
         <button class="intake-select {{typeIndex >= 0 ? 'intake-selected' : ''}}" bindtap="openTypes" aria-label="调整报修类型">
-          <view class="intake-name">{{typeIndex >= 0 ? typeOptions[typeIndex].label : '请选择报修类型'}}</view><text>调整 ›</text>
+          <view class="intake-name">{{typeIndex >= 0 ? typeOptions[typeIndex].label : '请选择报修类型'}}</view><text class="adjust-type">调整 ›</text>
         </button>
         <view class="field-error" wx:if="{{errors.type}}">{{errors.type}}</view>
         <view class="auto-hint" wx:if="{{autoTypeHint}}">{{autoTypeHint}}</view>
       </view>
 
       <view class="urgency-block">
-        <view class="urgency-block__head"><view class="form-label">紧急程度</view><view wx:if="{{guide}}" class="urgency-block__tip">一般情况保持“普通”即可</view></view>
+        <view class="urgency-block__head"><view class="form-label"><image class="field-icon" src="/assets/repair-clock.svg"/>紧急程度</view></view>
         <view class="urgency-choice">
           <view class="urgency-choice__item {{!urgent ? 'urgency-choice__item--on' : ''}}" data-urgent="0" bindtap="onPickUrgency"><view class="urgency-choice__symbol">✓</view><view>普通</view></view>
           <view class="urgency-choice__item urgency-choice__item--danger {{urgent ? 'urgency-choice__item--on' : ''}}" data-urgent="1" bindtap="onPickUrgency"><view class="urgency-choice__symbol">△</view><view>紧急</view></view>
@@ -90,18 +85,14 @@
         <view wx:if="{{urgent && urgentReasonText}}" class="urgency-reason">AI 判断依据：{{urgentReasonText}}</view>
       </view>
 
-      <button class="repair-media-action" disabled="{{uploading || submitting}}" bindtap="onChooseMedia"><view class="repair-media-camera"></view><text>{{uploading ? '处理中…' : '＋ 照片 / 视频'}}</text></button>
+      <button class="repair-media-action" disabled="{{uploading || submitting}}" bindtap="onChooseMedia"><view class="repair-media-camera"></view><text>{{uploading ? '处理中…' : '添加照片或视频'}}</text></button>
       <media-gallery urls="{{attachments}}" posters="{{mediaPosters}}" editable="{{true}}" disabled="{{uploading || submitting}}" bind:remove="onRemoveMedia"/>
     </view>
 
     <view class="form-card">
-      <view class="section-head">
-        <view class="section-head__num">03</view>
-        <view><view class="section-head__title">联系信息</view><view wx:if="{{guide}}" class="section-head__desc">维修工上门前会先打电话</view></view>
-      </view>
       <view class="auto-hint auto-hint--block" wx:if="{{autoContactHint}}">{{autoContactHint}}</view>
-      <view class="form-field"><view class="form-label">联系人</view><input class="large-input" placeholder="姓名" maxlength="20" value="{{contactName}}" bindinput="onContactName" /></view>
-      <view class="form-field"><view class="form-label">联系电话</view><input id="intake-phone" class="large-input {{errors.phone ? 'intake-invalid' : ''}}" aria-label="联系电话" type="number" placeholder="请输入手机号码" value="{{contactPhone}}" bindinput="onPhone" /><view class="field-error" wx:if="{{errors.phone}}">{{errors.phone}}</view></view>
+      <view class="form-field"><view class="form-label"><image class="field-icon" src="/assets/repair-person.svg"/>联系人</view><input class="large-input" placeholder="姓名" maxlength="20" value="{{contactName}}" bindinput="onContactName" /></view>
+      <view class="form-field"><view class="form-label"><image class="field-icon" src="/assets/repair-phone.svg"/>联系电话</view><input id="intake-phone" class="large-input {{errors.phone ? 'intake-invalid' : ''}}" aria-label="联系电话" type="number" placeholder="请输入手机号码" value="{{contactPhone}}" bindinput="onPhone" /><view class="field-error" wx:if="{{errors.phone}}">{{errors.phone}}</view></view>
 
 
     </view>
@@ -112,4 +103,5 @@
   <button class="review-button" loading="{{submitting}}" disabled="{{submitting || uploading}}" bindtap="onReview"><view class="review-button__send"></view><text>核对报修信息</text></button>
 </view>
 
-<repair-panel mode="{{panelMode}}" rows="{{reviewRows}}" labels="{{typeLabels}}" hints="{{typeHints}}" selected="{{typeIndex}}" content="{{content}}" bind:choose="pickFromPanel" bind:restore="restoreType" bind:cancel="closePanel" bind:confirm="onSubmit"/>
+<place-picker id="placePicker" hide-trigger="{{true}}" loading="{{bookLoading}}" bind:picked="onPlacePicked" bind:openchange="onPickerOpenChange" />
+<repair-panel id="repairPanel" mode="{{panelMode}}" rows="{{reviewRows}}" labels="{{typeLabels}}" hints="{{typeHints}}" selected="{{typeIndex}}" content="{{content}}" bind:choose="pickFromPanel" bind:restore="restoreType" bind:cancel="closePanel" bind:confirm="onSubmit"/>

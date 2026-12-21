@@ -13,6 +13,11 @@ export interface RepairFormHandoff {
   contactPhone: string;
   repairType: string;
   urgent: boolean;
+  mediaPosters?: Record<string, string>;
+  manualType?: boolean;
+  manualPlace?: boolean;
+  manualUrgent?: boolean;
+  typeLabel?: string;
 }
 
 /**
