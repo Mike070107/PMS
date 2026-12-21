@@ -36,7 +36,7 @@ const nextStep: Record<string, string> = {
   review: '经理审核收费金额与续期原因', awaiting_docs: '联系业主补交资料，再由办公室审核',
 };
 interface Execution {
-  steps?: Array<{key:string;label:string;kind:string;status:string;operationId?:number;downloadOperationId?:number;deviceWait?:boolean;deviceTimeoutAt?:string;deviceNext?:number;note?:string;targetEndDate?:string}>;
+  steps?: Array<{key:string;label:string;kind:string;status:string;operationId?:number;downloadOperationId?:number;deviceWait?:boolean;deviceTimeoutAt?:string;deviceNext?:number;receiptRead?:{queryId:number;at:string;confirmed:number[];failed:number[];pending:number[];unknown:number[]};note?:string;targetEndDate?:string}>;
   mode?: 'off' | 'dry-run' | 'on'; attempts?: number; nextAt?: string | null; lastError?: string | null;
   planned?: { vehicleId: string; previousEndDate: string; endDate: string } | null; finishedAt?: string | null;
   result?: { action?: string; systems?: string[]; endDate?: string | null } | null;
@@ -343,11 +343,13 @@ function PendingQueues() {
 
   const garageWait = new Map<string, number>();
   const garageChecks = new Set<string>();
+  const registrationWait = new Set<string>();
   for (const txn of groups.inFlight) {
     const labels = new Set<string>();
     for (const step of txn.snapshot?.execution?.steps ?? []) {
       if (!step.deviceWait || step.status !== 'waiting') continue;
       labels.add(step.label);
+      if (step.key.startsWith('registration:')) registrationWait.add(step.label);
       if (needsGarageCheck(step)) garageChecks.add(step.label);
     }
     for (const label of labels) garageWait.set(label, (garageWait.get(label) ?? 0) + 1);
@@ -375,12 +377,17 @@ function PendingQueues() {
         <div className={`pi ic ${s.tone}`}><Icon name="car" /></div>
         <div className="pm">
           <b>{t.snapshot?.intake ? '新办车牌' : '停车续期'} {plate} <span className={`tag ${timeout ? 'warn' : s.tag}`}>{timeout ? '设备确认超时' : deviceWait ? '等待设备确认' : s.t}</span></b>
-          <div className="pending-next">下一步 · {deviceWait ? '系统自动核对各通道，只补发未确认的设备，无需重复续费' : nextStep[t.externalSyncStatus]}</div>
+          <div className="pending-next">下一步 · {deviceWait ? '系统先核对各通道回执，二期只补发明确失败的设备，无需重复续费' : nextStep[t.externalSyncStatus]}</div>
           <small>{t.txnNo} · 续至 {t.endDate || '—'} · 收款 {formatBeijingDateTime(t.createdAt, 'MM-DD HH:mm')}{why ? <> · <span className="why">{why}</span></> : null}</small>
           {ex?.steps?.map(step=><div key={step.key} className="pending-next"><b>{step.label}</b> · {{
             done:'已完成',waiting:'等待原任务回执',pending:'待执行',manual:'需人工核对',failed:'执行未完成',dry_run:'演练完成'
           }[step.status] || step.status}{step.operationId?' · 原任务 #'+step.operationId:''}{step.downloadOperationId?' · 通道下发 #'+step.downloadOperationId:''}
             {step.note && <small>{step.note}</small>}
+            {step.receiptRead && <small className="garage-recheck">
+              <span>只读复查 #{step.receiptRead.queryId} · {formatBeijingDateTime(step.receiptRead.at, 'MM-DD HH:mm:ss')}</span>
+              {([['已确认',step.receiptRead.confirmed],['处理中',step.receiptRead.pending],['失败',step.receiptRead.failed],['待核对',step.receiptRead.unknown]] as const)
+                .map(([label, ids])=>ids.length ? <span key={label}>{label} {ids.join('、')} 号机</span> : null)}
+            </small>}
             {needsGarageCheck(step) && <small className="garage-recheck">
               {step.deviceTimeoutAt && <span>上次超时 {formatBeijingDateTime(step.deviceTimeoutAt, 'MM-DD HH:mm:ss')}</span>}
               {step.deviceNext && <span>下次复查 {formatBeijingDateTime(step.deviceNext, 'MM-DD HH:mm:ss')}</span>}
@@ -388,6 +395,8 @@ function PendingQueues() {
             {['manual','failed'].includes(step.status) && <small>{step.downloadOperationId?'请检查现场下载服务及授权通道，再继续设备确认。':
               step.kind==='deliyun'?'请对照人防车辆档案中的车牌和到期日，修正后继续原流水。':'请核对原车辆的房号、类别、到期日和旧库回执。'}</small>}
           </div>)}
+          {plate && deviceWait && canViewBusiness && ex?.steps?.some(step=>step.deviceWait && step.key.includes('parking2')) &&
+            <Link className="btn sm" to={'/vehicles?receipts=1&plate='+encodeURIComponent(plate)}><Icon name="search" size={15}/>只查设备回执</Link>}
           {plate && canViewBusiness && <Link className="btn sm" to={'/vehicles?plate='+encodeURIComponent(plate)}>核对 / 修改车辆档案</Link>}
           {t.externalSyncStatus==='rejected' && <Link className="btn sm" to={'/records?q='+encodeURIComponent(t.txnNo)}>核对原收款与退款</Link>}
           <RecentAction entry={ex?.finishedAt ? { at: ex.finishedAt, action: ex.lastError || s.t } : { at: t.createdAt, action: '登记收款' }} />
@@ -549,14 +558,14 @@ function PendingQueues() {
 
 
       {plateReviews.some(r=>r.status==='approved') || groups.inFlight.length || familyGroup('opening')?.total ? <><div id="pending-running" className="secTitle"><Icon name="refresh" size={18} style={{ color: 'var(--acc)' }} />执行中</div>{Array.from(garageWait, ([label, count]) => <div key={label} className="pendRow">
-        <div className="pm"><b>{label} · {count} 笔续费等待设备确认</b>
+        <div className="pm"><b>{label} · {count} 笔{registrationWait.has(label)?'业务':'续费'}等待设备确认</b>
           {garageChecks.has(label) ? <div className="garage-check" role="status">
             <Icon name="alert" size={20} />
             <div><strong>下载超时，请确认车库管理软件是否已开启</strong>
-              <div>续期已写入停车库，相机同步尚未确认。请联系现场检查车库管理电脑是否断电或关机，打开停车管理软件并确认自动下载程序正在运行。若仍未恢复，再检查相机网络。</div>
+              <div>车辆有效期已写入停车库，相机同步尚未确认。请联系现场检查车库管理电脑是否断电或关机，打开停车管理软件并确认自动下载程序正在运行。若仍未恢复，再检查相机网络。</div>
               <div>恢复后 PMS 会自动复查，无需再次收款或续期。</div>
             </div>
-          </div> : <div className="pending-next">续期已写入停车库，正在等待通道回执。</div>}
+          </div> : <div className="pending-next">车辆有效期已写入停车库，正在等待通道回执。</div>}
         </div>
       </div>)}{groups.inFlight.map(row)}{familyRows('opening')}{plateRows('approved')}</> : null}
       {groups.dry.length ? <><div id="pending-dry" className="secTitle"><Icon name="check" size={18} style={{ color: 'var(--warn)' }} />演练记录（未写入德立云）</div>{groups.dry.map(row)}</> : null}

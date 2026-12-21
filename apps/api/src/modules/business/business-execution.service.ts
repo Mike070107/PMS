@@ -1,5 +1,5 @@
 import { pendingParkingOperationCountSql } from '../access-card-issuance/pending-garage';
-import { parkingDownloadsCovered } from '../access-card-issuance/parking-history.util';
+import { parkingDownloadsCovered, phaseTwoReceipts } from '../access-card-issuance/parking-history.util';
 import { CANCELLED_PLATE_RELEASED } from '../../common/vehicle-registration-claim';
 import { Injectable, Logger, NotFoundException, BadRequestException, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -407,9 +407,10 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
     const stop = (note: string) => {
       step.status = 'manual'; step.note = note; delete step.deviceWait; delete step.deviceNext; delete step.deviceQuery;
     };
-    const create = (effective?: string, failed?: ParkingOperation) => this.issuance.createParkingOperation({
+    const create = (effective?: string, failed?: ParkingOperation, machines?: number[]) => this.issuance.createParkingOperation({
       database, kind:'download_vehicle', sourceRecordId:issue, idempotencyKey:failed ? key + ':check:' + failed.id : key,
       payload:{plate,endDate,effective,businessTxnNo:txn.txnNo,selectiveDownload:true,
+        ...(machines ? { receiptRetryMachines:machines.join(','), receiptQueryId:step.receiptRead?.queryId } : {}),
         ...(failed ? { originalDownloadId:prior?.id, previousDownloadId:failed.id } : {})}
     }, user);
     try {
@@ -462,15 +463,36 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
         .map(row=>Object.fromEntries(Object.entries(row.fields).map(([k,v])=>[k.toLowerCase(),v])))
         .filter(f=>String(f.p_plate || '').trim().toUpperCase()===plate);
       const f=rows[0], current=String(f?.p_effective || '');
-      if (query.term!==plate || rows.length!==1 || String(f.p_id)!==issue || Number(f.car_zt)!==1 ||
+      if (query.term!==plate || rows.length!==1 || String(f.p_id)!==issue ||
+          (String(f.car_zt)!=='1' && !(database==='parking2' && String(f.car_zt)==='0' && phaseTwoReceipts(f).complete)) ||
           String(f.end_time || '').slice(0,10)!==endDate)
         return stop('原登记或到期日已变化，请核对车辆档案与最新流水，未覆盖现场数据。');
       if (!parkingDownloadsCovered(database,expected || current,current))
         return stop('原授权通道已减少或不可识别，请在车辆档案核实车库授权。');
-      const next = await create(current,task);
+      let machines: number[] | undefined;
+      if (database === 'parking2') {
+        const { complete, ...states } = phaseTwoReceipts(f);
+        const at = new Date(query.completedAt);
+        if (!Number.isFinite(at.getTime()) || (task.completedAt && at < new Date(task.completedAt)))
+          return wait('原设备任务之后没有新回执，等待重新查询。', Date.now()+120_000);
+        step.receiptRead = { queryId:query.id, at:at.toISOString(), ...states };
+        if (complete) {
+          step.status='done';
+          step.note='只读复查 #'+query.id+' 已确认通道 '+states.confirmed.join('、')+'，有效期至 '+endDate+'，无需补发';
+          delete step.deviceWait; delete step.deviceNext; delete step.deviceTimeoutAt;
+          return;
+        }
+        machines = states.failed;
+        if (!machines.length) {
+          const reason = f.pmsmeta__deviceread == null ? '请将停车网关助手升级至 2.6.25 后复查'
+            : states.unknown.length ? '回执不完整，请核对车辆档案及现场队列' : '现场队列仍在处理';
+          return wait('有效期已回读，'+reason+'，未补发。', Date.now()+120_000);
+        }
+      }
+      const next = await create(current,task,machines);
       step.downloadOperationId=next.id;
       step.deviceAttempts=(step.deviceAttempts ?? 0)+1;
-      return wait(note+'，仅补发未确认通道。');
+      return wait(machines ? '复查后仅补发失败通道 '+machines.join('、') : note+'，仅补发未确认通道。');
     } catch (err) {
       const message=err instanceof Error ? err.message : '';
       if (/助手|网关|离线|超时|连接失败|停车查询不存在/.test(message)) {
@@ -485,7 +507,7 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
     plate: string, issue: string, endDate: string, mode: SyncMode, effective?: string, purpose = 'renew-download', resumeToken?: string, manualRenewalCheck = false) {
     const idempotencyKey = `biz:${txn.txnNo}:${purpose}:${database}:${issue}`;
     const prior = await this.opRepo.findOne({ where: { tenantId: txn.tenantId, idempotencyKey } });
-    if (mode === 'on' && purpose === 'renew-download' && !manualRenewalCheck) {
+    if (mode === 'on' && purpose === 'renew-download' && (!manualRenewalCheck || (database==='parking2' && prior))) {
       return this.reconcileRenewalDevice(txn,step,database,plate,issue,endDate,effective,idempotencyKey,prior);
     }
     if (!prior && mode !== 'on') { step.status = 'dry_run'; step.note = '将核对续期后的设备下发'; return; }
@@ -655,7 +677,7 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
     const steps: ExecutionStep[] = [];
     const legacyStart = (txn.snapshot?.parking as { legacyStartDate?: string } | undefined)?.legacyStartDate;
     const wait = () => this.finish(txn, 'queued', { ...prev, mode, attempts: attempts - 1, steps,
-      nextAt: new Date(Date.now() + 5000).toISOString(), lastError: null });
+      nextAt: new Date(steps.some(s=>s.deviceWait) ? Math.min(...steps.filter(s=>s.status==='waiting').map(s=>s.deviceNext ?? Date.now()+5000)) : Date.now()+5000).toISOString(), lastError: null });
     try {
       const reference = txn.snapshot?.intake as { id?: number; shopBuildingId?: number } | undefined;
       const intakeId = Number(reference?.id);
@@ -750,6 +772,17 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
         if (!download) download = await this.issuance.createParkingOperation({ database, kind: 'download_vehicle', sourceRecordId: String(result.issueId),
           idempotencyKey: `biz:${txn.txnNo}:register-download:${database}`, payload: { plate, effective: bits, endDate, businessTxnNo: txn.txnNo } }, user);
         step.operationId = download.id; step.note = '旧库已新增并回读，等待停车设备下发确认';
+        if (database === 'parking2' && mode === 'on' && download.status === 'failed' &&
+            /队列和车辆下载位|未确认通道|超时/.test(download.lastError ?? '')) {
+          const previous = prev.steps?.find(s=>s.key===step.key && s.operationId===download.id);
+          if (previous?.status==='done') { Object.assign(step,previous); continue; }
+          if (previous) Object.assign(step,previous);
+          const original = await this.opRepo.findOne({where:{tenantId:txn.tenantId,id:download.id}});
+          if (!original) { step.status='manual';step.note='未找到原下发记录，请核对原单';continue; }
+          await this.reconcileRenewalDevice(txn,step,database,plate,String(result.issueId),endDate,bits,
+            'biz:'+txn.txnNo+':register-download:'+database,original);
+          continue;
+        }
         if (download.status === 'failed') { step.status = 'manual'; step.note = download.lastError || '设备下发失败，旧库登记保留，禁止重复新增'; }
         const confirmed = download.result?.verified === true && download.result?.deviceVerification === 'confirmed' &&
           download.result?.channelEvidenceVersion === 1 && download.result.plate === plate &&

@@ -609,6 +609,11 @@ ORDER BY COALESCE([out_Time], [Int_Time]) DESC;";
                     var includeHistory = plan.Kind == ParkingSearchKind.Plate && rows.Count <= 4;
                     AttachPlateChangeTimes(connection, rows, includeHistory);
                     if (includeHistory) AttachRenewalHistory(connection, rows);
+                    if (includeHistory && String.Equals(database, config.ParkingPhase2Database, StringComparison.OrdinalIgnoreCase))
+                    {
+                        foreach (var row in rows.Where(r => Value(r.fields, "P_plate") == plan.ExactPlate))
+                            AttachPhaseTwoReceipts(connection, row);
+                    }
                     if (includeHistory && String.Equals(database, config.ParkingPhase1Database, StringComparison.OrdinalIgnoreCase))
                     {
                         foreach (var row in rows.Where(r => Value(r.fields, "P_plate") == plan.ExactPlate))
@@ -617,6 +622,78 @@ ORDER BY COALESCE([out_Time], [Int_Time]) DESC;";
                     return rows;
                 }
             }
+        }
+
+        // A single read-only snapshot. No repair procedure or download-bit update here.
+        internal const string ReceiptSql = @"
+SELECT m.n, v.P_Effective, v.P_Download, v.End_Time,
+  q.Car_Zt,q.D_State,
+  CASE WHEN (v.Car_Zt=1 OR (v.Car_Zt=0 AND q.Car_Zt=0 AND q.D_State=0)) AND v.Car_Lei=q.Car_Type AND q.D_Stratime=v.Sart_Time AND q.D_Endtime=v.End_Time
+    AND LEFT(q.Car_ID,2)<>'DE' AND c.Card_IC=q.Car_ID
+    AND r.Pak_Status=1 AND r.Pak_ID=mapping.park AND r.Pak_CoedID=mapping.code AND mapping.cnt=1
+    THEN 1 ELSE 0 END AS matched, q.Download_ID
+FROM dbo.Car_Issue v
+CROSS JOIN (SELECT 9 n UNION ALL SELECT 11 UNION ALL SELECT 13 UNION ALL SELECT 15 UNION ALL SELECT 17 UNION ALL SELECT 19 UNION ALL SELECT 21) m
+LEFT JOIN dbo.Card_temp c ON c.Card_ID=v.Car_ID
+LEFT JOIN dbo.Car_Download q ON q.Plate=v.P_plate AND q.Download_ID=m.n
+LEFT JOIN dbo.Car_Release r ON r.Pak_plate=v.P_plate AND r.Pak_Release=m.n
+OUTER APPLY (SELECT COUNT(*) cnt, MIN(d.park) park, MIN(d.code) code FROM
+  (SELECT DISTINCT pc.Pak_ID park,s.P_ID-1 code FROM dbo.P_System s JOIN dbo.P_syscom pc ON pc.PakUser=s.P_userID WHERE s.K_ID=m.n) d) mapping
+WHERE v.P_id=@issue AND v.P_plate=@plate AND SUBSTRING(v.P_Effective,m.n,1)='1'";
+
+        internal static string ReceiptState(bool matches, int queue, int state, bool marked)
+        {
+            if (!matches) return "mismatch";
+            if (queue == 0 && state == 0) return marked ? "confirmed" : "unverified";
+            if (queue != 1 || state < 0) return "unknown";
+            return state >= 3 ? "failed" : "pending";
+        }
+
+        private static Dictionary<int, string> ReadReceipts(SqlConnection connection, SqlTransaction transaction,
+            string plate, string issue, string effective, string endDate)
+        {
+            var states = new Dictionary<int, string>();
+            using (var cmd = connection.CreateCommand())
+            {
+                cmd.Transaction = transaction;
+                cmd.CommandTimeout = 5;
+                cmd.CommandText = ReceiptSql;
+                Add(cmd, "@plate", SqlDbType.VarChar, 50, plate);
+                Add(cmd, "@issue", SqlDbType.Int, 0, Int32.Parse(issue, CultureInfo.InvariantCulture));
+                using (var reader = cmd.ExecuteReader())
+                while (reader.Read())
+                {
+                    var machine = reader.GetInt32(0);
+                    var bits = Convert.ToString(reader[2]);
+                    if (states.ContainsKey(machine) || effective != Convert.ToString(reader[1]) ||
+                        endDate != SqlDay(reader[3]) || bits.Length != effective.Length || bits.Any(b => b != '0' && b != '1'))
+                    {
+                        states[machine] = "mismatch";
+                        continue;
+                    }
+                    states[machine] = reader.IsDBNull(7) ? "missing" : ReceiptState(reader.GetInt32(6) == 1,
+                        reader.IsDBNull(4) ? -1 : Convert.ToInt32(reader[4]),
+                        reader.IsDBNull(5) ? -1 : Convert.ToInt32(reader[5]), bits[machine - 1] == '1');
+                }
+            }
+            return states;
+        }
+
+        private static void AttachPhaseTwoReceipts(SqlConnection connection, ParkingSearchRow row)
+        {
+            var fields = row.fields;
+            try
+            {
+                var end = Value(fields, "End_Time") ?? "";
+                var issue = Value(fields, "P_id");
+                int id;
+                if (end.Length < 10 || !Int32.TryParse(issue, out id)) return;
+                var receipts = ReadReceipts(connection, null, Value(fields, "P_plate"), issue,
+                    Value(fields, "P_Effective") ?? "", end.Substring(0, 10));
+                foreach (var item in receipts) fields["PmsMeta__Device" + item.Key] = item.Value;
+                fields["PmsMeta__DeviceRead"] = "v1";
+            }
+            catch (SqlException error) { fields["PmsMeta__DeviceRead"] = "SQL " + error.Number; }
         }
 
         private static void AttachPhaseOneDownloadDetails(SqlConnection connection, ParkingSearchRow row)
@@ -2404,6 +2481,24 @@ ORDER BY ID DESC";
             return receipt;
         }
 
+        internal static HashSet<int> ParseRetryMachines(string list, int[] channels)
+        {
+            var result = new HashSet<int>();
+            foreach (var text in list.Split(','))
+            {
+                int channel;
+                if (!Int32.TryParse(text, out channel) || !channels.Contains(channel) || !result.Add(channel))
+                    throw new InvalidOperationException("补发机号与当前授权不符");
+            }
+            return result;
+        }
+
+        internal static bool ShouldRepairChannel(Dictionary<int,string> receipts, HashSet<int> requested, int channel)
+        {
+            string state;
+            return (requested == null || requested.Contains(channel)) && receipts.TryGetValue(channel, out state) && state == "failed";
+        }
+
         private static string ExecuteDownloadVehicle(SqlConnection connection, Dictionary<string, object> payload, string plate, string admin,
             string originalIssue, HashSet<int> retryCandidates, HashSet<int> sent, string database)
         {
@@ -2419,8 +2514,18 @@ ORDER BY ID DESC";
                 if (Value(payload, "endDate") != null && Value(payload, "endDate") != SqlDay(vehicle["End_Time"]))
                     throw new InvalidOperationException("到期日已变更，已停止本次设备下发");
                 var channels = ManagedDownloadChannels(Value(vehicle, "P_Effective"), database);
+                var requested = Value(payload, "receiptRetryMachines");
+                var scoped = requested != null;
+                if (scoped && (database != "parking2" || String.IsNullOrEmpty(expectedEffective) ||
+                    String.IsNullOrEmpty(Value(payload, "endDate")) || String.IsNullOrEmpty(originalIssue)))
+                    throw new InvalidOperationException("补发任务缺少绑定的二期登记或有效期");
+                var eligible = scoped ? ParseRetryMachines(requested, channels) : null;
+                var receipts = database == "parking2" && (scoped || retryCandidates != null)
+                    ? ReadReceipts(connection, transaction, plate, issue, Value(vehicle, "P_Effective"), SqlDay(vehicle["End_Time"])) : null;
                 foreach (var channel in channels)
                 {
+                    if (scoped) sent.Add(channel); // Verify all authorized channels, even those not written.
+                    if (receipts != null && !ShouldRepairChannel(receipts, eligible, channel)) continue;
                     if (retryCandidates != null && (!retryCandidates.Contains(channel) ||
                         !CanRetryDownload(connection, transaction, plate, channel, issue))) continue;
                     using (var command = connection.CreateCommand())
@@ -2680,6 +2785,8 @@ UPDATE Car_Issue SET P_Download=STUFF(P_Download,@machine,1,'1') WHERE P_id=@id 
                 pendingDetails = missing.Select(channel => channel + "号机：队列" +
                     (confirmed.Contains(channel) ? "已处理" : "未确认") + "，下载位=" +
                     (channel <= bits.Length ? bits[channel - 1].ToString() : "缺失")).ToArray();
+                // A scoped repair never retries a second time inside the same task.
+                if (Value(payload, "receiptRetryMachines") != null) exhausted.Clear();
                 exhausted = RetryDownloadChannels(missing, sent, exhausted, retried);
                 if (exhausted.Count > 0 && DateTime.UtcNow < deadline)
                     ExecuteDownloadVehicle(connection, payload, plate, admin, issue, exhausted, retried, database);

@@ -31,6 +31,7 @@ export { ChangePlateSheet } from './PlateChangeSheet';
 
 /** 下发设备：按当前授权通道重新生成下载任务，等旧系统确认（最多 60 秒） */
 export function DownloadSheet({ plate, rows, onClose, onDone }: OpProps) {
+  const [checkFirst, setCheckFirst] = useState(false);
   const [running, setRunning] = useState(false);
   const [log, setLog] = useState<string[]>([]);
   const [err, setErr] = useState('');
@@ -41,7 +42,10 @@ export function DownloadSheet({ plate, rows, onClose, onDone }: OpProps) {
     if (!targets.length) { setErr('这张车牌不在一期/二期旧库里'); return; }
     setRunning(true); setLog([]);
     const r = await runOnTargets(targets, 'download_vehicle', () => ({ plate }), { onLog: (l) => setLog((x) => [...x, l]) });
-    if (!r.ok) { setErr(r.error || '下发失败'); setRunning(false); return; }
+    if (!r.ok) {
+      if (targets.some(t=>t.database==='parking2') && (r.timeout || /超时|未确认/.test(r.error ?? ''))) setCheckFirst(true);
+      setErr(r.error || '下发失败'); setRunning(false); return;
+    }
     toast('已下发并确认');
     onDone();
   };
@@ -51,14 +55,15 @@ export function DownloadSheet({ plate, rows, onClose, onDone }: OpProps) {
       subtitle={targets.map((t) => dbShort(t.database)).join(' + ')} width={480}>
       <div style={{ padding: '4px 2px' }}>
         <div className="note" style={{ marginBottom: 12, fontSize: 13 }}>
-          按当前授权通道重新生成下载任务，并等旧停车系统确认所有现行通道都已下载。只写入队列不算成功；60 秒内未确认会列出未完成通道（任务保留，可稍后重试）。
+          按当前授权通道重新生成下载任务，并等旧停车系统确认所有现行通道都已下载。只写入队列不算成功；超时后请先检查车库管理软件，再查询逐机回执。
         </div>
         {log.length ? <div className="card" style={{ padding: '10px 12px', marginBottom: 12, background: 'var(--bg)' }}>{[...log].reverse().map((l, i) => <div key={i} style={{ fontSize: 13, lineHeight: 1.9 }}>{l}</div>)}</div> : null}
         {err ? <div className="note" style={{ background: 'var(--dang-w)', color: 'var(--dang)', marginBottom: 12 }}>{err}</div> : null}
         <div style={{ display: 'flex', gap: 10 }}>
+          {checkFirst ? <button className="btn p" onClick={()=>onDone(plate)}>重新查询车辆回执（不下发）</button> :
           <button className="btn p" style={{ flex: 1 }} disabled={running} onClick={() => void run()}>
             <Icon name="download" size={16} />{running ? '下发中，等控制器确认…' : '下发设备'}
-          </button>
+          </button>}
           <button className="btn" disabled={running} onClick={onClose}>取消</button>
         </div>
       </div>

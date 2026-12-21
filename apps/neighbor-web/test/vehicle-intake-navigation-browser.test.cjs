@@ -535,3 +535,27 @@ for (const width of [1920, 390]) test('旧库下载状态与注销操作位置 '
     assert.ok(await actions.getByRole('button').last().evaluate(el => Math.abs(el.getBoundingClientRect().right - el.parentElement.getBoundingClientRect().right) < 2));
   } finally { await f.close(); }
 });
+
+for (const width of [1440,390]) test('二期逐机回执只读刷新 '+width, async()=>{
+ const f=await fixture(width), {page}=f;
+ try{
+  await page.goto(f.origin+'/vehicles');
+  await page.evaluate(()=>{
+   const fields={P_id:42,P_plate:'沪ATEST01',P_Effective:'000000000000001010101',P_Download:'000000000000001010101',End_Time:'2027-12-31'};
+   window.__queryResults={'TEST01':{rows:[{database:'parking2',fields}]},'沪ATEST01':{rows:[{database:'parking2',fields:{...fields,
+    PmsMeta__DeviceRead:'v1',PmsMeta__Device15:'confirmed',PmsMeta__Device17:'failed',PmsMeta__Device19:'pending',PmsMeta__Device21:'mismatch'}}]}};
+  });
+  const search=page.locator('.hsearch input');await search.fill('TEST01');await search.press('Enter');
+  await page.getByText('展开',{exact:true}).first().click();
+  const panel=page.getByRole('region',{name:'二期设备下发回执'});
+  await panel.getByText(/未取得逐机回执/).waitFor();
+  await panel.getByRole('button',{name:'只查回执'}).click();
+  await panel.getByText('下载失败',{exact:true}).waitFor();
+  assert.equal(await panel.locator('li').count(),4);
+  for(const [n,label] of [[15,'已确认'],[17,'下载失败'],[19,'处理中'],[21,'档案或授权不符']])
+   assert.ok((await panel.locator('li').filter({hasText:n+' 号机'}).innerText()).includes(label));
+  assert.equal(await page.evaluate(()=>window.__calls.filter(c=>c.url==='/mock/parking-query/沪ATEST01').length),1);
+  assert.equal(await page.evaluate(()=>window.__calls.some(c=>c.url.includes('parking-operations'))),false);
+  await noOverflow(page);assert.deepEqual(f.errors,[]);
+ }finally{await f.close()}
+});

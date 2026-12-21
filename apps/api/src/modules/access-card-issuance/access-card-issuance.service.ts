@@ -115,7 +115,7 @@ import { effectiveAgentStatus, orderAgentsByAvailability } from './agent-status'
 import { DeliyunParkingService } from './deliyun-parking.service';
 import {
   formatParkingGarageAuthorization,
-  parkingDownloadsCovered,
+  parkingDownloadsCovered, phaseTwoReceipts,
   normalizeParkingSourceRecordId,
 } from './parking-history.util';
 import type {
@@ -2600,9 +2600,11 @@ export class AccessCardIssuanceService {
       (dto.kind !== 'sync_vehicle_info' || supportsParkingVehicleSync(agent.version)) &&
       (!['update_garages', 'update_vehicle_type', 'download_vehicle'].includes(dto.kind) || supportsParkingAuthorizationFixes(agent.version)) &&
       (dto.kind !== 'download_vehicle' || supportsParkingDeviceConfirmation(agent.version)) &&
+      (payload.receiptRetryMachines == null || agent.capabilities?.parkingReceiptQueryV1 === true) &&
       (payload.selectiveDownload !== true || agent.capabilities?.parkingSelectiveDownloadV1 === true) &&
       (!manualGarageChange || supportsGarageDeregistration(agent.version)) &&
       (payload.spaceSelection !== 1 || supportsGarageSpaceSelection(agent.version)));
+    if (!gateway && payload.receiptRetryMachines != null) throw new ServiceUnavailableException('停车网关助手需要升级至 2.6.25 后才能按回执补发');
     if (!gateway && payload.selectiveDownload === true) throw new ServiceUnavailableException('仅补发未确认通道需要在线的 2.6.24 或更新现场助手，请先在设备管理核对版本');
     if (!gateway && manualGarageChange) throw new ServiceUnavailableException('调整授权需要在线停车网关运行数据同步助手 2.6.18 或更新版本，请在现场助手检查更新');
     if (!gateway) throw new ServiceUnavailableException(needsFamilyTypeExpiry ? '修改为非亲情车类型需要现场助手 2.6.9 或更新版本，请先升级现场停车网关' : needsRangeSupport ? '本次办理需要现场助手 2.6.6 或更新版本' : payload.spaceSelection === 1 ? '选择车位调整授权需要 PMS 数据同步助手 2.5.55 及以上版本，请先更新现场助手' : requiresVehiclePreservation(dto.kind) ? '换牌和修改车型需要现场助手具备 parkingVehiclePreservationV1 原值保护能力，请先升级现场助手' : dto.payload?.identity === '亲情车' || dto.payload?.familyReviewId ? '亲情车待审核登记与自动开通需要现场助手升级到 2.5.40' : dto.kind === 'rebind_owner'
@@ -2831,8 +2833,18 @@ export class AccessCardIssuanceService {
         if(!previous||previous.status!=='completed'||!result||result.verified!==true||result.channelEvidenceVersion!==1||
           result.deviceVerification!=='confirmed'||result.endDate!==end||result.plate!==plate||String(result.issueId)!==issue||
           result.effective!==f.p_effective||!parkingDownloadsCovered(task.database,result.effective,result.download)){
+          const receipts = previous && task.database==='parking2' ? phaseTwoReceipts(f) : null;
+          if (receipts && previous?.completedAt && q.completedAt < previous.completedAt)
+            throw new ConflictException('请等设备任务结束后重新查询');
+          if (receipts?.complete) {
+            task.expected={...task.expected,resumeVerifiedAt:q.completedAt.toISOString(),resumeVerifiedBy:user.id,receiptQueryId:q.id};
+            await repo.save(task);
+            return {message:'二期逐机回执已确认，无需补发'};
+          }
+          if (receipts && !receipts.failed.length) return {message:'二期通道仍在处理或回执不足，未补发，请稍后复查'};
           const child=await this.createParkingOperation({database:task.database as 'parking1'|'parking2',kind:'download_vehicle',sourceRecordId:issue,
-            idempotencyKey:`renew-resume:${id}:${previous?.id || 0}`,payload:{plate,endDate:end,effective:f.p_effective,selectiveDownload:true}},user,access,false,manager);
+            idempotencyKey:`renew-resume:${id}:${previous?.id || 0}`,payload:{plate,endDate:end,effective:f.p_effective,selectiveDownload:true,
+              ...(receipts ? {receiptRetryMachines:receipts.failed.join(','),receiptQueryId:q.id} : {})}},user,access,false,manager);
           task.expected={...task.expected,resumeDownloadId:child.id};await repo.save(task);
           return {message:`有效期已确认，仅核对未完成的通道，设备任务 #${child.id}`};
         }
@@ -3123,6 +3135,7 @@ export class AccessCardIssuanceService {
         .andWhere("(task.kind <> 'renew_vehicle' OR task.expected->>'renewalAgentKey' IS NULL OR task.expected->>'renewalAgentKey' = :renewalAgentKey)", {renewalAgentKey:agent.agentKey})
         .andWhere(canSyncVehicleInfo ? '1=1' : "task.kind <> 'sync_vehicle_info'")
         .andWhere(canUseAuthorizationFixes ? '1=1' : "task.kind NOT IN ('update_garages', 'update_vehicle_type', 'download_vehicle')")
+        .andWhere(agent.capabilities?.parkingReceiptQueryV1 === true ? '1=1' : "task.payload->>'receiptRetryMachines' IS NULL")
         .andWhere(agent.capabilities?.parkingSelectiveDownloadV1 === true ? '1=1' : "COALESCE(task.payload->>'selectiveDownload','') <> 'true'")
         .andWhere(canConfirmParkingDevice ? '1=1' : "task.kind <> 'download_vehicle'")
         .andWhere(supportsGarageSpaceSelection(agent.version) ? '1=1' : "COALESCE(task.payload->>'spaceSelection', '') <> '1'")

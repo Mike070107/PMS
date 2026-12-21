@@ -1101,6 +1101,19 @@ namespace Pms.DataSyncAssistant
             var confirmed = new HashSet<int> { 9, 23, 25 };
             if (!ParkingDatabase.MissingDownloadMachineIds(new String(effectiveChannels), confirmed, new String(effectiveChannels), "parking2").SequenceEqual(new[] { 11, 13 }))
                 throw new InvalidOperationException("控制器确认必须逐一覆盖二期现行授权通道，并忽略已退役人防通道23/25");
+            if (ParkingDatabase.ReceiptState(true, 0, 0, true) != "confirmed" ||
+                ParkingDatabase.ReceiptState(true, 0, 0, false) != "unverified" ||
+                ParkingDatabase.ReceiptState(true, 1, 2, true) != "pending" ||
+                ParkingDatabase.ReceiptState(true, 1, 3, false) != "failed" ||
+                ParkingDatabase.ReceiptState(false, 1, 3, true) != "mismatch" ||
+                ParkingDatabase.ReceiptState(true, 2, 3, true) != "unknown" ||
+                ParkingDatabase.ReceiptState(true, 1, -1, true) != "unknown" ||
+                System.Text.RegularExpressions.Regex.IsMatch(ParkingDatabase.ReceiptSql, @"\b(INSERT|DELETE|EXEC|UPDATE|MERGE|NOLOCK)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                throw new InvalidOperationException("二期逐机回执必须只读，状态或身份不明不得补发");
+            var permittedMachines = ParkingDatabase.ParseRetryMachines("15,17", new[] { 15,17,19,21 });
+            var liveReceipts = new Dictionary<int,string> { {15,"confirmed"}, {17,"failed"}, {19,"failed"} };
+            if (new[] {15,17,19,21}.Where(n => ParkingDatabase.ShouldRepairChannel(liveReceipts, permittedMachines, n)).Single() != 17)
+                throw new InvalidOperationException("只允许补发查询失败且锁内复核仍失败的设备");
             var phaseOneQueue = new HashSet<int> { 5, 7 };
             foreach (var bits in new[] { "", "0000000", "0000100", "0000001", "0000101" })
             {

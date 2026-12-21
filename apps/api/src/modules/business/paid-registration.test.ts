@@ -226,6 +226,32 @@ test('原续期只能由原助手按原车、原日期恢复一次',async()=>{
   assert.equal(await run('2026-12-31'),false);assert.equal(count,1);assert.equal(op.payload.selectiveDownload,true);
 });
 
+test('超时后现场队列自行完成，按原单逐机复查办结且不补发',async()=>{
+ const h=fixture(), plate='沪TEST01', end=h.txn.endDate, bits='000000000000001010101', more='000000001010101010101';
+ const sys={kind:'local',database:'parking2',sourceRecordId:'42',label:'二期大车库'};
+ h.txn.status='paid';h.txn.snapshot.parking={systems:[sys]};h.s.txnRepo.manager.query=async()=>[];
+ h.ops.push({id:1,kind:'renew_vehicle',database:'parking2',sourceRecordId:'42',payload:{plate,businessTxnNo:h.txn.txnNo},status:'completed',
+   result:{verified:true,issueId:'42',plate,endDate:end,effective:bits}});
+ h.txn.snapshot.execution={attempts:0,steps:[{key:'local:parking2:42',kind:'local',operationId:1,status:'waiting'}]};
+ const run=()=>h.s.runOne(90);
+ await run();assert.equal(h.ops[1].kind,'download_vehicle');
+ h.ops[1].status='failed';h.ops[1].lastError='旧库队列和车辆下载位在60秒内未全部确认，未确认通道：15、17、19、21（15号机：队列未确认）';
+ h.ops[1].completedAt=new Date();await run();assert.equal(h.txn.externalSyncStatus,'queued');assert.equal(h.ops.length,2);
+ assert.equal(h.txn.snapshot.execution.steps[0].deviceTimeoutAt,h.ops[1].completedAt.toISOString());
+ h.ops[1].completedAt=new Date(0);
+ const fields:any={P_plate:plate,P_id:42,End_Time:end,Car_Zt:1,P_Effective:more,P_Download:more};
+ const read=()=>h.setQuery({id:7,status:'completed',term:plate,completedAt:new Date(),rows:[{database:'parking2',fields}]});
+ read();await run();assert.equal(h.ops.length,2,'旧助手没有逐机证据，禁止盲补');
+ fields.PmsMeta__DeviceRead='v1';
+ for(const machine of [9,11,13,15,17,19,21])fields['PmsMeta__Device'+machine]='confirmed';
+ fields.P_Download=bits;read();await run();assert.notEqual(h.txn.externalSyncStatus,'synced');
+ fields.P_Download=more;fields.Car_Zt=0;read();await run();
+ assert.equal(h.txn.externalSyncStatus,'synced');assert.equal(h.ops.length,2);
+ assert.equal(h.ops[1].status,'failed','保持历史失败回执');
+ assert.deepEqual(h.txn.snapshot.execution.steps[0].receiptRead.confirmed,[9,11,13,15,17,19,21]);
+ assert.equal(h.txn.snapshot.execution.steps[0].receiptRead.queryId,7);
+});
+
 test('续费设备超时自动按原单回读，新增授权保留，缺一台不结单',async()=>{
  const h=fixture(), plate='沪TEST01', end=h.txn.endDate, bits='000000000000001010101', more='000000001010101010101';
  const sys={kind:'local',database:'parking2',sourceRecordId:'42',label:'二期大车库'};
@@ -239,8 +265,17 @@ test('续费设备超时自动按原单回读，新增授权保留，缺一台�
  h.ops[1].completedAt=new Date();await run();assert.equal(h.txn.externalSyncStatus,'queued');assert.equal(h.ops.length,2);
  assert.equal(h.txn.snapshot.execution.steps[0].deviceTimeoutAt,h.ops[1].completedAt.toISOString());
  h.ops[1].completedAt=new Date(0);
- h.setQuery({id:7,status:'completed',term:plate,completedAt:new Date(),rows:[{database:'parking2',fields:{P_plate:plate,P_id:42,End_Time:end,Car_Zt:1,P_Effective:more}}]});
- await run();await run();assert.equal(h.ops.length,3);assert.equal(h.ops[2].payload.selectiveDownload,true);assert.equal(h.ops[2].payload.effective,more);
+ const fields:any={P_plate:plate,P_id:42,End_Time:end,Car_Zt:1,P_Effective:more,P_Download:more};
+ const read=()=>h.setQuery({id:7,status:'completed',term:plate,completedAt:new Date(),rows:[{database:'parking2',fields}]});
+ read();await run();assert.equal(h.ops.length,2,'旧助手没有逐机证据，禁止盲补');
+ fields.PmsMeta__DeviceRead='v1';
+ for(const machine of [9,11,13,15,17,19,21])fields['PmsMeta__Device'+machine]='confirmed';
+ for(const state of ['pending','unknown','mismatch','missing','unverified']){
+   fields.PmsMeta__Device17=state;read();await run();assert.equal(h.ops.length,2,state);
+   assert.notEqual(h.txn.externalSyncStatus,'synced');
+ }
+ fields.PmsMeta__Device17='failed';read();
+ await run();await run();assert.equal(h.ops.length,3);assert.equal(h.ops[2].payload.selectiveDownload,true);assert.equal(h.ops[2].payload.effective,more);assert.equal(h.ops[2].payload.receiptRetryMachines,'17');
  h.ops[2].status='completed';h.ops[2].completedAt=new Date();h.ops[2].result={verified:true,channelEvidenceVersion:1,deviceVerification:'confirmed',plate,issueId:'42',endDate:end,effective:more,download:bits};
  await run();assert.notEqual(h.txn.externalSyncStatus,'synced');
  h.ops[2].result.download=more;await run();assert.equal(h.txn.externalSyncStatus,'synced');assert.equal(h.ops.length,3);
@@ -283,4 +318,18 @@ test('历史扫描仅接回设备未确认的已收款续费，保留已完成�
  assert.equal(writes.length,1);assert.equal(writes[0].externalSyncStatus,'queued');
  assert.deepEqual(writes[0].snapshot.execution.steps,txn.snapshot.execution.steps);
  assert.equal(writes[0].snapshot.execution.deviceRecovery,true);assert.equal(h.ops.length,0);
+});
+
+test('二期新办下载超时只读核销，不重复登记和下发',async()=>{
+ const h=fixture();h.txn.status='paid';h.s.txnRepo.manager.query=async()=>[];
+ await h.s.runOne(90);
+ const effective=h.ops[0].payload.effective;
+ Object.assign(h.ops[0],{status:'completed',result:{verified:true,plate:'沪TEST01',issueId:'301',endDate:'2026-12-31',effective,state:1}});
+ await h.s.runOne(90);
+ Object.assign(h.ops[1],{status:'failed',lastError:'未确认通道：9、11、13',completedAt:new Date(0)});
+ h.setQuery({id:9,term:'沪TEST01',status:'completed',completedAt:new Date(),rows:[{database:'parking2',fields:{
+  P_id:301,P_plate:'沪TEST01',Car_Zt:1,End_Time:'2026-12-31',P_Effective:effective,P_Download:effective,PmsMeta__DeviceRead:'v1',
+  PmsMeta__Device9:'confirmed',PmsMeta__Device11:'confirmed',PmsMeta__Device13:'confirmed'
+ }}]});
+ await h.s.runOne(90);assert.equal(h.ops.length,2);assert.equal(h.txn.externalSyncStatus,'synced');
 });

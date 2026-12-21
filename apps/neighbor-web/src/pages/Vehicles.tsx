@@ -13,7 +13,7 @@ import HousePicker, { type PickedHouse } from '@/components/HousePicker';
 import type { PickedAddress } from '@/components/HouseAddressPicker';
 import Icon from '@/components/Icon';
 
-import { field, vehicleIdentity, identityTone, deliyunVehicleIdentity, GARAGES, garageState, groupByPlate, plateMatchScore, normPlate } from '@/lib/parking-fields';
+import { rawBits, field, vehicleIdentity, identityTone, deliyunVehicleIdentity, GARAGES, garageState, groupByPlate, plateMatchScore, normPlate } from '@/lib/parking-fields';
 import { RenewalCheckout } from '@/components/vehicle-ops/RenewSheet';
 import OwnerBusinessContact from '@/components/OwnerBusinessContact';
 import VehicleActions from '@/components/vehicle-ops/VehicleActions';
@@ -113,7 +113,7 @@ export default function Vehicles() {
     }
   }, []);
 
-  const search = async (kwOverride?: string) => {
+  const search = async (kwOverride?: string, showReceipts = false) => {
     const kw = (kwOverride ?? term).trim();
     const key = kw.toUpperCase();
     if (!kw || pendingTerm.current === key) return;
@@ -121,7 +121,7 @@ export default function Vehicles() {
     const generation = ++searchGeneration.current;
     if (timer.current) window.clearTimeout(timer.current);
     setErr('');
-    setExpanded(null);
+    setExpanded(showReceipts ? kw : null);
     setQuery(null);
     setCloud({});
     setPolling(true);
@@ -145,8 +145,8 @@ export default function Vehicles() {
   };
 
   useEffect(() => {
-    if (requestedPlate) { setTerm(requestedPlate); void search(requestedPlate); }
-  }, [requestedPlate]);
+    if (requestedPlate) { setTerm(requestedPlate); void search(requestedPlate, params.get('receipts')==='1'); }
+  }, [requestedPlate, params]);
 
   const rows = query?.rows ?? [];
   const localGroups = useMemo(() => groupByPlate(query?.rows ?? []).sort((a,b) => plateMatchScore(b.plate, query?.term || '') - plateMatchScore(a.plate, query?.term || '')), [query]);
@@ -243,7 +243,7 @@ export default function Vehicles() {
               </div>
               {groups.map((g) => (
                 <VehicleCard key={normPlate(g.plate) || g.plate} plate={g.plate} rows={g.rows} expanded={expanded === g.plate} onToggle={() => setExpanded(value => value === g.plate ? null : g.plate)}
-                  cloud={cloud[normPlate(g.plate)]} onChanged={(t) => void search(t || query?.term || term)} />
+                  onReceipts={()=>{setTerm(g.plate);void search(g.plate,true)}} cloud={cloud[normPlate(g.plate)]} onChanged={(t) => void search(t || query?.term || term)} />
               ))}
             </div>
           ) : null}
@@ -293,8 +293,40 @@ export default function Vehicles() {
   );
 }
 
+const receiptLabels: Record<string,string> = {
+  confirmed:'已确认', failed:'下载失败', pending:'处理中', missing:'未找到队列',
+  unverified:'队列已处理，下载位未确认', mismatch:'档案或授权不符', unknown:'回执不明',
+};
+
+function PhaseTwoReceipts({rows, refresh}: {rows: ParkingQueryRow[]; refresh:()=>void}) {
+  const matches = rows.filter(row=>row.database==='parking2');
+  if (!matches.length) return null;
+  const fields = matches[0].fields;
+  const ready = fields.PmsMeta__DeviceRead === 'v1';
+  const effective = rawBits(fields,'effective');
+  const download = rawBits(fields,'download');
+  const channels = GARAGES.filter(g=>g.db==='parking2').flatMap(g=>g.channels.filter(n=>effective[n-1]==='1'));
+  return <section className="veh-receipts" aria-label="二期设备下发回执">
+    <header><b><Icon name="cpu" size={17}/>二期设备下发回执</b>
+      <button className="btn sm" onClick={refresh}><Icon name="refresh" size={15}/>只查回执</button>
+    </header>
+    {matches.length !== 1 ? <p>二期有多条同车牌登记，请先核对车辆档案。</p>
+      : !ready ? <p>{fields.PmsMeta__DeviceRead ? '现场下载队列查询失败，请检查停车网关的读取权限并重查。' :
+        '未取得逐机回执。请点“只查回执”按完整车牌查询，仍无结果请确认停车网关助手已升级至 2.6.25。'}</p>
+      : !channels.length ? <p>未查到现行授权通道。</p>
+      : <><p>停车系统回执 · 有效期至 {field(fields,'expiry').slice(0,10) || '待核对'} · 查询不会下发设备</p>
+        <ul>{channels.map(n=>{
+          const value = String(fields['PmsMeta__Device'+n] ?? 'unknown');
+          const state = value==='confirmed' && download[n-1]!=='1' ? 'unverified' : value;
+          return <li key={n}><span>{n<15?'地面':'大车库'} · {n} 号机</span>
+            <span className={'tag '+(state==='confirmed'?'ok':state==='failed'?'dang':'warn')}>{receiptLabels[state] ?? '回执不明'}</span>
+          </li>;
+        })}</ul></>}
+  </section>;
+}
+
 /** 单张车牌的完整档案卡：车库授权清单 + 旧库 vs PMS 信息 + 写操作入口 */
-function VehicleCard({ plate, rows, cloud, onChanged, expanded, onToggle }: { expanded: boolean; onToggle: () => void; plate: string; rows: ParkingQueryRow[]; cloud: CloudState; onChanged: (requeryTerm?: string) => void }) {
+function VehicleCard({ plate, rows, cloud, onChanged, expanded, onToggle, onReceipts }: { onReceipts:()=>void; expanded: boolean; onToggle: () => void; plate: string; rows: ParkingQueryRow[]; cloud: CloudState; onChanged: (requeryTerm?: string) => void }) {
   const [op, setOp] = useState<'renew' | 'download' | 'pmsOwner' | null>(null);  const first = rows[0];
   const identity = vehicleIdentity(field(first?.fields, 'identity'));
   const note = rows.map((r) => field(r.fields, 'note', true)).find(Boolean) || '';
@@ -333,6 +365,8 @@ function VehicleCard({ plate, rows, cloud, onChanged, expanded, onToggle }: { ex
                 : { text: '德立云未授权', cls: '' };
           } else if (!st.present) {
             tag = { text: '该库无此车牌', cls: '' };
+          } else if (st.authorized && gdef.db==='parking2' && rows.some(r=>r.database==='parking2' && r.fields.PmsMeta__DeviceRead)) {
+            tag = { text: '已授权 · 见下方设备回执', cls: 's-pend' };
           } else if (st.authorized && st.legacyDownloadStatus === 'normal') {
             tag = { text: '已授权 · 旧库下载正常', cls: 's-done' };
           } else if (st.authorized && st.legacyDownloadStatus === 'pending') {
@@ -354,6 +388,7 @@ function VehicleCard({ plate, rows, cloud, onChanged, expanded, onToggle }: { ex
         })}
       </div>
 
+      <PhaseTwoReceipts rows={rows} refresh={onReceipts}/>
       <div className="veh-panels">
         <div className="veh-panel">
           <div className="veh-panel-t">旧停车系统信息</div>
@@ -407,7 +442,7 @@ function VehicleCard({ plate, rows, cloud, onChanged, expanded, onToggle }: { ex
           <button className="btn sm" onClick={() => setOp('download')}><Icon name="download" size={15} />下发设备</button>
         </VehicleActions>
       </div>
-      <div className="veh-hint">六项写操作 + 变更历史 / 更新住户资料 / 补建 PMS 业主都在本页直接办，走现场网关并等回执。</div>
+      <div className="veh-hint">核对二期同步状态请用“只查回执”。“下发设备”会写入现场下载队列。</div>
 
       {op === 'renew' ? (
         <RenewalCheckout plate={plate} rows={rows} cloud={cloud}
@@ -418,7 +453,7 @@ function VehicleCard({ plate, rows, cloud, onChanged, expanded, onToggle }: { ex
       ) : null}
       {op === 'download' ? (
         <DownloadSheet plate={plate} rows={rows} cloud={cloud}
-          onClose={() => setOp(null)} onDone={() => { setOp(null); onChanged(); }} />
+          onClose={() => setOp(null)} onDone={(term) => { setOp(null); if (term) onReceipts(); else onChanged(); }} />
       ) : null}
       </>}
     </Card>

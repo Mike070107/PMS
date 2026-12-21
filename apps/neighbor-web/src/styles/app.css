@@ -510,6 +510,14 @@
 .veh-plate{font-size:22px;font-weight:800;letter-spacing:1px;color:var(--acc-t)}
 .veh-db{font-size:12px;color:var(--ink3);background:var(--mute-w);border-radius:6px;padding:2px 8px;white-space:nowrap}
 .veh-section-t{font-size:13px;font-weight:700;color:var(--ink2);margin:0 0 8px}
+.veh-receipts{margin:0 0 16px;padding:14px;background:#f5f8fc;border:1px solid #dbe4ef;border-radius:12px;line-height:1.55}
+.veh-receipts header,.veh-receipts b,.veh-receipts li{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.veh-receipts header,.veh-receipts li{justify-content:space-between}
+.veh-receipts b{font-size:16px;color:#234b72}
+.veh-receipts p{margin:6px 0 0;color:#52657b;font-size:14px}
+.veh-receipts ul{margin:10px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:6px 18px}
+.veh-receipts li{padding:8px 0;border-top:1px solid #dbe4ef;font-size:14px;font-variant-numeric:tabular-nums}
+.veh-receipts .tag{white-space:normal}
 .veh-garages{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;margin-bottom:16px}
 .veh-garage{display:flex;align-items:center;gap:8px;padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
 .veh-garage.on{border-color:var(--acc-b);background:var(--acc-w)}

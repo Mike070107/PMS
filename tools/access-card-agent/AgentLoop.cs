@@ -266,6 +266,7 @@ namespace Pms.AccessCardAgent
                 { "parkingDbRead", config.Kind == "parking_gateway" },
                 { "parkingDbWrite", config.Kind == "parking_gateway" && parkingWrite },
                 { "parkingRenewalRangeV1", config.Kind == "parking_gateway" && parkingWrite },
+                { "parkingReceiptQueryV1", config.Kind == "parking_gateway" },
                 { "parkingSelectiveDownloadV1", config.Kind == "parking_gateway" && parkingWrite },
                 { "parkingVehiclePreservationV1", config.Kind == "parking_gateway" && parkingWrite },
                 { "parkingFamilyTypeExpiryV1", config.Kind == "parking_gateway" && parkingWrite },

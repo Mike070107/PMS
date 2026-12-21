@@ -133,6 +133,7 @@ export interface ExecutionStep {
   deviceAttempts?: number;
   deviceNext?: number;
   deviceTimeoutAt?: string;
+  receiptRead?: { queryId: number; at: string; confirmed: number[]; failed: number[]; pending: number[]; unknown: number[] };
   deviceQuery?: number;
   note?: string | null;
   previousEndDate?: string;
