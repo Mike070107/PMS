@@ -13,6 +13,7 @@
  *
  * 前置（只配一次）：开发者工具 → 设置 → 安全设置 → 打开「服务端口」。
  */
+import { versionRegistry } from './miniapp-version-registry.mjs';
 import { execFileSync, execSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -163,11 +164,12 @@ function explainCliError(output, action) {
  * 依据是本机台账 .ship-log.json，配合发版锁，两个会话不会排到同一个字母。
  * 格式和历史保持一致（三段、末尾字母），微信那边认这种写法。
  */
-function nextVersion(appKey, at = new Date()) {
+function nextVersion(appKey, registry, at = new Date()) {
   const ymd = `${at.getFullYear()}${String(at.getMonth() + 1).padStart(2, '0')}${String(at.getDate()).padStart(2, '0')}`;
   const prefix = `1.0.${ymd}`;
   const used = new Set(
     [
+      ...registry.versions().filter(v => v.startsWith(prefix)).map(v => v.slice(prefix.length)),
       ...readShipLog()
         .filter((row) => row.app === appKey && String(row.version).startsWith(prefix))
         .map((row) => String(row.version).slice(prefix.length)),
@@ -363,7 +365,9 @@ try {
 
 if (opts.mode === 'upload') {
   const git = gitInfo();
-  const version = opts.version || nextVersion(opts.app);
+  const { appid } = JSON.parse(readFileSync(join(projectPath, 'project.config.json'), 'utf8'));
+  const registry = versionRegistry(appid);
+  const version = opts.version || nextVersion(opts.app, registry);
   assertVersionNotReused(opts.app, version);
   printManifest(app.dir, git);
 
@@ -376,13 +380,14 @@ if (opts.mode === 'upload') {
   const restoreStamp = writeStamp(app.dir, version, git.hash);
   try {
     console.log(`\n==> 3/3 上传开发版 v${version}：${desc}`);
-    const { appid } = JSON.parse(readFileSync(join(projectPath, 'project.config.json'), 'utf8'));
+    const confirm = registry.reserve(version, git.hash);
     const receiptDir = join(repoRoot, '.screenshots', 'upload-receipts');
     mkdirSync(receiptDir, { recursive: true });
     const receipt = join(receiptDir, opts.app + '-' + Date.now() + '.json');
     runCli(['upload', '--project', projectPath, '-v', version, '-d', desc, '--info-output', receipt]);
     const hasReceipt = existsSync(receipt) && readFileSync(receipt, 'utf8').trim().length > 0;
     if (!hasReceipt) console.warn('CLI 未保存回执，请先核对开发版本，勿重复上传');
+    confirm({ stage: 'development', receipt: hasReceipt ? receipt : null });
     appendShipLog({
       app: opts.app,
       appid,
