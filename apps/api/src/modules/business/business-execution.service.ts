@@ -434,13 +434,16 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
             (!expected || parkingDownloadsCovered(database,expected,r.effective)) &&
             parkingDownloadsCovered(database,r.effective,r.download)) {
           step.status='done'; step.note='有效期至 '+endDate+'，各授权通道已回读';
-          delete step.deviceWait; delete step.deviceNext; delete step.deviceQuery; return;
+          delete step.deviceWait; delete step.deviceNext; delete step.deviceQuery; delete step.deviceTimeoutAt; return;
         }
       }
       const error = task.lastError || '';
       if (task.status !== 'completed' && !/队列和车辆下载位|未确认通道|授权通道与本次任务不一致|未确认全部授权通道|超时|离线|连接失败/.test(error))
         return stop('有效期已回读，设备任务 #'+task.id+'：'+(error || '未返回有效状态')+'。请核对车辆档案和设备配置。');
       const channels = error.match(/未确认通道[：:]([0-9、, ]+)/)?.[1];
+      if (task.status === 'failed' && channels && task.completedAt) {
+        step.deviceTimeoutAt = new Date(task.completedAt).toISOString();
+      }
       const note = '有效期已回读，'+(channels ? '待确认通道 '+channels : '等待核对当前授权和设备回执');
       const due = new Date(task.completedAt ?? task.requestedAt).getTime() +
         [2,5,15,30,60][Math.min(4,step.deviceAttempts ?? 0)] * 60_000;

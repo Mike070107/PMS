@@ -34,7 +34,7 @@ async function fixture(query=''){
  if(url==='/access-card-issuance/parking/pending-garages/94/continue'){window.__garageDone=true;return {message:'原人防步骤已核对'};}
  if(url==='/access-card-issuance/parking/pending-garages')return p.has('garage')&&!window.__garageDone?[{id:94,plate:'沪TEST01',legacyId:93,legacyStatus:'completed',civilId:94,civilStatus:'failed',civilError:'到期日期回读不一致',room:'228/1/201',space:'MF12',endDate:'2026-12-31',authorized:'true'}]:[];
  if(url==='/fees/mis/parking/requests'||url==='/access-card-issuance/parking/pending-renewals')return [];
- if(url==='/business/execution/pending'&&p.has('autoDevice'))return [1,2].map(id=>({id,txnNo:'EXAMPLE'+id,createdAt:seed.createdAt,endDate:'2027-12-31',externalSyncStatus:'queued',snapshot:{vehicle:{plateNo:'示例'+id},execution:{steps:[{key:'local',kind:'local',label:'二期大车库',status:'waiting',deviceWait:true,note:'待确认通道 15、17、19、21',operationId:id,downloadOperationId:id+10}]}}}));
+ if(url==='/business/execution/pending'&&p.has('autoDevice'))return [1,2].map(id=>({id,txnNo:'EXAMPLE'+id,createdAt:seed.createdAt,endDate:'2027-12-31',externalSyncStatus:'queued',snapshot:{vehicle:{plateNo:'示例'+id},execution:{steps:[{key:'local',kind:'local',label:'二期大车库',status:'waiting',deviceWait:true,...(id===1?{deviceTimeoutAt:'2026-12-21T08:50:00Z',deviceNext:Date.parse('2026-12-21T09:50:00Z'),note:'待确认通道 15、17、19、21'}:{note:'有效期已回读，正在等待各授权通道的下载回执。'}),operationId:id,downloadOperationId:id+10}]}}}));
  if(url==='/business/execution/pending')return p.has('noTxn')?[]:[{id:9,txnNo:'EXAMPLE',serviceType:'parking',amountCents:100,createdAt:seed.createdAt,endDate:null,externalSyncStatus:'awaiting_docs',snapshot:{intake:{id:61}}}];
  if(url==='/family-cars/87/manager-review' && method==='POST' && data.expectedVersion===2){window.familyApproved=true;return {};}
  if(url==='/family-cars' || url==='/family-cars/87'){
@@ -236,6 +236,14 @@ test('续费已生效的设备待确认单按车库集中展示，不要求收�
    await f.page.getByText('二期大车库 · 2 笔续费等待设备确认').waitFor();
    const rows=f.page.locator('.pendRow').filter({hasText:'无需重复续费'});
    assert.equal(await rows.count(),2);
+   const warning=f.page.getByRole('status').filter({hasText:'车库管理电脑'});
+   assert.equal(await warning.count(),1);
+   assert.equal(await warning.locator('strong').innerText(),'下载超时，请确认车库管理软件是否已开启');
+   assert.match(await warning.innerText(),/断电.*管理软件.*自动下载/);
+   assert.equal(await rows.getByText('设备确认超时',{exact:true}).count(),1);
+   assert.equal(await rows.getByText('等待设备确认',{exact:true}).count(),1);
+   assert.match(await rows.first().innerText(),/上次超时 12-21 16:50:00.*下次复查 12-21 17:50:00/s);
+   assert.ok(await warning.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
    await rows.last().scrollIntoViewIfNeeded();
    assert.equal(await rows.getByText('已人工办好').count(),0);
    assert.ok(await rows.last().evaluate(el=>el.scrollWidth<=el.clientWidth+1));

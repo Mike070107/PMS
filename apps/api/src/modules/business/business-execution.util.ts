@@ -132,6 +132,7 @@ export interface ExecutionStep {
   deviceWait?: boolean;
   deviceAttempts?: number;
   deviceNext?: number;
+  deviceTimeoutAt?: string;
   deviceQuery?: number;
   note?: string | null;
   previousEndDate?: string;

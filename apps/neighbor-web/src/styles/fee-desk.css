@@ -203,6 +203,10 @@
 .pending-desk .pendRow .pm small {font-size:14px;color:var(--ink2);line-height:1.65}
 .pending-desk .pendRow .pm .why {color:#a52c3c}
 .pending-desk .pendRow .pending-next {font-size:15px;font-weight:550;line-height:1.6;color:#29527c;padding-block:2px}
+.pending-desk .garage-check {display:flex;align-items:flex-start;gap:10px;margin-top:8px;padding:12px 14px;border:1px solid #edcf99;border-radius:10px;background:#fff8eb;color:#744309;font-size:15px;line-height:1.65}
+.pending-desk .garage-check svg {flex:none;margin-top:3px}
+.pending-desk .garage-check strong {display:block;font-size:16px}
+.pending-desk .pendRow .pm .garage-recheck {display:flex;gap:2px 18px;flex-wrap:wrap;flex-basis:100%;font-variant-numeric:tabular-nums;color:#824b0b}
 .pending-desk .pending-next:has(b) {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .pending-desk .pendRow .btn {height:auto;min-height:40px;white-space:normal;max-width:100%}
 .pending-desk [role=alert] {overflow-wrap:anywhere;color:#a32532}

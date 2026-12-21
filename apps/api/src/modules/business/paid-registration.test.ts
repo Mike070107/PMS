@@ -237,6 +237,7 @@ test('续费设备超时自动按原单回读，新增授权保留，缺一台�
  await run();assert.equal(h.ops[1].kind,'download_vehicle');
  h.ops[1].status='failed';h.ops[1].lastError='旧库队列和车辆下载位在60秒内未全部确认，未确认通道：15、17、19、21（15号机：队列未确认）';
  h.ops[1].completedAt=new Date();await run();assert.equal(h.txn.externalSyncStatus,'queued');assert.equal(h.ops.length,2);
+ assert.equal(h.txn.snapshot.execution.steps[0].deviceTimeoutAt,h.ops[1].completedAt.toISOString());
  h.ops[1].completedAt=new Date(0);
  h.setQuery({id:7,status:'completed',term:plate,completedAt:new Date(),rows:[{database:'parking2',fields:{P_plate:plate,P_id:42,End_Time:end,Car_Zt:1,P_Effective:more}}]});
  await run();await run();assert.equal(h.ops.length,3);assert.equal(h.ops[2].payload.selectiveDownload,true);assert.equal(h.ops[2].payload.effective,more);
@@ -244,6 +245,7 @@ test('续费设备超时自动按原单回读，新增授权保留，缺一台�
  await run();assert.notEqual(h.txn.externalSyncStatus,'synced');
  h.ops[2].result.download=more;await run();assert.equal(h.txn.externalSyncStatus,'synced');assert.equal(h.ops.length,3);
  assert.equal(h.txn.snapshot.execution.steps[0].operationId,1);
+ assert.equal(h.txn.snapshot.execution.steps[0].deviceTimeoutAt,undefined);
 });
 
 test('历史续费设备补偿拒绝注销、替换、日期变化、减少授权、后续收款和撤销',async()=>{
