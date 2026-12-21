@@ -621,7 +621,7 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
     return () => { active = false; };
   }, [batchId, historyHouse]);
   const [busy, setBusy] = useState('');
-  const timer = useRef<number | null>(null);
+  const [pollError, setPollError] = useState(false);
   const createIntent = useRef<{ signature: string; key: string } | null>(null);
   const [historyError, setHistoryError] = useState('');
   const [historyRetrying, setHistoryRetrying] = useState(false);
@@ -951,13 +951,24 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
     }
   };
   useEffect(() => {
-    if (!batch) return undefined;
-    const done = batch.items.every((i) => i.cardStatus === 'card_completed' || i.cardStatus === 'card_failed');
-    if (done) return undefined;
-    timer.current = window.setTimeout(() => {
-      accessCardIssuance.batch(batch.id).then(setBatch).catch(() => undefined);
-    }, 3000);
-    return () => { if (timer.current) window.clearTimeout(timer.current); };
+    setPollError(false);
+    if (!batch || batch.deliverable || batch.status === 'cancelled') return;
+    const id = batch.id;
+    let active = true;
+    let timer: number;
+    const poll = async () => {
+      try {
+        const latest = await accessCardIssuance.batch(id);
+        if (active) setBatch(latest);
+      } catch {
+        if (active) {
+          setPollError(true);
+          timer = window.setTimeout(poll, 3000);
+        }
+      }
+    };
+    timer = window.setTimeout(poll, 3000);
+    return () => { active = false; window.clearTimeout(timer); };
   }, [batch]);
 
   const workstationOptions = cardWorkstations(readiness);
@@ -1119,7 +1130,7 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
               <>
                 <div className="note" style={{ marginBottom: 10 }}>
                   任务 #{batch.id} · 共 {batch.quantity} 张{batch.currentSequence ? ` · 当前第 ${batch.currentSequence} 张` : ''}
-                  {batch.status === 'needs_operator' ? batch.items.some(i => i.accessStatus === 'needs_operator')
+                  {batch.deliverable ? ' · 发卡已完成' : batch.status === 'needs_operator' ? batch.items.some(i => i.accessStatus === 'needs_operator')
                     ? ' · 门禁权限待人工处理' : '：任务已暂停，请核对原任务与实卡；结果未知时禁止重新写卡'
                     : cur && cur.cardStatus !== 'card_completed' ? '：请把这张卡放到读卡器上' : ''}
                 </div>
@@ -1153,13 +1164,14 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
                     </tbody>
                   </table>
                 </div>
+                {pollError && <p role="status">暂时无法读取最新进度，正在重试。</p>}
                 {batch.items.some((i) => i.lastErrorMessage) ? (
                   <div className="note2" style={{ marginTop: 8, color: 'var(--dang)' }}>{batch.items.filter((i) => i.lastErrorMessage).map((i) => `第 ${i.sequence} 张：${i.lastErrorMessage}`).join('；')}</div>
                 ) : null}
                 {(batch.events?.length ?? 0) > 0 ? (
                   <div className="ac-log-list" data-testid="batch-timeline" style={{ marginTop: 12 }}>
-                    <b>发卡节点记录（最新在下）</b>
-                    {(batch.events ?? []).map((event) => (
+                    <b>发卡节点记录（最新在上）</b>
+                    {(batch.events ?? []).slice().reverse().map((event) => (
                       <div key={event.id} className={`ac-log-line ${event.status === 'succeeded' ? 'ok' : event.status === 'failed' ? 'dang' : 'warn'}`} data-step={event.step} data-status={event.status}>
                         <span className="ac-log-time">{fmtCardTime(event.createdAt)}</span>
                         <span className="ac-log-sep">·</span>

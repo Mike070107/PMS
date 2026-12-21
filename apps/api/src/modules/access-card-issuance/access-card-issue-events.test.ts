@@ -75,7 +75,12 @@ test('门禁主板离线：每小时自动重试只重新排队真离线项，�
   const { batch, item } = await seed(ds);
   const permanent = await seed(ds, { controllerResults: [{ buildingId: 26, buildingNo: '26', status: 'controller_failed', accessDatabaseWritten: false, deviceOffline: false }] });
 
-  assert.equal(await service.requeueOfflineAccessCards(), 1);
+  const scheduled = (await service.pendingIssues(user)).rows.find((row:any) => row.itemId === item.id).nextRetryAt;
+  assert.ok(scheduled.getTime() >= item.updatedAt.getTime() + 3_600_000);
+  assert.equal(await service.requeueOfflineAccessCards(new Date(scheduled.getTime() - 1)), 0);
+  assert.equal(await service.requeueOfflineAccessCards(scheduled), 1);
+  const queued = (await service.pendingIssues(user)).rows.find((row:any) => row.itemId === item.id);
+  assert.equal(queued.nextRetryAt, null, '已重新排队，等待网关回执');
   const requeued = await ds.getRepository(AccessCardIssueItem).findOneByOrFail({ id: item.id });
   assert.equal(requeued.accessStatus, 'pending');
   const untouched = await ds.getRepository(AccessCardIssueItem).findOneByOrFail({ id: permanent.item.id });
@@ -90,7 +95,21 @@ test('门禁主板离线：每小时自动重试只重新排队真离线项，�
   // 已重新排队（pending）后同一轮不会再重复记录，避免整点风暴。
   assert.equal(await service.requeueOfflineAccessCards(), 0);
   assert.equal((await ds.getRepository(AccessCardIssueEvent).find({ where: { itemId: item.id } })).length, 1);
-  assert.ok(batch.id > 0);
+  await service.retryAccessUpload(batch.id,item.id,user);
+  assert.equal((await ds.getRepository(AccessCardIssueEvent).find({where:{itemId:item.id}})).length,1,'已自动排队的项不会重复手动提交');
+  service.authenticateAgent=async()=>({kind:'access_gateway',agentKey:'gateway',tenantId:1,name:'隔离测试网关'});
+  const items = ds.getRepository(AccessCardIssueItem);
+  await items.update(item.id,{leaseAgentKey:'gateway',legacyHouseSequence:10});
+  await service.reportAgentTask('gateway','fixture',{itemId:item.id,result:'retry',controllerResults:item.controllerResults});
+  const second=(await service.pendingIssues(user)).rows.find((r:any)=>r.itemId===item.id);
+  assert.ok(second.nextRetryAt.getTime()>=second.updatedAt.getTime()+3_600_000);
+  assert.equal(await service.requeueOfflineAccessCards(new Date(second.nextRetryAt.getTime()-1)),0);
+  assert.equal(await service.requeueOfflineAccessCards(second.nextRetryAt),1);
+  await items.update(item.id,{leaseAgentKey:'gateway'});
+  await service.reportAgentTask('gateway','fixture',{itemId:item.id,result:'success',
+    controllerResults:[{buildingId:26,buildingNo:'26',status:'controller_uploaded',accessDatabaseWritten:true}]});
+  assert.ok(!(await service.pendingIssues(user)).rows.some((r:any)=>r.itemId===item.id));
+  assert.equal((await service.getBatch(batch.id,user)).deliverable,true);
 });
 
 test('待处理：返回门禁/捷顺库未完成项，并给出离线项的下一次自动重试时间', async () => {

@@ -1,5 +1,5 @@
 import { pendingGarageSql, pendingStandaloneRenewalsSql } from './pending-garage';
-import { Interval } from '@nestjs/schedule';
+import { Cron, Interval } from '@nestjs/schedule';
 import { retireConfirmedPlate } from '../../common/vehicle-registration-claim';
 import { legacyRegistrationProfile } from '../business/parking-registration-profile';
 import { BusinessRule } from '../../entities/business-rule.entity';
@@ -4230,6 +4230,7 @@ export class AccessCardIssuanceService {
         .createQueryBuilder('item')
         .innerJoinAndSelect('item.batch', 'batch')
         .where('item.tenant_id = :tenantId', { tenantId: agent.tenantId })
+        .andWhere("batch.status <> 'cancelled'")
         .andWhere('(item.lease_expires_at IS NULL OR item.lease_expires_at < :now)', { now })
         .orderBy('item.id', 'ASC')
         .setLock('pessimistic_write')
@@ -4830,7 +4831,7 @@ export class AccessCardIssuanceService {
           && item.batch.targetBuildingIds.includes(Number(row.buildingId)));
         item.accessStatus = dto.result === 'retry' && !offline ? 'waiting_retry' : 'needs_operator';
         if (offline && !dto.errorMessage) {
-          item.lastErrorMessage = '设备离线，已添加到二期门禁系统，请人工下发权限';
+          item.lastErrorMessage = '门禁主板离线，门禁库已写入。请现场检查主板，系统将在一小时后重试下发。';
         }
       } else {
         item.legacySyncStatus = dto.result === 'retry' ? 'waiting_retry' : 'conflict';
@@ -5055,28 +5056,36 @@ export class AccessCardIssuanceService {
   }
 
   async retryAccessUpload(batchId: number, itemId: number, user: AuthUser, access?:ResolvedAccess) {
-    if(access)await this.getBatch(batchId,user,undefined,access);
     const tenantId = this.requireTenant(user);
-    const item = await this.itemRepo.findOne({ where: { id: itemId, batchId, tenantId } });
-    if (!item) throw new NotFoundException('发卡记录不存在');
-    if (item.lastErrorRef === 'STD_CARD') {
-      throw new BadRequestException('标准写卡结果需要人工核对，不能通过重试控制器下载清除');
-    }
-    if (!['waiting_retry', 'needs_operator'].includes(item.accessStatus)) {
-      throw new BadRequestException('当前门禁下载状态不需要重试');
-    }
-    item.accessStatus = 'waiting_retry';
-    item.lastErrorRef = null;
-    item.lastErrorMessage = null;
-    item.leaseAgentKey = null;
-    item.leaseExpiresAt = null;
-    item.updatedBy = user.id;
-    await this.itemRepo.save(item);
-    await this.recordIssueEvent(this.itemRepo.manager, {
-      tenantId, batchId, itemId: item.id, step: 'access_retry', status: 'started',
-      message: '操作员手动重试门禁下发', detail: { attempts: item.attempts },
+    return this.itemRepo.manager.transaction(async manager => {
+      const batch = await this.getBatch(batchId, user, manager, access);
+      if (batch.status === 'cancelled') throw new BadRequestException('发卡任务已取消');
+      const repo = manager.getRepository(AccessCardIssueItem);
+      const item = await repo.findOne({ where: { id: itemId, batchId, tenantId }, lock: { mode: 'pessimistic_write' } });
+      if (!item) throw new NotFoundException('发卡记录不存在');
+      if (item.lastErrorRef === 'STD_CARD') {
+        throw new BadRequestException('标准写卡结果需要人工核对，不能通过重试控制器下载清除');
+      }
+      if (item.cardStatus !== 'card_completed' || item.legacySyncStatus !== 'synced' || batch.projectPhase !== 'phase2') {
+        throw new BadRequestException('请先核对写卡和捷顺登记结果');
+      }
+      if (item.accessStatus === 'pending' || (item.leaseExpiresAt && item.leaseExpiresAt > new Date())) {
+        return this.getBatch(batchId, user, manager, access);
+      }
+      if (!['waiting_retry', 'needs_operator'].includes(item.accessStatus)) {
+        throw new BadRequestException('当前门禁下载状态不需要重试');
+      }
+      item.accessStatus = 'pending';
+      item.leaseAgentKey = null;
+      item.leaseExpiresAt = null;
+      item.updatedBy = user.id;
+      await repo.save(item);
+      await this.recordIssueEvent(manager, {
+        tenantId, batchId, itemId: item.id, step: 'access_retry', status: 'waiting',
+        message: '操作员手动重试门禁下发，已重新排队', detail: { attempts: item.attempts },
+      });
+      return this.getBatch(batchId, user, manager, access);
     });
-    return this.getBatch(batchId, user);
   }
 
   /**
@@ -5084,46 +5093,56 @@ export class AccessCardIssuanceService {
    * 只有“门禁库已写入、控制器回执明确离线”的项才算可自动重试；
    * 重复卡、标准写卡未知结果等人工核对项不在范围内。
    */
-  @Interval(3_600_000)
+  @Cron('* * * * * *')
   async retryOfflineAccessCardsHourly() {
     try {
-      const count = await this.requeueOfflineAccessCards();
-      if (count > 0) this.logger.log(`门禁主板离线自动重试：已重新排队 ${count} 张卡`);
+      await this.requeueOfflineAccessCards();
     } catch (error) {
       this.logger.error('门禁主板离线自动重试失败', error as Error);
     }
   }
 
-  async requeueOfflineAccessCards(): Promise<number> {
-    const candidates = await this.itemRepo.createQueryBuilder('item')
-      .innerJoinAndSelect('item.batch', 'batch')
-      .where('item.access_status IN (:...statuses)', { statuses: ['needs_operator', 'waiting_retry'] })
-      .andWhere('item.card_status = :cardStatus', { cardStatus: 'card_completed' })
-      .andWhere('batch.status <> :cancelled', { cancelled: 'cancelled' })
-      .getMany();
-    let requeued = 0;
-    for (const item of candidates) {
-      const offlineRows = (item.controllerResults ?? []).filter((row) => row.deviceOffline === true);
-      if (!offlineRows.length) continue;
-      const previousStatus = item.accessStatus;
-      item.accessStatus = 'pending';
-      item.leaseAgentKey = null;
-      item.leaseExpiresAt = null;
-      item.updatedBy = null;
-      await this.itemRepo.save(item);
-      await this.recordIssueEvent(this.itemRepo.manager, {
-        tenantId: item.tenantId, batchId: item.batchId, itemId: item.id,
-        step: 'access_retry_auto', status: 'waiting',
-        message: '门禁主板离线，系统每小时自动重试下发',
-        detail: {
-          previousStatus,
-          offlineBuildings: offlineRows.map((row) => String(row.buildingNo ?? row.buildingId ?? '')),
-          lastError: item.lastErrorMessage,
-        },
-      });
-      requeued += 1;
-    }
-    return requeued;
+  private offlineBuildingRows(item: AccessCardIssueItem) {
+    return (item.controllerResults ?? []).filter(row => row.status === 'controller_failed'
+      && row.accessDatabaseWritten === true && row.deviceOffline === true
+      && item.batch.targetBuildingIds.includes(Number(row.buildingId)));
+  }
+
+  // 失败回执保存时更新 updated_at。按调度器的整秒精度向上取整，显示和领取使用同一个截止点。
+  private offlineRetryAt(item: AccessCardIssueItem) {
+    return new Date(Math.ceil(item.updatedAt.getTime() / 1000) * 1000 + 3_600_000);
+  }
+
+  async requeueOfflineAccessCards(now = new Date()): Promise<number> {
+    const cutoff = new Date(Math.floor(now.getTime() / 1000) * 1000 - 3_600_000);
+    return this.itemRepo.manager.transaction(async manager => {
+      const repo = manager.getRepository(AccessCardIssueItem);
+      const due = await repo.createQueryBuilder('item').innerJoinAndSelect('item.batch', 'batch')
+        .where("item.access_status = 'needs_operator' AND item.card_status = 'card_completed' AND item.legacy_sync_status = 'synced'")
+        .andWhere("batch.status <> 'cancelled' AND batch.project_phase = 'phase2'")
+        .andWhere("date_trunc('milliseconds', item.updated_at) <= :cutoff", { cutoff })
+        .andWhere('(item.lease_expires_at IS NULL OR item.lease_expires_at <= :now)', { now })
+        .andWhere(`item.controller_results @> '[{"status":"controller_failed","accessDatabaseWritten":true,"deviceOffline":true}]'::jsonb`)
+        .setLock('pessimistic_write', undefined, ['item']).setOnLocked('skip_locked').getMany();
+      let count = 0;
+      for (const item of due) {
+        const offline = this.offlineBuildingRows(item);
+        if (!offline.length) continue;
+        const scheduledFor = this.offlineRetryAt(item);
+        item.accessStatus = 'pending';
+        item.leaseAgentKey = null;
+        item.leaseExpiresAt = null;
+        item.updatedBy = null;
+        await repo.save(item);
+        await this.recordIssueEvent(manager, {
+          tenantId: item.tenantId, batchId: item.batchId, itemId: item.id,
+          step: 'access_retry_auto', status: 'waiting', message: '门禁主板离线，系统每小时自动重试下发',
+          detail: { scheduledFor, offlineBuildings: offline.map(row => String(row.buildingNo ?? row.buildingId)), lastError: item.lastErrorMessage },
+        });
+        count++;
+      }
+      return count;
+    });
   }
 
   /** 待处理里的门禁发卡事项：门禁/捷顺库未完成或离线等待自动重试。 */
@@ -5134,6 +5153,7 @@ export class AccessCardIssuanceService {
     const qb = this.itemRepo.createQueryBuilder('item')
       .innerJoinAndSelect('item.batch', 'batch')
       .where('item.tenant_id = :tenantId', { tenantId })
+      .andWhere("batch.status <> 'cancelled'")
       .andWhere('item.card_status = :cardStatus', { cardStatus: 'card_completed' })
       .andWhere(new Brackets((where) => where
         .where('item.access_status IN (:...accessStatuses)', { accessStatuses: ['waiting_retry', 'needs_operator'] })
@@ -5156,7 +5176,7 @@ export class AccessCardIssuanceService {
       if (event.itemId != null && !lastAutoRetry.has(event.itemId)) lastAutoRetry.set(event.itemId, event.createdAt);
     }
     const rows = items.map((item) => {
-      const offline = (item.controllerResults ?? []).some((row) => row.deviceOffline === true);
+      const offline = this.offlineBuildingRows(item);
       const lastAutoRetryAt = lastAutoRetry.get(item.id) ?? null;
       return {
         itemId: item.id,
@@ -5174,11 +5194,11 @@ export class AccessCardIssuanceService {
         lastError: item.lastErrorMessage,
         lastErrorRef: item.lastErrorRef,
         controllerResults: item.controllerResults ?? [],
-        offlineBuildings: (item.controllerResults ?? []).filter((row) => row.deviceOffline === true).map((row) => String(row.buildingNo ?? row.buildingId ?? '')),
+        offlineBuildings: offline.map((row) => String(row.buildingNo ?? row.buildingId ?? '')),
         cardCompletedAt: item.cardCompletedAt,
         updatedAt: item.updatedAt,
         /** 只有真离线的项会由服务端每小时自动重试，页面据此显示下一次自动重试时间。 */
-        nextRetryAt: offline ? new Date((lastAutoRetryAt ?? item.updatedAt).getTime() + 3_600_000) : null,
+        nextRetryAt: item.batch.projectPhase === 'phase2' && item.accessStatus === 'needs_operator' && item.legacySyncStatus === 'synced' && offline.length ? this.offlineRetryAt(item) : null,
         lastAutoRetryAt,
       };
     });

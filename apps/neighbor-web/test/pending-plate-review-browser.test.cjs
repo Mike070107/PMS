@@ -15,7 +15,8 @@ async function fixture(query=''){
  return{loader:'js',contents:`const p=new URLSearchParams(location.search);window.__calls=[];window.__fail=p.has('error');window.__delay=p.has('slow')?500:0;window.__status='submitted';
  const seed={id:61,kind:'paid',status:'submitted',houseId:1,houseLabel:'示例小区/198弄/示例室',ownerName:'示例住户',ownerPhone:'',plate:'示例车牌61',contactName:'示例车主',contactPhone:'',relation:'',vehicleClass:'示例类别',garages:['phase1'],garageNumbers:{},expiresAt:'2099-11-11T23:59:00+08:00',qrValid:true,openedAt:'2026-11-11T09:01:00+08:00',submittedAt:'2026-11-11T09:05:00+08:00',reviewedAt:null,reviewNote:'',files:[],transaction:null,familyCarId:null,createdAt:'2026-11-11T09:00:00+08:00'};
  export const address={tree:async()=>[]};export const uploadBlobTo=async()=>{throw Error('unexpected upload')};
- export const accessCardIssuance={deliyunVehiclesByPlate:async()=>({rows:[{endDate:'2027-01-31',parkingSpace:'MF12',civilDefenseAuthorized:true}]}),pendingIssues:async()=>{window.__calls.push({url:'/access-card-issuance/batches/pending',method:'GET'});return {rows:[]}},readiness:async()=>({agents:[],deliyun:{configured:false,connected:false}})};
+ export const accessCardIssuance={deliyunVehiclesByPlate:async()=>({rows:[{endDate:'2027-01-31',parkingSpace:'MF12',civilDefenseAuthorized:true}]}),pendingIssues:async()=>{window.__calls.push({url:'/access-card-issuance/batches/pending',method:'GET'});return {rows:p.has('offlineCard')?[{itemId:71,batchId:70,sequence:1,roomLabel:'测试房号',offlineBuildings:['26'],nextRetryAt:'2026-12-21T02:34:57Z',controllerResults:[],attempts:1,accessStatus:'needs_operator',legacySyncStatus:'synced'},
+ {itemId:72,batchId:70,sequence:2,roomLabel:'测试房号',offlineBuildings:['26'],nextRetryAt:null,controllerResults:[],attempts:2,accessStatus:'pending',legacySyncStatus:'synced'}]:[]}},readiness:async()=>({agents:[],deliyun:{configured:false,connected:false}})};
  export async function request({url,method='GET',query,data={}}){window.__calls.push({url,method,query,data});
  if(url.startsWith('/business/')&&url!=='/business/reviews'&&p.has('manager'))throw Error('示例403：收费页面未授权');
  if(url==='/access-card-issuance/plate-reviews/987/steps')return {steps:[{id:73,database:'parking1',status:'completed',verified:true},{id:74,database:'parking2',status:'running',verified:false}]};
@@ -241,4 +242,14 @@ test('续费已生效的设备待确认单按车库集中展示，不要求收�
   }
   assert.deepEqual(f.errors,[]);
  }finally{await f.close()}
+});
+
+test('离线门禁显示服务端下发时间，重新排队后显示等待回执', async()=>{
+ const f=await fixture('?offlineCard=1');
+ try{
+   const region=f.page.getByRole('region',{name:'门禁发卡待处理'});
+   await region.getByText(/下次自动重试 12-21 10:34:57/).waitFor();
+   await region.getByText(/下发已重新排队，等待助手回执/).waitFor();
+   assert.equal(await region.getByText(/下次自动重试/).count(),1);
+ }finally{await f.close();}
 });

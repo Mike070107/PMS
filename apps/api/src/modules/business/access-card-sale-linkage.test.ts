@@ -3,49 +3,45 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BusinessService } from './business.service';
 
-const user: any = { id: 9, tenantId: 1, role: 'tenant_admin' };
+import { BusinessTransaction } from '../../entities';
 
-function service(issuance: unknown) {
-  const svc: any = Object.create(BusinessService.prototype);
-  svc.issuance = issuance;
-  return svc;
+const user = { id: 9, tenantId: 1, role: 'tenant_admin' } as any;
+const access = { scopeAll: true } as any;
+const dto = { serviceType:'access_card', ruleId:4, houseId:5, quantity:2, workstationId:'fixture',
+  cardPaymentKey:'00000000-0000-4000-8000-000000000001', expectedAmountCents:4000 };
+
+function fixture(issuance?: {create: (...args:any[])=>Promise<any>}) {
+  const saved:any[]=[];
+  const records={findOneBy:async()=>null,create:(r:any)=>r,save:async(r:any)=>{saved.push(r);return {...r,id:1};}};
+  const manager={query:async()=>[],getRepository:(entity:any)=>entity===BusinessTransaction?records:{create:(r:any)=>r,save:async()=>{}}};
+  const service=Object.assign(Object.create(BusinessService.prototype),{
+    issuance,txnRepo:{manager:{transaction:(fn:any)=>fn(manager)}},estimate:async()=>({amountCents:4000,quantity:2}),
+    findRule:async()=>({id:4,name:'门禁卡'}),houseRepo:{findOne:async()=>({id:5,buildingId:1})},
+    buildingRepo:{findOne:async()=>({communityId:1})},execution:{initialFor:()=>({status:'manual'})},
+  });
+  return {service,saved,manager};
 }
 
-test('门禁卡收费建立真实发卡批次，办理记录可关联批次节点', async () => {
-  const calls: any[] = [];
-  const svc = service({
-    create: async (dto: any, actor: any, access: any) => {
-      calls.push({ dto, actor, access });
-      return { id: 77 };
-    },
-  });
-  const access = { scopeAll: true } as any;
-  const result = await svc.issueAccessCards({ houseId: 5, quantity: 2 }, 1, 9, user, access);
-  assert.deepEqual(result, { batchId: 77, quantity: 2, error: null });
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].dto.houseId, 5);
-  assert.equal(calls[0].dto.quantity, 2);
-  assert.deepEqual(calls[0].dto.extraBuildingIds, []);
-  assert.match(calls[0].dto.idempotencyKey, /^sale-1-5-[0-9a-f]{12}$/);
-  assert.equal(calls[0].actor, user);
-  assert.equal(calls[0].access, access);
+test('收银正式入口将同一事务创建的发卡批次关联到办理记录', async()=>{
+  const calls:any[][]=[];
+  const {service,manager}=fixture({create:async(...args)=>{calls.push(args);return {id:77};}});
+  const row=await service.complete(dto,user,access);
+  assert.equal(calls.length,1);
+  assert.deepEqual(calls[0],[{houseId:5,quantity:2,extraBuildingIds:[],workstationId:'fixture',standardResourceId:undefined,
+    idempotencyKey:'sale-'+row.txnNo},user,access,manager]);
+  assert.equal(row.targetType,'access_card_batch');
+  assert.equal(row.targetId,77);
+  assert.deepEqual(row.snapshot.cardIssue,{batchId:77,quantity:2,workstationId:'fixture',error:null});
 });
 
-test('发卡路由未配置时收费不失败，原因写进办理记录由发卡页补办', async () => {
-  const svc = service({ create: async () => { throw new Error('二期 40 号楼尚未配置门禁路由，不能发卡'); } });
-  const result = await svc.issueAccessCards({ houseId: 5, quantity: 1 }, 1, 9, user, undefined);
-  assert.equal(result.batchId, null);
-  assert.equal(result.quantity, 1);
-  assert.match(String(result.error), /尚未配置门禁路由/);
+test('路由未配置时收银返回建批次失败原因，未产生收费流水', async()=>{
+  const {service,saved}=fixture({create:async()=>{throw Error('尚未配置门禁路由');}});
+  await assert.rejects(service.complete(dto,user,access),/尚未配置门禁路由/);
+  assert.equal(saved.length,0);
 });
 
-test('未接入门禁发卡服务时退回旧占位卡号，不阻断收费', async () => {
-  const svc = service(undefined);
-  const saved: any[] = [];
-  svc.cardRepo = { create: (row: any) => row, save: async (rows: any[]) => { saved.push(...rows); return rows.map((row, index) => ({ ...row, id: index + 1 })); } };
-  const result = await svc.issueAccessCards({ houseId: 5, quantity: 2 }, 1, 9, user, undefined);
-  assert.equal(result.batchId, null);
-  assert.match(String(result.error), /未接入门禁发卡服务/);
-  assert.equal(saved.length, 2);
-  assert.ok(saved.every((row) => row.houseId === 5 && row.status === 'active'));
+test('发卡服务未接入时保留失败结果，不生成收费流水或占位卡号', async()=>{
+  const {service,saved}=fixture();
+  await assert.rejects(service.complete(dto,user,access),/发卡服务尚未就绪/);
+  assert.equal(saved.length,0);
 });

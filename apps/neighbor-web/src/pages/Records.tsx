@@ -40,7 +40,7 @@ const taskStates:Record<string,string>={observed:'旧库变更记录',completed:
 const garages:Record<string,string>={main:'二期大车库',civil:'人防车库',phase1:'一期地面车库',phase2:'二期地面车库'};
 const CARD_STEP_CN:Record<string,string>={created:'建立发卡任务',card_inspect:'识别卡片',card_write:'写入实卡',legacy_sync:'捷顺门禁系统写入',access_db:'二期门禁系统写入',access_grant:'楼栋门禁权限下发',access_retry:'手动重试下发',access_retry_auto:'离线自动重试'};
 const CARD_STEP_STATUS_CN:Record<string,string>={succeeded:'成功',failed:'失败',waiting:'等待重试',started:'执行中',unknown:'结果待核对'};
-interface Txn{invoicePreviewAt?:string;invoicePreviewFailedAt?:string;invoiceSubmitAt?:string;invoiceResultAt?:string;invoiceOutcome?:string;invoiceVerifiedAt?:string;invoiceState?:string|null;invoiceNumber?:string|null;operation?:ParkingEvent;id:number;txnNo:string;serviceType:string;status:string;amountCents:number;paymentMethod:string|null;createdAt:string;collectionDate?:string;externalSyncStatus:string;address?:string;plateNo?:string;cashier?:string;detail?:TxnDetail|null;canReverse?:boolean;reversedByTxnNo?:string|null;reversal?:{originalTxnNo:string;reason:string;reviewValidity?:boolean}|null;}
+interface Txn{standaloneCard?:boolean;invoicePreviewAt?:string;invoicePreviewFailedAt?:string;invoiceSubmitAt?:string;invoiceResultAt?:string;invoiceOutcome?:string;invoiceVerifiedAt?:string;invoiceState?:string|null;invoiceNumber?:string|null;operation?:ParkingEvent;id:number;txnNo:string;serviceType:string;status:string;amountCents:number;paymentMethod:string|null;createdAt:string;collectionDate?:string;externalSyncStatus:string;address?:string;plateNo?:string;cashier?:string;detail?:TxnDetail|null;canReverse?:boolean;reversedByTxnNo?:string|null;reversal?:{originalTxnNo:string;reason:string;reviewValidity?:boolean}|null;}
 function backdatedCollection(t: Pick<Txn,'collectionDate'|'createdAt'>) {
   return t.collectionDate && t.collectionDate !== formatBeijingDateTime(t.createdAt, 'YYYY-MM-DD') ? t.collectionDate : null;
 }
@@ -81,6 +81,10 @@ function payText(value:string|null|undefined){const text=blank(value);return tex
 function detailItems(t:Txn):{items:DetailItem[];extra:Array<DetailItem&{key:string}>}{
   const d=t.detail||{};
   const extra=d.extra&&typeof d.extra==='object'?d.extra:{};
+  if(t.standaloneCard) return {items:[
+    {label:'关联地址',value:blank(t.address)}, {label:'经办人',value:blank(t.cashier)},
+    {label:'办理时间',value:formatBeijingDateTime(t.createdAt,'YYYY-MM-DD HH:mm:ss')},
+  ],extra:[]};
   const used=new Set<string>();
   const pick=(key:string,label:string,value:unknown)=>{used.add(key);return {label,value:detailValue(key,value)};};
   const items:DetailItem[]=[];
@@ -269,7 +273,7 @@ export default function Records(){
         <div className="ac-log-list" data-testid="record-card-timeline">
           {(t.detail.cardIssue.events ?? []).map((event, index) => (
             <div key={`${event.at}-${event.step}-${index}`} className={`ac-log-line ${event.status === 'succeeded' ? 'ok' : event.status === 'failed' ? 'dang' : 'warn'}`} data-step={event.step} data-status={event.status}>
-              <span className="ac-log-time">{formatBeijingDateTime(event.at, 'YYYY-MM-DD HH:mm')}</span>
+              <span className="ac-log-time">{formatBeijingDateTime(event.at, 'YYYY-MM-DD HH:mm:ss')}</span>
               <span className="ac-log-sep">·</span>
               <span className="ac-log-op">{CARD_STEP_CN[event.step] || event.step}</span>
               <span className="ac-log-sep">·</span>
@@ -299,7 +303,7 @@ export default function Records(){
  };
  return <>
    <ParkingRequestRows pending={false} />
-  <div className="ph"><div><h1>办理记录</h1><p>收款流水与车辆操作 · 数据范围：{session.access?.scopeAll?'全部管理处':`${session.access?.communityIds?.length||0}个授权小区`}</p></div><button className="btn" onClick={()=>nav('/pending')}>查看待处理</button><button className="btn" onClick={()=>nav('/fees')}><Icon name="receipt"/>收费流水</button></div>
+  <div className="ph"><div><h1>办理记录</h1><p>收款流水、门禁发卡与车辆操作 · 数据范围：{session.access?.scopeAll?'全部管理处':`${session.access?.communityIds?.length||0}个授权小区`}</p></div><button className="btn" onClick={()=>nav('/pending')}>查看待处理</button><button className="btn" onClick={()=>nav('/fees')}><Icon name="receipt"/>收费流水</button></div>
   <div className="chips" style={{display:'flex',flexWrap:'nowrap',overflowX:'auto',marginBottom:12}}><label className="chip"><input type="checkbox" checked={issuedOnly} onChange={e=>{setIssuedOnly(e.target.checked);setPage(1)}}/> 仅看已开票</label>{filters.map(([k,label])=><button className={`chip ${filter===k?'on':''}`} key={k} onClick={()=>{setFilter(k);setPage(1)}}>{label}</button>)}</div>
   <div className="card" style={{padding:14,marginBottom:12}}><div style={{display:'flex',gap:10,alignItems:'center',flexWrap:'wrap'}}>
    <input className="in" aria-label="办理记录搜索" placeholder="房号 / 车牌 / 经办人 / 办理单号 / 发票号码" style={{flex:'1 1 260px',minWidth:0}} value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')submit()}}/>
@@ -313,6 +317,15 @@ export default function Records(){
   <div className="card"><div className="t-scroll" style={{overflowX:'auto',maxWidth:'100%'}}><table className="tbl rec-table" style={{minWidth:1000}}><thead><tr><th>业务 / 对象</th><th>实收金额</th><th>收款方式</th><th>办理时间</th><th>经办人</th><th>收款事实 / 发票</th><th>外部核验</th><th style={{width:136}}>操作</th></tr></thead><tbody>
    {data?.rows.map(t=>{
     const open=expanded.includes(t.id);
+    if(t.standaloneCard){
+      const status:Record<string,string>={waiting_for_card:'等待放卡',processing:'办理中',needs_operator:'待处理',completed:'已完成',cancelled:'已取消'};
+      return [<tr key={t.id} className="rec-row" onClick={()=>toggle(t.id)}>
+        <td><b>门禁发卡 {t.address}</b><div className="muted">任务 {t.txnNo}</div></td>
+        <td>—</td><td>—</td><td>{formatBeijingDateTime(t.createdAt,'YYYY-MM-DD HH:mm:ss')}</td>
+        <td>{blank(t.cashier)}</td><td>独立发卡</td><td>{status[t.status]||'待核对'}</td>
+        <td><button className="btn sm" aria-expanded={open} onClick={e=>{e.stopPropagation();toggle(t.id)}}>{open?'收起':'详情'}</button></td>
+      </tr>,open?<tr key={t.id+'-detail'}><td colSpan={8}>{renderDetail(t)}</td></tr>:null];
+    }
     if(t.operation){const op=t.operation; return [<tr key={t.id} className="rec-row" onClick={()=>toggle(t.id)}>
      <td><b>{actions[op.kind]||'车辆操作'} {t.plateNo}</b><div className="muted">{op.taskId?'任务 #'+op.taskId:'历史 #'+op.historyId}</div></td>
      <td>—</td><td>—</td><td>{formatBeijingDateTime(t.createdAt,'YYYY-MM-DD HH:mm:ss')}</td><td>{blank(t.cashier)}</td><td>车辆操作</td>

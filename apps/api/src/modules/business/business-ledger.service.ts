@@ -1,6 +1,6 @@
 import {resolveAddressForTenant} from '../../common/address-lookup';
 import {BadRequestException,ForbiddenException,Injectable,NotFoundException} from '@nestjs/common';import {InjectRepository} from '@nestjs/typeorm';import {In,Repository} from 'typeorm';import {BusinessTransaction} from '../../entities/business-transaction.entity';
-import {recordCardProgress} from './record-card-progress';
+import {CardNode,recordCardProgress} from './record-card-progress';
 import {AccessCardIssueEvent} from '../../entities/access-card-issue-event.entity';import {AuthUser} from '../../common/current-user.decorator';import {ResolvedAccess} from '../access/access.service';import {scopeCommunityIds} from '../access/scope.util';
 import {BusinessLog} from '../../entities/business-log.entity';
 import {BusinessServiceType,BusinessTransactionStatus} from '../../common/enums';
@@ -49,6 +49,8 @@ function parkingOperations(parking:Record<string,any>,execution:Record<string,an
 function detailOf(row:any){
  const snapshot=(row.snapshot&&typeof row.snapshot==='object')?row.snapshot as Record<string,any>:{};
  const parking=(snapshot.parking&&typeof snapshot.parking==='object')?snapshot.parking as Record<string,any>:{};
+ const batchId=Number(snapshot.cardIssue?.batchId ?? (row.serviceType==='access_card' && row.targetType==='access_card_batch' ? row.targetId : null));
+ const hasBatch=Number.isSafeInteger(batchId)&&batchId>0;
  const vehicle=(snapshot.vehicle&&typeof snapshot.vehicle==='object')?snapshot.vehicle as Record<string,any>:{};
  const estimate=(snapshot.estimate&&typeof snapshot.estimate==='object')?snapshot.estimate as Record<string,any>:{};
  const systems=objects(parking.systems);
@@ -88,8 +90,8 @@ function detailOf(row:any){
   // 续期场景的原到期日：snapshot.parking.systems[].previousEndDate；多系统时取最早值，完整清单见 extra.parkingSystems
   periodFrom:row.serviceType==='parking_monthly'?(previousEnds.sort()[0]||null):null,
   periodTo:row.serviceType==='parking_monthly'?targetEndDate:null,
-  cardIssue:text(snapshot.cardIssue?.batchId)||text(snapshot.cardIssue?.error)?{
-    batchId:Number.isSafeInteger(Number(snapshot.cardIssue?.batchId))&&Number(snapshot.cardIssue?.batchId)>0?Number(snapshot.cardIssue?.batchId):null,
+  cardIssue:hasBatch||text(snapshot.cardIssue?.error)?{
+    batchId:hasBatch?batchId:null,
     quantity:Number(snapshot.cardIssue?.quantity)||null,
     error:text(snapshot.cardIssue?.error),
     events:[] as Array<Record<string,unknown>>,
@@ -173,8 +175,10 @@ export class BusinessLedgerService{
   if(q.serviceType)base.andWhere('t.service_type=:service',{service:q.serviceType});if(q.status)base.andWhere('t.status=:status',{status:q.status});if(q.kind==='free')base.andWhere('t.amount_cents=0');
   const collectionDay=collectionDaySql('t');
   if(q.from)base.andWhere(`${collectionDay} >= :from`,{from:q.from});if(q.to)base.andWhere(`${collectionDay} <= :to`,{to:q.to});
+  let addressHouseIds: number[] | undefined;
   if(q.q?.trim()){
    const match=q.invoice&&/^\d{20}$/.test(q.q.trim())?null:await resolveAddressForTenant(this.repo.manager.connection,user.tenantId!,q.q);
+   if(match) addressHouseIds=match.allHouseIds;
    if(match)base.andWhere(match.allHouseIds.length?'t.house_id IN (:...addressHouseIds)':'1=0',{addressHouseIds:match.allHouseIds});
    else {
     const key=q.includeOperations===1&&plateSearchKey(q.q);
@@ -191,16 +195,16 @@ export class BusinessLedgerService{
   const paid="COALESCE(SUM(CASE WHEN t.status='paid' THEN t.amount_cents::bigint ELSE 0 END),0)",refunded="COALESCE(SUM(CASE WHEN t.status='refunded' THEN ABS(t.amount_cents::bigint) ELSE 0 END),0)";
   const totals=await base.clone().select('COUNT(*)','total').addSelect(paid,'paidCents').addSelect(refunded,'refundedCents').addSelect(`(${paid})-(${refunded})`,'netCents').addSelect("COALESCE(SUM(CASE WHEN t.status='paid' AND t.amount_cents=0 THEN 1 ELSE 0 END),0)",'freeCount').addSelect("COALESCE(SUM(CASE WHEN t.status='paid' THEN 1 ELSE 0 END),0)",'paidCount').addSelect("COALESCE(SUM(CASE WHEN t.external_sync_status='synced' THEN 1 ELSE 0 END),0)",'syncedCount').getRawOne<Record<string,string>>();
   const safe=(v:unknown)=>{const n=Number(v??0);if(!Number.isSafeInteger(n))throw new BadRequestException('汇总超出安全范围，请缩小筛选');return n};let total=safe(totals?.total),page=Math.min(requested,Math.max(1,Math.ceil(total/pageSize)));
-  const detailQuery=base.clone().select(['t.id AS id','t.txn_no AS "txnNo"','t.service_type AS "serviceType"','t.status AS status','t.amount_cents AS "amountCents"','t.payment_method AS "paymentMethod"','t.external_sync_status AS "externalSyncStatus"','t.created_at AS "createdAt"','t.community_id AS "communityId"','t.house_id AS "houseId"','t.quantity AS quantity','t.snapshot AS snapshot','t.start_date::text AS "startDate"','t.end_date::text AS "endDate"','u.name AS cashier',`${address} AS address`,`${plate} AS "plateNo"`,`${collectionDay} AS "collectionDate"`]);
+  const detailQuery=base.clone().select(['t.id AS id','t.txn_no AS "txnNo"','t.service_type AS "serviceType"','t.status AS status','t.amount_cents AS "amountCents"','t.payment_method AS "paymentMethod"','t.external_sync_status AS "externalSyncStatus"','t.created_at AS "createdAt"','t.community_id AS "communityId"','t.house_id AS "houseId"','t.target_type AS "targetType"','t.target_id AS "targetId"','t.quantity AS quantity','t.snapshot AS snapshot','t.start_date::text AS "startDate"','t.end_date::text AS "endDate"','u.name AS cashier',`${address} AS address`,`${plate} AS "plateNo"`,`${collectionDay} AS "collectionDate"`]);
   if(q.invoice)detailQuery.addSelect('inv.state','invoiceState').addSelect('inv.invoice_no','invoiceNumber')
     .addSelect('ip.prepared_at','invoicePreviewAt').addSelect('ip.failed_at','invoicePreviewFailedAt')
     .addSelect('inv.submit_started_at','invoiceSubmitAt').addSelect('inv.submit_finished_at','invoiceResultAt')
     .addSelect('inv.submit_outcome','invoiceOutcome').addSelect("CASE WHEN inv.state='issued' THEN inv.updated_at END",'invoiceVerifiedAt');
   let timeline:Awaited<ReturnType<typeof parkingTimelinePage>>|undefined;
-  if(q.includeOperations===1 && q.invoice!=='issued' && !q.kind && !q.status && (!q.serviceType||q.serviceType==='parking_monthly')){
+  if(q.includeOperations===1 && q.invoice!=='issued' && !q.kind && !q.status && (!q.serviceType||q.serviceType==='parking_monthly'||q.serviceType==='access_card')){
     const paymentKeys=base.clone().select(['t.id AS id','t.created_at AS at',`${collectionDay} AS day`]);
     timeline=await parkingTimelinePage((sql,params)=>this.repo.manager.connection.query(sql,params),paymentKeys.getQueryAndParameters(),
-      user.tenantId,q.communityId?[q.communityId]:scope,q,requested,pageSize);
+      user.tenantId,q.communityId?[q.communityId]:scope,q,requested,pageSize,addressHouseIds);
     total=timeline.total;page=Math.min(requested,Math.max(1,Math.ceil(total/pageSize)));
     const ids=timeline.entries.filter(e=>!e.event).map(e=>e.id);
     detailQuery.andWhere(ids.length?'t.id IN (:...pageIds)':'1=0',{pageIds:ids});
@@ -211,7 +215,7 @@ export class BusinessLedgerService{
    reversedByTxnNo:text(r.snapshot?.reversedByTxnNo),
    reversal:object(r.snapshot?.reversal).originalTxnNo ? r.snapshot.reversal : null,
   }));
-  if(timeline && payments.length){
+  if(timeline && payments.some(p=>p.serviceType==='parking_monthly')){
    const tasks=await this.repo.manager.connection.query(`SELECT t.txn_no AS txn,o.id AS "taskId",o.kind,o.database,o.status,
     o.completed_at AS "completedAt",o.result->>'deviceVerification' AS "deviceVerification",o.result->'retryChannels' AS "retryChannels"
     FROM business_transactions t JOIN parking_operations o ON t.tenant_id=o.tenant_id AND
@@ -220,19 +224,31 @@ export class BusinessLedgerService{
    for(const payment of payments)Object.assign(payment.detail,{tasks:tasks.filter((task:any)=>task.txn===payment.txnNo)});
   }
   // 门禁卡收费单：把真实发卡批次的节点时间线带出来，办理记录详情才能看到每一步时间与成败。
-  const cardBatchIds=[...new Set(payments.map(p=>Number((p.detail as any)?.cardIssue?.batchId)).filter(id=>Number.isSafeInteger(id)&&id>0))];
+  const standalone = (timeline?.entries ?? []).filter(e => e.event?.kind === 'standalone_card').map(e => {
+    const batch = e.event!;
+    return { id: Number(e.id), standaloneCard: true, serviceType: 'access_card', status: batch.status,
+      txnNo: '#' + batch.batchId, address: batch.address, cashier: batch.operator, createdAt: e.at,
+      canReverse: false, detail: { cardIssue: { batchId: Number(batch.batchId), quantity: batch.quantity, events: [] } } };
+  });
+  const records = [...payments, ...standalone];
+  const cardBatchIds=[...new Set(records.map(p=>Number((p.detail as any)?.cardIssue?.batchId)).filter(id=>Number.isSafeInteger(id)&&id>0))];
   if(cardBatchIds.length){
    const events=await this.repo.manager.getRepository(AccessCardIssueEvent).find({where:{tenantId:user.tenantId!,batchId:In(cardBatchIds)},order:{createdAt:'ASC',id:'ASC'}});
    const cardProgress=await recordCardProgress(this.repo.manager.connection,user.tenantId!,cardBatchIds,events);
-   for(const payment of payments){
+   for(const payment of records){
     const detail=payment.detail as any,batchId=Number(detail?.cardIssue?.batchId);
     if(!detail?.cardIssue||!batchId)continue;
     Object.assign(detail.cardIssue,cardProgress.get(batchId));
+    if ('standaloneCard' in payment && !detail.cardIssue.events.some((e:CardNode)=>e.step==='created')) {
+      detail.cardIssue.events.push({at:payment.createdAt,step:'created',status:'succeeded',
+        message:'批次建立时间',station:null,sequence:null,buildings:[]});
+      detail.cardIssue.events.sort((a:CardNode,b:CardNode)=>new Date(b.at).getTime()-new Date(a.at).getTime());
+    }
    }
   }
-  const indexed=new Map(payments.map(row=>[Number(row.id),row]));
-  const entries=timeline?timeline.entries.map(e=>e.event?{id:e.id,serviceType:'parking_operation',operation:e.event,createdAt:e.at,
-    plateNo:e.event.plate||e.event.newPlate,cashier:e.event.operator,canReverse:false}:indexed.get(e.id)).filter(Boolean):payments;
+  const indexed=new Map(records.map(row=>[Number(row.id),row]));
+  const entries=timeline?timeline.entries.map(e=>e.event && e.event.kind!=='standalone_card'?{id:e.id,serviceType:'parking_operation',operation:e.event,createdAt:e.at,
+    plateNo:e.event.plate||e.event.newPlate,cashier:e.event.operator,canReverse:false}:indexed.get(Number(e.id))).filter(Boolean):payments;
   return{rows:entries,total,page,pageSize,summary:{paidCents:safe(totals?.paidCents),refundedCents:safe(totals?.refundedCents),netCents:safe(totals?.netCents),freeCount:safe(totals?.freeCount),syncedCount:safe(totals?.syncedCount),paidCount:safe(totals?.paidCount),byService}};
  }
 }

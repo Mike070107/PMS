@@ -2,7 +2,7 @@ import 'reflect-metadata';import assert from 'node:assert/strict';import test fr
 test('ledger uses SQL scope, whole-filter aggregates, stable 20/50/100 paging and Beijing collection dates',async()=>{
  const db=new PGlite(),ds=new DataSource({type:'postgres',entities:[BusinessTransaction]});await(ds as any).buildMetadatas();const real=ds.getRepository(BusinessTransaction),sqls:string[]=[];
  const wrap=(qb:any)=>{const clone=qb.clone.bind(qb);qb.clone=()=>wrap(clone());qb.getRawMany=async()=>{const[sql,params]=qb.getQueryAndParameters();sqls.push(sql);return(await db.query(sql,params)).rows};qb.getRawOne=async()=>(await qb.getRawMany())[0];return qb};const repo:any={manager:{connection:{query:async(sql:string,params:any[])=> (await db.query(sql,params)).rows}},createQueryBuilder:(alias:string)=>wrap(real.createQueryBuilder(alias))};
- try{await db.exec(`CREATE TABLE business_transactions(id int PRIMARY KEY,tenant_id int,community_id int,house_id int,created_by int,txn_no text,service_type text,status text,amount_cents int,payment_method text,external_sync_status text,created_at timestamptz,snapshot jsonb,quantity int,start_date date,end_date date);
+ try{await db.exec(`CREATE TABLE business_transactions(id int PRIMARY KEY,tenant_id int,community_id int,house_id int,created_by int,txn_no text,service_type text,status text,amount_cents int,payment_method text,external_sync_status text,created_at timestamptz,snapshot jsonb,quantity int,start_date date,end_date date,target_type text,target_id int);
  CREATE TABLE houses(id int,tenant_id int,building_id int,room_no text,shop_name text);CREATE TABLE buildings(id int,tenant_id int,community_id int,lane text,building_no text,road_name text);CREATE TABLE communities(id int,tenant_id int,name text);CREATE TABLE users(id int,tenant_id int,name text);INSERT INTO users VALUES(7,1,'Tester');
  INSERT INTO communities VALUES(10,1,'枫桦景苑二期');INSERT INTO buildings VALUES(8,1,10,'228','6','合成路');INSERT INTO houses VALUES(9,1,8,'502',NULL);
  INSERT INTO business_transactions SELECT n,1,10,NULL,7,'T'||n,'mis_property','paid',100,'cash','mis_queued','2026-11-06T01:00:00+08'::timestamptz,jsonb_build_object('house',jsonb_build_object('address',CASE WHEN n=1 THEN 'needle% road' ELSE '合成小区' END)),1 FROM generate_series(1,26)n;
@@ -81,7 +81,7 @@ test('ledger uses SQL scope, whole-filter aggregates, stable 20/50/100 paging an
   INSERT INTO access_card_issue_batches VALUES(501,1,'phase2',NULL,'[]');
   INSERT INTO access_card_issue_items VALUES(1,1,501,1,NULL,'2026-11-06T09:06:00+08',NULL,'[]'),(2,1,501,2,NULL,NULL,NULL,'[]');
   INSERT INTO local_integrations VALUES(1,'local-test','二号收银电脑');
-  INSERT INTO local_integration_tasks VALUES(1,2,'local-test','succeeded','2026-11-06T09:04:00+08','card.write');
+  INSERT INTO local_integration_tasks VALUES(1,2,'local-test','succeeded','2026-11-06T09:04:00+08','card.write'),(1,2,'local-test','succeeded','2026-11-06T09:03:01+08','card.inspect');
   CREATE TABLE access_card_issue_events(id int, tenant_id int, batch_id int, item_id int, step text, status text, message text, detail jsonb, created_at timestamptz);
   INSERT INTO access_card_issue_events VALUES
    (1,1,501,NULL,'created','succeeded','已创建发卡任务：2 张','{}','2026-11-06T09:00:00+08'),
@@ -97,11 +97,35 @@ test('ledger uses SQL scope, whole-filter aggregates, stable 20/50/100 paging an
  const cardRow:any=(await service.list({...q,serviceType:'access_card'},user,access)).rows[0];
  assert.equal(cardRow.detail.cardIssue.batchId,501);
  assert.equal(cardRow.detail.cardIssue.quantity,2);
- assert.deepEqual(cardRow.detail.cardIssue.events.map((event:any)=>event.step),['access_grant','legacy_sync','card_write','card_write','created']);
+ assert.deepEqual(cardRow.detail.cardIssue.events.map((event:any)=>event.step),['access_grant','access_db','legacy_sync','card_write','card_write','card_inspect','created']);
  assert.equal(cardRow.detail.cardIssue.events[0].status,'waiting');
  assert.match(String(cardRow.detail.cardIssue.events[0].message),/每小时自动重试/);
- assert.equal(cardRow.detail.cardIssue.events[2].station,'一号收银电脑');assert.equal(cardRow.detail.cardIssue.events[3].station,'二号收银电脑');
+ assert.equal(cardRow.detail.cardIssue.events[3].station,'一号收银电脑');assert.equal(cardRow.detail.cardIssue.events[4].station,'二号收银电脑');
  assert.deepEqual(cardRow.detail.cardIssue.events[0].buildings.map((b:any)=>[b.name,b.status,b.databaseWritten]),[['18','controller_uploaded',false],['19','controller_failed',true]]);
+ await db.exec(`ALTER TABLE access_card_issue_batches ADD COLUMN created_at timestamptz, ADD COLUMN created_by int, ADD COLUMN house_id int, ADD COLUMN community_id int, ADD COLUMN address_snapshot text, ADD COLUMN legacy_room_key text, ADD COLUMN quantity int, ADD COLUMN status text;
+
+ ALTER TABLE access_card_issue_items ADD COLUMN ic_card_no text;
+ UPDATE access_card_issue_batches SET created_at='2026-11-06T08:00:00+08',quantity=1,community_id=10,status='processing';
+ INSERT INTO access_card_issue_batches(id,tenant_id,community_id,house_id,created_by,created_at,address_snapshot,legacy_room_key,quantity,status,target_building_ids) VALUES
+ (502,1,10,9,7,'2026-11-06T10:00:00+08','228/26/1103','228/26/1103',1,'processing','[]'),
+ (503,1,20,9,7,'2026-11-06T10:00:00+08','其他小区','',1,'processing','[]'),
+ (504,2,10,9,7,'2026-11-06T10:00:00+08','其他租户','',1,'processing','[]');
+ INSERT INTO access_card_issue_events VALUES (4,1,502,NULL,'created','succeeded','独立发卡','{}','2026-11-06T10:00:00+08');
+ INSERT INTO access_card_issue_items(id,tenant_id,batch_id,sequence,ic_card_no) VALUES(3,1,502,1,'7070EE94');`);
+ const standaloneQuery = {...q,serviceType:'access_card',includeOperations:1};
+ const withStandalone = await service.list(standaloneQuery,user,access);
+ assert.equal(withStandalone.total,2,'同一收费批次只显示一次，单独发卡也能查到');
+ const standalone:any=withStandalone.rows[0];
+ assert.equal(standalone.standaloneCard,true);
+ assert.equal(standalone.detail.cardIssue.batchId,502);
+ assert.equal(standalone.detail.cardIssue.events[0].status,'succeeded');
+ assert.equal(withStandalone.summary.paidCount,1);
+ await db.exec("UPDATE business_transactions SET target_type='access_card_batch',target_id=501,snapshot='{}' WHERE id=300");
+ const linked=await service.list(standaloneQuery,user,access);
+ assert.equal(linked.total,2);
+ assert.equal((linked.rows.find((r:any)=>r.id===300) as any).detail.cardIssue.batchId,501);
+ assert.equal((await service.list({...standaloneQuery,q:'7070EE94'},user,access)).total,1);
+ assert.equal((await service.list({...standaloneQuery,q:'228/26/1103'},user,access)).total,1);
  // Persist the locked reversal with the real ledger SQL and verify net totals after re-reading.
  await db.exec('CREATE TABLE reversal_test_audit (original_id int, reversal_no text, reason text)');
  let auditFails=true;

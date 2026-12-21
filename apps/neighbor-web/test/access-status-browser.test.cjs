@@ -627,3 +627,15 @@ test('formal issuance selects explicit standard resource, retains choice on fail
   }, '?standard-route');
 });
 
+
+test('实卡写完仍轮询，读取故障后继续到捷顺登记和楼栋回执完成', {timeout:90000}, async () => {
+  await withPage(async ({js,click,clickText,waitFor})=>{
+    await pickHouse({click,clickText,waitFor});
+    await waitFor("document.querySelector('[aria-label=写卡工作站]')?.options.length === 4",'选择工作站');
+    await js("(()=>{const e=document.querySelector('[aria-label=写卡工作站]');e.value='local-fixture|profile.b';e.dispatchEvent(new Event('change',{bubbles:true}));window.__createMode='stages';})()");
+    await clickText('button','开始发卡');
+    await waitFor("document.body.textContent.includes('发卡已完成') && window.__batchReads===3",'取得全部回执',20000);
+    await pause(3300);
+    assert.equal(await js('window.__batchReads'),3);
+  }, '?standard-route');
+});

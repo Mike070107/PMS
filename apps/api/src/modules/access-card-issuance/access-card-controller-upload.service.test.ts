@@ -4,7 +4,7 @@ import { AccessCardIssuanceService, sanitizeParkingMovementRows } from './access
 
 const user = { id: 7, tenantId: 3 } as never;
 
-test('二期发卡已入门禁库但设备离线时停止自动重试，保留已成功的其他楼栋', async () => {
+test('二期发卡已入门禁库但设备离线时等待一小时后重试，保留已成功的其他楼栋', async () => {
   const service = Object.create(AccessCardIssuanceService.prototype) as AccessCardIssuanceService;
   const batch = { id: 10, projectPhase: 'phase2', targetBuildingIds: [11, 26] };
   const item = { id: 1, batch, leaseAgentKey: 'gateway', cardStatus: 'card_completed', legacyHouseSequence: 5,
@@ -19,7 +19,7 @@ test('二期发卡已入门禁库但设备离线时停止自动重试，保留�
   ] };
   await service.reportAgentTask('gateway', 'test', report);
   assert.equal(item.accessStatus, 'needs_operator');
-  assert.match(item.lastErrorMessage ?? '', /设备离线，已添加到二期门禁系统，请人工下发权限/);
+  assert.match(item.lastErrorMessage ?? '', /门禁主板离线.*现场检查主板.*一小时后重试/);
   assert.ok(item.controllerResults.some(result => result.buildingId === 26 && result.status === 'controller_uploaded'));
   item.leaseAgentKey = 'gateway';
   batch.projectPhase = 'phase1';

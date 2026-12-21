@@ -300,8 +300,18 @@ export const accessCardIssuance = {
     w.__calls.push({ url: '/access-card-issuance/batches', method: 'POST', data });
     if (w.__createMode === 'error') throw Error('合成网络失败');
     if (w.__createMode === 'wait') await new Promise(resolve => { w.__createRelease = resolve; });
+    if(w.__createMode === 'stages') {
+      w.__batchReads = 0;
+      return w.__syntheticBatch = {id:905, quantity:1, projectPhase:'phase2', status:'processing', deliverable:false,
+        items:[{id:1,sequence:1,icCardNo:'7070EE94',cardStatus:'card_completed',legacySyncStatus:'pending',accessStatus:'pending'}]};
+    }
     return w.__syntheticBatch = { id: 901, quantity: data.quantity, status: 'needs_operator', currentSequence: 1, items: [{ id: 1901, sequence: 1, cardStatus: 'writing', accessStatus: 'pending', legacySyncStatus: 'pending', icCardNo: '01AB23CD', lastErrorRef: 'STD_CARD', lastErrorMessage: '合成实卡结果未知，禁止重新写卡' }] };
   },
-  batch: async () => { if (!w.__standardRoutes) throw Error('合成夹具不执行真实发卡'); return w.__syntheticBatch; },
+  batch: async () => { if (!w.__standardRoutes) throw Error('合成夹具不执行真实发卡'); if(w.__createMode === 'stages') {
+    w.__batchReads++;
+    if (w.__batchReads===1) throw Error('合成读回超时');
+    const complete=w.__batchReads>=3, batch=w.__syntheticBatch;
+    return {...batch, deliverable:complete, status:complete?'completed':'needs_operator',items:batch.items.map((i:any)=>({...i,legacySyncStatus:'synced',accessStatus:complete?'controller_uploaded':'needs_operator'}))};
+  } return w.__syntheticBatch; },
   retryAccessUpload: () => { throw Error('合成夹具不执行真实发卡'); },
 };

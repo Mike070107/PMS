@@ -457,9 +457,9 @@ function PendingQueues() {
               <div className="pm" style={{ flex: '1 1 240px', minWidth: 0, overflowWrap: 'anywhere' }}>
                 <b>{issue.roomLabel} · 第 {issue.sequence} 张 <span className={`tag ${access.tone}`}>{access.text}</span></b>
                 <div className="pending-next">下一步 · {issue.offlineBuildings.length
-                  ? `门禁主板离线（${issue.offlineBuildings.join('、')} 号楼），系统每小时自动重试下发，无需重复写卡`
+                  ? `门禁主板离线（${issue.offlineBuildings.join('、')} 号楼），${issue.nextRetryAt ? '请现场检查主板，系统将按下列时间重试' : issue.accessStatus==='pending' ? '下发已重新排队，等待助手回执' : '请在原批次核对处理进度'}`
                   : issue.legacySyncStatus==='conflict'?'请核对捷顺中的 IC 卡号和房号，进入原批次后点「仅继续捷顺归档」':issue.legacySyncStatus==='waiting_retry'?'捷顺归档已排队，请在原批次核对归档回执':'核对失败原因，在发卡页只重试未完成步骤'}</div>
-                <small>IC {issue.icCardNo || '—'}{issue.wgCardNo ? ` · WG ${issue.wgCardNo}` : ''} · 捷顺 {legacy.text} · 尝试 {issue.attempts} 次{issue.lastAutoRetryAt ? ` · 上次自动重试 ${formatBeijingDateTime(issue.lastAutoRetryAt, 'MM-DD HH:mm')}` : ''}{issue.nextRetryAt ? ` · 下次自动重试 ${formatBeijingDateTime(issue.nextRetryAt, 'MM-DD HH:mm')}` : ''}</small>
+                <small>IC {issue.icCardNo || '—'}{issue.wgCardNo ? ` · WG ${issue.wgCardNo}` : ''} · 捷顺 {legacy.text} · 尝试 {issue.attempts} 次{issue.lastAutoRetryAt ? ` · 上次自动重试 ${formatBeijingDateTime(issue.lastAutoRetryAt, 'MM-DD HH:mm')}` : ''}{issue.nextRetryAt ? ` · 下次自动重试 ${formatBeijingDateTime(issue.nextRetryAt, 'MM-DD HH:mm:ss')}` : ''}</small>
                 {issue.lastError ? <small style={{ color: 'var(--dang)' }}>{issue.lastError}</small> : null}
               </div>
               <button className="btn sm" style={{ marginLeft: 'auto' }} onClick={() => nav('/access-cards?batchId='+issue.batchId)}>处理原发卡批次</button>
