@@ -17,6 +17,7 @@ interface Props {
   asTags?: boolean;
   disabled?: boolean;
   /** Allows a containing form to wait for uploads and explicitly resolve failed files. */
+  onPreviewMedia?: (url: string) => void;
   onStatusChange?: (status: PhotoUploadStatus) => void;
 }
 
@@ -33,7 +34,7 @@ function filesFrom(dt: DataTransfer | null, accept: string): File[] {
 const isTextTarget = (el: Element | null) => !!el && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || (el as HTMLElement).isContentEditable);
 interface FailedUpload { file: File; message: string }
 
-export default function PhotoField({ value, onChange, max = 6, size = 104, accept = 'image/*', asTags = false, disabled = false, onStatusChange }: Props) {
+export default function PhotoField({ value, onChange, max = 6, size = 104, accept = 'image/*', asTags = false, disabled = false, onStatusChange, onPreviewMedia }: Props) {
   const repairMedia = accept.includes('video/');
   const id = useId();
   const [preview, setPreview] = useState<number | null>(null);
@@ -132,7 +133,7 @@ export default function PhotoField({ value, onChange, max = 6, size = 104, accep
         </span>
       ) : (
         <div key={`${url}-${index}`} className="photo-item" style={{ width: size, height: size }}>
-          {repairMedia ? <WorkOrderMedia urls={[url]}/> : <button type="button" className="photo-preview-trigger" aria-label={`预览照片 ${index + 1}`} onClick={() => setPreview(index)}><img src={url} alt={`报修照片 ${index + 1}`} /></button>}
+          {repairMedia ? <WorkOrderMedia urls={[url]} onPreview={onPreviewMedia}/> : <button type="button" className="photo-preview-trigger" aria-label={`预览照片 ${index + 1}`} onClick={() => setPreview(index)}><img src={url} alt={`报修照片 ${index + 1}`} /></button>}
           {disabled ? null : <button type="button" className="btn sm" title="移除" aria-label={`移除附件 ${index + 1}`} onClick={() => onChange(value.filter((_, i) => i !== index))}>✕</button>}
         </div>
       ))}

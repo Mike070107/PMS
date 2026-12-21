@@ -11,6 +11,7 @@ import {
 } from '../../utils/address-detect';
 import {
   AuditStatus,
+  classifyRepairType,
   DEFAULT_CONTENT_SUGGESTIONS,
   DEFAULT_LOCATION_SUGGESTIONS,
   REPAIR_TYPE_OPTIONS,
@@ -167,11 +168,20 @@ interface PageData {
   uploading: boolean;
   mediaPosters: Record<string, string>;
   submitting: boolean;
+  showSuggestions: boolean;
+  panelMode: string;
+  reviewRows: {label: string; value: string}[];
+  typeHints: string[];
   errors: { place: string; type: string; content: string; phone: string };
 }
 
 Page<PageData, WechatMiniprogram.IAnyObject>({
   data: {
+    panelMode: '',
+    showSuggestions: false,
+    reviewRows: [] as {label: string; value: string}[],
+    typeHints: [] as string[],
+
     token: '',
     booting: false,
     mode: 'self',
@@ -302,6 +312,7 @@ Page<PageData, WechatMiniprogram.IAnyObject>({
         typeOptions: types.map((item) => ({ value: item.repairType, label: item.label })),
         typeLabels: types.map((item) => item.label),
       });
+      this.suggestType(this.data.content);
     } catch {
       // 拉不到就用内置类型，别挡住报修
     }
@@ -499,11 +510,24 @@ Page<PageData, WechatMiniprogram.IAnyObject>({
 
   onPickContentTag(e: WechatMiniprogram.BaseEvent) {
     this.setData({ content: String(e.currentTarget.dataset.text || ''), 'errors.content': '' });
+    this.scheduleDetect(this.data.content);
   },
 
   // ---------------- 类型与描述 ----------------
 
+  manualType: false,
+  suggestType(content: string) {
+    if (this.manualType) return;
+    const hit = classifyRepairType(content, this.types);
+    if (!hit) {
+      this.setData({ typeIndex: -1 });
+      return;
+    }
+    const index = this.types.findIndex((item: PublicRepairType) => item.repairType === hit.repairType);
+    if (index >= 0) this.setData({ typeIndex: index, 'errors.type': '' });
+  },
   onPickType(e: WechatMiniprogram.PickerChange) {
+    this.manualType = true;
     const index = Number(e.detail.value);
     this.setData({ typeIndex: index, 'errors.type': '' });
     this.refreshContentSuggestions(index);
@@ -536,6 +560,7 @@ Page<PageData, WechatMiniprogram.IAnyObject>({
     // 紧急判定挂在这里：描述框、猜你想输、语音、随手拍转过来的话，
     // 每一处改内容都会走到这一句，新增入口只要调 scheduleDetect 就自动跟上
     this.refreshUrgency(content);
+    this.suggestType(content);
     if (!shouldDetectAddress(content)) {
       if (this.data.detected && !this.data.detected.matched) this.setData({ detected: null });
       return;
@@ -707,8 +732,32 @@ Page<PageData, WechatMiniprogram.IAnyObject>({
 
   // ---------------- 提交 ----------------
 
-  async onSubmit() {
-    if (this.data.uploading || this.data.submitting) return;
+  toggleSuggestions() { this.setData({ showSuggestions: !this.data.showSuggestions }); },
+  openTypes() {
+    this.setData({
+      panelMode: 'type',
+      typeHints: this.types.map((t: PublicRepairType) => (t.configuredKeywords?.length ? t.configuredKeywords : t.keywords || []).slice(0, 4).join('、')),
+    });
+  },
+  pickFromPanel(e: WechatMiniprogram.CustomEvent<{value: number}>) {
+    if (!this.data.typeLabels[e.detail.value]) return;
+    this.onPickType({detail: {value: String(e.detail.value)}} as WechatMiniprogram.PickerChange);
+    this.closePanel();
+  },
+  restoreType() {
+    this.manualType = false;
+    this.setData({typeIndex: -1});
+    this.suggestType(this.data.content);
+    this.closePanel();
+  },
+  closePanel() {
+    if (this.data.panelMode) this.setData({ panelMode: '' });
+  },
+  onReview() { return this.submitRepair(false); },
+  onSubmit() { return this.submitRepair(true); },
+
+  async submitRepair(confirmed: boolean) {
+    if (this.data.submitting || this.data.uploading) return;
     const { mode, scope, communityId, typeIndex, roomNo, content, contactPhone, detected } = this.data;
     // 家里的问题不给房号就必须留电话，否则维修工既不知道去哪、也联系不上人。
     // 公共区域本来就没有房号，再要求留电话就是无谓的拦路。
@@ -727,7 +776,12 @@ Page<PageData, WechatMiniprogram.IAnyObject>({
           : '请填写正确的手机号',
     };
     this.setData({ errors });
-    if (errors.place || errors.type || errors.content || errors.phone) return;
+    if (errors.place || errors.type || errors.content || errors.phone) {
+      this.closePanel();
+      const first = errors.place ? 'place' : errors.content ? 'content' : errors.type ? 'type' : 'phone';
+      wx.pageScrollTo({ selector: '#intake-' + first, duration: 180, offsetTop: -90 });
+      return;
+    }
 
     // 描述里识别到了地址就按识别结果提交（id 和文案一起换，不能只换显示）；
     // 否则 full 模式带地址簿选的 id，self 模式按范围摘 id（公区不挂房号）
@@ -756,6 +810,21 @@ Page<PageData, WechatMiniprogram.IAnyObject>({
           .filter(Boolean)
           .join(' ');
 
+    const reviewRows = [
+      {label: '报修位置', value: addressText},
+      {label: '问题描述', value: stripAddress(content, detected?.matched ? detected.matchedRaw || detected.matchedText : undefined)},
+      {label: '报修类型', value: this.data.typeOptions[typeIndex].label},
+      {label: '紧急程度', value: this.data.urgent ? '紧急' : '普通'},
+      {label: '联系信息', value: [this.data.contactName, contactPhone].filter(Boolean).join(' · ') || '未填写'},
+      {label: '现场附件', value: String(this.data.attachments.length) + ' 个'},
+    ];
+    // 异步识别可能在核对期间返回。信息变化时更新面板，再由用户确认。
+    if (!confirmed || JSON.stringify(reviewRows) !== JSON.stringify(this.data.reviewRows)) {
+      this.setData({ panelMode: 'review', reviewRows });
+      if (confirmed) wx.showToast({ icon: 'none', title: '识别结果有更新，请重新核对' });
+      return;
+    }
+    this.closePanel();
     // 订阅授权框必须由这次点击同步唤起，放到提交请求之后微信就不认了（见 utils/unread.ts）
     askSubscribeAfterSubmit();
     this.setData({ submitting: true });

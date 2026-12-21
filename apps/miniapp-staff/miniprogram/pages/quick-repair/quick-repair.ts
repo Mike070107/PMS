@@ -51,6 +51,11 @@ interface FoundRow {
 
 Page({
   data: {
+    panelMode: '',
+    wave: [18,32,58,26,54,86,38,68,114,62,88,42,68,34,54,28,16],
+    reviewRows: [] as {label: string; value: string}[],
+    typeHints: [] as string[],
+
     /** 自定义导航按胶囊位置排（右侧留白 / 顶边 / 高度），见 utils/custom-nav.ts */
     nav: { padRight: 0, top: 0, height: 0 },
     content: '',
@@ -127,6 +132,7 @@ Page({
 
   // 退无可退时回 tab 页 + 左边缘右滑返回，见 utils/navigation.ts
   onBack() {
+    if (this.data.panelMode) return this.closePanel();
     goBack();
   },
   ...swipeBackHandlers(),
@@ -450,7 +456,14 @@ Page({
 
   // ---------------- 提交 ----------------
 
-  async onSubmit() {
+  closePanel() {
+    if (this.data.panelMode) this.setData({ panelMode: '' });
+  },
+  onReview() { return this.submitRepair(false); },
+  onSubmit() { return this.submitRepair(true); },
+
+  async submitRepair(confirmed: boolean) {
+    if (this.data.submitting || this.data.uploading) return;
     const content = this.data.content.trim();
     if (content.length < 5) {
       return this.setData({ errorMsg: '按住说一句话，或直接打字（至少 5 个字）' });
@@ -465,6 +478,21 @@ Page({
       return this.setData({ errorMsg: '地址已识别，请补充具体故障' });
     }
 
+    const reviewRows = [
+      {label: '报修位置', value: composeDetectedAddress(detected, this.data.specificLocation)},
+      {label: '问题描述', value: this.data.description},
+      {label: '报修类型', value: this.data.typeLabel || '提交时自动识别'},
+      {label: '紧急程度', value: this.data.urgent ? '紧急' : '普通'},
+      {label: '联系信息', value: [this.data.contactName, this.data.contactPhone].filter(Boolean).join(' · ') || '未填写'},
+      {label: '现场附件', value: String(this.data.attachments.length) + ' 个'},
+    ];
+    // 异步识别可能在核对期间返回。信息变化时更新面板，再由用户确认。
+    if (!confirmed || JSON.stringify(reviewRows) !== JSON.stringify(this.data.reviewRows)) {
+      this.setData({ panelMode: 'review', reviewRows });
+      if (confirmed) wx.showToast({ icon: 'none', title: '识别结果有更新，请重新核对' });
+      return;
+    }
+    this.closePanel();
     this.setData({ submitting: true, errorMsg: '' });
     try {
       await repairs.create({

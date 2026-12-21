@@ -83,3 +83,43 @@ page { background: #f1f6fb; }
 .repair-nav__side { display: flex; justify-content: flex-end; }
 
 .repair-add-media { display:inline-flex; align-items:center; margin:12rpx 0 0; padding:0 24rpx; min-height:80rpx; font-size:28rpx; white-space:nowrap; }
+
+
+/* 报修登记：地址、故障、核对使用统一的操作层级。 */
+page { background:#f0f4f8; color:#192f49; }
+.intake-label { font-size:30rpx; font-weight:600; line-height:1.6; margin-bottom:12rpx; }
+.intake-kind { margin:28rpx 0; }
+.intake-required { color:#aa3929; font-size:28rpx; }
+.intake-select { display:flex; align-items:center; justify-content:space-between; padding:20rpx 24rpx; margin:0; min-height:104rpx; border-radius:18rpx; background:#f5f8fc; border:2rpx solid #d8e3ef; font-size:32rpx; line-height:1.5; color:#24568a; gap:16rpx; }
+.intake-select::after { border:0; }
+.intake-name { flex:1; min-width:0; word-break:break-all; font-size:34rpx; font-weight:600; text-align:left; }
+.intake-selected { background:#e7f7f2; color:#086454; border-color:#b4e5d8; }
+.intake-num,.section-head__num { display:inline-flex; flex:none; align-items:center; justify-content:center; background:#edf3fb; color:#28588b; border-radius:14rpx; min-width:60rpx; height:58rpx; font-size:28rpx; font-weight:700; }
+.intake-tabs { display:flex; padding:8rpx; border-radius:22rpx; background:#e1eaf3; margin:0 0 24rpx; gap:8rpx; }
+.intake-tabs button,.intake-tabs view { display:flex; flex:1; min-width:0; align-items:center; justify-content:center; min-height:88rpx; font-size:32rpx; margin:0; padding:0; border-radius:16rpx; color:#425b77; background:transparent; line-height:1.4; }
+.intake-tabs button::after { border:0; }
+.intake-tabs .active { background:white; color:#204e7f; font-weight:600; box-shadow:0 2rpx 8rpx rgba(24,50,78,.1); }
+.intake-invalid { outline:3rpx solid #be392a; outline-offset:5rpx; border-radius:16rpx; }
+.intake-selected-tag { background:#eff6ff; border-color:#759fc9; color:#1e558d; }
+.field-error { margin-top:12rpx; color:#b22f24; font-size:30rpx; line-height:1.55; }
+
+.repair-page,.container { background:#f0f4f8; color:#192f49; }
+.repair-body,.has-submit-bar { padding:24rpx 22rpx calc(202rpx + env(safe-area-inset-bottom)); }
+.form-card,.card.section { background:white; border-radius:28rpx; box-shadow:none; padding:28rpx; margin:0 0 24rpx; }
+.section__head,.section-head,.intake-heading { display:flex; align-items:center; gap:16rpx; flex-wrap:wrap; }
+.section__head,.section-head { margin-bottom:22rpx; }
+.section-head__title,.section__title { color:#193655; font-size:36rpx; font-weight:600; }
+.large-input,.input,.fault-input,textarea { border:2rpx solid #cddae6; color:#1b324c; border-radius:18rpx; background:white; font-size:34rpx; min-height:96rpx; box-sizing:border-box; width:100%; }
+.fault-input,textarea { min-height:174rpx; height:186rpx; padding:20rpx; line-height:1.55; }
+.quick-tag,.tags .tag { min-height:88rpx; display:inline-flex; align-items:center; box-sizing:border-box; padding:12rpx 22rpx; border-radius:16rpx; font-size:30rpx; word-break:break-all; max-width:100%; }
+.quick-tag.intake-selected-tag,.tags .intake-selected-tag,.scope--on { background:#eaf3ff; color:#1b5187; border-color:#83a9cf; }
+.place-row,.detected-location { padding:20rpx; border-radius:20rpx; background:#f5f8fc; border:2rpx solid #d6e1ec; }
+.place-info { min-width:0; word-break:break-all; }
+.intake-toggle { display:flex; align-items:center; justify-content:flex-start; color:#24568a; font-size:30rpx; margin:0; padding:0; min-height:88rpx; background:white; }
+.intake-toggle::after { border:none; }
+.review-button,.submit-bar .btn--primary { background:#24568a; border-radius:20rpx; min-height:100rpx; font-size:36rpx; color:white; }
+.review-bar,.submit-bar { padding:20rpx 26rpx calc(24rpx + env(safe-area-inset-bottom)); background:white; box-shadow:0 -4rpx 18rpx rgba(29,65,102,.06); }
+.repair-nav { background:white; color:#193655; }
+.repair-nav__subtitle,.repair-nav__back,.repair-nav__title,.repair-nav .nav-help { color:#254f7d; }
+.repair-nav .nav-help { border-color:#7598bc; }
+.repair-media-action { margin-top:20rpx; }

@@ -1021,6 +1021,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
         open={repairOpen}
         onClose={() => setRepairOpen(false)}
         initialHouse={house ? {
+          draftHouseId: house.id,
           communityId: house.communityId,
           addressText: `${house.communityName} ${house.lane ? `${house.lane}弄` : ''}${house.buildingNo}号${house.roomNo}室`,
           contactName: house.owner?.name,

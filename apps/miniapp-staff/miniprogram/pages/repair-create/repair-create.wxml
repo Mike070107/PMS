@@ -2,13 +2,13 @@
   <!-- 系统级返回拦截器（2026-09-05）：iOS 右滑 / Android 物理返回 / 代码 navigateBack 都会先关掉
        page-container 而不是退页面。这里不用它做视觉（overlay 关、高度 2px），弹层还是原来的 .sheet；
        只借它把「返回」截下来交给 onOverlayLeave 按层退。一个页面只能有一个 page-container。 -->
-  <page-container show="{{pickerOpen && !overlayPulse}}" overlay="{{false}}" duration="{{0}}" custom-style="height: 2px; background: transparent;" bind:afterleave="onOverlayLeave"></page-container>
+  <page-container show="{{(pickerOpen || !!panelMode) && !overlayPulse}}" overlay="{{false}}" duration="{{0}}" custom-style="height: 2px; background: transparent;" bind:afterleave="onOverlayLeave"></page-container>
   <view class="repair-nav">
     <!-- 标题行和微信胶囊同一条线、右侧按胶囊位置留空；副标题单独一行放胶囊下面（utils/custom-nav.ts） -->
     <view class="repair-nav__safe" style="{{nav.top ? 'height:' + nav.top + 'px' : ''}}"></view>
     <view class="repair-nav__bar" style="padding-right:{{nav.padRight}}px;{{nav.height ? 'min-height:' + nav.height + 'px' : ''}}">
       <view class="repair-nav__back" bindtap="onBack">‹</view>
-      <view class="repair-nav__center"><view class="repair-nav__title">新建报修</view></view>
+      <view class="repair-nav__center"><view class="repair-nav__title">填表报修</view></view>
       <!-- 「?」= 指导层开关，见 utils/guide.ts -->
       <view class="repair-nav__side"><view class="nav-help {{guide ? 'nav-help--on' : ''}}" bindtap="onToggleGuide">?</view></view>
     </view>
@@ -16,21 +16,16 @@
   </view>
 
   <view class="repair-body">
-    <view class="step-progress">
-      <view class="step-progress__item step-progress__item--on"><text>1</text><view>位置</view></view>
-      <view class="step-progress__line"></view>
-      <view class="step-progress__item"><text>2</text><view>故障</view></view>
-      <view class="step-progress__line"></view>
-      <view class="step-progress__item"><text>3</text><view>联系</view></view>
+    <view class="intake-tabs" wx:if="{{hasSpeech}}">
+      <button bindtap="focusSpeech">语音输入</button><view class="active">填表报修</view>
     </view>
-
     <view class="form-card">
       <view class="section-head">
-        <view class="section-head__num">1</view>
-        <view><view class="section-head__title">修哪里</view><view wx:if="{{guide}}" class="section-head__desc">先确认位置，避免维修工跑错</view></view>
+        <view class="section-head__num">01</view>
+        <view><view class="section-head__title">报修位置</view><view wx:if="{{guide}}" class="section-head__desc">先确认位置，避免维修工跑错</view></view>
       </view>
 
-      <view class="form-field">
+      <view id="intake-place" class="form-field {{errors.place ? 'intake-invalid' : ''}}">
         <view class="form-label">报修位置 <text class="required">必填</text></view>
         <block wx:if="{{detected && detected.matched}}">
           <view class="detected-location">
@@ -42,7 +37,7 @@
         </block>
         <block wx:else>
           <place-picker id="placePicker" compact="{{true}}" valueText="{{placeText}}" loading="{{bookLoading}}" bind:picked="onPlacePicked" bind:openchange="onPickerOpenChange" />
-          <view wx:if="{{placeText}}" class="place-success"><text>✓</text> 已找到对应房屋</view>
+          <view wx:if="{{placeText}}" class="place-success"><text>✓</text> 已选择报修位置</view>
           <view class="field-error" wx:if="{{errors.place}}">{{errors.place}}</view>
           <view class="scope-hint" wx:if="{{scopeHint}}">{{scopeHint}}</view>
         </block>
@@ -51,34 +46,37 @@
       <view class="form-field form-field--spot" wx:if="{{detected && detected.matched ? detected.level !== 'house' : showSpot}}">
         <view class="form-label">具体位置</view>
         <input class="large-input" placeholder="例如：大门、4楼电梯口" maxlength="40" value="{{spotText}}" bindinput="onSpotText" />
-        <view class="quick-tags"><text wx:for="{{spotSuggestions}}" wx:key="*this" class="quick-tag" data-text="{{item}}" bindtap="onPickSpot">{{item}}</text></view>
+        <view class="quick-tags"><text wx:for="{{spotSuggestions}}" wx:key="*this" class="quick-tag {{spotText === item ? 'intake-selected-tag' : ''}}" data-text="{{item}}" bindtap="onPickSpot">{{item}}</text></view>
       </view>
     </view>
 
     <view class="form-card">
       <view class="section-head">
-        <view class="section-head__num">2</view>
-        <view><view class="section-head__title">什么问题</view><view wx:if="{{guide}}" class="section-head__desc">可以打字，也可以按住说话</view></view>
+        <view class="section-head__num">02</view>
+        <view><view class="section-head__title">报修问题</view><view wx:if="{{guide}}" class="section-head__desc">可以打字，也可以按住说话</view></view>
       </view>
 
-      <view class="form-field">
+      <view id="intake-content" class="form-field">
         <view class="form-label">故障描述 <text class="required">必填</text></view>
-        <textarea class="fault-input" placeholder="例如：门铃按了以后，楼下单元门打不开" value="{{content}}" bindinput="onContent" />
+        <textarea class="fault-input {{errors.content ? 'intake-invalid' : ''}}" aria-label="故障描述" placeholder="例如：门铃按了以后，楼下单元门打不开" value="{{content}}" bindinput="onContent" />
+        <view class="field-error" wx:if="{{errors.content}}">{{errors.content}}</view>
         <view wx:if="{{recording}}" class="listening">正在听…{{partial ? ' ' + partial : ''}}</view>
         <button wx:if="{{hasSpeech}}" class="speech-button {{recording || pressing ? 'speech-button--on' : ''}}" bindtouchstart="onSpeechStart" bindtouchend="onSpeechEnd" bindtouchcancel="onSpeechEnd" catchtouchmove="onHoldMove">
           <view class="speech-button__mic"></view>
           <view class="speech-button__body"><view class="speech-button__title">{{recording ? '松开结束' : (pressing ? '正在准备…' : '按住说话')}}</view><view wx:if="{{guide}}" class="speech-button__desc">普通话即可，会自动填写</view></view>
         </button>
-        <view class="suggest-title">常见问题，点一下就能填</view>
+      <button class="intake-toggle" bindtap="toggleSuggestions">{{showSuggestions ? '收起常见问题' : '从常见问题中选择'}}</button>
+      <block wx:if="{{showSuggestions}}">
         <view class="quick-tags"><text wx:for="{{contentSuggestions}}" wx:key="*this" class="quick-tag" data-text="{{item}}" bindtap="onPickContentTag">{{item}}</text></view>
-        <view class="field-error" wx:if="{{errors.content}}">{{errors.content}}</view>
+      </block>
+
       </view>
 
-      <view wx:if="{{content || typeIndex >= 0}}" class="form-field type-field">
-        <view class="form-label">报修类型 <text class="required">必填</text></view>
-        <picker mode="selector" range="{{typeLabels}}" value="{{typeIndex}}" bindchange="onPickType">
-          <view class="large-picker {{typeIndex < 0 ? 'large-picker--placeholder' : ''}}">{{typeIndex < 0 ? 'AI未识别，请点这里选择' : typeOptions[typeIndex].label}}</view>
-        </picker>
+<view class="intake-kind {{errors.type ? 'intake-invalid' : ''}}" id="intake-type">
+        <view class="intake-label">报修类型 <text class="intake-required">必填</text></view>
+        <button class="intake-select {{typeIndex >= 0 ? 'intake-selected' : ''}}" bindtap="openTypes" aria-label="调整报修类型">
+          <view class="intake-name">{{typeIndex >= 0 ? typeOptions[typeIndex].label : '请选择报修类型'}}</view><text>调整 ›</text>
+        </button>
         <view class="field-error" wx:if="{{errors.type}}">{{errors.type}}</view>
         <view class="auto-hint" wx:if="{{autoTypeHint}}">{{autoTypeHint}}</view>
       </view>
@@ -91,23 +89,27 @@
         </view>
         <view wx:if="{{urgent && urgentReasonText}}" class="urgency-reason">AI 判断依据：{{urgentReasonText}}</view>
       </view>
+
+      <button class="repair-media-action" disabled="{{uploading || submitting}}" bindtap="onChooseMedia"><view class="repair-media-camera"></view><text>{{uploading ? '处理中…' : '＋ 照片 / 视频'}}</text></button>
+      <media-gallery urls="{{attachments}}" posters="{{mediaPosters}}" editable="{{true}}" disabled="{{uploading || submitting}}" bind:remove="onRemoveMedia"/>
     </view>
 
     <view class="form-card">
       <view class="section-head">
-        <view class="section-head__num">3</view>
-        <view><view class="section-head__title">怎么联系</view><view wx:if="{{guide}}" class="section-head__desc">维修工上门前会先打电话</view></view>
+        <view class="section-head__num">03</view>
+        <view><view class="section-head__title">联系信息</view><view wx:if="{{guide}}" class="section-head__desc">维修工上门前会先打电话</view></view>
       </view>
       <view class="auto-hint auto-hint--block" wx:if="{{autoContactHint}}">{{autoContactHint}}</view>
       <view class="form-field"><view class="form-label">联系人</view><input class="large-input" placeholder="姓名" maxlength="20" value="{{contactName}}" bindinput="onContactName" /></view>
-      <view class="form-field"><view class="form-label">联系电话</view><input class="large-input" type="number" placeholder="请输入手机号码" value="{{contactPhone}}" bindinput="onPhone" /><view class="field-error" wx:if="{{errors.phone}}">{{errors.phone}}</view></view>
+      <view class="form-field"><view class="form-label">联系电话</view><input id="intake-phone" class="large-input {{errors.phone ? 'intake-invalid' : ''}}" aria-label="联系电话" type="number" placeholder="请输入手机号码" value="{{contactPhone}}" bindinput="onPhone" /><view class="field-error" wx:if="{{errors.phone}}">{{errors.phone}}</view></view>
 
-      <button class="repair-media-action" disabled="{{uploading || submitting}}" bindtap="onChooseMedia"><view class="repair-media-camera"></view><text>{{uploading ? '处理中…' : '＋ 照片 / 视频'}}</text></button>
-      <media-gallery urls="{{attachments}}" posters="{{mediaPosters}}" editable="{{true}}" disabled="{{uploading || submitting}}" bind:remove="onRemoveMedia"/>
+
     </view>
   </view>
 </view>
 
 <view class="review-bar">
-  <button class="review-button" loading="{{submitting}}" disabled="{{submitting || uploading}}" bindtap="onReview"><view class="review-button__send"></view><text>下一步：确认信息</text></button>
+  <button class="review-button" loading="{{submitting}}" disabled="{{submitting || uploading}}" bindtap="onReview"><view class="review-button__send"></view><text>核对报修信息</text></button>
 </view>
+
+<repair-panel mode="{{panelMode}}" rows="{{reviewRows}}" labels="{{typeLabels}}" hints="{{typeHints}}" selected="{{typeIndex}}" content="{{content}}" bind:choose="pickFromPanel" bind:restore="restoreType" bind:cancel="closePanel" bind:confirm="onSubmit"/>

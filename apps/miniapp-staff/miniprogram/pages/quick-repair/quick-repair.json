@@ -2,6 +2,7 @@
   "navigationBarTitleText": "语音报修",
   "navigationStyle": "custom",
   "usingComponents": {
-    "media-gallery": "@pms/miniapp-ui/components/media-gallery/index"
+    "media-gallery": "@pms/miniapp-ui/components/media-gallery/index",
+    "repair-panel": "@pms/miniapp-ui/components/repair-panel/index"
   }
 }

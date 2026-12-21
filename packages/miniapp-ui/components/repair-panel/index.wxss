@@ -1,0 +1,14 @@
+.overlay,.mask{position:fixed;inset:0;top:0;bottom:0;left:0;right:0;z-index:2000}
+.mask{background:rgba(16,39,66,.42)}
+.panel{position:fixed;left:0;bottom:0;width:100%;height:82vh;display:flex;flex-direction:column;z-index:2001;background:white;border-radius:36rpx 36rpx 0 0;overflow:hidden;color:#192f49}
+.head,.actions{display:flex;align-items:center;justify-content:space-between;flex:none;gap:20rpx;padding:16rpx 32rpx;font-size:38rpx;font-weight:600;border-bottom:1px solid #dce4ed}
+.body{flex:1;height:0;min-height:0;overscroll-behavior:contain}
+button{margin:0;padding:0;display:flex;justify-content:center;align-items:center;box-sizing:border-box;border-radius:18rpx;background:white;color:#193655;font-size:34rpx;line-height:1.35;min-height:88rpx;font-weight:600}
+button::after{border:none}.close{width:88rpx;font-size:48rpx}
+.row,.option{font-size:34rpx;line-height:1.6;word-break:break-all;padding:24rpx 0;margin:0 32rpx;text-align:left}
+.row{border-bottom:1px solid #e0e7ef;white-space:pre-wrap}
+.option{width:calc(100% - 48rpx);margin:8rpx 24rpx;padding:20rpx 24rpx;justify-content:space-between;border:2rpx solid transparent}
+.chosen{background:#eef6ff;border-color:#9fbeda;color:#1b538b}.mark{font-size:30rpx;color:#066759;flex:none}.grow{flex:1;min-width:0}
+.label{color:#53697f;font-size:30rpx;font-weight:400}.end{height:32rpx}
+.actions{border-top:1px solid #dce4ed;padding-bottom:calc(24rpx + env(safe-area-inset-bottom))}
+.actions button{min-height:96rpx;font-size:36rpx}.back{border:2rpx solid #d1dfec;padding:0 32rpx}.primary{flex:1;background:#24568a;color:white}

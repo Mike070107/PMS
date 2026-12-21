@@ -326,6 +326,7 @@ export default function HouseAddressPicker(props: {
         changeOnSelect
         allowClear
         placeholder={props.placeholder ?? "输入 228/4/201，或点选 小区 → 楼栋 → 室号"}
+        getPopupContainer={trigger => (trigger as HTMLElement).closest<HTMLElement>('.new-order-form') ?? document.body}
         dropdownStyle={{ width: 720, maxWidth: 'calc(100vw - 32px)' }}
         displayRender={() => currentText}
         notFoundContent={props.remoteSearchFeedback ? <span aria-hidden="true" /> : undefined}
