@@ -511,11 +511,10 @@ test('最近30笔默认折叠在发卡历史之后、隐藏记录按普通行展
     await js("document.querySelector('[data-testid=recent-block]').scrollIntoView({ block: 'start' })");
     await pause(200);
     await screenshot('access-recent-expanded-1440.png');
-    // 已隐藏记录按普通行：无「已隐藏」文案/class，状态在用，操作可用，房号去前缀。
+    // 隐藏记录保留源姓名，并沿用普通行样式和操作。
     const hiddenRow = await js("(() => { const row = document.querySelector('[data-card-id=\"3\"]'); return { text: row.textContent, cls: row.className, room: row.children[2].textContent.trim(), status: row.children[9].textContent.trim(), applyDisabled: row.querySelector('[data-testid=apply-btn]').disabled }; })()");
-    assert.equal(hiddenRow.text.includes('已隐藏'), false, '隐藏记录不再显示已隐藏');
     assert.equal(hiddenRow.cls.includes('ac-hidden-row'), false);
-    assert.equal(hiddenRow.room, '228/6/502', '房号去掉已隐藏前缀');
+    assert.equal(hiddenRow.room, '已隐藏228/06/502/3', '最近记录保留捷顺原姓名的前缀、补零和卡片序号');
     assert.equal(hiddenRow.status, '在用');
     assert.equal(hiddenRow.applyDisabled, false, '隐藏记录操作可用');
     // 390 页面不溢出，表格内部可滚动。
@@ -565,9 +564,12 @@ test('发卡历史：personCreatedAt 倒序、全量倒序序号 30..21/20..11�
     // 第 1 页混三种行：130 有 2020 年 .80 刷卡记录；129 行级 fieldsIncomplete=true；128 字段已回传但无记录。
     const historyCells = async (id) => js(`[...document.querySelectorAll('[data-testid=history-block] tbody tr[data-card-id="${id}"] td')].map((td) => ({ text: td.textContent.trim(), title: td.querySelector('[title]')?.getAttribute('title') || '', upgrade: !!td.querySelector('[data-upgrade-hint]') }))`);
     const swipeRow = await historyCells(130);
+    assert.equal(swipeRow[4].text, '7070EE94');
+    assert.equal(swipeRow[2].text, '228/26/1103/10', '房号取捷顺原姓名，表格行号为 30 也应保留 /10');
     assert.ok(swipeRow[7].text.includes('2020-07-29'), '有 .80 刷卡记录应显示最后刷卡时间：' + swipeRow[7].text);
     assert.equal(swipeRow[8].text, '198弄6号大门', '有 .80 刷卡记录应显示出入口');
     const incompleteRow = await historyCells(129);
+    assert.equal(incompleteRow[2].text, '198/6/502', '缺源姓名时保留已知房号');
     assert.equal(incompleteRow[7].text, '需升级现场助手（.80）', '行级 fieldsIncomplete=true 仍应提示升级');
     assert.equal(incompleteRow[8].text, '需升级现场助手（.80）');
     const noRecordRow = await historyCells(128);

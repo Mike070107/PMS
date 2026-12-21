@@ -15,7 +15,7 @@ import { accessStatusLabel, legacyStatusLabel, rawTitle } from '@/lib/access-car
 import '@/styles/access-door.css';
 import ToneIcon from '@/components/ToneIcon';
 interface CardHistoryRow {
-  id: number; personNo?: string | null; sequence: number; roomLabel: string; hidden?: boolean; status?: string | null;
+  id: number; personNo?: string | null; personName?: string | null; sequence: number; roomLabel: string; hidden?: boolean; status?: string | null;
   personCreatedAt?: string | null; icCardNo?: string | null; wgCardNo?: string | null;
   issuedAt?: string | null; lastSwipeAt?: string | null; lastDevice?: string | null;
   accessSystem?: 'iccard' | 'mjsystem' | null; homeBuildingNo?: string | null; communityId?: number | null;
@@ -26,7 +26,7 @@ interface CardHistoryRow {
 }
 interface CardHistoryResp { status: 'ready' | 'pending'; rows: CardHistoryRow[]; refreshedAt?: string; fieldsIncomplete?: boolean }
 type CardRecent = {
-  id: number; personNo?: string | null; sequence?: number; roomLabel: string; icCardNo?: string | null; wgCardNo?: string | null;
+  id: number; personNo?: string | null; personName?: string | null; sequence?: number; roomLabel: string; icCardNo?: string | null; wgCardNo?: string | null;
   issuedAt?: string | null; hidden?: boolean; status?: string | null;
   personCreatedAt?: string | null; lastSwipeAt?: string | null; lastDevice?: string | null;
   accessSystem?: 'iccard' | 'mjsystem' | null; homeBuildingNo?: string | null;
@@ -131,7 +131,7 @@ interface VerifyGrantState {
 
 /** 发卡历史与最近 30 笔共用的行视图（11 列表格）；displayNo 为页面上显示的序号。 */
 interface CardRecordView {
-  id: number; personNo?: string | null; roomLabel: string; hidden?: boolean; status?: string | null;
+  id: number; personNo?: string | null; personName?: string | null; roomLabel: string; hidden?: boolean; status?: string | null;
   personCreatedAt?: string | null; icCardNo?: string | null; wgCardNo?: string | null;
   issuedAt?: string | null; lastSwipeAt?: string | null; lastDevice?: string | null;
   accessSystem?: 'iccard' | 'mjsystem' | null; homeBuildingNo?: string | null; communityId?: number | null;
@@ -140,6 +140,10 @@ interface CardRecordView {
   fieldsIncomplete?: boolean;
   displayNo: number;
 }
+function cardRegistrationName(row: Pick<CardRecordView, 'personName' | 'roomLabel'>): string {
+  return row.personName?.trim() || row.roomLabel?.trim() || '—';
+}
+
 /** 授权楼栋可选项：来自 grant-options（优先）或门禁控制器列表。 */
 interface GrantOption { buildingNo: string; doorName?: string | null; accessSystem?: string | null }
 
@@ -410,7 +414,7 @@ export function CardRecordsTable({
           {rows.map((row) => {
             const detail = cardDetails[row.id];
             const incomplete = row.fieldsIncomplete === true;
-            const room = String(row.roomLabel || '').replace(/已隐藏/g, '').replace(/^[\s·\-]+/, '') || '—';
+            const room = cardRegistrationName(row);
             const statusText = row.status || '在用';
             const systems = detail?.appliedSystems ?? row.appliedSystems ?? [];
             const local = applyState[row.id];
@@ -1277,7 +1281,7 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
         ) : <div className="muted" style={{ fontSize: 12 }}>最近做卡记录默认折叠，点「展开」后加载。</div>}
       </div>}
 
-      <Sheet open={!!grantCard} onClose={() => { if (!grantBusy) setGrantCard(null); }} width={640} title="授权楼栋" subtitle={grantCard ? '卡 ' + (grantCard.icCardNo || grantCard.wgCardNo || '—') + ' · ' + (grantCard.roomLabel || '') : ''}>
+      <Sheet open={!!grantCard} onClose={() => { if (!grantBusy) setGrantCard(null); }} width={640} title="授权楼栋" subtitle={grantCard ? '卡 ' + (grantCard.icCardNo || grantCard.wgCardNo || '—') + ' · ' + cardRegistrationName(grantCard) : ''}>
         {grantCard ? (
           <>
             <div className="ac-grant-tools">

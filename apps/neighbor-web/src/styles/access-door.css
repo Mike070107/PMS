@@ -356,7 +356,7 @@
 .ac-recent-head { cursor: pointer; }
 table.ac-history-table { width: max-content; min-width: 100%; table-layout: auto; font-size: 13px; }
 .ac-history-table thead th, .ac-history-table .ac-clickable-row > td {
-  padding: 8px 10px;
+  padding: 8px;
   white-space: nowrap;
 }
 .ac-history-table .ac-actions .btn + .btn { margin-inline-start: 6px; }
