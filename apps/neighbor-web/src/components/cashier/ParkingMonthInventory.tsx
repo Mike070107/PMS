@@ -84,10 +84,13 @@ export default function ParkingMonthInventory({houseId,feeCode,vehicles,onGenera
       const key=JSON.stringify([houseId,feeCode,registration,plate,first,months,special?paid:null,amountCents]);
       let requestKey=sessionStorage.getItem('parking-request:'+key);
       if(!requestKey){requestKey=crypto.randomUUID();sessionStorage.setItem('parking-request:'+key,requestKey);}
-      const row=await request<{id:string;state:string;bills?:{billId:string;action:string}[]}>({method:'POST',url:'/fees/mis/parking/requests',
+      const row=await request<{id:string;state:string;last_error?:string;bills?:{billId:string;action:string}[]}>({method:'POST',url:'/fees/mis/parking/requests',
         data:{houseId,feeCode,registrationId:registration,plate,first,months,...(special?{paidMonths:Number(paid)}:{}),amountCents,requestKey}});
       if(row.id)sessionStorage.removeItem('parking-request:'+key);
-      if(row.state==='ready'){setMessage('应收已生成，请核对清单后收款');onGenerated?.((row.bills||[]).filter(b=>b.action==='reuse').map(b=>b.billId),plate);}
+      if(row.state==='quote_changed'){
+        setInventory(null);setRevision(n=>n+1);
+        setMessage(row.last_error||'缴费状态已变化，请重新核对剩余月份和金额');
+      }else if(row.state==='ready'){setMessage('应收已生成，请核对清单后收款');onGenerated?.((row.bills||[]).filter(b=>b.action==='reuse').map(b=>b.billId),plate);}
       else setMessage(row.state==='review'?'已提交管理处审批，申请 #'+row.id:'申请 #'+row.id+' 已登记，请在办理记录查看执行结果');
     } catch(e){setError(e instanceof Error?e.message:'提交未确认，请核对原办理记录');}finally{setSaving(false);}
   }

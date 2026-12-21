@@ -13,7 +13,7 @@ test('车位及车牌选择后按跨年月份核账，两个费项独立', async
       feeCode={window.fee} vehicles={[{plateNo:'示例A',validUntil:'2026-12-31'}]}/>);`;
   const mock = `export async function request({url,query,data}) {
     if (url.endsWith('/bindings/1') && data.feeCode===window.fee && data.registrationId==='1') return {plate:data.plate};
-    if(url==='/fees/mis/parking/requests'){window.submitted=data;return {id:'1',state:data.paidMonths?'review':'ready',bills:[{action:'reuse',billId:'35'}]};}
+    if(url==='/fees/mis/parking/requests'){window.submitted=data;if(window.changed){window.changed=false;window.expiredKey=data.requestKey;return {id:'10',state:'quote_changed',last_error:'首月在预览后已缴费，请重新核对剩余月份和金额'}}return {id:'1',state:data.paidMonths?'review':'ready',bills:[{action:'reuse',billId:'35'}]};}
     if (query.feeCode!==window.fee) throw Error('费项错误');
     if (url.endsWith('/registrations/1')) return {registrations:[{registrationId:'1',spaceNo:'018',garageCode:'001',officeCode:'01'}]};
     if (url.endsWith('/months/1') && query.registrationId==='1') return {inventory:Array.from({length:Number(query.months)||1},(_,i)=>({period:i?String(203000+i):query.first,action:'reuse',collectCents:window.fee==='04'?15000:6750}))};
@@ -50,7 +50,11 @@ test('车位及车牌选择后按跨年月份核账，两个费项独立', async
         await page.getByRole('button',{name:'提交特批审批'}).click();
         await page.getByText(/已提交管理处审批/).waitFor();
       }else{
+        await page.evaluate(()=>window.changed=true);
         await page.getByRole('button',{name:'生成应收',exact:true}).click();
+        await page.getByText(/预览后已缴费/).waitFor({timeout:5000});
+        await page.getByRole('button',{name:'生成应收',exact:true}).click();
+        assert.ok(await page.evaluate(()=>window.expiredKey!==window.submitted.requestKey));
         await page.getByText(/应收已生成，请核对清单后收款/).waitFor();
       }
       const submitted=await page.evaluate(()=>window.submitted);

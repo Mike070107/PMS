@@ -4,7 +4,7 @@ import { can } from '@/lib/perm';
 import { useLocation } from 'react-router-dom';
 
 interface Row {space_no:string;garage_code:string;amount_cents:string;posting_id?:number;operation_id?:number;id:string;plate:string;fee_code:string;state:string;first_month:string;last_month:string;pricing:{kind:string;paidMonths?:number};decision_note?:string;last_error?:string}
-const states:Record<string,string>={review:'待审批',queued:'正在生成应收',ready:'待收款',rejected:'已驳回并撤销',generation_failed:'生成待核对',payment_review:'实收后待核对',paid:'已收款 · 核对续期中',synced:'对账一致'};
+const states:Record<string,string>={review:'待审批',queued:'正在生成应收',ready:'待收款',rejected:'已驳回并撤销',quote_changed:'账单已变更，需重新核对',generation_failed:'生成待核对',payment_review:'实收后待核对',paid:'已收款 · 核对续期中',synced:'对账一致'};
 export default function ParkingRequestRows({pending,onVisible}:{pending:boolean;onVisible?:(visible:boolean)=>void}){
   const search=useLocation().search;
   const id=new URLSearchParams(search).get('parkingRequest');

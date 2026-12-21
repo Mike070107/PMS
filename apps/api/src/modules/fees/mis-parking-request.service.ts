@@ -13,7 +13,7 @@ import { scopeCommunityIds } from '../access/scope.util';
 import { resolveMisCollector } from './mis-collector.util';
 import { MisFeesService } from './mis-fees.service';
 import { MisPostingConnector } from './mis-posting.connector';
-import { ParkingGeneration } from './mis-parking-generation';
+import { ParkingGeneration, ParkingQuoteChanged } from './mis-parking-generation';
 
 export interface ParkingRequestInput {houseId:number;feeCode:'04'|'14';registrationId:string;plate:string;first:string;months:number;paidMonths?:number;requestKey:string;amountCents:number}
 
@@ -84,7 +84,7 @@ export class ParkingRequestService {
         return prior.id;
       }
       const active=await m.query(`SELECT id FROM mis_parking_requests WHERE tenant_id=$1 AND registration_id=$2 AND fee_code=$3
-        AND first_month <= $4 AND last_month >= $5 AND state <> 'rejected'`,[user.tenantId,dto.registrationId,dto.feeCode,quote.end,dto.first]);
+        AND first_month <= $4 AND last_month >= $5 AND state NOT IN ('rejected','quote_changed')`,[user.tenantId,dto.registrationId,dto.feeCode,quote.end,dto.first]);
       if(active.length)throw new ConflictException('所选月份已有办理记录，请查看原申请');
       const [binding]=await m.query('SELECT plate FROM mis_parking_bindings WHERE tenant_id=$1 AND house_id=$2 AND registration_id=$3 FOR UPDATE',[user.tenantId,dto.houseId,dto.registrationId]);
       if(binding?.plate!==dto.plate)throw new ConflictException('请刷新车位绑定');
@@ -227,7 +227,10 @@ export class ParkingRequestService {
         const [bound]=await m.query('SELECT plate FROM mis_parking_bindings WHERE tenant_id=$1 AND house_id=$2 AND registration_id=$3 FOR UPDATE',[row.tenant_id,row.house_id,row.registration_id]);
         if(bound?.plate!==row.plate)throw new ConflictException('车位绑定已变更');
         bills=await this.writer.generateParking(row.command);state='ready';title='停车应收已生成，可收款';}
-      catch{state='generation_failed';title='停车应收生成未确认，请核对原申请';}
+      catch(error){
+        if(error instanceof ParkingQuoteChanged){state='quote_changed';title=error.message;}
+        else {state='generation_failed';title='停车应收生成未确认，请核对原申请';}
+      }
       await m.query('UPDATE mis_parking_requests SET state=$1,bills=$2,last_error=$3,updated_at=now() WHERE id=$4',
         [state,JSON.stringify(bills??null),state==='ready'?null:title,id]);
       await this.notify(m,row.tenant_id,[row.created_by],id,title+' · '+row.plate,state);

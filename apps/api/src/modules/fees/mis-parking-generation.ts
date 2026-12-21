@@ -27,6 +27,9 @@ export interface ParkingGeneration {
   quotedCents:Record<string,number>;
 }
 
+/** 已核实预览过期且本次尚未执行 INSERT，可解除月份占用并重新试算。 */
+export class ParkingQuoteChanged extends Error {}
+
 type Query = (sql:string,params:Record<string,string>)=>Promise<Record<string,any>[]>;
 /** Must run within one SERIALIZABLE transaction, including the final read-back. */
 export async function generateParkingMonths(command:ParkingGeneration,query:Query) {
@@ -68,7 +71,13 @@ export async function generateParkingMonths(command:ParkingGeneration,query:Quer
       id:row.id,period:row.period.trim(),paid:row.paid!=null,refunded:row.refunded!=null,cents:parkingAmountCents(row.amount)
     })),rate);
   };
-  for(const bill of await read()){
+  const before=await read();
+  for(const bill of before){
+    if(bill.action==='paid' && Object.prototype.hasOwnProperty.call(c.quotedCents,bill.period)){
+      throw new ParkingQuoteChanged(bill.period+' 在预览后已缴费，请重新核对剩余月份和金额');
+    }
+  }
+  for(const bill of before){
     if(bill.action!=='create')continue;
     await query(`INSERT INTO dbo.WYZJ(客户编号,ZL_ID,ZH_ID,DJ_ID,ZJ_JE,ZJ_DX,ZJ_CNY,ZJ_LX,updatedate,CZY_ID)
       SELECT d.客户编号,d.zl_id,d.zh_id,d.登记ID,CONVERT(money,@amount),@words,@period,@fee,GETDATE(),@operator

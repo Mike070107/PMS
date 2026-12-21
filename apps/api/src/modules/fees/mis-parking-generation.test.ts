@@ -29,6 +29,16 @@ for(const feeCode of ['04','14'] as const) {
       assert.equal(rows.length,decision.kind==='approved'?7:10);
       assert.equal(rows[0].period,decision.kind==='approved'?'202706':'202703');
       assert.equal(rows.at(-1)?.period,'202712');
+      // 预览/审批结束后，别的窗口已收走首笔，尾月仍缺应收。不能按旧申请继续补建。
+      const missing=rows.pop()!;
+      Object.assign(rows[0],{paid:'2026-12-21'});
+      await assert.rejects(generateParkingMonths(c,query),/预览后已缴费/);
+      assert.equal(rows.some(r=>r.period===missing.period),false);
+      // 若本来就已缴，预览不包含该月，应继续补建剩余月份。
+      delete c.quotedCents[rows[0].period];
+      const revised=await generateParkingMonths(c,query);
+      assert.equal(revised[0].action,'paid');
+      assert.equal(revised.at(-1)?.action,'reuse');
     }
   });
 }

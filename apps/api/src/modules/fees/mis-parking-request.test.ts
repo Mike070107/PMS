@@ -1,3 +1,4 @@
+import {ParkingQuoteChanged} from './mis-parking-generation';
 import {DataSource} from 'typeorm';
 import {BusinessTransaction} from '../../entities/business-transaction.entity';
 import {MisPostingService} from './mis-posting.service';
@@ -47,12 +48,12 @@ test('04普通与14特批，隔离数据库验证审批、通知和实收后回�
     const decision=special?{kind:'approved' as const,paidMonths:7}:{kind:'ordinary' as const,firstCar:true};
     const period=misParkingPeriod('202701',12,decision);
     const inventory=period.chargeMonths.map((period,index)=>({period,action:'reuse',billId:String((special?200:100)+index),collectCents:rate}));
-    let generated=0,renewed=0,verified=0,downloaded=0;
+    let generated=0,renewed=0,verified=0,downloaded=0,changed=true;
     const bits=special?'0000000010101':'0000101';
     const service=new ParkingRequestService({...m,transaction:(fn:any)=>db.transaction(t=>fn(manager(t)))} as any,
       {parkingRegistrations:async()=>({communityId:5,firstPlate:'沪A12345',registrations:[{registrationId:reg,ownerId:'3',boundPlate:'沪A12345',officeCode:office,garageCode:garage}]}),
        previewParkingMonths:async()=>({inventory,end:'202712'})} as any,
-      {generateParking:async(c:any)=>{assert.deepEqual(c.decision,decision);generated++;return inventory;},inspect:async()=>{verified++;return {state:'synced'}}} as any,
+      {generateParking:async(c:any)=>{assert.deepEqual(c.decision,decision);if(changed)throw new ParkingQuoteChanged('首月在预览后已缴费');generated++;return inventory;},inspect:async()=>{verified++;return {state:'synced'}}} as any,
       {userIdsWithPermission:async()=>[8],filterUsersCoveringOffice:async()=>new Map([[8,'office']])} as any,
       {createParkingQuery:async()=>({id:55}),getParkingQuery:async()=>({status:'completed',rows:[{database:special?'parking2':'parking1',fields:{P_Plate:'沪A12345',P_id:'42',End_Time:'2028-01-31'}}]}),
        createParkingOperation:async(op:any)=>{assert.equal(op.payload.endDate,'2027-12-31');assert.equal(op.payload.startDate,undefined);if(op.kind==='download_vehicle'){assert.equal(op.payload.effective,bits);downloaded++;return {id:78};}
@@ -61,6 +62,10 @@ test('04普通与14特批，隔离数据库验证审批、通知和实收后回�
          endDate:'2027-12-31',plate:'沪A12345',effective:bits,...(id===78?{issueId:'42',verified:true,
          channelEvidenceVersion:1,deviceVerification:'confirmed',download:bits}:{})}})} as any);
     const dto={houseId:2,feeCode,registrationId:reg,plate:'沪A12345',first:'202701',months:12,...(special?{paidMonths:7}:{}),amountCents:inventory.length*rate,requestKey:crypto.randomUUID()};
+    const expired=await service.submit({...dto,requestKey:crypto.randomUUID()},user,access);
+    if(special)await service.decide(expired.id,true,'',{...user,id:8},access);
+    assert.equal((await service.visible(user,access,expired.id))[0].state,'quote_changed');
+    assert.equal(generated,0);assert.equal(renewed,0);changed=false;
     const created=await service.submit(dto,user,access);
     if(special){
       assert.equal(created.state,'review');assert.equal(generated,0);
