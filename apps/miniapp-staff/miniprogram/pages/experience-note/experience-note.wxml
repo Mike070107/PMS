@@ -3,32 +3,78 @@
   <view wx:if="{{error}}" class="inline-error">{{error}}<button wx:if="{{!loaded}}" class="quiet-button" bindtap="onReload">重试</button></view>
   <block wx:if="{{loaded}}">
     <view class="note-head"><view class="note-head__meta"><text>{{scopeText}}</text><text wx:if="{{dirty}}"> · 未保存</text></view><view class="note-head__actions"><button wx:if="{{noteId}}" class="quiet-button" bindtap="onToggleFavorite">{{favorite ? '已收藏' : '收藏'}}</button><button wx:if="{{canManage && noteId}}" class="quiet-button share-entry" disabled="{{uploading || saving}}" bindtap="onOpenSharing">分享设置</button></view></view>
-    <block wx:if="{{editing && !hasTable}}">
-      <input class="title-input" aria-label="文档标题" maxlength="160" placeholder="无标题文档" value="{{title}}" bindinput="onTitleInput"/>
-      <view class="document-editor">
-        <scroll-view class="document-toolbar" scroll-x enable-flex><view class="document-toolbar__inner">
+    <block wx:if="{{editing && (article || (!hasTable && !hasVideo))}}">
+      <input class="title-input {{titleError ? 'note-invalid' : ''}}" aria-label="文档标题" aria-invalid="{{!!titleError}}" aria-describedby="note-title-error" maxlength="160" placeholder="{{noteId ? '文档标题' : (autoTitle || '标题可不填，默认用正文首句')}}" value="{{title}}" bindinput="onTitleInput"/>
+      <view wx:if="{{titleError}}" id="note-title-error" class="inline-error">{{titleError}}</view>
+      <block wx:if="{{article}}">
+        <view class="article-paper {{bodyError ? 'note-invalid' : ''}}" aria-invalid="{{!!bodyError}}" aria-describedby="note-body-error">
+          <view wx:for="{{parts}}" wx:for-item="part" wx:for-index="i" wx:key="id" id="{{part.id}}" class="article-part">
+            <view class="part-tools"><text>{{part.kind==='heading'?'小标题':part.kind==='paragraph'?'正文':part.kind==='table'?'表格 · 首行为表头':part.kind==='image'?'图片':part.kind==='video'?'视频':'原格式保留'}}</text>
+              <button wx:if="{{i>0}}" data-i="{{i}}" data-action="up" bindtap="onPartAction">上移</button>
+              <button wx:if="{{i+1<parts.length}}" data-i="{{i}}" data-action="down" bindtap="onPartAction">下移</button>
+              <button data-i="{{i}}" data-action="remove" bindtap="onPartAction">删除</button>
+            </view>
+            <textarea wx:if="{{part.kind==='paragraph'||part.kind==='heading'}}" class="article-{{part.kind}}" aria-label="{{part.kind==='heading'?'小标题':'正文'}}" auto-height maxlength="-1" placeholder="{{part.kind==='heading'?'输入小标题':'输入内容…'}}" data-i="{{i}}" value="{{part.text}}" bindinput="onPartText" disabled="{{saving||uploading}}"/>
+            <block wx:elif="{{part.kind==='table'}}">
+              <scroll-view scroll-x class="article-grid"><view style="width:{{part.cols*268}}rpx;min-width:100%">
+                <view wx:for="{{part.rows}}" wx:for-index="r" wx:for-item="cells" class="article-row">
+                  <input wx:for="{{cells}}" wx:for-index="c" data-i="{{i}}" data-r="{{r}}" data-c="{{c}}" aria-label="第{{r+1}}行第{{c+1}}列" value="{{item}}" disabled="{{saving||uploading}}" placeholder="{{r===0?'列名':'填写'}}" maxlength="-1" bindinput="onPartText"/>
+                </view>
+              </view></scroll-view>
+              <view class="part-tools"><button data-i="{{i}}" data-action="row" bindtap="onPartAction" disabled="{{part.rows.length>=100}}">＋行</button><button data-i="{{i}}" data-action="column" bindtap="onPartAction" disabled="{{part.cols>=20}}">＋列</button><button data-i="{{i}}" data-action="trimRow" bindtap="onPartAction" disabled="{{part.rows.length<=1}}">删末行</button><button data-i="{{i}}" data-action="trimColumn" bindtap="onPartAction" disabled="{{part.cols<=1}}">删末列</button></view>
+            </block>
+            <image wx:elif="{{part.kind==='image'}}" class="reader-image" src="{{part.text}}" data-url="{{part.text}}" mode="widthFix" bindtap="onPreview"/>
+            <video wx:elif="{{part.kind==='video'}}" class="article-video" src="{{part.text}}" controls/>
+            <scroll-view wx:else scroll-x><rich-text nodes="{{part.text}}"/></scroll-view>
+          </view>
+          <view class="part-add"><button data-kind="heading" bindtap="onAddPart" disabled="{{saving||uploading}}">小标题</button><button data-kind="paragraph" bindtap="onAddPart" disabled="{{saving||uploading}}">正文</button><button data-kind="table" bindtap="onAddPart" disabled="{{saving||uploading}}">表格</button><button data-kind="image" bindtap="onAddPart" disabled="{{saving||uploading}}">图片</button><button data-kind="video" bindtap="onAddPart" disabled="{{saving||uploading}}">视频</button></view>
+          <view class="share-hint">点选上方内容添加到文末，可上下移动。视频支持 MP4，最大 50 MB。</view>
+        </view>
+      </block>
+      <block wx:else>
+      <button class="quiet-button" disabled="{{saving||uploading||pressing||recording}}" bindtap="onArticleEdit">转为图文文档 · 添加表格或视频</button>
+      <view class="note-input-actions">
+        <button class="add-photo" disabled="{{uploading || saving || recording || pressing}}" bindtap="onAddImage">{{uploading ? '上传中…' : '拍照或选图'}}</button>
+      <button wx:if="{{hasSpeech}}" class="voice-btn {{recording || pressing ? 'voice-btn--on' : ''}}" disabled="{{saving || uploading}}" bindtouchstart="onStartRecord" bindtouchend="onStopRecord" bindtouchcancel="onStopRecord" catchtouchmove="onHoldMove">{{recording ? '松开结束' : (pressing ? '正在准备…' : '按住说话')}}</button>
+      </view>
+      <view class="note-prompts">
+        <button wx:for="{{prompts}}" wx:key="*this" data-prompt="{{item}}" bindtap="onInsertPrompt" disabled="{{saving || uploading || recording || pressing}}">＋{{item}}</button>
+      </view>
+      <view class="document-editor {{bodyError ? 'note-invalid' : ''}}">
+        <view class="note-edit-actions">
+          <button bindtap="onToggleFormat">{{showFormat ? '收起格式' : '文字格式'}}</button>
+          <button bindtap="onUndo">撤销</button><button bindtap="onRedo">重做</button>
+        </view>
+        <scroll-view wx:if="{{showFormat}}" class="document-toolbar" scroll-x enable-flex><view class="document-toolbar__inner">
           <button data-name="bold" bindtap="onFormat" aria-label="粗体"><text class="format-bold">B</text></button><button data-name="italic" bindtap="onFormat" aria-label="斜体"><text class="format-italic">I</text></button><button data-name="strike" bindtap="onFormat">删除线</button><button data-name="header" data-value="H2" bindtap="onFormat">标题</button>
           <button data-name="list" data-value="bullet" bindtap="onFormat">列表</button><button data-name="list" data-value="ordered" bindtap="onFormat">编号</button><button data-name="list" data-value="check" bindtap="onFormat">清单</button><button data-name="blockquote" bindtap="onFormat">引用</button><button bindtap="onInsertDivider">分隔线</button>
-          <button disabled="{{uploading || saving}}" bindtap="onAddImage">{{uploading ? '上传中…' : '图片'}}</button><button bindtap="onUndo">撤销</button><button bindtap="onRedo">重做</button>
         </view></scroll-view>
-        <editor id="experienceEditor" class="document-editor__body" placeholder="写下做法与注意事项…" show-img-size show-img-toolbar show-img-resize bindready="onEditorReady" bindinput="onDocumentInput"></editor>
+        <editor id="experienceEditor" aria-label="维修经验正文" aria-invalid="{{!!bodyError}}" aria-describedby="note-body-error" class="document-editor__body" placeholder="{{hasSpeech ? '写下故障和解决办法，或按住说话…' : '写下故障和解决办法…'}}" show-img-size show-img-toolbar show-img-resize bindready="onEditorReady" bindinput="onDocumentInput"></editor>
       </view>
-      <button wx:if="{{hasSpeech}}" class="voice-btn {{recording || pressing ? 'voice-btn--on' : ''}}" disabled="{{saving || uploading}}" bindtouchstart="onStartRecord" bindtouchend="onStopRecord" bindtouchcancel="onStopRecord" catchtouchmove="onHoldMove">{{recording ? '松开结束' : (pressing ? '正在准备…' : '按住说话')}}</button>
-      <view class="save-bar"><text class="save-status">{{uploading ? '图片上传中，请稍候' : (dirty ? '内容尚未保存' : (noteId ? '已保存 · 分享范围未变' : '新文档 · 仅我可见'))}}</text><button class="save-btn" loading="{{saving}}" disabled="{{saving || uploading || sharingSaving}}" bindtap="onSave">保存</button></view>
+      </block>
+      <view wx:if="{{bodyError}}" id="note-body-error" class="inline-error">{{bodyError}}</view>
+      <view class="save-bar"><text class="save-status">{{uploading ? '附件上传中，请稍候' : (dirty ? '内容尚未保存' : (noteId ? '已保存 · 分享范围未变' : '新文档 · 仅我可见'))}}</text><button class="save-btn" loading="{{saving}}" disabled="{{saving || uploading || sharingSaving || pressing || recording}}" bindtap="onSave">{{saving ? '保存中…' : (article ? '保存文档' : '保存经验')}}</button></view>
     </block>
     <block wx:else>
       <view class="reader-title">{{title}}</view><view wx:if="{{authorText}}" class="reader-author">{{authorText}}</view>
-      <view wx:if="{{hasTable}}" class="table-notice"><text wx:if="{{canEdit}}">含表格，请在Web编辑。 </text><text>左右滑动查看表格。</text></view>
-      <view wx:for="{{readerBlocks}}" wx:key="id" class="reader-block reader-block--{{item.type}}">
+      <view wx:if="{{hasTable}}" class="table-notice"><text wx:if="{{canEdit && hasLegacyTable}}">含表格，请在Web编辑。 </text><text>左右滑动查看表格。</text></view>
+      <block wx:if="{{sections.length && !hasLegacyTable}}">
+        <view wx:for="{{sections}}" wx:key="index" class="reader-block">
+          <video wx:if="{{item.video}}" class="article-video" src="{{item.video}}" controls binderror="onImageError"/>
+          <scroll-view wx:elif="{{item.hasTable}}" class="reader-table-scroll" scroll-x><rich-text class="reader-document reader-document--table" style="min-width:{{item.tableMinWidth}}" nodes="{{item.html}}"/></scroll-view>
+          <rich-text wx:else class="reader-document" nodes="{{item.html}}"/>
+        </view>
+      </block>
+      <block wx:else><view wx:for="{{readerBlocks}}" wx:key="id" class="reader-block reader-block--{{item.type}}">
         <scroll-view wx:if="{{item.type === 'document' && item.hasTable}}" class="reader-table-scroll" scroll-x enhanced show-scrollbar><rich-text class="reader-document reader-document--table" style="min-width:{{item.tableMinWidth}}" nodes="{{item.html}}"></rich-text></scroll-view>
         <rich-text wx:elif="{{item.type === 'document'}}" class="reader-document" nodes="{{item.html}}"></rich-text>
         <block wx:elif="{{item.type === 'image'}}"><image class="reader-image" src="{{item.url}}" mode="widthFix" data-url="{{item.url}}" bindtap="onPreview" binderror="onImageError"/><view wx:if="{{item.caption}}" class="reader-caption">{{item.caption}}</view></block>
         <view wx:elif="{{item.type === 'divider'}}" class="reader-divider"></view>
         <view wx:else class="reader-line"><text wx:if="{{item.type === 'bullet'}}" class="reader-marker">•</text><text wx:if="{{item.type === 'ordered'}}" class="reader-marker">{{item.order}}.</text><view wx:if="{{item.type === 'checklist'}}" class="reader-check {{item.checked ? 'is-checked' : ''}}"></view><rich-text class="reader-rich" nodes="{{item.html}}"></rich-text></view>
       </view>
-      <view class="reader-actions"><button wx:if="{{canEdit && !hasTable}}" class="edit-btn" bindtap="onEdit">编辑</button><button wx:if="{{canDelete}}" class="delete-btn" loading="{{deleting}}" disabled="{{deleting}}" bindtap="onDelete">删除</button></view>
+      </block><view class="reader-actions"><button wx:if="{{canEdit && !hasLegacyTable && (hasTable || hasVideo)}}" class="edit-btn" bindtap="onArticleEdit">编辑图文</button><button wx:if="{{canEdit && !hasTable && !hasVideo}}" class="edit-btn" bindtap="onEdit">编辑</button><button wx:if="{{canDelete}}" class="delete-btn" loading="{{deleting}}" disabled="{{deleting}}" bindtap="onDelete">删除</button></view>
     </block>
-    <view wx:if="{{hasImages && !imageWarning}}" class="asset-tip"><text>图片使用临时访问地址</text><button class="quiet-button" bindtap="onReload">显示异常？刷新</button></view>
+    <view wx:if="{{(hasImages || hasVideo) && !imageWarning}}" class="asset-tip"><text>附件使用临时访问地址</text><button class="quiet-button" bindtap="onReload">显示异常？刷新</button></view>
     <view wx:if="{{imageWarning}}" class="image-warning">{{imageWarning}}<button class="quiet-button" bindtap="onReload">刷新文档</button></view>
   </block>
 </view>

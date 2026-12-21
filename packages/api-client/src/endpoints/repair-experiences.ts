@@ -25,7 +25,7 @@ export interface RepairExperienceAsset {
 export const uploadAsset = (tempFilePath: string) =>
   uploadMediaTo<RepairExperienceAsset>(tempFilePath, '/repair-experiences/assets', 120000);
 export const uploadAssetFile = (file: File) => {
-  if (file.size > 50 * 1024 * 1024) return Promise.reject(new Error('图片不能超过50MB'));
+  if (file.size > 50 * 1024 * 1024) return Promise.reject(new Error('图片或视频不能超过50MB'));
   return uploadBlobTo<RepairExperienceAsset>(file, '/repair-experiences/assets', file.name, 120000);
 };
 /** q：搜标题和正文里的关键词，只在自己看得到的笔记本里搜；不传就是全部 */

@@ -1,3 +1,4 @@
+import { startVisiblePolling } from '@/lib/visible-polling';
 import { registrationTitle } from '@/components/cashier/RegistrationPermit';
 import { formatBeijingDateTime } from '@pms/shared-types';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
@@ -70,9 +71,9 @@ function IntakeList({ kw, intakeId }: { kw: string; intakeId: string | null }) {
         if (alive && current === revision) setListError(e instanceof Error ? e.message : '登记列表读取失败');
       }
     };
-    setRows(null); setListError(''); void load();
-    const timer = window.setInterval(() => void load(), 10000);
-    return () => { alive = false; window.clearInterval(timer); };
+    setRows(null); setListError('');
+    const stop = startVisiblePolling(load, 10000);
+    return () => { alive = false; stop(); };
   }, [status, kw]);
   useEffect(() => {
     expandRevision.current += 1; setOpen(null); setDetailError('');

@@ -5,12 +5,10 @@
     <scroll-view class="body" scroll-y enhanced show-scrollbar="{{true}}">
       <block wx:if="{{mode === 'type'}}">
         <view wx:if="{{content}}" class="row"><view class="label">问题描述</view>{{content}}</view>
-        <button wx:for="{{labels}}" wx:key="index" class="option {{selected === index ? 'chosen' : ''}}" data-index="{{index}}" bindtap="choose">
-          <view class="grow"><view>{{item}}</view><view wx:if="{{hints[index]}}" class="label words">
-            <text wx:for="{{hintGroups[index]}}" wx:for-item="word" wx:key="*this" class="word">{{word}}</text>
-          </view></view>
-          <text wx:if="{{selected === index}}" class="mark">已选</text>
-        </button>
+        <view aria-role="button" aria-label="{{item}}，{{selected === index ? '已选中' : '未选中'}}" hover-class="option--pressed" wx:for="{{labels}}" wx:key="index" class="option {{selected === index ? 'chosen' : ''}}" data-index="{{index}}" bindtap="choose">
+          <view class="grow"><view class="option-title">{{item}}</view><view wx:if="{{hints[index]}}" class="label">{{hints[index]}}</view></view>
+          <view class="choice-dot" aria-hidden="true"><view wx:if="{{selected === index}}" class="choice-dot__center"></view></view>
+        </view>
         <view wx:if="{{!labels.length}}" class="row">暂无可选类型，请返回后重试。</view>
       </block>
       <block wx:else>

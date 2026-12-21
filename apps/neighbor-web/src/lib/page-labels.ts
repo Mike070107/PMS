@@ -6,7 +6,7 @@ export const WEB_PAGE_LABELS: Readonly<Record<string, string>> = {
   '/records': '办理记录', '/pending': '待处理', '/bills': '账单与待缴', '/work-orders': '工单调度', '/maint': '养护单',
   '/patrol-settings': '巡检配置',
   '/patrol': '地点巡检',
-  '/experience': '维修经验', '/purchase': '采购流程', '/stock': '库存', '/stocktakes': '盘点', '/materials': '材料SKU',
+  '/experience': '知识库', '/purchase': '采购流程', '/stock': '库存', '/stocktakes': '盘点', '/materials': '材料SKU',
   '/devices': '系统与设备', '/reports': '收费报表', '/statistics': '统计汇总', '/screen': '收费大屏',
   '/screen-settings': '大屏设置', '/apartment-standards': '公寓收费标准', '/standards': '收费标准',
   '/houses': '房产', '/owners': '业主', '/staff': '员工与权限', '/offices': '管理处', '/settings': '系统设置',

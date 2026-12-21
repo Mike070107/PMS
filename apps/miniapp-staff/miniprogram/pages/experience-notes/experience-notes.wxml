@@ -1,5 +1,9 @@
 <view class="container library-page">
-  <view class="library-head"><view class="library-title">经验本</view><button wx:if="{{canCreate}}" class="library-create" bindtap="onCreate">＋ 新建</button></view>
+  <view class="library-head"><view class="library-title">知识库</view></view>
+  <view class="library-new" wx:if="{{canCreate}}">
+    <button class="new-article" bindtap="onArticle">＋ 写文档</button>
+    <button bindtap="onCreate">记维修经验</button>
+  </view>
   <view class="search-row"><input class="input" placeholder="搜索标题和正文" aria-label="搜索标题和正文" value="{{keyword}}" bindinput="onKeyword" bindconfirm="onSearch" confirm-type="search"/><button wx:if="{{keyword}}" class="quiet-button" bindtap="onClearKeyword">清空</button></view>
   <view class="library-views"><button wx:for="{{views}}" wx:key="value" class="view-tab {{view === item.value ? 'is-active' : ''}}" data-value="{{item.value}}" bindtap="onView" aria-label="{{item.label}}，{{view === item.value ? '已选中' : '未选中'}}">{{item.label}}</button></view>
   <view class="library-secondary"><text class="library-count">{{loaded && !error ? total + ' 篇文档' : ''}}</text><button class="quiet-button" bindtap="onToggleFilters">{{filtersOpen ? '收起筛选' : '筛选'}}{{communityId || repairType ? ' · 已选' : ''}}</button></view>

@@ -80,12 +80,8 @@
       <view class="urgency-simple">
         <view class="urgency-simple__head">紧急程度</view>
         <view class="urgency-choice">
-          <view class="urgency-choice__item {{!urgent ? 'urgency-choice__item--on' : ''}}" data-urgent="0" bindtap="onPickUrgency">
-            <view class="urgency-choice__title">普通（默认）</view><view class="urgency-choice__desc">按正常顺序处理</view>
-          </view>
-          <view class="urgency-choice__item urgency-choice__item--danger {{urgent ? 'urgency-choice__item--on' : ''}}" data-urgent="1" bindtap="onPickUrgency">
-            <view class="urgency-choice__title">紧急</view><view class="urgency-choice__desc">进入优先处理组</view>
-          </view>
+          <view aria-role="radio" aria-checked="{{!urgent}}" class="urgency-choice__item {{!urgent ? 'urgency-choice__item--on' : ''}}" data-urgent="0" bindtap="onPickUrgency"><view class="urgency-radio"></view><text>普通</text></view>
+          <view aria-role="radio" aria-checked="{{urgent}}" class="urgency-choice__item urgency-choice__item--danger {{urgent ? 'urgency-choice__item--on' : ''}}" data-urgent="1" bindtap="onPickUrgency"><view class="urgency-radio"></view><text>紧急</text></view>
         </view>
       </view>
       <button

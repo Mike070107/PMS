@@ -30,7 +30,7 @@ async function runBrowser(kind){
  await page.route('**/*',r=>r.request().url().startsWith(origin+'/')?r.continue():r.abort());
  page.setDefaultTimeout(5000);
  await page.goto(origin);
- await page.getByRole('heading',{name:'经验本',exact:true}).waitFor();
+ await page.getByRole('heading',{name:'知识库',exact:true}).waitFor();
  await page.getByRole('button',{name:'私密排查笔记',exact:true}).waitFor();
  await page.screenshot({path:path.join(out,'desktop-library.png'),fullPage:true});
  const search=page.getByRole('searchbox',{name:'搜索文档',exact:true});
@@ -82,9 +82,13 @@ async function runBrowser(kind){
  await page.screenshot({path:path.join(out,'desktop-upload-error-retains-draft.png'),fullPage:true});
  await page.evaluate(()=>window.__uploadFail=false);const partialChooser=page.waitForEvent('filechooser');
  await page.getByRole('button',{name:'插入图片',exact:true}).click();await(await partialChooser).setFiles([{name:'partial-ok.png',mimeType:'image/png',buffer:png},{name:'partial-fail.png',mimeType:'image/png',buffer:png}]);
- await page.getByRole('alert').filter({hasText:'本次已成功的 1 张图片已保留'}).waitFor();assert.equal(await page.locator('.tiptap img').count(),4);checks.push('同批部分失败仍保留已成功图片，不替换前图');
+ await page.getByRole('alert').filter({hasText:'本次已成功的 1 个附件已保留'}).waitFor();assert.equal(await page.locator('.tiptap img').count(),4);checks.push('同批部分失败仍保留已成功图片，不替换前图');
+ const videoPicker=page.waitForEvent('filechooser');
+ await page.getByRole('button',{name:'插入视频',exact:true}).click();
+ await(await videoPicker).setFiles({name:'handbook.mp4',mimeType:'video/mp4',buffer:Buffer.from('synthetic')});
+ await page.locator('.tiptap video[controls]').waitFor({state:'attached'});
  await page.getByRole('button',{name:'保存',exact:true}).click();
- await page.waitForFunction(()=>window.__calls.some(c=>c.kind==='create'));const created=await page.evaluate(()=>window.__calls.find(c=>c.kind==='create').payload);assert.equal(created.visibility,'private');assert.deepEqual(created.communityIds,[]);assert.equal(created.allowEdit,false);assert.equal(created.allowDelete,false);assert.match(created.blocks[0].html,/asset-preview/);assert.doesNotMatch(created.blocks[0].html,/unused/);checks.push('新文档不依赖旧canEdit、默认私密安全图');
+ await page.waitForFunction(()=>window.__calls.some(c=>c.kind==='create'));const created=await page.evaluate(()=>window.__calls.find(c=>c.kind==='create').payload);assert.equal(created.visibility,'private');assert.deepEqual(created.communityIds,[]);assert.equal(created.allowEdit,false);assert.equal(created.allowDelete,false);assert.match(created.blocks[0].html,/asset-preview/);assert.match(created.blocks[0].html,/<video[^>]*handbook\.mp4/);assert.doesNotMatch(created.blocks[0].html,/unused/);checks.push('新文档不依赖旧canEdit、默认私密安全图');
  await page.getByRole('button',{name:'编辑',exact:true}).click();const bold=page.getByRole('button',{name:'加粗',exact:true});
  await bold.focus();
  await page.keyboard.press('Enter');await page.waitForFunction(()=>document.querySelector('[aria-label="加粗"]').getAttribute('aria-pressed')==='true');await page.waitForFunction(()=>document.activeElement?.getAttribute('role')==='textbox');

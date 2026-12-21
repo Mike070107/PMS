@@ -185,6 +185,7 @@
       </view>
 
           <view class="field">
+      <view class="attachment-heading">现场照片或视频<text>选填</text></view>
       <button class="repair-media-action" disabled="{{uploading || submitting}}" bindtap="onChooseMedia"><view class="repair-media-camera"></view><text>{{uploading ? '处理中…' : '＋ 照片 / 视频'}}</text></button>
       <media-gallery urls="{{attachments}}" posters="{{mediaPosters}}" editable="{{true}}" disabled="{{uploading || submitting}}" bind:remove="onRemoveMedia"/>
     </view>

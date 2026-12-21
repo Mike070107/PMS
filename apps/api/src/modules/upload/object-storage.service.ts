@@ -18,6 +18,7 @@ export interface ReadObject {
   stream: Readable;
   contentType?: string;
   contentLength?: number;
+  partial?: { start: number; end: number; size: number };
 }
 
 @Injectable()
@@ -191,12 +192,23 @@ export class ObjectStorageService {
     }
   }
 
-  async getObject(objectKey: string): Promise<ReadObject> {
+  async getObject(objectKey: string, range?: string): Promise<ReadObject> {
     if (!this.client || !this.bucket) {
       throw new Error('COS storage is not configured');
     }
 
     const stat = await this.client.statObject(this.bucket, objectKey);
+    // 无效或多段 Range 按普通完整请求处理。只有通过文档签名校验的视频才传入范围。
+    const match = range && /^bytes=(\d*)-(\d*)$/.exec(range);
+    if (match && (match[1] || match[2])) {
+      const size = Number(stat.size);
+      const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
+      const end = match[1] && match[2] ? Math.min(size - 1, Number(match[2])) : size - 1;
+      if (Number.isSafeInteger(start) && start >= 0 && start <= end) {
+        const stream = await this.client.getPartialObject(this.bucket, objectKey, start, end - start + 1);
+        return {stream, contentType:stat.metaData?.['content-type'], contentLength:end-start+1, partial:{start,end,size}};
+      }
+    }
     const stream = await this.client.getObject(this.bucket, objectKey);
     return {
       stream,

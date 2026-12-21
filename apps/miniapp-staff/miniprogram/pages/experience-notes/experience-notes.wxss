@@ -33,3 +33,8 @@
   .library-page button { min-height:44px; min-width:44px; }
   .filter-picker,.search-row .input { min-height:44px; }
 }
+
+.library-new { display:flex; gap:16rpx; margin:0 0 24rpx }
+.library-new button { display:flex; justify-content:center; align-items:center; width:auto; flex:1; min-width:0; margin:0; padding:12rpx 16rpx; min-height:96rpx; line-height:1.3; font-size:31rpx; color:#22568c; background:#e5effa; border-radius:16rpx }
+.library-new button::after { border:0 }
+.library-new .new-article { background:#24568a; color:white }

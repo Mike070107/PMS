@@ -94,5 +94,6 @@ Page({
     finally { delete this.favoriteLocks[id]; }
   },
   onOpen(e: WechatMiniprogram.BaseEvent) { wx.navigateTo({ url: `/pages/experience-note/experience-note?id=${Number(e.currentTarget.dataset.id)}` }); },
+  onArticle() { if (this.data.canCreate) wx.navigateTo({ url: '/pages/experience-note/experience-note?article=1' }); },
   onCreate() { if (this.data.canCreate) wx.navigateTo({ url: '/pages/experience-note/experience-note' }); },
 });

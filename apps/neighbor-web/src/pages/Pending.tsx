@@ -1,3 +1,4 @@
+import { startVisiblePolling } from '@/lib/visible-polling';
 import '@/styles/fee-desk.css';
 import ToneIcon from '@/components/ToneIcon';
 import PendingStandaloneRenewals from '@/components/parking/PendingStandaloneRenewals';
@@ -130,10 +131,8 @@ function PendingQueues() {
         if (alive && current === revision) setIntakeLoading(false);
       }
     };
-    void loadIntakes();
-    const timer = setInterval(loadIntakes, 15000);
-    window.addEventListener('focus', loadIntakes);
-    return () => { alive = false; clearInterval(timer); window.removeEventListener('focus', loadIntakes); };
+    const stop = startVisiblePolling(loadIntakes, 15000);
+    return () => { alive = false; stop(); };
   }, [canViewIntakes, intakeRefresh]);
   const canViewFamily = ['family-cars', 'family-cars-approve', 'app:family-car-approve', 'app:approve-business-manager'].some(key => can(key, 'view'));
   // 门禁发卡待处理：门禁主板离线后服务端每小时自动重试，这里展示原单与下一次重试时间。
@@ -143,13 +142,12 @@ function PendingQueues() {
     let alive = true;
     if (!canViewBusiness) return;
     const loadCardIssues = () => {
-      accessCardIssuance.pendingIssues()
+      return accessCardIssuance.pendingIssues()
         .then((result) => { if (alive) { setCardIssues(Array.isArray(result?.rows) ? result.rows : []); setCardIssuesError(''); } })
         .catch((error) => { if (alive) setCardIssuesError(error instanceof Error && error.message ? error.message : '门禁发卡待办读取失败'); });
     };
-    void loadCardIssues();
-    const timer = setInterval(loadCardIssues, 30000);
-    return () => { alive = false; clearInterval(timer); };
+    const stop = startVisiblePolling(loadCardIssues, 30000);
+    return () => { alive = false; stop(); };
   }, [canViewBusiness]);
   type ReviewGroup = { status: string; label: string; total: number; rows: { id: number; plate: string; roomKey: string; latestAction?: ActionSummary; lastError?: string | null }[] };
   const [familyGroups, setFamilyGroups] = useState<ReviewGroup[]>([]);
@@ -181,16 +179,14 @@ function PendingQueues() {
           ].map(group => ({ ...group, total: group.rows.length }))]); setFamilyError(''); setFamilyLoaded(true); }
       } catch { if (turn === revision) setFamilyError('亲情车待办读取失败'); }
     }
-    void refresh();
-    const timer = window.setInterval(refresh, 15000);
-    window.addEventListener('focus', refresh);
-    return () => { ++revision; clearInterval(timer); window.removeEventListener('focus', refresh); };
+    const stop = startVisiblePolling(refresh, 15000);
+    return () => { ++revision; stop(); };
   }, [canViewFamily, intakeRefresh]);
   type PlateReview = {id:number;status:string;payload:{plate:string;newPlate:string};createdAt:string;lastError?:string;result?:{reviewedAt?:string;checkedAt?:string;revisedAt?:string;billingChoicePending?:boolean}};
   const [plateReviews,setPlateReviews]=useState<PlateReview[]>([]);
   const [plateError,setPlateError]=useState('');
   const canReadPlates=['business','app:approve-manager','app:approve-business-manager'].some(key=>can(key,'view'));
-  const refreshPlates=()=>{if(canReadPlates) void request<PlateReview[]>({url:'/access-card-issuance/plate-reviews'}).then(rows=>{setPlateReviews(rows);setPlateError('');}).catch(e=>setPlateError(e instanceof Error?e.message:'换牌待办读取失败'));};
+  const refreshPlates=()=>{if(canReadPlates) return request<PlateReview[]>({url:'/access-card-issuance/plate-reviews'}).then(rows=>{setPlateReviews(rows);setPlateError('');}).catch(e=>setPlateError(e instanceof Error?e.message:'换牌待办读取失败'));};
   const [confirmPlate,setConfirmPlate]=useState<number|null>(null);
   const [plateNote,setPlateNote]=useState('');
   const needsClass = (r:PlateReview) => !!r.result?.billingChoicePending || (r.status==='failed' && !!r.lastError?.startsWith('旧库换牌已回读成功，PMS 收费档位待核对'));
@@ -251,19 +247,19 @@ function PendingQueues() {
   const [executionError, setExecutionError] = useState(false);
   const [reviewError, setReviewError] = useState(false);
   const [deviceError, setDeviceError] = useState(false);
-  const load = () => {
-    refreshPlates();
-    if (canReadPlates) request<Txn[]>({ url: '/business/reviews' }).then(rows => { setReviews(rows); setReviewError(false); }).catch(() => setReviewError(true));
-    if (!canViewBusiness) return;
-    pendingPages<Txn>('/business/execution/pending').then(rows => { setTxns(rows); setExecutionError(false); }).catch(() => setExecutionError(true));
-    request<{ mode: Mode }>({ url: '/business/execution/mode' }).then((r) => setMode(r.mode)).catch(() => setMode(null));
-    accessCardIssuance.readiness().then(result => { setReady(result); setDeviceError(false); }).catch(() => setDeviceError(true));
+  const load = async () => {
+    const reads: Promise<unknown>[] = [];
+    const plates = refreshPlates();
+    if (plates) reads.push(plates);
+    if (canReadPlates) reads.push(request<Txn[]>({ url: '/business/reviews' }).then(rows => { setReviews(rows); setReviewError(false); }).catch(() => setReviewError(true)));
+    if (canViewBusiness) {
+      reads.push(pendingPages<Txn>('/business/execution/pending').then(rows => { setTxns(rows); setExecutionError(false); }).catch(() => setExecutionError(true)));
+      reads.push(request<{ mode: Mode }>({ url: '/business/execution/mode' }).then((r) => setMode(r.mode)).catch(() => setMode(null)));
+      reads.push(accessCardIssuance.readiness().then(result => { setReady(result); setDeviceError(false); }).catch(() => setDeviceError(true)));
+    }
+    await Promise.all(reads);
   };
-  useEffect(() => {
-    load();
-    const t = setInterval(load, 15000);
-    return () => clearInterval(t);
-  }, []);
+  useEffect(() => startVisiblePolling(load, 15000), [canReadPlates, canViewBusiness]);
 
   const groups = useMemo(() => {
     const l = txns ?? [];
