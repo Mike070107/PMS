@@ -9,6 +9,9 @@ import {auth} from '@/lib/auth';
 import {configure} from '@pms/api-client';
 import '@/styles/design.css';
 import '@/styles/app.css';
+import '@/styles/large.css';
+import '@/styles/guards.css';
+import '@/styles/calendar.css';
 import '@/styles/erp-reference.css';
 
 const token='test.'+btoa(JSON.stringify({exp:Math.floor(Date.now()/1000)+7200}))+'.local';

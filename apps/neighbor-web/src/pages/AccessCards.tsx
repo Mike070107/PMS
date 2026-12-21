@@ -1,4 +1,6 @@
-import {cardWorkstations, workstationKey} from '@/components/access/card-workstations';
+import '@/styles/counter-fields.css';
+import {CardMark, CardQuantity, WorkstationField, readerHint} from '@/components/access/IssuanceFields';
+import {cardWorkstations} from '@/components/access/card-workstations';
 import { formatBeijingDateTime } from '@pms/shared-types';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { accessCardIssuance, address, request } from '@pms/api-client';
@@ -577,8 +579,8 @@ function ShopCardBindings({ shopId, label, canEdit, snapshotAt, onRefresh }: {
       : <p className="muted">尚未关联门禁卡</p>
       : !error ? <Loading /> : null}
     {canEdit && list && <div style={{ display: 'flex', alignItems: 'end', flexWrap: 'wrap', gap: 8 }}>
-      <label>已发门禁卡
-        <select className="input" style={{ display: 'block', minHeight: 44, maxWidth: '100%' }} value={selected} disabled={saving}
+      <label className="pms-inline-field">已发门禁卡
+        <select className="in" value={selected} disabled={saving}
           onChange={event => { setSelected(event.target.value); setError(''); }}>
           <option value="">{list.candidates.length ? '请选择已发门禁卡' : '暂无可关联的卡'}</option>
           {list.candidates.map(card => <option key={card.id} value={card.id}>{card.cardNo} · {card.label}</option>)}
@@ -1107,22 +1109,16 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
         <>
           {!historyHouse && <div className="card" style={{ padding: '14px 16px', marginBottom: 14 }}>
             <div className="panelHd" style={{ marginBottom: 12 }}>
-              <b>发门禁卡</b>
+              <CardMark/><b>发门禁卡</b>
               <span className="muted" style={{ marginLeft: 8 }}>{picked.communityName} {picked.buildingNo}/{picked.roomNo}</span>
             </div>
             {!batch ? (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                {workstationOptions.length ? <label style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, flexBasis: '100%' }}>写卡工作站
-                  <select className="input" style={{ maxWidth: '100%', minHeight: 44 }} aria-label="写卡工作站" disabled={busy === 'create'} value={issuer ? workstationKey(issuer) : ''} onChange={e => setIssuer(workstationOptions.find(a => workstationKey(a) === e.target.value) ?? null)}>
-                    <option value="">请选择实际写卡工作站</option>
-                    {workstationOptions.map(a => <option key={workstationKey(a)} value={workstationKey(a)}>{a.name}</option>)}
-                  </select>
-                </label> : <p role="status">暂无已连接发卡器的在线电脑</p>}
-                <button className="btn" onClick={() => setQty((n) => Math.max(1, n - 1))}>−</button>
-                <b style={{ fontSize: 20, minWidth: 28, textAlign: 'center' }}>{qty}</b>
-                <button className="btn" onClick={() => setQty((n) => Math.min(6, n + 1))}>＋</button>
-                <span className="muted">张</span>
-                <button className="btn p" style={{ marginLeft: 'auto' }} disabled={!canEdit || busy === 'create' || (!issuer)} onClick={() => void startBatch()}>
+              <div className="issue-independent">
+                <WorkstationField label="写卡工作站" selected={issuer} stations={workstationOptions} disabled={busy==='create'}
+                  onSelect={setIssuer} onRefresh={()=>setReadinessRetry(v=>v+1)}
+                  hint={readinessError || (workstationOptions.length?'':readerHint(readiness))}/>
+                <CardQuantity value={qty} onChange={setQty} disabled={busy==='create'}/>
+                <button className="btn p" disabled={!canEdit || busy === 'create' || (!issuer)} onClick={() => void startBatch()}>
                   <Icon name="key" size={16} />{busy === 'create' ? '建立中…' : '开始发卡'}
                 </button>
               </div>
@@ -1206,17 +1202,17 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
               {historyRetrying ? <span className="tag warn" style={{ marginLeft: 8 }}>助手回传中，3 秒后重试…</span> : null}
               {history?.refreshedAt ? <span className="muted" style={{ marginLeft: 8, fontSize: 12 }}>更新于 {fmtCardTime(history.refreshedAt)}</span> : null}
             </div>
-            <div className="note2" style={{ marginBottom: 10 }}>
-              <Icon name="alert" />数据来自捷顺系统；字段由现场助手回传。
+            {(fieldsIncomplete || historyRows.length>0) && <div className="issue-source">
+              <Icon name="refresh" size={15}/>由现场助手从捷顺同步
               {fieldsIncomplete ? <span className="ac-field-hint">部分字段需升级现场助手后显示</span> : null}
-            </div>
+            </div>}
             {historyError ? (
               <div className="note2" role="alert" style={{ color: 'var(--dang)' }}>
                 <Icon name="alert" />{historyError}
                 <button className="btn sm" style={{ marginLeft: 10 }} onClick={() => setHistoryRetry((value) => value + 1)}>重试</button>
               </div>
             ) : history === null ? <Loading text="读发卡记录…" /> : historyRows.length === 0 ? (
-              <div className="muted">该户在捷顺系统里没有发卡记录</div>
+              <div className="issue-history-empty"><Icon name="key" size={18}/>该户在捷顺系统里没有发卡记录</div>
             ) : (
               <div data-testid="history-block">
                 <CardRecordsTable

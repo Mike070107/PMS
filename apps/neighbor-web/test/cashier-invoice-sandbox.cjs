@@ -53,7 +53,7 @@ async function main(){
         res.writeHead(r.status,{'Content-Type':r.headers.get('Content-Type'),'Cache-Control':'no-store'});return res.end(Buffer.from(await r.arrayBuffer()));
       }
       const cmd=body?JSON.parse(body):{};
-      if(p==='/business/estimate')return json(200,{amountCents:3760});
+      if(p==='/business/estimate')return json(200,{amountCents:3760*(JSON.parse(body).quantity||1)});
       if(req.method==='POST'&&(p==='/fees/mis/postings'||p==='/business/complete')){
         if(p==='/fees/mis/postings'&&byKey.has(cmd.idempotencyKey))return json(200,byKey.get(cmd.idempotencyKey));
         const selected=bills.filter(b=>cmd.billIds?.includes(b.id));
