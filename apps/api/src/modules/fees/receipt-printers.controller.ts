@@ -54,9 +54,14 @@ export class ReceiptPrintersController {
   async manage(@CurrentUser() u: AuthUser, @CurrentAccess() a: ResolvedAccess) {
     const t = admin(u, a);
     const printers = await this.db.query(
-      `SELECT p.id,name,queue_name,host_id,(SELECT h.name FROM receipt_print_hosts h WHERE h.id=p.host_id AND h.tenant_id=p.tenant_id) AS host_name,token_hash IS NOT NULL AS bound, ${online} AS online
+      `SELECT p.id,name,queue_name,host_id,p.seen_at,p.expires_at,(SELECT h.name FROM receipt_print_hosts h WHERE h.id=p.host_id AND h.tenant_id=p.tenant_id) AS host_name,token_hash IS NOT NULL AS bound, ${online} AS online
        FROM receipt_printers p WHERE tenant_id=$1 ORDER BY id`,[t]);
-    return {printers};
+    const pendingHosts = await this.db.query(
+      `SELECT h.id,h.name,h.expires_at,h.token_hash IS NOT NULL AS bound
+       FROM receipt_print_hosts h WHERE h.tenant_id=$1
+       AND NOT EXISTS (SELECT 1 FROM receipt_printers p WHERE p.host_id=h.id)
+       ORDER BY h.id`, [t]);
+    return {printers,pendingHosts};
   }
 
   @Get('employees/:employeeId')

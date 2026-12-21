@@ -14,7 +14,7 @@ try {
   Set-Acl $dir $acl
   $listener.Start()
   $port=$listener.LocalEndpoint.Port
-  $service=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ReceiptService.cs')).Replace('"PmsReceiptPrinter"',('"'+$name+'"')).Replace('Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"PMS","ReceiptPrinter","State")',('@"'+$dir+'"')).Replace('https://prsznh.cn/api/v1/receipt-print-agent/',("http://127.0.0.1:"+$port+"/"))
+  $service=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ReceiptService.cs')).Replace('"PmsReceiptPrinter"',('"'+$name+'"')).Replace('Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"PMS","ReceiptPrinter","State")',('@"'+$dir+'"')).Replace('https://prsznh.cn/api/v1',("http://127.0.0.1:"+$port)).Replace('baseUrl+"/receipt-print-agent/"','baseUrl+"/"')
   if($service.Contains('prsznh.cn') -or $service.Contains('SpecialFolder.ProgramFiles')){throw '隔离路径校验失败'}
   $service=$service.Replace('ServicePointManager.SecurityProtocol=', 'if(args.Contains("--seed")){SaveBinding(new Binding{token="synthetic-token",queue="synthetic-only"});return 0;} ServicePointManager.SecurityProtocol=')
   [IO.File]::WriteAllText((Join-Path $dir 'Service.cs'),$service)

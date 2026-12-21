@@ -13,6 +13,7 @@ test('公寓收费后打印、历史补打、重复及超长保护', {timeout:90
   const page = await browser.newPage();
   page.setDefaultTimeout(7000);
   let historicalRemark='历史票备注，已核对收费明细。'.repeat(10), historyItemCount=1, charges=0, reprints=0;
+  const remote=[];
   const history = {receiptNo:'HISTORY-02',paidAt:'2026-11-19T01:00:00Z',amountCents:12300,paymentMethod:'cash',status:'paid',items:[{feeCode:'rent',feeName:'房租',amountCents:12300}]};
   const access={isTenantAdmin:true,scopeAll:true,pages:{},communityIds:[]};
   const user={id:1,name:'隔离收费员',tenantId:1};
@@ -42,6 +43,9 @@ test('公寓收费后打印、历史补打、重复及超长保护', {timeout:90
       if(key!==url.pathname){
         let data=[];
         if(key==='/auth/me')data={user,access};
+        if(key==='/receipt-printers/mine')data=[{id:1,name:'一号机',online:false},{id:2,name:'二号机',online:true}];
+        if(key==='/receipt-printers/2/jobs'){remote.push(route.request().postDataJSON());data={id:remote.length,state:'waiting'};}
+        if(key.startsWith('/receipt-printers/jobs/'))data={state:remote.length===1?'spooled':'unknown'};
         if(key==='/communities')data=[{id:20,name:'测试公寓',communityType:'apartment'}];
         if(key==='/buildings')data=[{id:34,buildingNo:'34',communityId:20}];
         if(key==='/houses')data=[{id:101,communityId:20,communityName:'测试公寓',buildingId:34,buildingNo:'34',roomNo:'101',owners:[],owner:{id:1,name:'测试住户'}}];
@@ -80,6 +84,15 @@ test('公寓收费后打印、历史补打、重复及超长保护', {timeout:90
     const print=dialog.locator('.ant-modal-footer .ant-btn-primary');
     async function verify(no,n){
       await dialog.getByText(no,{exact:true}).waitFor();
+      const target=dialog.getByLabel('远程打印机',{exact:true});
+      await target.selectOption('2');
+      assert.equal(await target.locator('option[value="1"]').isDisabled(),true);
+      const button=dialog.getByRole('button',{name:n===1?'远程打印':'远程补打'});
+      await button.evaluate(el=>{el.click();el.click()});
+      await dialog.getByText(n===1?/已送入 Windows/:/打印结果待确认/).waitFor();
+      assert.equal(remote.length,n);
+      assert.equal(remote[n-1].receiptNo,no);
+      assert.equal(remote[n-1].reprint,n===2);
       await print.evaluate(el=>{el.click();el.click()});
       await page.waitForFunction(n=>window.printJobs.length===n,n);
       const content=await page.evaluate(()=>window.printJobs.at(-1));

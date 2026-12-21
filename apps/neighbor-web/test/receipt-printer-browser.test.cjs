@@ -41,12 +41,20 @@ test('系统与设备登记打印机、授权与隐藏绑定码，桌面及手�
         if (u.origin !== 'https://isolated.test') return r.abort();
         const endpoint = u.pathname.split('/api/v1/')[1];
         if (endpoint) {
+          if(endpoint==='access-card-issuance/readiness')return r.fulfill({json:{
+            agents:[{kind:'issuer',name:'合成发卡助手',id:'a',status:'online',capabilities:{}}],
+            features:{cardWrite:true},doorControlBuildings:Array.from({length:13},(_,i)=>({id:i+1,buildingNo:'楼栋'+(i+1),accessSystem:'合成门禁',routeReady:i!==12}))
+          }});
           if (endpoint === 'auth/me')
             return r.fulfill({ json: { user, access } });
           if (endpoint === 'receipt-printers/manage')
             return r.fulfill({
               json: { printers, employees: [{ id: 7, name: '合成收费员' }] },
             });
+          if (endpoint === 'receipt-printers/register') {
+            printers.push({id:3,name:r.request().postDataJSON().name,bound:false,online:false,grants:[]});
+            return r.fulfill({json:{code:'standalone-only'}});
+          }
           if (endpoint === 'receipt-printers/hosts') {
             printers.push({
               id: 2,
@@ -81,6 +89,15 @@ test('系统与设备登记打印机、授权与隐藏绑定码，桌面及手�
         ? '/beta'
         : '';
       await page.goto('https://isolated.test' + base + '/devices');
+      const doors=page.getByRole('button',{name:/门禁系统.*1 条路由不可达/});
+      assert.equal(await doors.getAttribute('aria-expanded'),'false');
+      await doors.click();
+      await page.getByText('合成发卡助手').waitFor();
+      await page.getByText('楼栋13',{exact:true}).waitFor();
+      await page.getByLabel('只看不可达').check();
+      assert.equal(await page.getByText('楼栋1',{exact:true}).count(),0);
+      await doors.click();
+      await page.getByRole('button',{name:'添加设备与配对'}).click();
       await page.getByLabel('接入类型').selectOption('printer');
       await page.getByRole('button', { name: '生成绑定码' }).click();
       const name = page.getByLabel('助手电脑名称');
@@ -93,6 +110,22 @@ test('系统与设备登记打印机、授权与隐藏绑定码，桌面及手�
       await page.getByText('合成收银台 · 离线').click();
       await page.getByText('隔离电脑 · 合成热敏队列').waitFor();
       assert.equal(await page.getByText('允许打印的员工').count(),0);
+      await page.locator('[data-printer-status="2"]').getByText('等待首次连接').waitFor();
+      await page.getByLabel('接入类型').selectOption('receipt');
+      await page.getByRole('link',{name:'下载 Windows 小票打印助手'}).waitFor();
+      await page.getByLabel('小票打印机名称').fill('大堂独立小票');
+      await page.getByRole('button',{name:'生成绑定码'}).click();
+      await page.getByText('standalone-only').waitFor();
+      const device=page.locator('[data-printer-status="3"]');
+      await device.getByText('待配对',{exact:true}).waitFor();
+      Object.assign(printers[1],{bound:true,online:true,queue_name:'XP-80C',seen_at:new Date().toISOString()});
+      await page.getByRole('button',{name:'刷新打印机状态'}).click();
+      await device.getByText('在线',{exact:true}).waitFor();
+      assert.match(await device.innerText(),/XP-80C/);
+      printers[1].online=false;
+      await page.getByRole('button',{name:'刷新打印机状态'}).click();
+      await device.getByText('离线',{exact:true}).waitFor();
+      assert.ok(await device.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
       const openEmployee=async()=>{
         await page.goto('https://isolated.test'+base+'/staff');
         await page.getByText('合成收费员',{exact:true}).click();

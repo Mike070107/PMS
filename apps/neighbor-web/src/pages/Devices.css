@@ -1,0 +1,27 @@
+.device-hub{--dv-line:#dfe7ef;--dv-muted:#54687c;min-width:0}
+.device-hub .ph{flex-wrap:wrap;gap:12px;margin-bottom:20px}
+.device-hub .act,.dv-switches,.dv-title,.dv-sub{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.device-hub h1{font-size:22px}
+.dv-title,.dv-sub{justify-content:space-between}
+.dv-title{margin:18px 0 12px;color:var(--dv-muted);font-size:13px}
+.dv-title h2{color:#193452;font-size:17px;margin:0}
+.dv-groups{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+.dv-group.card{padding:0;overflow:hidden}
+.dv-toggle{display:flex;align-items:center;text-align:left;width:100%;gap:14px;padding:17px 20px;background:transparent;color:inherit;font:inherit;border:none;cursor:pointer}
+.dv-toggle:hover,.dv-toggle[aria-expanded=true]{background:#f5f9fd}
+.dv-toggle:focus-visible{outline:2px solid #206bc4;outline-offset:-3px}
+.dv-toggle .ic{flex:none;width:42px;height:42px;border-radius:12px;display:grid;place-items:center}
+.dv-text{min-width:0;flex:1;display:grid;gap:5px}
+.dv-text strong{font-size:16px}
+.dv-text>span,.dv-empty{color:var(--dv-muted);font-size:13px;line-height:1.5}
+.dv-arrow{display:flex;color:var(--dv-muted)}
+.dv-toggle[aria-expanded=true] .dv-arrow{transform:rotate(90deg)}
+.dv-body{border-top:1px solid var(--dv-line)}
+.dv-body .lrow,.dv-sub,.dv-switches,.dv-empty,.dv-body .ant-pagination{padding:13px 20px;margin:0}
+.dv-body .lt{min-width:0;flex:1}
+.dv-body .lt b,.dv-body .lt small{display:block;white-space:normal;overflow-wrap:anywhere;line-height:1.6}
+.dv-body .lt small{color:var(--dv-muted)}
+.dv-sub,.dv-switches{background:#fafbfd;font-size:13px;border-top:1px solid var(--dv-line)}
+.dv-sub label{padding:8px 0;cursor:pointer}
+.dv-body .ant-pagination{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:4px}
+@media(max-width:600px){.dv-toggle{gap:8px;padding:14px 12px}.dv-toggle .ic{width:32px;height:32px}.dv-body .lrow,.dv-sub,.dv-empty,.dv-switches,.dv-body .ant-pagination{padding:12px}.dv-title{gap:4px}.device-hub .act{width:100%}.device-hub .act .btn{min-height:42px}.device-hub .act .btn.p{flex:1}.dv-toggle .tag{font-size:12px}}

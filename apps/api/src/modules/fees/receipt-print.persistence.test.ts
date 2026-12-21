@@ -48,19 +48,28 @@ test('隔离 PostgreSQL：绑定、撤权、收费范围、防重复领取和结
       ui.register(cashier, { ...all, scopeAll: false }, '禁止'),
     );
     const host = await (ui as any).registerHost(cashier,all,'收费处电脑');
+    assert.equal((await ui.manage(cashier,all)).pendingHosts[0].bound,false);
     const device = issueAgentSecret().token;
     await (agent as any).bindHost('Bearer '+host.code,device);
     await (agent as any).bindHost('Bearer '+host.code,device);
     await assert.rejects((agent as any).bindHost('Bearer '+host.code,issueAgentSecret().token));
     const attach=(queue:string,token:string)=> (agent as any).addQueue('Bearer '+device,{queue,name:queue,token});
+    assert.equal((await ui.manage(cashier,all)).pendingHosts[0].bound,true);
     const queueKey=issueAgentSecret().token;
     const row=await attach('前台小票',queueKey);
+    assert.equal((await ui.manage(cashier,all)).pendingHosts.length,0);
     assert.equal((await attach('前台小票',queueKey)).id,row.id);
     assert.notEqual((await attach('备份小票',issueAgentSecret().token)).id,row.id);
     await assert.rejects((agent as any).addQueue('Bearer '+issueAgentSecret().token,{queue:'未绑定',name:'未绑定',token:queueKey}));
     const remoteToken = 'Bearer ' + queueKey;
     await ui.grant(row.id, cashier, all, { employeeId: 5, allow: true });
     assert.equal((await agent.next(remoteToken)).job, null);
+    const online=(await ui.manage(cashier,all)).printers.find((p:any)=>p.id===row.id);
+    assert.ok(online.online && online.seen_at);
+    assert.ok(!('token_hash' in online) && !('pairing_hash' in online));
+    await pg.query("UPDATE receipt_printers SET seen_at=now()-interval '30 seconds' WHERE id=$1",[row.id]);
+    assert.equal((await ui.list(cashier))[0].online,false);
+    await agent.next(remoteToken);
     const remoteJob = await ui.enqueue(row.id, {
       receiptNo: 'host-receipt', requestId: 'host-request-123', reprint: false,
     }, cashier, all);

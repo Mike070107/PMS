@@ -54,3 +54,12 @@
   body:has(.apartment-cashier) > * { display: none !important; }
   body:has(.apartment-cashier)::before { content: "请使用小票预览中的打印按钮。"; }
 }
+
+.remote-ticket{width:100%;min-width:0;box-sizing:border-box;padding:12px 14px;margin-bottom:14px;background:#fff;border:1px solid #d6e2ee;border-radius:12px;color:#172f48}
+.remote-ticket-heading,.remote-ticket-controls{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.remote-ticket-heading label{font-weight:600}
+.remote-ticket-controls{margin-top:8px;flex-wrap:wrap}
+.remote-ticket-controls select{flex:1 1 150px;min-width:0;width:100%;height:38px;border-radius:7px;border:1px solid #b9cbde;background:white;color:inherit;padding:0 8px;font:inherit}
+.remote-ticket-controls button{height:38px}
+.remote-ticket [role=status]{font-size:13px;line-height:1.55;margin-top:6px;color:#435971;overflow-wrap:anywhere}
+.cashier-receipt-stage:has(.remote-ticket){grid-template-columns:minmax(0,1fr)}

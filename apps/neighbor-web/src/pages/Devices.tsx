@@ -1,8 +1,12 @@
 import IntegrationRegistration from '@/components/access/IntegrationRegistration';
 import { useCallback, useEffect, useState } from 'react';
-import { accessCardIssuance } from '@pms/api-client';
+import { PrinterContext, type Inventory } from '@/components/access/ReceiptPrinters';
+import { useSession, auth } from '@/lib/auth';
+import { can } from '@/lib/perm';
+import { accessCardIssuance, request } from '@pms/api-client';
 import type { AccessCardReadiness } from '@pms/api-client/src/endpoints/access-card-issuance';
-import { legacyUrl } from '@/lib/legacy';
+import { Pagination } from 'antd';
+import './Devices.css';
 import { Loading, ErrorNote, toast } from '@/components/ui';
 import { ago } from '@/lib/format';
 import Icon from '@/components/Icon';
@@ -30,6 +34,61 @@ const FEATURES: Array<[keyof AccessCardReadiness['features'], string]> = [
  * 能力状态来自 /access-card-issuance/readiness；注册管理经独立鉴权入口，业务写入仍在正式业务页。
  */
 export default function Devices() {
+  const { access } = useSession();
+  const allowed = !!(can('business','edit') && access?.scopeAll && access.isTenantAdmin);
+  return <DevicePanel key={JSON.stringify(auth.captureIdentity())+allowed} allowed={allowed} />;
+}
+
+function DevicePanel({allowed}:{allowed:boolean}) {
+  const [inventory,setInventory] = useState<Inventory>();
+  const [printerError,setPrinterError] = useState('');
+  const loadPrinters = useCallback(async () => {
+    if (!allowed) return;
+    try {
+      const value=await request<Inventory>({url:'/receipt-printers/manage'});
+      setInventory(value);
+      setPrinterError('');
+    } catch {
+      setInventory(undefined);
+      setPrinterError('无法获取打印助手状态，请刷新重试');
+    }
+  },[allowed]);
+  useEffect(()=>{
+    if(!allowed) return;
+    let stopped=false;
+    let timer:number;
+    const tick=async()=>{
+      if(!document.hidden) await loadPrinters();
+      if(!stopped) timer=window.setTimeout(tick,15000);
+    };
+    void tick();
+    return ()=>{ stopped=true; window.clearTimeout(timer); };
+  },[allowed,loadPrinters]);
+  const printers = inventory?.printers ?? [];
+  const pending = inventory?.pendingHosts ?? [];
+  const printerRows = <>
+    {printerError && <ErrorNote>{printerError}</ErrorNote>}
+    {printers.map(p=>{
+      const expired=!p.bound && p.expires_at && Date.parse(p.expires_at)<=Date.now();
+      const state=!p.bound ? (expired?'绑定码已过期':'待配对') : p.online?'在线':p.seen_at?'离线':'等待首次连接';
+      return <div key={p.id} className="lrow" style={{height:'auto',alignItems:'flex-start'}} data-printer-status={p.id}>
+        <div className={'li ic '+(p.online?'green':p.bound?'red':'amber')}><Icon name="receipt"/></div>
+        <div className="lt" style={{minWidth:0,overflowWrap:'anywhere'}}>
+          <b style={{whiteSpace:'normal'}}>{p.name} <span className={'tag '+(p.online?'ok':p.bound?'dang':'warn')}>{state}</span></b>
+          <small style={{whiteSpace:'normal',display:'block'}}>小票打印助手 · {[p.host_name,p.queue_name].filter(Boolean).join(' / ') || '未连接打印队列'}</small>
+          <small style={{whiteSpace:'normal',display:'block'}}>{p.bound
+            ? '最近连接 '+(p.seen_at?new Date(p.seen_at).toLocaleString('zh-CN',{hour12:false}):'暂无记录')+(p.online?' · 请以现场出纸为准':' · 请检查打印机和助手服务')
+            : expired?'在接入类型中选择独立小票打印助手，重新配对':'请在打印电脑完成绑定'}</small>
+        </div>
+      </div>;
+    })}
+    {pending.map(h=><div key={'host-'+h.id} className="lrow">
+      <div className="li ic amber"><Icon name="receipt"/></div>
+      <div className="lt"><b>{h.name} <span className="tag warn">{h.bound?'待添加打印机':h.expires_at && Date.parse(h.expires_at)<=Date.now()?'绑定码已过期':'待配对'}</span></b>
+      <small>现场助手 · {h.bound?'在助手中选择本地打印机':'请在电脑上绑定现场助手'}</small></div>
+    </div>)}
+  </>;
+  const [adding,setAdding]=useState(false);
   const [data, setData] = useState<AccessCardReadiness | null>(null);
   const [err, setErr] = useState('');
 
@@ -42,110 +101,102 @@ export default function Devices() {
   if (!data && !err) return <Loading />;
 
   const agents = data?.agents ?? [];
-  const online = agents.filter((a) => a.status === 'online').length;
-  const offline = agents.filter((a) => a.status !== 'online').length;
-  const deliyun = data?.deliyun;
-
-  const stats: Array<{ icon: IconName; tone: string; v: string; k: string }> = data ? [
-    { icon: 'cpu', tone: online && !offline ? 'green' : offline ? 'amber' : 'blue', v: `${online}/${agents.length}`, k: '现场助手在线' },
-    { icon: 'key', tone: data.features.cardWrite ? 'green' : 'red', v: data.features.cardWrite ? '可用' : '停用', k: `写卡${data.simulationEnabled ? ' · 模拟模式' : ''}` },
-    { icon: 'cpu', tone: data.features.controllerUpload ? 'green' : 'red', v: data.features.controllerUpload ? '可用' : '停用', k: '控制器下发' },
-    { icon: 'car', tone: deliyun?.connected ? 'green' : deliyun?.configured ? 'red' : 'blue', v: deliyun?.connected ? '已连接' : deliyun?.configured ? '未连接' : '未配置', k: '德立云停车' },
-  ] : [];
-
-  return (
-    <>
-      <div className="ph" style={{ marginBottom: 14 }}>
-        <div><div className="h1row"><ToneIcon kind="devices" /><h1 style={{ fontSize: 22 }}>系统与设备</h1></div><p>现场助手、库连接、门禁控制器的在线状态集中展示</p></div>
-        <div className="act">
-          <button className="btn" onClick={async () => { if (await load()) toast('已刷新'); }}><Icon name="refresh" size={18} />刷新</button>
-          <button className="btn" onClick={() => { window.location.href = `${import.meta.env.BASE_URL}access-cards`; }}><Icon name="key" size={18} />门禁管理</button>
-        </div>
+  const doors=agents.filter(a=>a.kind!=='parking_gateway');
+  const parking=agents.filter(a=>a.kind==='parking_gateway');
+  const cloud=data?.deliyun;
+  const buildings=data?.doorControlBuildings ?? [];
+  const failed=buildings.filter(b=>!b.routeReady).length;
+  const problems=(list:typeof agents)=>list.filter(a=>a.status!=='online').length;
+  const doorIssues=failed+problems(doors);
+  const parkIssues=problems(parking)+(cloud?.configured&&!cloud.connected?1:0);
+  const printerIssues=printers.filter(p=>!p.online).length+pending.length;
+  function agentRows(list:typeof agents){
+    return list.map(a=>{
+      const st=STATUS[a.status]||STATUS.offline;
+      const kind=KIND[a.kind]||{label:a.kind,icon:'cpu' as IconName};
+      return <div key={a.id} className="lrow">
+        <div className={'li ic '+st.tone}><Icon name={kind.icon}/></div>
+        <div className="lt"><b>{a.name||kind.label}</b>
+          <small>{kind.label} · 版本 {a.version||'—'} · 最近心跳 {a.lastSeenAt?ago(a.lastSeenAt):'未知'}</small>
+          {Object.entries(a.capabilities||{}).some(([,v])=>v)&&<small>支持 {Object.entries(a.capabilities).filter(([,v])=>v).map(([k])=>k).join('、')}</small>}
+        </div><span className={'tag '+st.tag}>{st.text}</span>
+      </div>;
+    });
+  }
+  function features(parkingOnly:boolean){
+    return data && <div className="dv-switches"><b>功能开关</b>
+      {FEATURES.filter(([k])=>k.startsWith('parking')===parkingOnly).map(([k,label])=>
+        <span key={k} className={'tag '+(data.features[k]?'ok':'mute')}>{label} · {data.features[k]?'启用':'停用'}</span>)}
+      {!parkingOnly&&data.simulationEnabled&&<span className="tag warn">模拟模式</span>}
+    </div>;
+  }
+  return <div className="device-hub">
+    <div className="ph">
+      <div><div className="h1row"><ToneIcon kind="devices"/><h1>系统与设备</h1></div>
+        <p>查看现场连接状态，展开系统核对设备与服务</p></div>
+      <div className="act">
+        <button className="btn" onClick={async()=>{ await loadPrinters(); if(await load()) toast('已刷新'); }}><Icon name="refresh" size={17}/>刷新</button>
+        <button className="btn p" aria-expanded={adding} aria-controls="device-add" onClick={()=>setAdding(!adding)}>
+          <Icon name={adding?'x':'plus'} size={17}/>{adding?'收起接入管理':'添加设备与配对'}</button>
       </div>
+    </div>
+    <div id="device-add" hidden={!adding}>
+      <PrinterContext.Provider value={{inventory,load:loadPrinters}}>
+        <IntegrationRegistration agents={agents} legacyKnown={data!==null&&!err} onChanged={()=>{void load();}} />
+      </PrinterContext.Provider>
+    </div>
+    {err&&<ErrorNote>{err}</ErrorNote>}
+    <div className="dv-title"><h2>现场助手 / 服务</h2><span>连接状态不代表设备已执行任务</span></div>
+    <div className="dv-groups">
+      <DeviceGroup title="门禁系统" icon="key" count={doorIssues} unavailable={!!err} info={data?doors.length+' 个助手 · '+buildings.length+' 栋楼 · '+failed+' 条路由不可达':'状态待核实'}>
+        <div className="dv-sub"><b>发卡、旧库与门禁网关</b><a className="btn" href={import.meta.env.BASE_URL+'access-cards'}>门禁管理</a></div>
+        {agentRows(doors)}
+        {features(false)}
+        {!!buildings.length&&<DoorList buildings={buildings}/>}
+      </DeviceGroup>
+      <DeviceGroup title="停车系统" icon="car" count={parkIssues} unavailable={!!err} info={parking.length+' 个停车网关 · 德立云'+(cloud?.connected?'已连接':cloud?.configured?'未连接':cloud?'未配置':'暂无状态')}>
+        {agentRows(parking)}
+        {cloud&&<div className="lrow"><div className="lt"><b>德立云停车（二期人防）</b><small>{cloud.message}</small></div>
+          <span className={'tag '+(cloud.connected?'ok':cloud.configured?'dang':'mute')}>{cloud.connected?'已连接':cloud.configured?'未连接':'未配置'}</span></div>}
+        {features(true)}
+      </DeviceGroup>
+      {allowed&&<DeviceGroup title="小票打印助手" icon="print" expanded count={printerIssues} unavailable={!!printerError}
+        info={printerError?'状态读取失败':inventory?printers.filter(p=>p.online).length+' / '+printers.length+' 台在线 · 每 15 秒刷新':'读取中…'}>
+        {printerRows}
+        {!printers.length&&!pending.length&&!printerError&&inventory&&<p className="dv-empty">暂无打印机。点击上方「添加设备与配对」，接入类型选择「小票打印助手」。</p>}
+      </DeviceGroup>}
+    </div>
+  </div>;
+}
 
-      {err ? <ErrorNote>{err}</ErrorNote> : null}
-      <IntegrationRegistration agents={agents} legacyKnown={data !== null && !err} onChanged={() => { void load(); }} />
+function DeviceGroup({title,icon,info,count,unavailable,expanded,children}:{
+  title:string;icon:IconName;info:string;count:number;unavailable:boolean;expanded?:boolean;children:React.ReactNode
+}){
+  const [open,setOpen]=useState(!!expanded);
+  return <section className="card dv-group">
+    <button className="dv-toggle" aria-expanded={open} onClick={()=>setOpen(!open)}>
+      <span className="ic blue"><Icon name={icon}/></span>
+      <span className="dv-text"><strong>{title}</strong><span>{info}</span></span>
+      {unavailable?<span className="tag warn">待核实</span>:count>0?<span className="tag warn">{count} 项待处理</span>:null}
+      <span className="dv-arrow"><Icon name="chev" size={16}/></span>
+    </button>
+    {open&&<div className="dv-body rowList">{children}</div>}
+  </section>;
+}
 
-      {data ? (
-        <>
-          <div className="pendGrid" style={{ marginBottom: 4 }}>
-            {stats.map((s) => (
-              <div key={s.k} className="stat">
-                <div className={`ic ${s.tone}`} style={{ width: 44, height: 44 }}><Icon name={s.icon} /></div>
-                <div className="v" style={{ fontSize: 22 }}>{s.v}</div>
-                <div className="k">{s.k}</div>
-              </div>
-            ))}
-          </div>
-
-          <div className="secTitle"><Icon name="cpu" size={18} />现场助手 / 服务</div>
-          <div className="card" style={{ overflow: 'hidden' }}>
-            {agents.length ? (
-              <div className="rowList">
-                {agents.map((a) => {
-                  const st = STATUS[a.status] || STATUS.offline;
-                  const kind = KIND[a.kind] || { label: a.kind, icon: 'cpu' as IconName };
-                  const caps = Object.entries(a.capabilities || {}).filter(([, v]) => v).map(([k]) => k);
-                  return (
-                    <div key={a.id} className="lrow">
-                      <div className={`li ic ${st.tone}`}><Icon name={kind.icon} /></div>
-                      <div className="lt">
-                        <b>{a.name || a.id} <span className={`tag ${st.tag}`} style={{ marginLeft: 6 }}>{st.text}</span></b>
-                        <small>{kind.label} · 版本 {a.version || '—'} · 最近心跳 {a.lastSeenAt ? ago(a.lastSeenAt) : '未知'}{caps.length ? ` · ${caps.slice(0, 4).join('、')}` : ''}</small>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : <div className="empty" style={{ padding: 40 }}>还没有注册任何现场助手</div>}
-          </div>
-
-          <div className="secTitle"><Icon name="check" size={18} />能力开关 <span className="muted" style={{ fontWeight: 400, fontSize: 13, marginLeft: 6 }}>由服务端按现场配置下发</span></div>
-          <div className="card" style={{ padding: '14px 16px' }}>
-            <div className="chips">
-              {FEATURES.map(([k, label]) => (
-                <span key={k} className={`tag ${data.features[k] ? 'ok' : 'mute'}`}>
-                  <Icon name={data.features[k] ? 'check' : 'x'} size={14} />{label}
-                </span>
-              ))}
-            </div>
-          </div>
-
-          {deliyun ? (
-            <>
-              <div className="secTitle"><Icon name="car" size={18} />德立云停车（二期人防）</div>
-              <div className="card" style={{ padding: '14px 16px' }}>
-                <div className="lrow" style={{ padding: 0 }}>
-                  <div className={`li ic ${deliyun.connected ? 'green' : deliyun.configured ? 'red' : 'blue'}`}><Icon name="car" /></div>
-                  <div className="lt">
-                    <b>{deliyun.connected ? '已连接' : deliyun.configured ? '未连接' : '未配置'}</b>
-                    <small>{deliyun.message || '停车续期/暂停任务经此网关下发'}</small>
-                  </div>
-                </div>
-              </div>
-            </>
-          ) : null}
-
-          {data.doorControlBuildings?.length ? (
-            <>
-              <div className="secTitle"><Icon name="key" size={18} />楼栋门禁下发路由</div>
-              <div className="card" style={{ overflow: 'hidden' }}>
-                <div className="rowList">
-                  {data.doorControlBuildings.map((b) => (
-                    <div key={b.id} className="lrow">
-                      <div className={`li ic ${b.routeReady ? 'green' : 'red'}`}><Icon name="key" /></div>
-                      <div className="lt"><b>{b.buildingNo}</b><small>门禁系统：{b.accessSystem}</small></div>
-                      {b.routeReady ? <span className="tag ok"><Icon name="check" />已就绪</span> : <span className="tag dang"><Icon name="alert" />不可达</span>}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </>
-          ) : null}
-        </>
-      ) : null}
-
-      <div className="note2" style={{ marginTop: 16 }}><Icon name="alert" />接入注册与密钥管理在本页；发卡、远程开门与控制器检测仍从「门禁管理 / 停车管理」的正式业务入口操作。心跳就绪不等于写库、控制器或实卡验收成功。</div>
-    </>
-  );
+function DoorList({buildings}:{buildings:NonNullable<AccessCardReadiness['doorControlBuildings']>}){
+  const [only,setOnly]=useState(false);
+  const [page,setPage]=useState(1);
+  const [size,setSize]=useState(10);
+  const rows=buildings.filter(b=>!only||!b.routeReady).sort((a,b)=>Number(a.routeReady)-Number(b.routeReady));
+  const current=Math.min(page,Math.max(1,Math.ceil(rows.length/size)));
+  return <>
+    <div className="dv-sub"><b>楼栋门禁下发路由 · {rows.length}</b><label><input type="checkbox" checked={only} onChange={e=>{setOnly(e.target.checked);setPage(1);}}/> 只看不可达</label></div>
+    {rows.slice((current-1)*size,current*size).map(b=><div className="lrow" key={b.id}>
+      <div className="lt"><b>{b.buildingNo}</b><small>门禁系统 · {b.accessSystem}</small></div>
+      <span className={'tag '+(b.routeReady?'ok':'dang')}>{b.routeReady?'已就绪':'不可达'}</span></div>)}
+    {!rows.length&&<p className="dv-empty">暂无不可达路由</p>}
+    {rows.length>10&&<Pagination size="small" current={current} total={rows.length} pageSize={size} showSizeChanger pageSizeOptions={[10,50,100]}
+      onChange={(p,n)=>{setPage(n===size?p:1);setSize(n);}}/>}
+  </>;
 }

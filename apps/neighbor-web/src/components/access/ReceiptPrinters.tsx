@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { createContext, useContext, useState } from 'react';
 import { request } from '@pms/api-client';
 import { auth, useSession } from '@/lib/auth';
 import { can } from '@/lib/perm';
@@ -8,33 +8,30 @@ type Printer = {
   name: string;
   queue_name: string | null;
   host_id?: number;
+  seen_at?: string | null;
+  expires_at?: string | null;
   host_name?: string;
   bound: boolean;
   online: boolean;
 };
-type Inventory = {
+export type Inventory = {
+  pendingHosts?: Array<Pick<Printer,'id'|'name'|'bound'|'expires_at'>>;
   printers: Printer[];
 };
-export function ReceiptPrinters() {
+export const PrinterContext = createContext<{inventory?:Inventory; load:()=>Promise<void>}>({load:async()=>{}});
+export function ReceiptPrinters({standalone}:{standalone:boolean}) {
   const { access } = useSession();
   if (!can('business', 'edit') || !access?.scopeAll || !access.isTenantAdmin)
     return null;
-  return <PrinterSettings key={JSON.stringify(auth.captureIdentity())} />;
+  return <PrinterSettings standalone={standalone} key={JSON.stringify(auth.captureIdentity())} />;
 }
-function PrinterSettings() {
-  const [inventory, setInventory] = useState<Inventory>();
+function PrinterSettings({standalone}:{standalone:boolean}) {
+  const { inventory, load } = useContext(PrinterContext);
   const [name, setName] = useState(''),
     [code, setCode] = useState(''),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false);
   const [invalid, setInvalid] = useState(false);
-  const load = useCallback(async () => {
-    const i = await request<Inventory>({ url: '/receipt-printers/manage' });
-    setInventory(i);
-  }, []);
-  useEffect(() => {
-    void load().catch((e) => setError(e.message));
-  }, [load]);
   async function save(url: string, data: Record<string, unknown>) {
     if (busy) return;
     setBusy(true);
@@ -59,7 +56,11 @@ function PrinterSettings() {
   }
   return (
     <div style={{display:'grid',gap:12,marginTop:12}}>
-          <p>先绑定现场助手，再在该电脑的助手里添加本地小票打印机。已绑定的电脑可以继续添加打印机。</p>
+          {standalone ? <div>
+            <a className="btn" href={import.meta.env.BASE_URL+'downloads/receipt-printer/PmsReceiptPrinter.exe'} download>下载 Windows 小票打印助手</a>
+            <p>在连接小票机的电脑安装驱动，确认 Windows 测试页能出纸。登记下方名称后，在助手中选择本机打印队列，输入绑定码并点击「绑定并启动」。</p>
+          </div> : <p>适用于已安装现场数据连接助手的电脑。先绑定电脑，再在助手里添加本地打印机。独立小票助手请改选「小票打印助手（独立安装）」。</p>}
+          <p className="muted">绑定后，到「员工与权限 → 打印服务」授权。收费员即可在 PMS 和员工小程序选择这台打印机。</p>
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -68,10 +69,10 @@ function PrinterSettings() {
                 document.getElementById('receipt-printer-name')?.focus();
                 return;
               }
-              void save('hosts', { name });
+              void save(standalone ? 'register' : 'hosts', { name: name.trim() });
             }}
           >
-            <label htmlFor="receipt-printer-name">助手电脑名称</label>{' '}
+            <label htmlFor="receipt-printer-name">{standalone?'小票打印机名称':'助手电脑名称'}</label>{' '}
             <input
               id="receipt-printer-name"
               className="in"
@@ -87,7 +88,7 @@ function PrinterSettings() {
             />
             {invalid && (
               <small id="printer-name-error" role="alert">
-                请输入助手所在电脑的名称
+                {standalone?'请输入小票打印机名称':'请输入助手所在电脑的名称'}
               </small>
             )}{' '}
             <button className="btn p" disabled={busy}>
@@ -96,7 +97,7 @@ function PrinterSettings() {
           </form>
           {code && (
             <div role="status">
-              在打印电脑输入此一次性绑定码，10 分钟内有效。
+              {standalone?'在独立小票打印助手':'在现场数据连接助手'}输入此一次性绑定码，10 分钟内有效。
               <p style={{ overflowWrap: 'anywhere' }}>
                 <code>{code}</code>
               </p>
@@ -117,13 +118,13 @@ function PrinterSettings() {
           >
             刷新打印机状态
           </button>
-          {inventory?.printers.map((p) => (
+          {inventory?.printers.filter(p => standalone ? !p.host_id : !!p.host_id).map((p) => (
             <details key={p.id}>
               <summary>
                 {p.name} · {p.online ? '在线' : p.bound ? '离线' : '待绑定'}
               </summary>
               <p>{[p.host_name,p.queue_name].filter(Boolean).join(' · ')}</p>
-              {!p.host_id && <button
+              {standalone && !p.host_id && <button
                 className="btn"
                 disabled={busy}
                 onClick={() => {
@@ -135,7 +136,7 @@ function PrinterSettings() {
                     void save(p.id + '/reset', {});
                 }}
               >
-                重新绑定原打印助手
+                重新配对小票打印助手
               </button>}
             </details>
           ))}

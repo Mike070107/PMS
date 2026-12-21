@@ -35,6 +35,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth, usePagePerm } from '../lib/auth';
 import { sortedHouses } from '@pms/shared-types';
 import { request } from '../lib/api';
+import RemoteReceiptPrint from './RemoteReceiptPrint';
 import { printApartmentReceipt } from './printApartmentReceipt';
 import './ApartmentCashierPage.css';
 
@@ -669,8 +670,10 @@ export default function ApartmentCashierPage({ preview = false, permissionKey = 
         </aside>
       </div>
 
-      <Modal open={receiptOpen} onCancel={closeReceipt} width={520} title={<span><PrinterOutlined /> {receiptDetail ? `补打小票 · ${receiptDetail.receiptNo}` : '打印预览 · 热敏小票'}</span>} footer={<><Button onClick={closeReceipt}>关闭</Button><Button type="primary" icon={<PrinterOutlined />} data-print-ticket disabled={!!openingReceipt} loading={printing} onClick={() => void printCurrent()}>打印</Button></>} centered className="cashier-receipt-modal">
+      <Modal open={receiptOpen} onCancel={closeReceipt} width={520} title={<span><PrinterOutlined /> {receiptDetail ? `补打小票 · ${receiptDetail.receiptNo}` : '打印预览 · 热敏小票'}</span>} footer={<><Button onClick={closeReceipt}>关闭</Button><Button type="primary" icon={<PrinterOutlined />} data-print-ticket disabled={!!openingReceipt} loading={printing} onClick={() => void printCurrent()}>本机打印</Button></>} centered className="cashier-receipt-modal">
         <div className="cashier-receipt-stage" ref={receiptStage}>
+          {receiptOpen && !preview && receiptPaper?.receiptNo && !openingReceipt &&
+            <RemoteReceiptPrint key={receiptPaper.receiptNo} receiptNo={receiptPaper.receiptNo} reprint={!!receiptDetail} />}
           {receiptPaper?.originalReceiptNo && <Button type="link" onClick={() => void reprint(receiptPaper.originalReceiptNo!)}>查看原收据 {receiptPaper.originalReceiptNo}</Button>}
           {receiptPaper?.reversalReceiptNo && <Button type="link" onClick={() => void reprint(receiptPaper.reversalReceiptNo!)}>查看红冲单 {receiptPaper.reversalReceiptNo}</Button>}
           <ReceiptPaper data={receiptPaper} />
