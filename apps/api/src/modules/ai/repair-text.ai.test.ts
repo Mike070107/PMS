@@ -130,3 +130,20 @@ test('明确配置词优先于系统辅助关键词', () => {
     'smart',
   );
 });
+
+test('未匹配短句允许模型分类，空白、已命中和无可选类型不调用模型', async () => {
+  const calls: string[] = [];
+  const service = new RepairTextAiService(
+    { askJson: async (_tenant: number, _prompt: string, text: string) => {
+      calls.push(text);
+      return { repairType: 'menjing' };
+    } } as any,
+    { findExact: async () => null, forPrompt: async () => [] } as any,
+  );
+  const types = [{ repairType: 'menjing', label: '智能化相关', keywords: ['门禁'] }];
+  await service.parse(1, '  ', types);
+  await service.parse(1, '门禁坏', types);
+  await service.parse(1, '磁吸失灵', []);
+  assert.equal((await service.parse(1, '磁吸失灵', types))?.repairType, 'menjing');
+  assert.deepEqual(calls, ['磁吸失灵']);
+});

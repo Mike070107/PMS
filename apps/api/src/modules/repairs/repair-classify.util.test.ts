@@ -41,7 +41,7 @@ test('话机、门禁和门铃按租户实际编码识别，家用门锁不混�
     { repairType: 'door_window', label: '家里门锁/门窗相关', enabled: true },
   ];
   const tenantTypes = rules.map((rule) => ({ ...rule, keywords: buildTypeKeywords(rule) }));
-  for (const text of ['家里话机没信号', '门禁无法刷卡', '门铃不响']) {
+  for (const text of ['家里话机没信号', '门禁无法刷卡', '门铃不响', '闭门器坏', '自动开门器坏', '智能门失灵']) {
     assert.equal(classifyByKeywords(text, tenantTypes), 'menjing');
     assert.equal(classifyRepairType(text, tenantTypes)?.repairType, 'menjing');
   }
@@ -78,4 +78,15 @@ test('租户自己的「智能化相关」：常用短语里一个监控词都�
   assert.equal(classifyByKeywords('道闸不抬杆', tenantTypes), 'menjing');
   // 端上那套模糊匹配同样要判对
   assert.equal(classifyRepairType('有5个摄像头图像没有', tenantTypes)?.repairType, 'menjing');
+});
+
+test('闭门器和智能门设备归智能化，普通门窗五金不混入', () => {
+  for (const text of ['闭门器坏', '门禁坏', '自动门故障', '电动门不动', '自动开门器坏', '智能门失灵']) {
+    assert.equal(classify(text), 'smart', text);
+    assert.equal(classifyRepairType(text, types)?.repairType, 'smart', text);
+  }
+  for (const text of ['合页松动', '门锁打不开', '玻璃破了', '锁芯坏']) {
+    assert.equal(classify(text), 'door_window', text);
+    assert.equal(classifyRepairType(text, types)?.repairType, 'door_window', text);
+  }
 });

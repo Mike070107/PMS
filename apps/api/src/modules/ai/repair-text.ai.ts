@@ -105,7 +105,8 @@ const SYSTEM_PROMPT = `你是物业报修的填单助手。用户会说一句很
   说了"我家""家里"的一律按住户家里算。
 - repairType: 报修类型编码。必须从本提示词后面给出的「本项目可用报修类型」中选择；无法确定时给空字符串。
   先看坏的是哪一种设备，再看故障动作。明确设备词优先于泛词：门铃、门口机、可视对讲、
-  门禁、楼宇对讲话机属于智能化；入户门锁、锁芯、钥匙、窗户才属于门锁/门窗。
+  闭门器、门禁、自动门、电动门、自动开门器、智能门、楼宇对讲话机属于智能化。
+  普通门窗五金（如合页、普通入户门锁、锁芯、钥匙）和窗户属于门锁/门窗。
   「打不开门」「家里」只是故障/位置，不能把明确说出的「门铃」改成「门锁」。
   publicArea 和 repairType 是两件事：住户家里的门铃可以是 publicArea=false，但类型仍是智能化。
   公区报修即使说了住户房号，contactName 仍只提取明确的人名；房号联系人标识由系统撞库后按当前地址生成，模型不要照抄样例里的固定房号。
@@ -235,9 +236,13 @@ export class RepairTextAiService {
      * （2026-09-01 用户要求：已经处理过的正例要让 AI 记住，别每次重讲一遍规则）。
      * 拿不到样例（库挂了、还没灌种子）也不影响 —— 固定规则那部分照常工作。
      */
-    // 短句也先读人工类别样例；普通短输入仍避免不必要的模型调用。
-    if (value.length < 6) return learnedType ? { repairType: learnedType, sampleMatched: true } : null;
     const keywordRepairType = learnedType || matchRepairTypeKeywords(value, repairTypes);
+    // 短句只有在仍需判定类别时才调用模型，已命中的直接复用。
+    if (value.length < 6) {
+      if (learnedType) return { repairType: learnedType, sampleMatched: true };
+      if (keywordRepairType) return { repairType: keywordRepairType };
+      if (!value || !allowedTypes.size) return null;
+    }
     // 固定样例不能写死 smart/electric：租户可以把类型编码命名成 menjing 等任意值。
     // 先从本租户类型与关键词中找到对应编码，再替换样例占位符，避免样例反过来教模型
     // 返回一个“不在本项目可用类型里”的编码。

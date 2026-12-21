@@ -6262,10 +6262,8 @@ export class RepairsService implements OnModuleInit {
        * 打字的人自己在写描述，用不着模型整理；只有地址没撞上或只到小区才请模型圈地址。
        * 2026-09-05 查费用：这个接口占大模型调用的八成多，大头是打字每停顿一次就调一次。
        */
-      // 地址撞上了、但类型一个关键词都没撞上（「有 5 个摄像头图像没有」）也请模型判一下类型，
-      // 否则这单一路躺到「其它」（2026-09-07 Mike）。只对写得够长的话问，边打字的半句不问；
-      // 同一句话有结果缓存，不会每停一下就花一次钱。
-      const typeUnknown = dto.text.trim().length >= 8 && !matchRepairTypeKeywords(dto.text, types);
+      // 地址已确定也可能缺少类型，未命中的短句同样需要分类。
+      const typeUnknown = !!dto.text.trim() && types.length > 0 && !matchRepairTypeKeywords(dto.text, types);
       if (!byRule.matched || rank(byRule.level) <= 1 || typeUnknown) {
         ai = await this.repairTextAi.parse(tenantId, dto.text, types, officeId);
       }
