@@ -39,3 +39,35 @@
   .cashier-bill-note { grid-column: 2/-1; }
   .cashier-bill-note:empty { display: none; }
 }
+
+/* The content and receipt must be able to shrink below intrinsic control widths. */
+.cash2 > .cashier-mis-bills, .cash2 > .cart2 { min-width: 0; }
+@media (max-width: 520px) {
+  .cash2 .ownerHead { flex-wrap: wrap; padding: 14px; gap: 10px; }
+  .cash2 .ownerMeta { min-width: 0; overflow-wrap: anywhere; }
+  .cash2 .cartFoot { padding: 14px; }
+  .cash2 .cartFoot > .btn.lg { white-space:normal; height:auto; padding:10px 12px; line-height:1.4; }
+  .cash2 .cartFoot .payPick { flex-wrap:wrap; }
+}
+
+.cash2 .counter-address {display:inline-flex;align-items:center;gap:6px;min-width:0;overflow-wrap:anywhere}
+.cash2 .counter-address .icon {flex:none}
+.cash2 .cashier-projects {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr))}
+.cash2 .cashier-projects .projTab {display:grid;grid-template-columns:auto auto;gap:4px 6px;padding:10px 4px}
+.cash2 .cashier-projects .projTab b {white-space:nowrap}
+.cash2 .cashier-projects .projTab small {font-size:12px;color:var(--ink2)}
+.cash2 .cashier-projects .projTab .icon {width:17px;height:17px}
+.cash2 .cartItem .cx small,.cash2 .cartFoot .muted {color:var(--ink2)}
+@media(max-width:520px) {
+  .ph.cashier-heading {flex-wrap:wrap;gap:8px}
+  .ph.cashier-heading .act {margin:0}
+  .cash2 .ownerHead .ownerAv {width:40px;height:40px;font-size:18px;border-radius:10px}
+  .cash2 .ownerHead .ownerMeta .nm {font-size:17px}
+  .cash2 .ownerMeta .addr {row-gap:4px}
+  .cash2 .ownerHead .btn {padding:0 10px}
+  .cash2 .cashier-projects {grid-template-columns:repeat(6,minmax(0,1fr))}
+  .cash2 .cashier-projects .projTab {grid-column:span 2;grid-template-columns:minmax(0,1fr)}
+  .cash2 .cashier-projects .projTab:nth-last-child(-n+2) {grid-column:span 3}
+  .cash2 .cashier-projects .projTab .icon {display:none}
+  .cash2 .cashier-projects .projTab b {font-size:14px}
+}

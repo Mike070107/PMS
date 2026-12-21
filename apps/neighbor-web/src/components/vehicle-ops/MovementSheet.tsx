@@ -1,3 +1,4 @@
+import '@/styles/counter-fields.css';
 import { useEffect, useState } from 'react';
 import { accessCardIssuance } from '@pms/api-client';
 import type { DeliyunMovement, ParkingMovementEntry } from '@pms/api-client/src/endpoints/access-card-issuance';
@@ -50,12 +51,12 @@ export default function MovementSheet({ plate, onClose }: { plate: string; onClo
       e.preventDefault();
       setRange({ ...draft });
     }}>
-      <label>开始日期<input className="input" type="date" required value={draft.start} max={draft.end}
+      <label className="pms-inline-field">开始日期<input className="in" type="date" required value={draft.start} max={draft.end}
         onChange={e => setDraft({ ...draft, start: e.target.value })} /></label>
-      <label>结束日期<input className="input" type="date" required value={draft.end} min={draft.start}
+      <label className="pms-inline-field">结束日期<input className="in" type="date" required value={draft.end} min={draft.start}
         max={draft.start ? dayjs(draft.start).add(30, 'day').format('YYYY-MM-DD') : undefined}
         onChange={e => setDraft({ ...draft, end: e.target.value })} /></label>
-      <button className="btn sm" type="submit">查询记录</button>
+      <button className="btn" type="submit">查询记录</button>
     </form>
     <p>{range.start} 至 {range.end} · 一期、二期各最多显示 50 条</p>
     {(['parking1', 'parking2', 'deliyun'] as const).map((source, index) => {

@@ -1,3 +1,4 @@
+import '@/styles/counter-fields.css';
 import {ReceiptPrinters} from './ReceiptPrinters';
 import { useEffect, useState } from 'react';
 import { accessCardIssuance, localIntegrations } from '@pms/api-client';
@@ -72,13 +73,13 @@ export default function IntegrationRegistration({ agents, legacyKnown, onChanged
     <h2 style={{ fontSize: 17, marginTop: 0 }}>添加写卡工作站 / 现场助手与服务</h2>
     <p className="muted">写卡电脑只需连接读卡器，不需要数据库密码。既有服务继续使用兼容协议；新厂商通过标准协议接入，数据库和字段映射仅保存在现场适配器。</p>
     {editable ? <RegistrationForm onSubmit={kind === 'printer' ? undefined : e => { e.preventDefault(); register(); }}>
-      <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0 }}>
+      <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: 16 }}>
-          <label>接入类型<select className="input" value={kind} onChange={e => setKind(e.target.value as typeof kind)} style={{ width: '100%', minHeight: 44 }}>{KINDS.filter(([id])=>id!=='printer'||(fullScope&&session.access?.isTenantAdmin)).map(([id, label]) => <option key={id} value={id} disabled={id === 'standard' && !fullScope}>{label}</option>)}</select></label>
-          {kind!=='printer'&&<label>电脑 / 服务名称<input className="input" required maxLength={100} value={name} onChange={e => setName(e.target.value)} style={{ width: '100%', minHeight: 44 }} /></label>}
+          <label className="pms-inline-field">接入类型<select className="in" value={kind} onChange={e => setKind(e.target.value as typeof kind)} style={{ width: '100%', minHeight: 44 }}>{KINDS.filter(([id])=>id!=='printer'||(fullScope&&session.access?.isTenantAdmin)).map(([id, label]) => <option key={id} value={id} disabled={id === 'standard' && !fullScope}>{label}</option>)}</select></label>
+          {kind!=='printer'&&<label className="pms-inline-field">电脑 / 服务名称<input className="in" required maxLength={100} value={name} onChange={e => setName(e.target.value)} style={{ width: '100%', minHeight: 44 }} /></label>}
         </div>
         {kind === 'printer' ? <ReceiptPrinters/> : kind === 'standard' ? <>
-          <label style={{ display: 'block', marginTop: 16 }}>逻辑资源 ID<input className="input" required pattern={'[a-zA-Z0-9][a-zA-Z0-9._:\\-]*'} maxLength={80} value={resourceId} onChange={e => setResourceId(e.target.value)} style={{ width: '100%', minHeight: 44 }} /></label>
+          <label style={{ display: 'block', marginTop: 16 }}>逻辑资源 ID<input className="in" required pattern={'[a-zA-Z0-9][a-zA-Z0-9._:\\-]*'} maxLength={80} value={resourceId} onChange={e => setResourceId(e.target.value)} style={{ width: '100%', minHeight: 44 }} /></label>
           <p className="muted">资源 ID 是稳定业务标识，不是数据库地址、表名或 SQL。写卡资源还对应本地卡片模板；读写两项都就绪后，才会出现在门禁发卡的工作站选择中。仅勾选现场适配器已实现的能力。</p>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 20px' }}>{OPS.map(([operation, label]) => <label key={operation} style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 44 }}><input type="checkbox" checked={operations.includes(operation)} onChange={e => setOperations(v => e.target.checked ? [...v, operation] : v.filter(o => o !== operation))} />{label}</label>)}</div>
         </> : <p className="muted">{kind === 'issuer' ? '在发卡电脑安装现场数据连接助手 2.6.16 或以上版本，选择读卡器连接，再粘贴配对码。每台电脑使用不同名称。' : '兼容协议每类固定服务复用一个身份；重新注册会使原连接密钥失效，不会创建并行副本。'}</p>}
@@ -90,7 +91,7 @@ export default function IntegrationRegistration({ agents, legacyKnown, onChanged
     {secret && auth.isCurrent(secret.identity) ? <div role="status" style={{ marginTop: 16 }}>
       <b>「{secret.name}」连接密钥（仅本次显示）</b>
       <p>请粘贴到对应电脑的助手中；关闭后无法再次查看。注册成功不代表硬件、数据库或控制器已经就绪。</p>
-      <textarea aria-label="一次性连接密钥" readOnly value={secret.token} rows={3} style={{ width: '100%', overflowWrap: 'anywhere' }} />
+      <textarea className="in" aria-label="一次性连接密钥" readOnly value={secret.token} rows={3} style={{ width: '100%', overflowWrap: 'anywhere' }} />
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}><button className="btn" onClick={() => { void navigator.clipboard.writeText(secret.token).then(() => toast('连接密钥已复制')).catch(() => toast('复制失败，请手动选中密钥复制')); }}>复制密钥</button><button className="btn" onClick={() => setSecret(null)}>已保存，隐藏密钥</button></div>
     </div> : null}
     <h3 style={{ fontSize: 15, marginTop: 24 }}>标准适配服务 · 协议 1.0</h3>

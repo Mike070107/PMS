@@ -1,0 +1,9 @@
+.pms-inline-field {display:grid;gap:7px;flex:1 1 180px;min-width:0;max-width:100%;color:var(--ink2);font-size:14px;font-weight:600}
+.pms-inline-field .in {width:100%;min-width:0;min-height:44px;font-weight:400;color:var(--ink);text-overflow:ellipsis}
+.cash-received {display:grid;min-width:0;gap:8px;margin-block:12px;font-size:15px;color:var(--ink2)}
+.cash-received>label,.cash-received>div {display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.cash-received input.in {width:60%;min-width:0;text-align:right;font-size:24px;font-weight:700;height:46px;line-height:1.25;color:var(--ink);font-variant-numeric:tabular-nums;border-color:#b7c7da}
+.cash-received input.in:focus {border-color:var(--acc)}
+.cash-received input[aria-invalid=true] {color:var(--dang);border-color:var(--dang)}
+.cash-received b {font-size:20px;color:var(--ok);overflow-wrap:anywhere}
+.cash-received .short,.cash-received .short b {color:var(--dang)}

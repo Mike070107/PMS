@@ -1,3 +1,4 @@
+import {CardMark, CardQuantity} from '@/components/access/IssuanceFields';
 import { ReaderPicker, CardIssuanceProgress } from '@/components/cashier/CardIssuance';
 import type { CardWorkstation } from '@/components/access/card-workstations';
 import CashierInvoice, {pendingInvoice} from '@/components/cashier/CashierInvoice';
@@ -570,7 +571,8 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
   const vehiclePhone = linkedIntake?.contactPhone || selectedVehicle?.contactPhone;
   const cardRules = rules.filter(r => r.serviceType === 'access_card' && (r.communityId == null || r.communityId === house?.communityId));
   const giftRule = cardRules.find(r => r.unitPriceCents === 0);
-  const cardRule = cardFree ? giftRule : cardRules.find(r => r.unitPriceCents > 0);
+  const standardRule = cardRules.find(r => r.unitPriceCents > 0);
+  const cardRule = cardFree ? giftRule : standardRule;
   const zeroCard = tab === 'ac' && cardFree;
   const historyHouse = useMemo(() => house?.communityId ? {
     houseId: house.id, communityId: house.communityId, communityName: house.communityName,
@@ -771,7 +773,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
   return (
     <>
       {invoiceDialog}
-      <div className="ph" style={{ marginBottom: 14, display: embedded || embeddedRenewalPlate ? 'none' : undefined }}>
+      <div className="ph cashier-heading" style={{ marginBottom: 14, display: embedded || embeddedRenewalPlate ? 'none' : undefined }}>
         <div>
           <div className="h1row"><ToneIcon kind="cashier" /><h1 style={{ fontSize: 22 }}>收银台</h1></div>
           <p>找到住户 → 按项目办理 → 一次确认收款 <span className="tag mute" style={{ marginLeft: 8 }}><Icon name="building" />数据范围：{scopeLabel}</span></p>
@@ -834,8 +836,8 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
                 <div className="ownerMeta">
                   <div className="nm">{house.owner?.name || '未登记业主'}</div>
                   <div className="addr">
-                    <Icon name="home" />{house.communityName} {house.buildingNo}/{house.roomNo}
-                    <Icon name="phone" />PMS 业主电话 {house.owner?.phone ? maskPhone(house.owner.phone) : '无电话'}
+                    <span className="counter-address"><Icon name="home" />{house.communityName} {house.buildingNo}/{house.roomNo}</span>
+                    <span className="counter-address"><Icon name="phone" />{house.owner?.phone ? 'PMS 业主电话 '+maskPhone(house.owner.phone) : '未登记业主电话'}</span>
                   </div>
                   {vehiclePhone && <div className="addr"><Icon name="phone" />本车联系手机 {maskPhone(vehiclePhone)}</div>}
                 </div>
@@ -851,10 +853,10 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
                 <Icon name={key === 'wy' ? 'home' : 'car'} /><b>{billLabels[key]}</b>
                 <small>{bills === null ? '查询中' : billErr ? '查询失败' : groups[key].length ? `待缴 ${groups[key].length} 笔` : '无待缴'}</small>
               </button>)}
-              <button className={`projTab ${tab === 'pk' ? 'on' : ''}`} onClick={() => setTab('pk')}>
+              <button aria-pressed={tab==='pk'} className={`projTab ${tab === 'pk' ? 'on' : ''}`} onClick={() => setTab('pk')}>
                 <Icon name="car" /><b>停车缴费</b><small>{parkCarts.length ? `已选 ${parkCarts.length} 辆` : '车牌 · 车位 · 有效期'}</small>
               </button>
-              <button className={`projTab ${tab === 'ac' ? 'on' : ''}`} onClick={() => setTab('ac')}>
+              <button aria-pressed={tab==='ac'} className={`projTab ${tab === 'ac' ? 'on' : ''}`} onClick={() => setTab('ac')}>
                 <Icon name="key" /><b>门禁卡</b><small>办卡 · 查卡</small>
               </button>
             </div>}
@@ -889,25 +891,35 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
             </div>}
 
             {tab === 'ac' ? (
-              <div style={{ marginTop: 16 }}>
-                <div className="panelHd"><b>该住户的门禁卡</b><span className="tag mute">{cardRule ? `新办/补办 ${money(cardRule.unitPriceCents / 100)}/张` : '未配门禁收费规则'}</span></div>
-                <div className="card" style={{ padding: '14px 16px', marginTop: 12 }}>
-                  <div className="side-h" style={{ marginBottom: 10 }}><Icon name="plus" size={18} style={{ color: 'var(--acc-t)' }} />新办 / 补办</div>
-                  {cardFree && <label style={{display:'grid',gap:4,marginBottom:12}}>发卡备注（选填）
-                    <input className="input" placeholder="零元发卡" maxLength={500} value={giftReason} onChange={e=>setGiftReason(e.target.value)}/></label>}
-                  <ReaderPicker selected={station} onSelect={setStation} disabled={busy}/>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                    <button className="btn" onClick={() => setCardQty((n) => Math.max(1, n - 1))}>−</button>
-                    <b style={{ fontSize: 20, minWidth: 28, textAlign: 'center' }}>{cardQty}</b>
-                    <button className="btn" onClick={() => setCardQty((n) => Math.min(6, n + 1))}>＋</button>
-                    <span className="muted">张{cardRule && !cardFree ? ` × ${money(cardRule.unitPriceCents / 100)}` : ''}</span>
-                    <button disabled={!giftRule || busy} aria-pressed={cardFree} title={giftRule ? undefined : '未配置零元发卡收费标准'} className={`confirmLine ${cardFree ? 'on' : ''}`} style={{ width: 'auto', marginLeft: 'auto', marginBottom: 0 }} onClick={() => setCardFree((v) => !v)}>
-                      <div className="ck2"><Icon name="check" /></div>零元发卡
-                    </button>
+              <div className="issue-area">
+                <section className="card issue-panel" aria-label="门禁卡办理">
+                  <header className="issue-head">
+                    <CardMark/><h3>门禁卡新办 / 补办</h3>
+                    <div className="issue-total"><span>本次应收</span><strong>{cardRule && (cardFree||cardEst) ? money(cartTotal/100) : '—'}</strong></div>
+                  </header>
+                  <div className="issue-body">
+                    <div className="issue-pricing">
+                      <div role="group" aria-label="收费方式">
+                        <span className="issue-caption">收费方式</span>
+                        <div className="issue-switch">
+                          <button type="button" aria-label="标准收费" aria-pressed={!cardFree} disabled={!standardRule||busy} onClick={()=>setCardFree(false)}>
+                            标准收费{standardRule&&<small>{money(standardRule.unitPriceCents/100)}/张</small>}
+                          </button>
+                          <button type="button" aria-pressed={cardFree} disabled={!giftRule||busy} onClick={()=>setCardFree(true)}>零元发卡</button>
+                        </div>
+                        {(!standardRule||!giftRule)&&<div className="issue-hint">未配置{!standardRule&&!giftRule?'门禁卡':!giftRule?'零元发卡':'标准发卡'}收费标准</div>}
+                      </div>
+                      <CardQuantity value={cardQty} onChange={n=>{setCardEst(null);setCardQty(n)}} disabled={busy}/>
+                    </div>
+                    <div className={'issue-devices'+(cardFree?' with-note':'')}>
+                      <ReaderPicker selected={station} onSelect={setStation} disabled={busy}/>
+                      {cardFree && <label className="issue-note"><span className="issue-caption">发卡备注<small>选填</small></span>
+                        <input className="in" placeholder="可填写零元发卡原因" maxLength={500} disabled={busy} value={giftReason} onChange={e=>setGiftReason(e.target.value)}/></label>}
+                    </div>
                   </div>
-                </div>
+                  <footer className="issue-tip"><Icon name="flow" size={17}/><span>{cardFree&&<b>不收款、不开票、不打印。</b>}写卡回读成功后登记捷顺，二期按楼栋下发门禁权限。</span></footer>
+                </section>
                 {historyHouse ? <HouseholdCardHistory house={historyHouse} /> : <p role="status">缺少小区信息，无法查询捷顺卡清单</p>}
-                <div className="note2" style={{ marginTop: 14 }}><Icon name="alert" />写卡回读成功后登记捷顺。二期按楼栋写入门禁系统并下发权限。零元发卡只登记张数，不开票、不打印。</div>
               </div>
             ) : null}
           </div>
@@ -953,7 +965,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
                 </>) : <div className="cartEmpty"><Icon name="car" /><div>勾选要缴费的车和续期月份</div></div>
               ) : (
                 (cardFree || cardEst) ? (
-                  <div className={`cartItem ${cardFree ? 'free' : ''}`}><div className="xi ic amber"><Icon name="key" size={18} /></div><div className="cx"><b>{cardFree ? '零元发卡' : '门禁卡'} × {cardQty}</b><small>{cardFree ? '不收款，不开票，不打印' : '新办 / 补办'}</small></div><div className="cv money">{cardFree ? '¥0' : money((cardEst?.amountCents ?? 0) / 100)}</div></div>
+                  <div className={`cartItem ${cardFree ? 'free' : ''}`}><div className="xi ic amber"><Icon name="key" size={18} /></div><div className="cx"><b>{cardFree ? '零元发卡' : '门禁卡'} × {cardQty}</b><small>{cardFree ? '不收款，不开票，不打印' : '新办 / 补办'}</small></div><div className="cv money">{money(cardFree ? 0 : (cardEst?.amountCents ?? 0) / 100)}</div></div>
                 ) : <div className="cartEmpty"><Icon name="key" /><div>选择新办 / 补办数量</div></div>
               )}
             </div>
