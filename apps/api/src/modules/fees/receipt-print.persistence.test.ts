@@ -22,7 +22,7 @@ test('隔离 PostgreSQL：绑定、撤权、收费范围、防重复领取和结
   };
   try {
     await pg.exec(
-      "CREATE TABLE users(id int primary key,tenant_id int,role text,status text,name text); INSERT INTO users VALUES(5,1,'staff','active','员工'),(6,2,'staff','active','其他租户')",
+      "CREATE TABLE users(id int primary key,tenant_id int,role text,status text,name text,created_at timestamptz DEFAULT now()); INSERT INTO users(id,tenant_id,role,status,name) VALUES(5,1,'staff','active','员工'),(6,2,'staff','active','其他租户')",
     );
     await new ReceiptPrint1796700000000().up({
       query: (s: string) => pg.exec(s),
@@ -64,7 +64,8 @@ test('隔离 PostgreSQL：绑定、撤权、收费范围、防重复领取和结
     const remoteJob = await ui.enqueue(row.id, {
       receiptNo: 'host-receipt', requestId: 'host-request-123', reprint: false,
     }, cashier, all);
-    assert.equal((await agent.next(remoteToken)).job.id, remoteJob.id);
+    const claims = await Promise.all([agent.next(remoteToken), agent.next(remoteToken)]);
+    assert.deepEqual(claims.map(r => r.job?.id).filter(Boolean), [remoteJob.id]);
     await agent.report(remoteToken, { id: remoteJob.id, state: 'spooled' });
     assert.equal((await ui.status(remoteJob.id, cashier)).state, 'spooled');
     const p = await ui.register(cashier, all, '测试一号'),
@@ -111,6 +112,11 @@ test('隔离 PostgreSQL：绑定、撤权、收费范围、防重复领取和结
     await pg.query(
       "UPDATE receipt_print_jobs SET created_at=now()-interval '2 minutes'",
     );
+    const stale = await ui.enqueue(p.id, {
+      ...b, receiptNo: 'stale-receipt', requestId: 'stale-request-123',
+    }, cashier, all);
+    await pg.query("UPDATE receipt_print_jobs SET created_at=now()-interval '2 minutes' WHERE id=$1", [stale.id]);
+    assert.equal((await agent.next(token)).job, null);
     const copy = await ui.enqueue(
       p.id,
       { ...b, reprint: true, requestId: 'unique-request-4' },

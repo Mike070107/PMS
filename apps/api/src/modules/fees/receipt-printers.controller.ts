@@ -324,7 +324,7 @@ export class ReceiptPrintAgentController {
       );
       if (!p) throw new UnauthorizedException();
       const [job] = await m.query(
-        `WITH j AS (UPDATE receipt_print_jobs SET state='claimed',claimed_at=now() WHERE id=(SELECT j.id FROM receipt_print_jobs j JOIN receipt_print_grants g ON g.printer_id=j.printer_id AND g.employee_id=j.employee_id JOIN users u ON u.id=j.employee_id AND u.tenant_id=j.tenant_id AND u.status='active' AND u.role='staff' WHERE j.printer_id=$1 AND state='waiting' AND created_at>now()-interval '1 minute' ORDER BY j.id LIMIT 1) RETURNING id,lines) SELECT * FROM j`,
+        `WITH j AS (UPDATE receipt_print_jobs SET state='claimed',claimed_at=now() WHERE id=(SELECT j.id FROM receipt_print_jobs j JOIN receipt_print_grants g ON g.printer_id=j.printer_id AND g.employee_id=j.employee_id JOIN users u ON u.id=j.employee_id AND u.tenant_id=j.tenant_id AND u.status='active' AND u.role='staff' WHERE j.printer_id=$1 AND j.state='waiting' AND j.created_at>now()-interval '1 minute' ORDER BY j.id LIMIT 1) RETURNING id,lines) SELECT * FROM j`,
         [p.id],
       );
       return { job: job || null };
