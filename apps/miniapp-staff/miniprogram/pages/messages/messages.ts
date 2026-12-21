@@ -100,7 +100,9 @@ Page({
         ...item,
         ...classifyNotification(item.eventKey),
         timeText: formatDateTimeCn(item.createdAt),
-        page: APPROVAL_ROUTES[item.eventKey] ? `pages/approvals/approvals?category=${APPROVAL_ROUTES[item.eventKey]}` : String(item.payload?.page || ''),
+        page: item.eventKey === 'family_car_pending_manager' && /^[1-9]\d*$/.test(String(item.payload?.familyCarId))
+          ? `pages/approvals/approvals?category=family&familyCarId=${item.payload?.familyCarId}`
+          : APPROVAL_ROUTES[item.eventKey] ? `pages/approvals/approvals?category=${APPROVAL_ROUTES[item.eventKey]}` : String(item.payload?.page || ''),
         // 派单备注和故障描述都在 payload 里，直接铺在标题下面——
         // 「有新工单」四个字没法让人判断要不要现在去
         desc: notificationDescription(item.eventKey, item.payload),

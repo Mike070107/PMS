@@ -86,6 +86,9 @@ export class SettingsService {
       },
       wxSubscribeTemplates: {
         ...DEFAULT_TENANT_SETTINGS.wxSubscribeTemplates,
+        // 仅邻修工作台使用此模板。租户显式配置优先，保存空值可停用。
+        ...(process.env.WX_STAFF_APPID === 'wx002fde4bfaa4c7d9'
+          ? { familyCarPending: '3STZpuETuKKFrvk2tjOyiIINS7FZtUviIjOsP8cmLOs' } : {}),
         ...((byKey.get(TENANT_SETTING_KEYS.WX_SUBSCRIBE_TEMPLATES) ??
           {}) as Partial<WxSubscribeTemplatesSetting>),
       },

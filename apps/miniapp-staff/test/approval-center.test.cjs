@@ -137,3 +137,14 @@ test('采购整单退回在弹窗前锁定，取消/失败均解锁；单项退�
   await line.page.onRejectItem(tap({ id: 2, line: 'line-1' }));
   assert.equal(line.calls.find(c => c[0] === 'rejectItem')[2].reason, '规格不符');
 });
+
+test('流程审批卡片打开指定亲情车，点全部后解除单据限制', async () => {
+  const f = fixture();
+  f.page.onLoad({section:'family', familyCarId:'73'});
+  await f.page.load();
+  assert.equal(f.calls.at(-1)[1].familyCarId,73);
+  assert.equal(f.calls.at(-1)[1].category,'family');
+  f.page.onCenterCategory(tap({category:'family'}));
+  await tick();
+  assert.equal(f.calls.at(-1)[1].familyCarId,undefined);
+});

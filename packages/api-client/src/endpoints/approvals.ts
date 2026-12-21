@@ -11,7 +11,7 @@ export interface CenterResponse {
   rows: CenterRow[]; categories: { key: Category; label: string; count: number }[];
   tabs: { pending: number; done: number }; allCount: number; total: number; page: number; hasMore: boolean;
 }
-export const list = (query: { tab?: 'pending' | 'done'; category?: Category | 'all'; q?: string; page?: number; pageSize?: number } = {}) =>
+export const list = (query: { familyCarId?: number; tab?: 'pending' | 'done'; category?: Category | 'all'; q?: string; page?: number; pageSize?: number } = {}) =>
   request<CenterResponse>({ url: '/approval-center', query });
 export const decide = (category: Category, id: number, approved: boolean, note?: string) =>
   request<unknown>({ method: 'POST', url: `/approval-center/${category}/${id}/decision`, data: { approved, note } });

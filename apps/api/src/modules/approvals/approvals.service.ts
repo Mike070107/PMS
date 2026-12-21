@@ -21,7 +21,7 @@ export interface CenterRow {
   key: string; category: ApprovalCategory; id: number; title: string; subtitle: string;
   at: string; result: string; note?: string; detail?: any;
 }
-export interface CenterQuery { tab?: string; category?: string; q?: string; page?: string | number; pageSize?: string | number }
+export interface CenterQuery { familyCarId?: string | number; tab?: string; category?: string; q?: string; page?: string | number; pageSize?: string | number }
 const iso = (value: Date | string) => new Date(value).toISOString();
 
 /** One authoritative permission/scope-filtered source for lists, filters and badges. */
@@ -151,7 +151,13 @@ export class ApprovalsService {
     const { pending, done, enabled } = await this.collect(user, access);
     const q = String(query.q || '').trim().toLocaleLowerCase().slice(0, 100);
     const source = query.tab === 'done' ? done : pending;
-    const searched = source.filter(r => !q || `${r.title} ${r.subtitle} ${r.note || ''} ${r.result} ${r.detail?.lines || ''}`.toLocaleLowerCase().includes(q));
+    // 先按现有权限收集待办，再按通知关联的登记单过滤，不能从链接越权查单。
+    const target = query.familyCarId;
+    if (target !== undefined && (!/^[1-9]\d*$/.test(String(target)) || query.category !== 'family' || query.tab === 'done')) {
+      throw new BadRequestException('亲情车审批链接无效');
+    }
+    const visible = target === undefined ? source : source.filter(r => r.category === 'family' && r.id === Number(target));
+    const searched = visible.filter(r => !q || `${r.title} ${r.subtitle} ${r.note || ''} ${r.result} ${r.detail?.lines || ''}`.toLocaleLowerCase().includes(q));
     const categories = Object.entries(APPROVAL_CATEGORIES).filter(([key]) => enabled.has(key as ApprovalCategory) || source.some(r => r.category === key)).map(([key, label]) => ({ key, label, count: searched.filter(r => r.category === key).length }));
     const selected = searched.filter(r => !query.category || query.category === 'all' || r.category === query.category);
     const page = Math.max(1, Math.floor(Number(query.page) || 1));

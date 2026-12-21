@@ -57,6 +57,7 @@ export const TEMPLATE_APP: Record<SubscribeTemplateKey, WxAppType> = {
  * 模板没单独配时退到哪一个。都是发给维修工的员工端模板，措辞糙一点也比不推强。
  * 催修 → 催接单 → 新工单。
  */
+const FAMILY_APPROVAL_TITLE = '流程审批通知';
 const TEMPLATE_FALLBACK: Partial<Record<SubscribeTemplateKey, SubscribeTemplateKey[]>> = {
   orderUrge: ['orderOverdue', 'orderAssigned'],
   orderOverdue: ['orderAssigned'],
@@ -219,8 +220,9 @@ export function buildTemplateData(
   ];
 
   for (const f of template) {
-    const approval = fields.type === '亲情车审核';
-    let from: keyof TemplateFields | undefined = approval && /车牌|车辆号码/.test(f.label) ? 'orderNo'
+    const approval = fields.type === '亲情车登记' || fields.type === '亲情车续登';
+    let from: keyof TemplateFields | undefined = approval && f.label === '备注' ? 'content'
+      : approval && /车牌|车辆号码/.test(f.label) ? 'orderNo'
       : approval && /审核人|审批人/.test(f.label) ? 'assignee'
       : approval && /申请时间/.test(f.label) ? 'reportedAt'
       : LABEL_RULES.find((r) => r.test.test(f.label))?.field;
@@ -675,7 +677,7 @@ export class NotificationsService {
     // 模板真实字段拉不到（网络、模板被删）：不扣额度，标 fallback
     let templateFields: WxTemplateField[];
     try {
-      templateFields = await this.wechat.getTemplateFields(templateId, appType, input.template === 'familyCarPending' ? '待审核通知' : undefined);
+      templateFields = await this.wechat.getTemplateFields(templateId, appType, input.template === 'familyCarPending' ? FAMILY_APPROVAL_TITLE : undefined);
     } catch (err) {
       this.logger.error(`拉取订阅模板字段失败（${input.template}）：${(err as Error).message}`);
       await this.recordDeliveryFailure(input.notificationId, '微信通知模板读取失败，仅站内通知');
@@ -719,8 +721,8 @@ export class NotificationsService {
       dueAt: time,
     };
     if (template === 'familyCarPending') {
-      return { ...base, orderNo: '沪A12345', type: '亲情车审核', status: '待经理审核',
-        statusShort: '待经理审核', content: '亲情车登记申请待审核', assignee: '物业经理' };
+      return { ...base, orderNo: '沪A12345', type: '亲情车登记', status: '待经理审核',
+        statusShort: '待经理审核', content: '沪A12345 · 228弄6号201室', reporter: '王业主', assignee: '物业经理' };
     }
     if (template === 'orderReview') return { ...base, status: '已修好，待验收', statusShort: '待验收' };
     if (template === 'orderAssigned') {
@@ -746,7 +748,7 @@ export class NotificationsService {
     if (!id) return { ok: false, error: '这一项还没填模板 ID' };
     const appType = TEMPLATE_APP[template];
     try {
-      const fields = await this.wechat.getTemplateFields(id, appType, template === 'familyCarPending' ? '待审核通知' : undefined);
+      const fields = await this.wechat.getTemplateFields(id, appType, template === 'familyCarPending' ? FAMILY_APPROVAL_TITLE : undefined);
       const { mapping } = buildTemplateData(this.sampleFields(template), fields);
       return { ok: true, appType, fields: mapping };
     } catch (err) {
@@ -794,7 +796,7 @@ export class NotificationsService {
 
     let fields: WxTemplateField[];
     try {
-      fields = await this.wechat.getTemplateFields(templateId, appType, template === 'familyCarPending' ? '待审核通知' : undefined);
+      fields = await this.wechat.getTemplateFields(templateId, appType, template === 'familyCarPending' ? FAMILY_APPROVAL_TITLE : undefined);
     } catch (err) {
       return { ok: false, error: (err as Error).message };
     }

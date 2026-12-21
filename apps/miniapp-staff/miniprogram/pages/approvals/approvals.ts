@@ -124,6 +124,7 @@ Page({
     mode: 'approvals' as 'approvals' | 'maintenance',
     /** 审批页里再分两摊：采购申请 / 亲情车。只有一摊权限的人不显示切换 */
     section: 'purchase' as 'purchase' | 'family',
+    linkedFamilyId: 0,
     familyTemplate: '',
     subscribingFamily: false,
     familySubscriptionText: '',
@@ -161,7 +162,10 @@ Page({
   onLoad(options: Record<string, string | undefined>) {
     this._entryMode = options.mode === 'maintenance' ? 'maintenance' : 'approvals';
     rememberApprovalMode(this._entryMode);
-    if (options.section === 'family') this.setData({ category: 'family' });
+    if (options.section === 'family' || options.category === 'family') {
+      const id = Number(options.familyCarId);
+      this.setData({ category: 'family', linkedFamilyId: Number.isSafeInteger(id) && id > 0 ? id : 0 });
+    }
     else if (options.category) this.setData({ category: options.category as approvals.Category });
     wx.setNavigationBarTitle({ title: this._entryMode === 'maintenance' ? '养护单' : '审批中心' });
   },
@@ -196,7 +200,7 @@ Page({
         setTabBadge(this, 'maintenance', rows.length);
         return;
       }
-      const response = await approvals.list({ tab: this.data.centerTab, category: this.data.category, q: this.data.keyword, page: append ? this.data.centerPage + 1 : 1 });
+      const response = await approvals.list({ familyCarId: this.data.linkedFamilyId || undefined, tab: this.data.centerTab, category: this.data.category, q: this.data.keyword, page: append ? this.data.centerPage + 1 : 1 });
       if (serial !== this._loadSerial) return;
       const rows = append ? [...this.data.centerRows, ...response.rows] : response.rows;
       const isPending = this.data.centerTab === 'pending';
@@ -235,15 +239,15 @@ Page({
   onCenterTab(e: WechatMiniprogram.BaseEvent) {
     const tab = e.currentTarget.dataset.tab === 'done' ? 'done' : 'pending';
     if (tab === this.data.centerTab) return;
-    this.setData({ centerTab: tab, centerRows: [], genericRows: [], list: [], familyList: [], summaryList: [], selectedMap: {}, selectedCount: 0 });
+    this.setData({ linkedFamilyId: 0, centerTab: tab, centerRows: [], genericRows: [], list: [], familyList: [], summaryList: [], selectedMap: {}, selectedCount: 0 });
     this.load();
   },
   onCenterCategory(e: WechatMiniprogram.BaseEvent) {
-    this.setData({ category: e.currentTarget.dataset.category || 'all', centerRows: [], genericRows: [], list: [], familyList: [], summaryList: [], selectedMap: {}, selectedCount: 0 });
+    this.setData({ linkedFamilyId: 0, category: e.currentTarget.dataset.category || 'all', centerRows: [], genericRows: [], list: [], familyList: [], summaryList: [], selectedMap: {}, selectedCount: 0 });
     this.load();
   },
   onSearchInput(e: WechatMiniprogram.Input) { this.setData({ keyword: e.detail.value }); },
-  onSearchCenter() { this.load(); },
+  onSearchCenter() { this.setData({ linkedFamilyId: 0 }); this.load(); },
   async onSubscribeFamily() {
     const id = this.data.familyTemplate;
     if (!id || this.data.subscribingFamily) return;

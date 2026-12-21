@@ -134,12 +134,12 @@ test('微信模板标题校验覆盖远端和缓存，防止催办卡片误用�
   wx.accessToken = async () => 'fixture';
   wx.get = async () => ({ data: [
     { priTmplId: 'wrong', title: '工单催办通知', content: '单号：{{character_string1.DATA}}' },
-    { priTmplId: 'right', title: '待审核通知', content: '审核状态：{{phrase1.DATA}}' },
+    { priTmplId: 'right', title: '流程审批通知', content: '审核状态：{{phrase1.DATA}}' },
   ] });
-  await assert.rejects(wx.getTemplateFields('wrong','staff','待审核通知'), /标题不匹配/);
-  await assert.rejects(wx.getTemplateFields('wrong','staff','待审核通知'), /标题不匹配/);
+  await assert.rejects(wx.getTemplateFields('wrong','staff','流程审批通知'), /标题不匹配/);
+  await assert.rejects(wx.getTemplateFields('wrong','staff','流程审批通知'), /标题不匹配/);
   assert.ok((await wx.getTemplateFields('wrong','staff')).length);
-  assert.ok((await wx.getTemplateFields('right','staff','待审核通知')).length);
+  assert.ok((await wx.getTemplateFields('right','staff','流程审批通知')).length);
 });
 
 test('亲情车审核配置拒绝复用催办模板，单独更新后保留原工单配置', async () => {
@@ -155,4 +155,39 @@ test('亲情车审核配置拒绝复用催办模板，单独更新后保留原�
   await save('approval');
   assert.equal(saved.orderUrge, 'urge');
   assert.equal(saved.familyCarPending, 'approval');
+});
+
+test('流程审批通知按微信五个关键词填值，备注保留车牌、地址和房号', async () => {
+  const {parseTemplateContent} = await import('../auth/wechat.service');
+  const {buildTemplateData} = await import('./notifications.service');
+  const {FamilyCarService} = await import('../access-card-issuance/family-car.service');
+  const family: any = Object.create(FamilyCarService.prototype);
+  const car = {plate:'沪A12345',lane:'228',buildingNo:'6',roomNo:'201',ownerName:'王业主',officeReviewedAt:new Date('2026-12-21T07:00:00Z')};
+  const keys = parseTemplateContent(['申请人:{{name1.DATA}}','申请时间:{{time2.DATA}}','审批类型:{{thing3.DATA}}','处理状态:{{phrase4.DATA}}','备注:{{thing5.DATA}}'].join('\n'));
+  const result = buildTemplateData(family.templateFields(car),keys);
+  assert.deepEqual(result.mapping.map(row=>row.value),['王业主','2026年12月21日 15:00','亲情车登记','待经理审核','沪A12345 · 228弄6号201室']);
+  const renewed = family.templateFields({...car,previousId:8,plate:'沪AD12345',buildingNo:'128',roomNo:'2001'});
+  assert.equal(renewed.type,'亲情车续登');
+  assert.match(renewed.content,/沪AD12345.*2001/);
+  assert.ok(Array.from(renewed.content).length <= 20);
+});
+
+test('流程审批模板仅用于对应员工端，租户可显式清空', async () => {
+  const {SettingsService} = await import('../settings/settings.service');
+  const service: any = Object.create(SettingsService.prototype);
+  const initial = process.env.WX_STAFF_APPID;
+  const rows: any[] = [];
+  service.configRepo = {find:async()=>rows};
+  const read = async () => (await service.getSettingsByTenant(1)).wxSubscribeTemplates.familyCarPending;
+  try {
+    process.env.WX_STAFF_APPID = 'fixture';
+    assert.equal(await read(), '');
+    process.env.WX_STAFF_APPID = 'wx002fde4bfaa4c7d9';
+    assert.equal(await read(), '3STZpuETuKKFrvk2tjOyiIINS7FZtUviIjOsP8cmLOs');
+    rows.push({key:'wx_subscribe_templates', value:{familyCarPending:''}});
+    assert.equal(await read(), '');
+  } finally {
+    if (initial === undefined) delete process.env.WX_STAFF_APPID;
+    else process.env.WX_STAFF_APPID = initial;
+  }
 });

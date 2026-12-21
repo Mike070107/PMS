@@ -122,10 +122,14 @@ const TEMPLATES: Array<{ key: TemplateKey; label: string; app: string }> = [
   { key: 'orderReview', label: '待验收通知业主', app: '业主端' },
   { key: 'orderAssigned', label: '新工单派给维修工', app: '员工端' },
   { key: 'orderOverdue', label: '超时没人接单，催办维修工', app: '员工端' },
-  { key: 'familyCarPending', label: '亲情车待经理审核（待审核通知）', app: '员工端' },
+  { key: 'familyCarPending', label: '亲情车待经理审核（流程审批通知）', app: '员工端' },
   { key: 'orderUrge', label: '办公室催修（工单详情里手动发）', app: '员工端' },
 ];
 const FIELD_FROM: Record<string, string> = { orderNo: '工单编号', type: '报修类型', status: '工单状态', content: '报修内容', assignee: '维修工', address: '报修地址', reporter: '报修人', time: '提醒时间', reportedAt: '报修时间', dueAt: '要求完成截止' };
+const FAMILY_FROM: Record<string, string> = {
+  reporter: '申请业主', reportedAt: '本次提交经理审核时间', type: '登记或续登',
+  status: '审批进度', content: '车牌及住址', orderNo: '车牌', address: '业主住址', assignee: '审批人',
+};
 interface TplResult { ok: boolean; error?: string; fields?: Array<{ key: string; label: string; from: string; value: string }>; remaining?: number; kind: 'check' | 'test' }
 
 export function SubscribeSection({ settings, save, canEdit }: SectionProps) {
@@ -154,9 +158,9 @@ export function SubscribeSection({ settings, save, canEdit }: SectionProps) {
         const v = tpl[t.key] || '';
         const r = result[t.key];
         return (
-          <Row key={t.key} label={t.label} hint={t.key === 'familyCarPending' ? '选用员工端「待审核通知」。未配置时只发站内信，不使用催办模板。' : `${t.app}小程序的模板`}>
+          <Row key={t.key} label={t.label} hint={t.key === 'familyCarPending' ? '选用员工端「流程审批通知」。备注显示车牌和住址，清空后只发站内信。' : `${t.app}小程序的模板`}>
             <div className="set-inline">
-              <input className="in" style={{ flex: 1, minWidth: 220 }} value={v} disabled={!canEdit} placeholder="从公众平台复制模板 ID" onChange={(e) => setTpl({ ...tpl, [t.key]: e.target.value })} />
+              <input className="in" aria-label={t.label} style={{ flex: 1, minWidth: 220 }} value={v} disabled={!canEdit} placeholder="从公众平台复制模板 ID" onChange={(e) => setTpl({ ...tpl, [t.key]: e.target.value })} />
               <button className="btn" disabled={!v.trim() || !!busy} onClick={() => void run(t.key, 'check')}>{busy === `check:${t.key}` ? '校验中…' : '校验'}</button>
               {canEdit ? <button className="btn" disabled={!v.trim() || v.trim() !== saved(t.key) || !!busy} title={v.trim() !== saved(t.key) ? '先保存再测' : undefined}
                 onClick={() => void run(t.key, 'test')}>{busy === `test:${t.key}` ? '发送中…' : '发我一条测试'}</button> : null}
@@ -164,7 +168,7 @@ export function SubscribeSection({ settings, save, canEdit }: SectionProps) {
             {r ? (
               <ResultNote ok={r.ok}>
                 {r.ok ? (r.kind === 'test' ? `已发出（这个模板你还剩 ${r.remaining ?? 0} 条额度）` : '模板可用，发送时会这样填：') : r.error}
-                {r.fields?.length ? <div style={{ marginTop: 4 }}>{r.fields.map((f) => <div key={f.key}><b>{f.label || f.key}</b> ← {FIELD_FROM[f.from] || f.from}：{f.value}</div>)}</div> : null}
+                {r.fields?.length ? <div style={{ marginTop: 4 }}>{r.fields.map((f) => <div key={f.key}><b>{f.label || f.key}</b> ← {(t.key === 'familyCarPending' ? FAMILY_FROM : FIELD_FROM)[f.from] || f.from}：{f.value}</div>)}</div> : null}
               </ResultNote>
             ) : null}
           </Row>

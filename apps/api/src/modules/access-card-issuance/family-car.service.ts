@@ -1223,9 +1223,9 @@ export class FamilyCarService {
       await this.notifications.notifyUser({
         tenantId: car.tenantId, receiverId, eventKey: 'family_car_pending_manager', title,
         // 点通知直达员工小程序的亲情车审批
-        payload: { familyCarId: car.id }, page: '/pages/approvals/approvals?section=family',
+        payload: { familyCarId: car.id }, page: `/pages/approvals/approvals?section=family&familyCarId=${car.id}`,
         template: 'familyCarPending',
-        templateFields: this.templateFields(car, '待经理审核', `${car.carOwnerName}（${car.relation}）亲情车待审核`),
+        templateFields: this.templateFields(car),
       });
     }
   }
@@ -1244,12 +1244,21 @@ export class FamilyCarService {
     }
   }
 
-  private templateFields(car: FamilyCar, status: string, content: string) {
-    const now = new Date(Date.now() + 8 * 3600_000).toISOString().replace('T', ' ').slice(0, 16);
+  private templateFields(car: FamilyCar) {
+    // 退回重提时显示本次申请时间。微信 time 字段必须用中文日期，避免被替换为发送时刻。
+    const submitted = new Date(car.officeReviewedAt ?? car.createdAt);
+    const local = new Date(submitted.getTime() + 8 * 3600_000).toISOString();
+    const time = local.slice(0, 16).replace(/^(\d{4})-(\d{2})-(\d{2})T/, '$1年$2月$3日 ');
+    const address = `${car.lane}弄${car.buildingNo}号${car.roomNo}室`;
+    const full = `${car.plate} · ${address}`;
+    const compact = `${car.plate} ${car.lane}-${car.buildingNo}-${car.roomNo}`;
+    const content = [full, `${car.plate} ${address}`, compact].find(text => Array.from(text).length <= 20)
+      ?? `${car.plate} ${car.buildingNo}号${car.roomNo}室`;
     return {
-      orderNo: car.plate, type: '亲情车审核', status, statusShort: status.slice(0, 5), content,
-      assignee: '物业经理', address: `${car.lane}弄${car.buildingNo}号${car.roomNo}室`, reporter: car.ownerName || '业主',
-      time: now, reportedAt: now, dueAt: now,
+      orderNo: car.plate, type: car.previousId ? '亲情车续登' : '亲情车登记',
+      status: '待经理审核', statusShort: '待经理审核', content,
+      assignee: '物业经理', address, reporter: car.ownerName?.trim() || '业主',
+      time, reportedAt: time, dueAt: time,
     };
   }
 

@@ -140,3 +140,12 @@ test('unauthenticated QR signing never attributes requester as personal approver
   assert.equal(authenticated.approvalLog.length, 1);
   assert.equal(authenticated.approvalLog[0].userId, 7);
 });
+
+test('亲情车通知精确定位可审批的登记，失效链接不展示其他单', async () => {
+  const families = [5,7].map(id => ({id, status:'manager', plate:'沪A12345', log:[], createdAt: new Date()}));
+  const f = fixture(['app:family-car-approve'], { families });
+  const query = {category:'family',familyCarId:'7'};
+  assert.deepEqual((await f.service.list(query,user,f.access)).rows.map(r=>r.id),[7]);
+  assert.equal((await f.service.list({...query,familyCarId:'9'},user,f.access)).total,0);
+  assert.equal((await f.service.list(query,user,fixture([]).access)).total,0);
+});

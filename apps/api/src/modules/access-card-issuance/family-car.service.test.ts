@@ -160,7 +160,11 @@ test('完整流程：登记 → 业主扫码填信息上传 → 办公室审核 
   assert.equal(managerNotice.template, 'familyCarPending');
   assert.equal(managerNotice.templateFields.status, '待经理审核');
   assert.equal(managerNotice.receiverId, 30, '只勾了小程序「亲情车经理审批」也能收到提醒');
-  assert.equal(managerNotice.page, '/pages/approvals/approvals?section=family', '通知点开直达亲情车审批');
+  assert.equal(managerNotice.templateFields.reporter, '王业主');
+  assert.equal(managerNotice.templateFields.type, '亲情车登记');
+  assert.match(managerNotice.templateFields.content, /豫GQ3N07.*228弄6号502室/);
+  assert.match(managerNotice.templateFields.reportedAt, /^\d{4}年\d{2}月\d{2}日 \d{2}:\d{2}$/);
+  assert.equal(managerNotice.page, `/pages/approvals/approvals?section=family&familyCarId=${created.id}`, '通知点开直达亲情车审批');
   assert.equal((await family.pendingManager(manager)).length, 1);
 
   // 经理退回 → 办公室重新提交 → 经理通过
