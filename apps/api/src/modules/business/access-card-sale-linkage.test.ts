@@ -35,6 +35,29 @@ test('收银正式入口将同一事务创建的发卡批次关联到办理记�
   assert.deepEqual(row.snapshot.cardIssue,{batchId:77,quantity:2,workstationId:'fixture',error:null});
 });
 
+test('零元发卡明确确认后直接关联工作站，不计支付方式、不预留发票，重试复用同一笔',async()=>{
+  const issued:any[]=[];const previews:number[]=[];
+  const {service,saved,manager}=fixture({create:async(...args)=>{issued.push(args);return {id:82};}});
+  service.estimate=async()=>({amountCents:0,quantity:2});
+  const controller=new BusinessController(service,{} as any,{dispatchPreview:(id:number)=>previews.push(id)} as any);
+  const input={...dto,free:true,expectedAmountCents:0} as any;
+  await assert.rejects(controller.complete({...input,free:false},user,access),/零元发卡/);
+  await assert.rejects(controller.complete({...input,expectedAmountCents:undefined},user,access),/零元发卡/);
+  const row=await controller.complete(input,user,access);
+  assert.equal(row.amountCents,0);assert.equal(row.paymentMethod,null);assert.equal(row.invoiceStatus,'not_required');
+  assert.equal((row.snapshot.cardIssue as any).batchId,82);assert.equal(row.remark,'零元发卡');
+  (manager.getRepository(BusinessTransaction) as any).findOneBy=async()=>row;
+  const replay=await controller.complete(input,user,access);
+  assert.equal(replay.txnNo,row.txnNo);assert.equal(saved.length,1);assert.equal(issued.length,1);
+  assert.equal(issued[0][0].workstationId,'fixture');assert.equal(issued[0][0].quantity,2);assert.deepEqual(previews,[]);
+});
+
+test('不能把付费规则改成零元发卡',async()=>{
+  const {service,saved}=fixture({create:async()=>{throw Error('不能创建任务')}});
+  await assert.rejects(service.complete({...dto,free:true,expectedAmountCents:0,remark:'测试'},user,access),/不适用于|已变化/);
+  assert.equal(saved.length,0);
+});
+
 test('门禁卡正额实收提交后独立准备预览，赠卡和收款失败不触发',async()=>{
   const calls:number[]=[];
   const {service}=fixture({create:async()=>({id:77})});

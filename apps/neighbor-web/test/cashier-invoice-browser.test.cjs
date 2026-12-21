@@ -82,18 +82,29 @@ test('真实收银页四个入口：预览、后台确认、原票和本机默�
       await page.locator('.projTab').filter({hasText:free?'门禁卡':'物业费'}).click();
       if(free){
         await page.getByLabel('发卡电脑',{exact:true}).selectOption({label:'隔离测试发卡电脑'});
-        await page.getByRole('button',{name:/赠卡（0 元/}).click();
-        await page.getByLabel('赠卡理由').fill('隔离测试赠卡');
+        await page.getByRole('button',{name:'零元发卡',exact:true}).click({timeout:4000});
+        assert.equal(await page.locator('.cartFoot .payPick:visible').count(),0);
       }
       else await page.locator('input[inputmode="decimal"]:visible').fill('37.60');
-      await page.getByRole('button',{name:/^确认实收/}).click();
+      const zeroRequest=free?page.waitForRequest(r=>r.url().endsWith('/business/complete')):null;
+      await page.getByRole('button',{name:free?/^确认发卡/:/^确认实收/}).click();
+      if(zeroRequest){
+        const body=(await zeroRequest).postDataJSON();
+        assert.equal(body.expectedAmountCents,0);assert.equal(body.free,true);assert.equal(body.ruleId,2);
+        assert.equal(body.workstationId,'fixture');assert.equal(body.paymentMethod,undefined);
+      }
       if(outcome==='decline')await page.getByRole('button',{name:'否',exact:true}).click();
       else if(outcome==='cancelPreview'){
         await page.getByRole('button',{name:'是，开发票'}).click();
         await page.locator('#ci-name').fill('取消前修改的抬头');
         await page.locator('.cashier-invoice').getByRole('button',{name:'取消',exact:true}).click();
       }
-      else await page.getByText(free?'收款已登记':'本次登记结果未确认',{exact:free}).first().waitFor();
+      else await page.getByText(free?'零元发卡已登记':'本次登记结果未确认',{exact:free}).first().waitFor();
+      if(free){
+        await page.getByText(/楼栋 6 · 下发成功/).waitFor();
+        assert.match(await page.getByLabel('发卡进度').innerText(),/写卡回读成功.*捷顺已登记/);
+        assert.ok(!calls.some(url=>url.includes('/fees/baiwang/')));
+      }
       assert.equal(await page.getByRole('dialog').count(),0);
       if(outcome==='cancelPreview')assert.ok(calls.every(url=>!url.endsWith('/confirm')&&!url.includes(':18759/')));
       else assert.ok(calls.every(url=>(!url.includes('/fees/baiwang/')||url.endsWith('/availability'))&&!url.includes(':18759/')));

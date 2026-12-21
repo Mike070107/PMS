@@ -570,7 +570,8 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
   const vehiclePhone = linkedIntake?.contactPhone || selectedVehicle?.contactPhone;
   const cardRules = rules.filter(r => r.serviceType === 'access_card' && (r.communityId == null || r.communityId === house?.communityId));
   const giftRule = cardRules.find(r => r.unitPriceCents === 0);
-  const cardRule = cardFree ? giftRule : cardRules.find(r => r.unitPriceCents > 0) ?? giftRule;
+  const cardRule = cardFree ? giftRule : cardRules.find(r => r.unitPriceCents > 0);
+  const zeroCard = tab === 'ac' && cardFree;
   const historyHouse = useMemo(() => house?.communityId ? {
     houseId: house.id, communityId: house.communityId, communityName: house.communityName,
     lane: house.lane, buildingNo: house.buildingNo, roomNo: house.roomNo,
@@ -600,10 +601,10 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
 
   const cartTotal = isBillTab ? selBillTotal : tab === 'pk' ? parkCarts.reduce((t, x) => t + x.estimate.amountCents, 0) : (cardFree ? 0 : (cardEst?.amountCents ?? 0));
   const cashPayment = payCode(pay) === 'cash';
-  const paymentReady = !!pay.trim() && (!cashPayment || cartTotal === 0 || confirmed);
-  // MIS 写账协议未落地：物业费/泊位费在这里只核对应收，收款仍在物业系统办理，避免两边账对不上
+  const paymentReady = zeroCard || (!!pay.trim() && (!cashPayment || cartTotal === 0 || confirmed));
+  // MIS 月账单由 MisCollectionPanel 独立确认实收。
   const canCharge = deepReady && !(tab === 'pk' && linkedBlocked) && (isBillTab ? false : tab === 'pk'
-    ? parkReady && parkCarts.every(item => item.collectionDate === collectionDate) : (!!station && (cardFree ? !!giftReason.trim() : !!cardEst)));
+    ? parkReady && parkCarts.every(item => item.collectionDate === collectionDate) : (!!station && !!cardRule && (cardFree || !!cardEst)));
 
   const charge = async () => {
     if ((!house && !plateOnly && !businessShop) || !canCharge || charging.current || !paymentReady) return;
@@ -664,7 +665,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
         if (failMsg) toast(`${failMsg}；已登记 ${okList.length} 辆，请按车牌核对其余记录`);
       } else if (tab === 'ac' && cardRule && house && station) {
         const data = {serviceType:'access_card', ruleId:cardRule.id, houseId:house.id, ownerId:house.owner?.id,
-          quantity:cardQty, free:cardFree, paymentMethod:payCode(pay), workstationId:station.id, standardResourceId:station.resourceId,expectedAmountCents:cartTotal,remark:cardFree ? giftReason.trim() : undefined};
+          quantity:cardQty, free:cardFree, paymentMethod:cardFree ? undefined : payCode(pay), workstationId:station.id, standardResourceId:station.resourceId,expectedAmountCents:cartTotal,remark:cardFree ? giftReason.trim() || '零元发卡' : undefined};
         const signature = JSON.stringify(data);
         const stored = sessionStorage.getItem(cardIntentStorage);
         const intent: {signature:string;key:string} = stored ? JSON.parse(stored) : {signature,key:crypto.randomUUID()};
@@ -680,7 +681,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
         if(revision!==navigationRevision.current)return;
         if(!cardFree && payment.status==='paid' && payment.amountCents>0)offerInvoice(payment.id);
         const issue = payment.snapshot?.cardIssue;
-        setDone({title:cardFree ? `赠卡 ${cardQty} 张` : `门禁卡 ${cardQty} 张`,amountCents:payment.amountCents,receiptNo:'—',
+        setDone({title:cardFree ? `零元发卡 ${cardQty} 张` : `门禁卡 ${cardQty} 张`,amountCents:payment.amountCents,receiptNo:'—',
           card:issue?.batchId ? {id:issue.batchId,station:station.name,txnNo:payment.txnNo} : undefined,
           tasks:issue?.batchId ? [] : [{icon:'key',title:'发卡',note:issue?.error || '未取得发卡回执，请核对办理记录',state:'attention'}]});
       }
@@ -735,18 +736,18 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
         <div className="card">
           <div className="resultHero">
             <div className="ring"><Icon name="check" /></div>
-            <h2>收款已登记</h2>
+            <h2>{done.card && done.amountCents===0 ? '零元发卡已登记' : '收款已登记'}</h2>
             <div className="amt money">{money(done.amountCents / 100)}</div>
-            <p>{businessShop ? `${businessShop.communityName} ${businessShop.buildingNo}` : house ? `${house.communityName} ${house.buildingNo}/${house.roomNo}` : ''} · {done.title} · {pay}{done.receiptNo !== '—' ? ` · 收据号 ${done.receiptNo}` : ''}</p>
+            <p>{businessShop ? `${businessShop.communityName} ${businessShop.buildingNo}` : house ? `${house.communityName} ${house.buildingNo}/${house.roomNo}` : ''} · {done.title}{done.card && done.amountCents===0 ? '' : ' · '+pay}{done.receiptNo !== '—' ? ` · 收据号 ${done.receiptNo}` : ''}</p>
             <div style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: 18 }}>
               {done.receiptNo !== '—' ? <button className="btn" onClick={() => navigate(`/fees?receipt=${encodeURIComponent(done.receiptNo)}`)}><Icon name="print" size={18} />打印收据</button> : null}
-              {!embeddedRenewalPlate && <button className="btn p" onClick={() => { setDone(null); setSelectedCollectionDate(''); if (house) loadBills(house); }}><Icon name="receipt" size={18} />继续给本户办理</button>}
+              {!embeddedRenewalPlate && <button className="btn p" onClick={() => { setDone(null); setCardFree(false); setGiftReason(''); setCardQty(1); setSelectedCollectionDate(''); if (house) loadBills(house); }}><Icon name="receipt" size={18} />继续给本户办理</button>}
               {!embedded && !embeddedRenewalPlate ? <button className="btn" onClick={reset}><Icon name="search" size={18} />换一户</button> : null}
             </div>
           </div>
           <hr className="hr" />
           <div style={{ padding: '18px 20px 8px' }}>
-            <div className="taskHd"><Icon name="flow" size={16} />后续自动任务（收款已完成，与下列执行相互独立）</div>
+            <div className="taskHd"><Icon name="flow" size={16} />{done.card ? '发卡执行进度' : '后续自动任务（收款已完成，与下列执行相互独立）'}</div>
           </div>
           <div style={{ paddingBottom: 10 }}>
             {done.card && <><CardIssuanceProgress key={done.card.id} id={done.card.id} station={done.card.station}/>
@@ -892,21 +893,21 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
                 <div className="panelHd"><b>该住户的门禁卡</b><span className="tag mute">{cardRule ? `新办/补办 ${money(cardRule.unitPriceCents / 100)}/张` : '未配门禁收费规则'}</span></div>
                 <div className="card" style={{ padding: '14px 16px', marginTop: 12 }}>
                   <div className="side-h" style={{ marginBottom: 10 }}><Icon name="plus" size={18} style={{ color: 'var(--acc-t)' }} />新办 / 补办</div>
-                  {cardFree && <label style={{display:'grid',gap:4,marginBottom:12}}>赠卡理由
-                    <input className="input" required maxLength={500} value={giftReason} onChange={e=>setGiftReason(e.target.value)}/></label>}
+                  {cardFree && <label style={{display:'grid',gap:4,marginBottom:12}}>发卡备注（选填）
+                    <input className="input" placeholder="零元发卡" maxLength={500} value={giftReason} onChange={e=>setGiftReason(e.target.value)}/></label>}
                   <ReaderPicker selected={station} onSelect={setStation} disabled={busy}/>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                     <button className="btn" onClick={() => setCardQty((n) => Math.max(1, n - 1))}>−</button>
                     <b style={{ fontSize: 20, minWidth: 28, textAlign: 'center' }}>{cardQty}</b>
                     <button className="btn" onClick={() => setCardQty((n) => Math.min(6, n + 1))}>＋</button>
                     <span className="muted">张{cardRule && !cardFree ? ` × ${money(cardRule.unitPriceCents / 100)}` : ''}</span>
-                    <button disabled={!giftRule} title={giftRule ? undefined : '未配置零元赠卡收费标准'} className={`confirmLine ${cardFree ? 'on' : ''}`} style={{ width: 'auto', marginLeft: 'auto', marginBottom: 0 }} onClick={() => setCardFree((v) => !v)}>
-                      <div className="ck2"><Icon name="check" /></div>赠卡（0 元，需留理由）
+                    <button disabled={!giftRule || busy} aria-pressed={cardFree} title={giftRule ? undefined : '未配置零元发卡收费标准'} className={`confirmLine ${cardFree ? 'on' : ''}`} style={{ width: 'auto', marginLeft: 'auto', marginBottom: 0 }} onClick={() => setCardFree((v) => !v)}>
+                      <div className="ck2"><Icon name="check" /></div>零元发卡
                     </button>
                   </div>
                 </div>
                 {historyHouse ? <HouseholdCardHistory house={historyHouse} /> : <p role="status">缺少小区信息，无法查询捷顺卡清单</p>}
-                <div className="note2" style={{ marginTop: 14 }}><Icon name="alert" />卡费不写 MIS，收款后排队写卡 + 写旧系统；赠卡计数量不计收入，单独留审计。</div>
+                <div className="note2" style={{ marginTop: 14 }}><Icon name="alert" />写卡回读成功后登记捷顺。二期按楼栋写入门禁系统并下发权限。零元发卡只登记张数，不开票、不打印。</div>
               </div>
             ) : null}
           </div>
@@ -952,7 +953,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
                 </>) : <div className="cartEmpty"><Icon name="car" /><div>勾选要缴费的车和续期月份</div></div>
               ) : (
                 (cardFree || cardEst) ? (
-                  <div className={`cartItem ${cardFree ? 'free' : ''}`}><div className="xi ic amber"><Icon name="key" size={18} /></div><div className="cx"><b>{cardFree ? '赠卡' : '门禁卡'} × {cardQty}</b><small>{cardFree ? '免费 · 需留理由' : '新办 / 补办'}</small></div><div className="cv money">{cardFree ? '¥0' : money((cardEst?.amountCents ?? 0) / 100)}</div></div>
+                  <div className={`cartItem ${cardFree ? 'free' : ''}`}><div className="xi ic amber"><Icon name="key" size={18} /></div><div className="cx"><b>{cardFree ? '零元发卡' : '门禁卡'} × {cardQty}</b><small>{cardFree ? '不收款，不开票，不打印' : '新办 / 补办'}</small></div><div className="cv money">{cardFree ? '¥0' : money((cardEst?.amountCents ?? 0) / 100)}</div></div>
                 ) : <div className="cartEmpty"><Icon name="key" /><div>选择新办 / 补办数量</div></div>
               )}
             </div>
@@ -965,16 +966,16 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
                     onChange={event => setSelectedCollectionDate(event.target.value)} />
                 </div>
               ) : null}
-              <div className="payPick">
+              {!zeroCard && <div className="payPick">
                 <PayMethods value={pay} onChange={setPay} options={PAYMENTS.map((p) => ({ value: p.k, label: p.k }))} />
-              </div>
+              </div>}
               {cashPayment && cartTotal > 0 ? (
                 <ReceivedAmount key={JSON.stringify([house?.id,tab,pay,cartTotal,collectionDate])} due={cartTotal} onValid={setConfirmed}/>
               ) : null}
               <button className="btn p lg" style={{ width: '100%', minHeight:64, fontSize:23, justifyContent: 'center' }} disabled={busy || !canCharge || !paymentReady} onClick={() => void charge()}>
-                <Icon name="check" size={20} />{busy ? '处理中…' : isBillTab ? `应收 ${money(cartTotal / 100)} · 请在物业系统收款` : `${cashPayment ? '确认实收' : '确认收款'} · ${money(cartTotal / 100)}`}
+                <Icon name="check" size={20} />{busy ? '处理中…' : zeroCard ? `确认发卡 · 0 元 × ${cardQty} 张` : isBillTab ? `应收 ${money(cartTotal / 100)} · 请在物业系统收款` : `${cashPayment ? '确认实收' : '确认收款'} · ${money(cartTotal / 100)}`}
               </button>
-              <div className="muted" style={{ fontSize: 12.5, textAlign: 'center', marginTop: 10 }}>系统只登记收款，后续 MIS / 停车 / 写卡自动执行并核验</div>
+              <div className="muted" style={{ fontSize: 12.5, textAlign: 'center', marginTop: 10 }}>{zeroCard ? '确认后由所选发卡电脑写卡并回读' : '系统只登记收款，后续 MIS / 停车 / 写卡自动执行并核验'}</div>
             </div>
           </div>}
         </div>

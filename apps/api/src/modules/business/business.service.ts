@@ -950,7 +950,6 @@ export class BusinessService {
 
   private async completeCardPayment(dto: CompleteBusinessDto, user: AuthUser, access?: ResolvedAccess) {
     if (!dto.workstationId || !dto.cardPaymentKey) throw new BadRequestException('请选择发卡电脑并从收款页确认办理');
-    if (dto.free && !dto.remark?.trim()) throw new BadRequestException('请填写赠卡理由');
     if (!Number.isInteger(dto.quantity ?? 1) || (dto.quantity ?? 1) < 1 || (dto.quantity ?? 1) > 6) throw new BadRequestException('每次可办理 1 至 6 张卡');
     const tenantId = this.requireTenant(user);
     const digest = createHash('sha256').update([tenantId,user.id,dto.cardPaymentKey].join('/')).digest('hex');
@@ -998,7 +997,11 @@ export class BusinessService {
       if (!dto.customReason?.trim()) throw new BadRequestException('请写明非标准续期的原因，供物业经理审核');
     }
     const amountCents = custom ? dto.manualAmountCents! : estimate.amountCents;
-    if (cardPayment && dto.free && amountCents !== 0) throw new BadRequestException('所选收费标准不适用于赠卡');
+    const zeroCard = !!cardPayment && amountCents === 0;
+    if (cardPayment && dto.free && !zeroCard) throw new BadRequestException('所选收费标准不适用于零元发卡');
+    if (zeroCard && (dto.free !== true || dto.expectedAmountCents !== 0)) {
+      throw new BadRequestException('请选择零元发卡并明确确认 0 元');
+    }
     if (dto.expectedAmountCents !== undefined && dto.expectedAmountCents !== amountCents) throw new BadRequestException('应收金额已变化，请刷新报价后重新确认');
     // 车牌所在的缴费规则分组要和所用价格表对上：业主车不能按租客车价收，反之亦然
     let previousParkingClass = '';
@@ -1149,10 +1152,10 @@ export class BusinessService {
         startDate: estimate.startDate,
         endDate: estimate.endDate,
         amountCents,
-        paymentMethod: dto.paymentMethod ?? 'cash',
+        paymentMethod: zeroCard ? null : dto.paymentMethod ?? 'cash',
         externalSyncStatus: custom ? 'review' : intake && !intake.approved ? 'awaiting_docs' : exec.status,
-        invoiceStatus: 'pending',
-        remark: dto.remark ?? null,
+        invoiceStatus: zeroCard ? 'not_required' : 'pending',
+        remark: zeroCard ? dto.remark?.trim() || '零元发卡' : dto.remark ?? null,
         snapshot,
         createdBy: user.id,
         updatedBy: user.id,
@@ -1185,8 +1188,8 @@ export class BusinessService {
       this.logRepo.create({
         tenantId,
         transactionId: txn.id,
-        action: 'invoice_reserved',
-        detail: { status: 'pending' },
+        action: zeroCard ? 'invoice_not_required' : 'invoice_reserved',
+        detail: { status: txn.invoiceStatus },
         createdBy: user.id,
         updatedBy: user.id,
       }),
