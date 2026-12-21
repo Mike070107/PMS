@@ -5,7 +5,7 @@
  *   pnpm mp                 业主端自动预览（推到手机上的「微信开发者工具」小程序，不用扫码）
  *   pnpm mp:staff           员工端自动预览
  *   pnpm mp -- --qr         生成二维码图片（Windows 会自动打开），用微信扫
- *   pnpm mp -- --upload     上传成体验版，版本号自动排（1.0.<日期><字母>），不用手改常量
+ *   pnpm mp -- --upload     上传开发版，版本号自动排（1.0.<日期><字母>），不用手改常量
  *   pnpm mp -- --upload --desc "修图片黑屏"
  *
  * 每次都会依次做完：编译共享包 → 构建 npm → 预览/上传，
@@ -357,6 +357,7 @@ console.log('\n==> 2/3 构建 npm');
 try {
   runCli(['build-npm', '--project', projectPath]);
 } catch (err) {
+  if (opts.mode === 'upload') throw err;
   console.warn(`\n!  构建 npm 未通过，继续尝试预览：\n${err?.message || err}\n`);
 }
 
@@ -374,10 +375,19 @@ if (opts.mode === 'upload') {
   // 版本号和 hash 只在上传这一瞬间写进代码里，传完立刻还原成 dev 占位
   const restoreStamp = writeStamp(app.dir, version, git.hash);
   try {
-    console.log(`\n==> 3/3 上传体验版 v${version}：${desc}`);
-    runCli(['upload', '--project', projectPath, '-v', version, '-d', desc]);
+    console.log(`\n==> 3/3 上传开发版 v${version}：${desc}`);
+    const { appid } = JSON.parse(readFileSync(join(projectPath, 'project.config.json'), 'utf8'));
+    const receiptDir = join(repoRoot, '.screenshots', 'upload-receipts');
+    mkdirSync(receiptDir, { recursive: true });
+    const receipt = join(receiptDir, opts.app + '-' + Date.now() + '.json');
+    runCli(['upload', '--project', projectPath, '-v', version, '-d', desc, '--info-output', receipt]);
+    const hasReceipt = existsSync(receipt) && readFileSync(receipt, 'utf8').trim().length > 0;
+    if (!hasReceipt) console.warn('CLI 未保存回执，请先核对开发版本，勿重复上传');
     appendShipLog({
       app: opts.app,
+      appid,
+      stage: 'development',
+      receipt: hasReceipt ? receipt : null,
       version,
       hash: git.hash,
       dirty: git.dirty,
@@ -389,13 +399,7 @@ if (opts.mode === 'upload') {
     releaseLock();
   }
 
-  console.log(
-    `\n完成。上传的是 ${version}（代码 ${stamp || '未知'}）。还要两步：\n` +
-      `  1. 公众平台 → 版本管理 → 开发版本 → 找到描述里带 ${git.hash || version} 的那条 → 「选为体验版」\n` +
-      '  2. 手机微信里先把这个小程序从「最近使用」删掉，再重新进 —— 否则跑的还是缓存包\n' +
-      `  进小程序「我的」页最下面应显示：${version} · ${git.hash}\n` +
-      '  对不上就是第 1 步选错了版本；页面上那个 hash 直接 git show 就是这份代码\n',
-  );
+  console.log(`已上传开发版 ${version}（${stamp}）。请在公众平台手动设为体验版，随后在「我的」页核对版本。`);
 } else if (opts.mode === 'preview') {
   const outDir = join(repoRoot, '.screenshots');
   mkdirSync(outDir, { recursive: true });
