@@ -150,3 +150,51 @@ test('安全附件拒绝默认短密钥、过期及重复查询参数，不向�
   }
   await assert.rejects(service.readAsset({ key: 'protected/repair-experiences/1/1/2026/11/16/image.jpg', tenantId: '1', ownerId: '1', noteId: '0', revision: '0', expires: String(Math.floor(Date.now() / 1000) + 120), signature: ['0'.repeat(64)] }), /不存在/);
 });
+
+test('文章视频只接受受保护的本人 MP4，保留表格、标题及播放控件，去除事件和签名', () => {
+  const svc = Object.create(RepairExperiencesService.prototype) as any;
+  const user = {id: 2, tenantId: 1};
+  const build = (src:string) => svc.cleanBlocks([{id:'a',type:'document',
+    html:'<h2>操作</h2><table><tr><td>时间</td></tr></table><video controls src="'+src+'" onplay="bad()"></video>'}]);
+  const url = (id:number) => '/api/v1/repair-experiences/assets/view?key='+encodeURIComponent('protected/repair-experiences/1/'+id+'/2026/12/22/a.mp4')+'&amp;signature=temporary';
+  const [block] = svc.secureBlocks(build(url(2)), 'private', user);
+  assert.match(block.html, /<video [^>]*controls/);
+  assert.match(block.html, /<table>/);
+  assert.doesNotMatch(block.html, /onplay|temporary/);
+  assert.throws(()=>svc.secureBlocks(build(url(3)),'private',user),/未授权/);
+  assert.throws(()=>svc.secureBlocks(build('https://example.invalid/private.mp4'),'legacy',user),/视频/);
+});
+
+test('知识库 MP4 经签名按播放位置读取，图片沿用完整读取', async () => {
+  const svc = Object.create(RepairExperiencesService.prototype) as any;
+  const { ObjectStorageService } = await import('../upload/object-storage.service');
+  const storage = Object.create(ObjectStorageService.prototype) as any;
+  svc.storage = storage;
+  svc.context = async () => ({tenantId:1, canCreate:true});
+  svc.config = {get:(name:string, fallback:string)=>name==='JWT_SECRET'?'fixture'.repeat(8):fallback};
+  const key='protected/repair-experiences/1/2/2026/12/22/a.mp4';
+  storage.putBuffer=async (_:Buffer, mime:string, path:string) => {
+    assert.equal(mime,'video/mp4');
+    assert.equal(path,'protected/repair-experiences/1/2');
+    return {objectKey:key};
+  };
+  storage.bucket='test';
+  storage.client={
+    statObject:async()=>({size:128,metaData:{'content-type':'video/mp4'}}),
+    getPartialObject:async (_:string,k:string,start:number,length:number)=>{
+      assert.deepEqual([k,start,length],[key,100,28]);
+      return 'slice';
+    },
+    getObject:async ()=>'full',
+  };
+  const buffer=Buffer.alloc(128);
+  buffer.writeUInt32BE(24); buffer.write('ftypisom',4);
+  const asset=await svc.uploadAsset({originalname:'a.mp4',buffer},{id:2,tenantId:1});
+  const query=Object.fromEntries(new URL(asset.displayUrl,'https://example.invalid').searchParams);
+  const result=await svc.readAsset(query,'bytes=100-');
+  assert.deepEqual(result.partial,{start:100,end:127,size:128});
+  assert.equal(result.stream,'slice');
+  const image=svc.signedAsset(key.replace('.mp4','.jpg'),1,2);
+  const params=Object.fromEntries(new URL(image.displayUrl,'https://example.invalid').searchParams);
+  assert.equal((await svc.readAsset(params,'bytes=100-')).stream,'full');
+});

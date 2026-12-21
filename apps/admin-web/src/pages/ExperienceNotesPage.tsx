@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react';
-import { EditorContent, useEditor } from '@tiptap/react';
+import { EditorContent, useEditor, Node as TipTapNode } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import ImageExtension from '@tiptap/extension-image';
 import Placeholder from '@tiptap/extension-placeholder';
 import TaskList from '@tiptap/extension-task-list';
 import TaskItem from '@tiptap/extension-task-item';
 import { Table, TableRow, TableHeader, TableCell } from '@tiptap/extension-table';
-import { AudioOutlined, BoldOutlined, CheckSquareOutlined, CodeOutlined, CommentOutlined, ItalicOutlined, MinusOutlined, OrderedListOutlined, PictureOutlined, RedoOutlined, StrikethroughOutlined, TableOutlined, UndoOutlined, UnorderedListOutlined } from '@ant-design/icons';
+import { VideoCameraOutlined, AudioOutlined, BoldOutlined, CheckSquareOutlined, CodeOutlined, CommentOutlined, ItalicOutlined, MinusOutlined, OrderedListOutlined, PictureOutlined, RedoOutlined, StrikethroughOutlined, TableOutlined, UndoOutlined, UnorderedListOutlined } from '@ant-design/icons';
 import { repairExperiences } from '@pms/api-client';
 import type { RepairExperienceLibraryQuery, RepairExperienceLibraryView, RepairExperienceNoteSummary, RepairExperienceNoteView, RepairExperienceSharingOptions, SaveRepairExperienceNoteReq } from '@pms/shared-types';
 import { REPAIR_EXPERIENCE_TABLE_LIMITS, formatDateTimeCn, repairExperienceBlocksToDocumentHtml, repairExperienceDocumentPlainText } from '@pms/shared-types';
@@ -125,7 +125,7 @@ export function ExperienceNotebook({ Editor = ExperienceDocumentEditor, classNam
   const save = async () => {
     if (!draft || uploading || mutationBusy.current || (note ? !note.canEdit : !options?.canCreate)) return;
     if (!draft.title.trim()) { setError('请填写文档标题'); return; }
-    if (!repairExperienceDocumentPlainText(draft.html) && !/<(?:img|table)\b/i.test(draft.html)) { setError('请至少写一段正文或添加一张图片'); return; }
+    if (!repairExperienceDocumentPlainText(draft.html) && !/<(?:img|video|table)\b/i.test(draft.html)) { setError('请填写正文或添加表格、图片、视频'); return; }
     mutationBusy.current = true; setSaving(true); setError(''); setNotice('');
     try {
       const payload = experienceContentPayload(draft, note);
@@ -186,7 +186,7 @@ export function ExperienceNotebook({ Editor = ExperienceDocumentEditor, classNam
 
   return <section className={`experience-notebook ${className}`} aria-label="经验本">
     {!inDocument ? <>
-      <header className="en-header"><h1>经验本</h1>{options?.canCreate && !denied && <button type="button" className="en-button en-button--primary" onClick={newDocument}>新建文档</button>}</header>
+      <header className="en-header"><h1>知识库</h1>{options?.canCreate && !denied && <button type="button" className="en-button en-button--primary" onClick={newDocument}>新建文档</button>}</header>
       {messageArea}
       {optionsError ? <div className="en-state" role="alert"><p>{optionsError}</p><button type="button" className="en-button" onClick={() => setOptionsRefresh(n => n + 1)}>重试</button></div> : <>
         <div className="en-library-tools"><input type="search" aria-label="搜索文档" placeholder="搜索标题或正文" value={query} disabled={!options} onChange={event => { setQuery(event.target.value); setPage(1); }} /><select aria-label="筛选小区" value={communityId} disabled={!options} onChange={event => { setCommunityId(event.target.value); setRepairType(''); setPage(1); }}><option value="">全部小区</option>{options?.communities.map(c => <option value={c.id} key={c.id}>{c.name}</option>)}</select><select aria-label="筛选工种" value={repairType} disabled={!communityId} onChange={event => { setRepairType(event.target.value); setPage(1); }}><option value="">全部工种</option>{filterTrades.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}</select></div>
@@ -199,8 +199,8 @@ export function ExperienceNotebook({ Editor = ExperienceDocumentEditor, classNam
     </> : <>
       <header className="en-document-header"><button type="button" className="en-button" disabled={saving || uploading} onClick={returnToLibrary}>返回文档库</button><div className="en-document-actions">{note?.canManage && <button type="button" className="en-button" disabled={!!draft || saving || uploading} title={draft ? '请先保存正文，再设置分享' : undefined} onClick={() => { setError(''); setSharing(sharingFrom(note)); }}>分享设置</button>}{note?.canDelete && !draft && <button type="button" className="en-button en-button--danger" disabled={saving} onClick={() => void remove()}>删除文档</button>}{draft ? <button type="button" className="en-button en-button--primary" disabled={saving || uploading} onClick={() => void save()}>{saving ? '保存中…' : '保存'}</button> : note?.canEdit && <button type="button" className="en-button en-button--primary" disabled={saving} onClick={edit}>编辑</button>}</div></header>
       {messageArea}
-      {detailLoading ? <div className="en-state" role="status">正在打开文档…</div> : draft ? <div className="en-paper"><div className="en-paper-status">{dirty ? '有未保存的修改' : note ? visibilityLabel(note.visibility) : '新文档 · 保存后仅自己可见'}{uploading && ' · 正在处理内容'}</div><input aria-label="文档标题" className="en-title-input" maxLength={160} placeholder="未命名文档" value={draft.title} disabled={saving} onChange={event => setDraft(current => current ? { ...current, title: event.target.value } : current)} /><div onErrorCapture={event => { if ((event.target as HTMLElement).tagName === 'IMG') setAssetExpired(true); }}><Editor key={`${note?.id || 'new'}:${note?.revision || 0}`} html={draft.html} onChange={html => setDraft(current => current ? { ...current, html } : current)} onBusyChange={setUploading} readOnly={saving} /></div></div> : note && <article className="en-paper"><div className="en-paper-status">{visibilityLabel(note.visibility)} · {note.createdByName} · {formatDateTimeCn(note.updatedAt)} 更新</div><h1 className="en-document-title">{note.title}</h1>{note.visibility === 'legacy' && <p className="en-legacy-note">旧版共享文档沿用原访问范围。历史公开图片链接无法通过改为私密自动撤回，请先替换为受保护图片。</p>}<div className="en-prose" onErrorCapture={event => { if ((event.target as HTMLElement).tagName === 'IMG') setAssetExpired(true); }} dangerouslySetInnerHTML={{ __html: experienceReadHtml(note.blocks) }} /></article>}
-      {assetExpired && <div className="en-message" role="alert">图片链接可能已过期或权限已变化。{dirty || uploading ? '请先保存草稿后刷新，不会自动覆盖本地输入。' : <button type="button" className="en-text-button" disabled={saving || uploading} onClick={() => void refreshAssets()}>{saving ? '刷新中…' : '刷新图片链接'}</button>}</div>}
+      {detailLoading ? <div className="en-state" role="status">正在打开文档…</div> : draft ? <div className="en-paper"><div className="en-paper-status">{dirty ? '有未保存的修改' : note ? visibilityLabel(note.visibility) : '新文档 · 保存后仅自己可见'}{uploading && ' · 正在处理内容'}</div><input aria-label="文档标题" className="en-title-input" maxLength={160} placeholder="未命名文档" value={draft.title} disabled={saving} onChange={event => setDraft(current => current ? { ...current, title: event.target.value } : current)} /><div onErrorCapture={event => { if (['IMG','VIDEO'].includes((event.target as HTMLElement).tagName)) setAssetExpired(true); }}><Editor key={`${note?.id || 'new'}:${note?.revision || 0}`} html={draft.html} onChange={html => setDraft(current => current ? { ...current, html } : current)} onBusyChange={setUploading} readOnly={saving} /></div></div> : note && <article className="en-paper"><div className="en-paper-status">{visibilityLabel(note.visibility)} · {note.createdByName} · {formatDateTimeCn(note.updatedAt)} 更新</div><h1 className="en-document-title">{note.title}</h1>{note.visibility === 'legacy' && <p className="en-legacy-note">旧版共享文档沿用原访问范围。历史公开图片链接无法通过改为私密自动撤回，请先替换为受保护图片。</p>}<div className="en-prose" onErrorCapture={event => { if (['IMG','VIDEO'].includes((event.target as HTMLElement).tagName)) setAssetExpired(true); }} dangerouslySetInnerHTML={{ __html: experienceReadHtml(note.blocks) }} /></article>}
+      {assetExpired && <div className="en-message" role="alert">附件链接可能已过期或权限已变化。{dirty || uploading ? '请先保存草稿后刷新，不会自动覆盖本地输入。' : <button type="button" className="en-text-button" disabled={saving || uploading} onClick={() => void refreshAssets()}>{saving ? '刷新中…' : '刷新图片链接'}</button>}</div>}
     </>}
     {sharing && note?.canManage && <SharingDialog onClose={() => { if (!saving) { setSharing(null); setError(''); } }}><header><h2 id="experience-share-title">分享设置</h2></header>{error && <p className="en-message en-message--error" role="alert">{error}</p>}{note.visibility === 'legacy' && <p className="en-legacy-note">旧版共享沿用原访问范围；历史公开图片链接不能自动撤回，请先替换图片后再设为私密。</p>}<fieldset disabled={saving}><legend>谁可以查看</legend><label className="en-choice"><input type="radio" name="visibility" checked={sharing.visibility === 'private'} onChange={() => setSharing({ ...sharing, visibility: 'private' })} />仅自己可见</label><label className="en-choice"><input type="radio" name="visibility" checked={sharing.visibility === 'published'} onChange={() => setSharing({ ...sharing, visibility: 'published' })} />选定成员可见</label></fieldset>{sharing.visibility === 'published' && <><fieldset disabled={saving}><legend>可见小区</legend><div className="en-options">{options?.communities.map(c => <label className="en-choice" key={c.id}><input type="checkbox" checked={sharing.communityIds.includes(c.id)} onChange={event => changeCommunity(c.id, event.target.checked)} />{c.name}</label>)}{sharing.communityIds.filter(id => !options?.communities.some(c => c.id === id)).map(id => <label className="en-choice" key={id}><input type="checkbox" checked onChange={() => changeCommunity(id, false)} />小区 #{id}（不可再分享，请移除）</label>)}</div>{!options?.communities.length && <p className="en-muted">当前没有可分享的小区，可先保留为私密。</p>}</fieldset><fieldset disabled={saving || !sharing.communityIds.length}><legend>可见工种</legend><label className="en-choice"><input type="radio" name="tradeMode" checked={sharing.allTrades} onChange={() => setSharing({ ...sharing, allTrades: true, repairTypes: [] })} />不限工种</label><label className="en-choice"><input type="radio" name="tradeMode" checked={!sharing.allTrades} onChange={() => setSharing({ ...sharing, allTrades: false })} />指定工种</label><div className="en-options">{shareTrades.map(t => <label className="en-choice" key={t.value}><input type="checkbox" checked={sharing.repairTypes.includes(t.value)} onChange={event => setSharing({ ...sharing, allTrades: false, repairTypes: event.target.checked ? [...sharing.repairTypes, t.value] : sharing.repairTypes.filter(value => value !== t.value) })} />{t.label}</label>)}</div></fieldset><fieldset disabled={saving}><legend>协作权限</legend><label className="en-choice"><input type="checkbox" checked={sharing.allowEdit} onChange={event => setSharing({ ...sharing, allowEdit: event.target.checked })} />允许编辑</label><label className="en-choice"><input type="checkbox" checked={sharing.allowDelete} onChange={event => setSharing({ ...sharing, allowDelete: event.target.checked })} />允许删除</label><p className="en-muted">仅对同时符合小区和工种范围的成员生效。</p></fieldset></>}<footer><button type="button" className="en-button" disabled={saving} onClick={() => { setSharing(null); setError(''); }}>取消</button><button type="button" className="en-button en-button--primary" disabled={saving} onClick={() => void saveSharing()}>{saving ? '应用中…' : '应用分享'}</button></footer></SharingDialog>}
   </section>;
@@ -213,6 +213,15 @@ function SharingDialog({ children, onClose }: { children: ReactNode; onClose: ()
 }
 
 /** Existing TipTap visual editor, now using the private document-asset endpoint for ALL image paths. */
+const DocumentVideo = TipTapNode.create({
+  name: 'documentVideo', group: 'block', atom: true, draggable: true, selectable: true,
+  addAttributes: () => ({ src: { default: null } }),
+  parseHTML: () => [{ tag: 'video[src]' }],
+  renderHTML: ({ HTMLAttributes }) => ['video', {
+    src: HTMLAttributes.src, controls: 'controls', playsinline: 'playsinline', preload: 'none',
+  }],
+});
+
 export function ExperienceDocumentEditor({ html, onChange, onBusyChange, readOnly = false }: ExperienceEditorProps) {
   const [busy, setBusy] = useState(false), [uploadError, setUploadError] = useState('');
   const [listening, setListening] = useState(false);
@@ -224,19 +233,27 @@ export function ExperienceDocumentEditor({ html, onChange, onBusyChange, readOnl
   const insertRef = useRef<(files: File[]) => Promise<void>>(async () => {});
   const editor = useEditor({
     shouldRerenderOnTransaction: true,
-    extensions: [StarterKit.configure({ heading: { levels: [2, 3] } }), TaskList, TaskItem.configure({ nested: true }), ImageExtension.configure({ allowBase64: false }), Table.configure({ resizable: false, renderWrapper: true, cellMinWidth: 100 }), TableRow, TableHeader, TableCell, Placeholder.configure({ placeholder: '写下排查过程、维修步骤和注意事项…' })], content: html,
+    extensions: [DocumentVideo, StarterKit.configure({ heading: { levels: [2, 3] } }), TaskList, TaskItem.configure({ nested: true }), ImageExtension.configure({ allowBase64: false }), Table.configure({ resizable: false, renderWrapper: true, cellMinWidth: 100 }), TableRow, TableHeader, TableCell, Placeholder.configure({ placeholder: '输入正文，或插入标题、表格、图片和视频…' })], content: html,
     editorProps: { attributes: { role: 'textbox', 'aria-label': '文档正文', 'aria-multiline': 'true' },
-      handlePaste: (_view, event) => { const files = Array.from(event.clipboardData?.files || []).filter(file => file.type.startsWith('image/')); if (files.length) { event.preventDefault(); void insertRef.current(files); return true; } if (/<img\b/i.test(event.clipboardData?.getData('text/html') || '')) { setUploadError('请粘贴图片文件或上传图片，不能插入外链图片。'); event.preventDefault(); return true; } return false; },
-      handleDrop: (_view, event, _slice, moved) => { if (moved) return false; const files = Array.from(event.dataTransfer?.files || []).filter(file => file.type.startsWith('image/')); if (files.length) { event.preventDefault(); void insertRef.current(files); return true; } if (/<img\b/i.test(event.dataTransfer?.getData('text/html') || '')) { setUploadError('请拖入图片文件，不能插入外链图片。'); event.preventDefault(); return true; } return false; },
+      handlePaste: (_view, event) => { const files = Array.from(event.clipboardData?.files || []).filter(file => file.type.startsWith('image/') || file.type === 'video/mp4'); if (files.length) { event.preventDefault(); void insertRef.current(files); return true; } if (/<(?:img|video)\b/i.test(event.clipboardData?.getData('text/html') || '')) { setUploadError('请上传图片或 MP4 文件，不能粘贴外部媒体。'); event.preventDefault(); return true; } return false; },
+      handleDrop: (_view, event, _slice, moved) => { if (moved) return false; const files = Array.from(event.dataTransfer?.files || []).filter(file => file.type.startsWith('image/') || file.type === 'video/mp4'); if (files.length) { event.preventDefault(); void insertRef.current(files); return true; } if (/<(?:img|video)\b/i.test(event.dataTransfer?.getData('text/html') || '')) { setUploadError('请拖入图片或 MP4 文件，不能插入外部媒体。'); event.preventDefault(); return true; } return false; },
     }, onUpdate: ({ editor: current }) => callbacks.current.onChange(current.getHTML()),
   });
   insertRef.current = async files => {
-    if (!editor || !files.length) return;
-    if (busyRef.current) { setUploadError('图片正在上传，请稍后再添加。'); return; }
+    if (!editor || readOnly || !files.length) return;
+    if (busyRef.current) { setUploadError('附件正在上传，请稍后再添加。'); return; }
     busyRef.current = true; setBusy(true); callbacks.current.onBusyChange?.(true); setUploadError('');
     let successful = 0;
-    try { for (const file of files) { const asset = await repairExperiences.uploadAssetFile(file); editor.chain().focus().insertContentAt(editor.state.selection.to, [{ type: 'image', attrs: { src: asset.displayUrl, alt: file.name } }, { type: 'paragraph' }]).run(); successful++; } }
-    catch (e) { setUploadError(`图片上传失败：${failure(e, '请重试')}。${successful ? `本次已成功的 ${successful} 张图片已保留，` : '已插入图片与正文均保留，'}请仅重传失败的图片。`); }
+    try { for (const file of files) { const video = file.type === 'video/mp4' || /\.mp4$/i.test(file.name);
+      if (video && editor.isActive('table')) throw Error('请先将光标移到表格外');
+      const asset = await repairExperiences.uploadAssetFile(file);
+      if (editor.isDestroyed) return;
+      const inserted = editor.chain().focus().insertContentAt(editor.state.selection.to, [
+        { type: video ? 'documentVideo' : 'image', attrs: { src: asset.displayUrl, alt: file.name } }, { type: 'paragraph' },
+      ]).run();
+      if (!inserted) throw Error('请将光标移到正文后重试');
+      successful++; } }
+    catch (e) { setUploadError(`附件上传失败：${failure(e, '请重试')}。${successful ? `本次已成功的 ${successful} 个附件已保留，` : '已插入的附件与正文均保留，'}请仅重传失败的附件。`); }
     finally { busyRef.current = false; setBusy(false); callbacks.current.onBusyChange?.(false); }
   };
   useEffect(() => { editor?.setEditable(!readOnly, false); }, [editor, readOnly]);
@@ -255,6 +272,13 @@ export function ExperienceDocumentEditor({ html, onChange, onBusyChange, readOnl
     recognition.onend = finish; recognition.onerror = () => { setUploadError('语音输入未成功，请检查麦克风权限或使用键盘；原文已保留。'); finish(); };
     setUploadError(''); busyRef.current = true; setBusy(true); setListening(true); callbacks.current.onBusyChange?.(true);
     try { recognition.start(); } catch { setUploadError('无法启动语音输入，请使用键盘；原文已保留。'); finish(); }
+  };
+  const chooseVideo = () => {
+    if (readOnly || busyRef.current) return;
+    const input = document.createElement('input');
+    input.type = 'file'; input.accept = 'video/mp4,.mp4';
+    input.onchange = () => void insertRef.current(Array.from(input.files || []));
+    input.click();
   };
   const chooseImage = () => { if (readOnly || busyRef.current) return; const input = document.createElement('input'); input.type = 'file'; input.accept = 'image/*'; input.multiple = true; input.onchange = () => void insertRef.current(Array.from(input.files || [])); input.click(); };
   if (!editor) return null;
@@ -275,7 +299,7 @@ export function ExperienceDocumentEditor({ html, onChange, onBusyChange, readOnl
   return <div className="en-editor"><div className="en-toolbar" role="toolbar" aria-label="正文排版">
     {action('撤销', <UndoOutlined />, () => editor.chain().focus().undo().run(), undefined, !editor.can().undo())}{action('重做', <RedoOutlined />, () => editor.chain().focus().redo().run(), undefined, !editor.can().redo())}
     {action('小标题', <span>H2</span>, () => editor.chain().focus().toggleHeading({ level: 2 }).run(), editor.isActive('heading', { level: 2 }))}{action('加粗', <BoldOutlined />, () => editor.chain().focus().toggleBold().run(), editor.isActive('bold'))}{action('斜体', <ItalicOutlined />, () => editor.chain().focus().toggleItalic().run(), editor.isActive('italic'))}{action('删除线', <StrikethroughOutlined />, () => editor.chain().focus().toggleStrike().run(), editor.isActive('strike'))}{action('行内代码', <CodeOutlined />, () => editor.chain().focus().toggleCode().run(), editor.isActive('code'))}
-    {action('项目符号', <UnorderedListOutlined />, () => editor.chain().focus().toggleBulletList().run(), editor.isActive('bulletList'))}{action('编号列表', <OrderedListOutlined />, () => editor.chain().focus().toggleOrderedList().run(), editor.isActive('orderedList'))}{action('待办清单', <CheckSquareOutlined />, () => editor.chain().focus().toggleTaskList().run(), editor.isActive('taskList'))}{action('引用', <CommentOutlined />, () => editor.chain().focus().toggleBlockquote().run(), editor.isActive('blockquote'))}{action('分隔线', <MinusOutlined />, () => editor.chain().focus().setHorizontalRule().run())}{action('插入图片', <PictureOutlined />, chooseImage, undefined, busy)}{action(listening ? '停止语音' : '语音输入', <AudioOutlined />, voiceInput, listening, busy && !listening)}
+    {action('项目符号', <UnorderedListOutlined />, () => editor.chain().focus().toggleBulletList().run(), editor.isActive('bulletList'))}{action('编号列表', <OrderedListOutlined />, () => editor.chain().focus().toggleOrderedList().run(), editor.isActive('orderedList'))}{action('待办清单', <CheckSquareOutlined />, () => editor.chain().focus().toggleTaskList().run(), editor.isActive('taskList'))}{action('引用', <CommentOutlined />, () => editor.chain().focus().toggleBlockquote().run(), editor.isActive('blockquote'))}{action('分隔线', <MinusOutlined />, () => editor.chain().focus().setHorizontalRule().run())}{action('插入图片', <PictureOutlined />, chooseImage, undefined, busy)}{action('插入视频', <VideoCameraOutlined />, chooseVideo, undefined, busy)}{action(listening ? '停止语音' : '语音输入', <AudioOutlined />, voiceInput, listening, busy && !listening)}
     <details ref={tableToolsRef} className="en-table-tools" onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.currentTarget.open = false; event.currentTarget.querySelector('summary')?.focus(); } }}>
       <summary className="en-tool" aria-label="表格工具" title="表格" aria-disabled={readOnly} onClick={event => { if (readOnly) event.preventDefault(); }}><TableOutlined /></summary>
       <div className="en-table-panel" role="group" aria-label="表格操作">

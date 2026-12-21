@@ -42,7 +42,7 @@ test('更多应用模板：抄表和养护单独立权限卡片，仅在更多�
   assert.match(more, /wx:if="{{canSeeMeters}}"[^>]*bindtap="onOpenMeters"/);
   assert.match(more, /wx:if="{{canSeeMaintenance}}"[^>]*bindtap="onOpenMaintenance"/);
   assert.match(more, /meter-glyph/); assert.match(more, /maintenance-glyph/);
-  assert.match(more, /维修经验总结/);
+  assert.match(more, /知识库/);
 });
 
 for (const [label, grants] of Object.entries({ none: {}, meter: { canSeeMeters: true }, sign: { canSignMaintenance: true }, inspect: { canInspectMaintenance: true }, both: { canSeeMeters: true, canSignMaintenance: true } })) {

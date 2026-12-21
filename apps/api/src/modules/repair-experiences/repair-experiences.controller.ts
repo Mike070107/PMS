@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Headers,
   Param,
   ParseIntPipe,
   Post,
@@ -83,8 +84,15 @@ export class RepairExperienceAssetsController {
   constructor(private readonly service: RepairExperiencesService) {}
 
   @Get('view')
-  async view(@Query() query: Record<string, string>, @Res() res: Response) {
-    const object = await this.service.readAsset(query);
+  async view(@Query() query: Record<string, string>, @Res() res: Response, @Headers('range') range?: string) {
+    const object = await this.service.readAsset(query, range);
+    if (object.contentType === 'video/mp4') res.setHeader('Accept-Ranges', 'bytes');
+    if (object.partial) {
+      const { start, end, size } = object.partial;
+      res.status(206);
+      res.setHeader('Content-Range', 'bytes ' + start + '-' + end + '/' + size);
+    }
+    res.once('close', () => object.stream.destroy());
     res.setHeader('Content-Type', safeStoredContentType(object.contentType));
     if (object.contentLength) res.setHeader('Content-Length', String(object.contentLength));
     res.setHeader('X-Content-Type-Options', 'nosniff');

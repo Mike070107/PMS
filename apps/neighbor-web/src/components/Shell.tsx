@@ -56,7 +56,7 @@ export const NAV: NavItem[] = [
   { key: 'bills', permissionKey: 'bills', name: '账单与待缴', rail: '账单', icon: 'scale', to: '/bills', group: '收费' },
   { key: 'work-orders', name: '工单调度', rail: '工单', icon: 'kanban', to: '/work-orders', group: '报修' },
   { key: 'maint', name: '养护单', rail: '养护单', icon: 'file', to: '/maint', group: '报修' },
-  { key: 'notes', name: '维修经验', rail: '经验', icon: 'book', to: '/experience', group: '报修' },
+  { key: 'notes', name: '知识库', rail: '文档', icon: 'book', to: '/experience', group: '报修' },
   { key: 'purchase', name: '采购流程', rail: '采购', icon: 'flow', to: '/purchase', group: '库存与盘点' },
   { key: 'stock', name: '库存', rail: '库存', icon: 'box', to: '/stock', group: '库存与盘点' },
   { key: 'patrol-settings', name: '巡检配置', rail: '配置', icon: 'gear', to: '/patrol-settings', group: '安保巡检' },

@@ -43,7 +43,7 @@ test('table in legacy paragraph html is detected and rendered without trusting b
 test('table author sharing and independently permitted deletion remain available without mutating original html',async()=>{let sent,deleted;const blocks=[{id:'t',type:'document',html:tableHtml}];const{p}=page('experience-note',{detail:async()=>note({blocks,canDelete:true}),update:async(id,x)=>{sent=x;return note({...x,revision:3,canDelete:true})},remove:async(id,revision)=>{deleted=[id,revision];return{deleted:true}}});await p.onLoad({id:'9'});await p.onOpenSharing();p.onVisibility(event({value:'published'}));p.onToggleCommunity(event({id:2}));await p.onSaveSharing();assert.equal(sent.blocks[0].html,tableHtml);assert.equal(p.data.hasTable,true);await p.onDelete();assert.deepEqual(deleted,[9,3]);});
 test('table in unsupported legacy html cannot silently disappear through a sharing update',async()=>{let writes=0;const{p}=page('experience-note',{detail:async()=>note({blocks:[{id:'legacy',type:'paragraph',html:tableHtml,text:'旧格式'}]}),update:async()=>{writes++;return note()}});await p.onLoad({id:'9'});await p.onOpenSharing();p.onVisibility(event({value:'published'}));p.onToggleCommunity(event({id:2}));await p.onSaveSharing();assert.equal(writes,0);assert.equal(p.data.blocks[0].html,tableHtml);assert.match(p.data.sharingError,/旧版表格.*暂不修改分享/);});
 test('table reader has horizontal scroll and explicit Web editing guidance, without a parallel table editor',()=>{const wxml=fs.readFileSync(root+'pages/experience-note/experience-note.wxml','utf8');assert.match(wxml,/reader-table-scroll/);assert.match(wxml,/含表格，请在Web编辑/);assert.match(wxml,/canEdit && !hasTable/);});
-test('templates contain flat library, one share panel and proper touch-safe styles',()=>{const list=fs.readFileSync(root+'pages/experience-notes/experience-notes.wxml','utf8'),detail=fs.readFileSync(root+'pages/experience-note/experience-note.wxml','utf8'),styles=fs.readFileSync(root+'pages/experience-note/experience-note.wxss','utf8');assert.doesNotMatch(list,/onToggleNotebook|notebooks\}\}/);assert.match(list,/经验本/);assert.match(list,/canCreate/);assert.match(detail,/sharingOpen/);assert.match(detail,/onUndo/);assert.match(detail,/onRedo/);assert.match(detail,/onSaveSharing/);assert.match(styles,/safe-area-inset-bottom/);});
+test('templates contain flat library, one share panel and proper touch-safe styles',()=>{const list=fs.readFileSync(root+'pages/experience-notes/experience-notes.wxml','utf8'),detail=fs.readFileSync(root+'pages/experience-note/experience-note.wxml','utf8'),styles=fs.readFileSync(root+'pages/experience-note/experience-note.wxss','utf8');assert.doesNotMatch(list,/onToggleNotebook|notebooks\}\}/);assert.match(list,/知识库/);assert.match(list,/写文档/);assert.match(list,/canCreate/);assert.match(detail,/sharingOpen/);assert.match(detail,/onUndo/);assert.match(detail,/onRedo/);assert.match(detail,/onSaveSharing/);assert.match(styles,/safe-area-inset-bottom/);});
 
 test('新经验可直接写正文，首句生成私有标题，手动标题始终优先',async()=>{
   for(const custom of ['', '手工标题']){
@@ -69,4 +69,26 @@ test('经验快捷条只插入允许的段落提示，录音时不能抢先保�
   assert.deepEqual(inserted,['处理方法：']);
   p.onTitleInput(input('已有标题'));p.onDocumentInput({detail:{html:'<p>已处理</p>'}});
   p.setData({recording:true});await p.onSave();assert.equal(calls,0);
+});
+
+test('知识库新建图文，表头、正文和视频往返后仍能继续编辑',async()=>{
+ let payload;
+ const {p}=page('experience-note',{create:async body=>{payload=body;return note(body)}});
+ await p.onLoad({article:'1'});
+ const event=(dataset,value)=>({currentTarget:{dataset},detail:{value}});
+ p.onPartText(event({i:0},'值班安排'));
+ await p.onAddPart(event({kind:'heading'}));
+ p.onPartText(event({i:1},'值班电话'));
+ await p.onAddPart(event({kind:'table'}));
+ p.onPartText(event({i:2,r:0,c:0},'姓名'));
+ p.onPartText(event({i:2,r:1,c:1},'A & B'));
+ p.data.parts.push({kind:'video',id:'v',text:'/asset?k=1&token=demo',rows:[],cols:0});
+ await p.onSave();
+ assert.equal(payload.visibility,'private');
+ assert.match(payload.blocks[0].html,/<h2>值班电话<\/h2>/);
+ assert.match(payload.blocks[0].html,/A &amp; B/);
+ assert.ok(p.data.sections.some(x=>x.video==='/asset?k=1&token=demo'));
+ p.onArticleEdit();
+ assert.equal(p.data.parts[2].rows[1][1],'A & B');
+ assert.equal(p.data.parts[3].kind,'video');
 });

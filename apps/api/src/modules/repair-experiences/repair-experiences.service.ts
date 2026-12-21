@@ -433,9 +433,10 @@ export class RepairExperiencesService {
   /** Persist canonical key URLs, not expiring bearer tokens. Public history cannot become private by copying URLs. */
   private secureBlocks(blocks: ExperienceBlock[], visibility: string, user: AuthUser, old?: RepairExperienceNote) {
     const oldKeys = this.assetKeys(old?.blocks || []);
-    const normalize = (url: string, image: boolean) => {
+    const normalize = (url: string, image: boolean, video = false) => {
       const raw = url.replace(/&amp;/g, '&');
       const key = this.assetKey(raw);
+      if (video && !key?.toLowerCase().endsWith('.mp4')) throw new BadRequestException('视频须通过文档安全上传 MP4');
       if (key) {
         if (!key.startsWith(`protected/repair-experiences/${this.tenantId(user)}/`)) throw new ForbiddenException('附件不属于当前公司');
         if (!key.startsWith(`protected/repair-experiences/${this.tenantId(user)}/${user.id}/`) && !oldKeys.has(key)) throw new ForbiddenException('不能关联他人未授权附件，请重新上传');
@@ -448,8 +449,8 @@ export class RepairExperiencesService {
     };
     return blocks.map((block) => {
       if (block.type === 'image') return { ...block, url: normalize(block.url || '', true) };
-      if (block.type === 'document') return { ...block, html: (block.html || '').replace(/(<(img|a)\b[^>]*?\b(?:src|href)=["'])([^"']+)(["'])/gi,
-        (_m, before, tag, url, after) => `${before}${normalize(url, tag.toLowerCase() === 'img').replace(/&/g, '&amp;')}${after}`) };
+      if (block.type === 'document') return { ...block, html: (block.html || '').replace(/(<(img|video|a)\b[^>]*?\b(?:src|href)=["'])([^"']+)(["'])/gi,
+        (_m, before, tag, url, after) => `${before}${normalize(url, tag.toLowerCase() === 'img', tag.toLowerCase() === 'video').replace(/&/g, '&amp;')}${after}`) };
       return block;
     });
   }
@@ -473,19 +474,22 @@ export class RepairExperiencesService {
   async uploadAsset(file: Express.Multer.File | undefined, user: AuthUser) {
     const context = await this.context(user);
     if (!context.canCreate) throw new ForbiddenException('没有维修经验附件上传权限');
-    if (!file?.buffer?.length || file.buffer.length > 50 * 1024 * 1024) throw new BadRequestException('请选择50MB以内的图片');
+    if (!file?.buffer?.length || file.buffer.length > 50 * 1024 * 1024) throw new BadRequestException('请选择50MB以内的图片或 MP4 视频');
     const detected = detectUploadContentType(file.buffer);
-    if (!detected?.startsWith('image/')) throw new BadRequestException('经验文档仅支持JPG/PNG/GIF/WebP/HEIC图片安全上传');
+    if (!detected?.startsWith('image/') && detected !== 'video/mp4') throw new BadRequestException('文档仅支持图片和 MP4 视频，请转换格式后重试');
     // Fail before writing an object if signing cannot work in this deployment.
     this.assetSignature('configuration-check', context.tenantId, user.id, 0, 0, 0);
-    const image = await compressUploadedImage(file.buffer, detected, canonicalUploadFilename(file.originalname, detected));
+    const filename = canonicalUploadFilename(file.originalname, detected);
+    const image = detected === 'video/mp4'
+      ? {buffer:file.buffer,contentType:detected,filename}
+      : await compressUploadedImage(file.buffer, detected, filename);
     const stored = await this.storage.putBuffer(image.buffer, image.contentType, `protected/repair-experiences/${context.tenantId}/${user.id}`, image.filename);
     const signed = this.signedAsset(stored.objectKey, context.tenantId, user.id);
     return { objectKey: stored.objectKey, ...signed, publicUrl: signed.displayUrl };
   }
 
   /** Anonymous image consumer: the short-lived, revision-bound capability is the credential. */
-  async readAsset(query: Record<string, string>) {
+  async readAsset(query: Record<string, string>, range?: string) {
     const key = this.assetKey(query.key);
     const tenantId = Number(query.tenantId), ownerId = Number(query.ownerId), noteId = Number(query.noteId), revision = Number(query.revision), expires = Number(query.expires);
     const now = Math.floor(Date.now() / 1000);
@@ -499,7 +503,9 @@ export class RepairExperiencesService {
       const note = await this.noteRepo.findOne({ where: { id: noteId, tenantId, deletedAt: IsNull(), revision } });
       if (!note || note.createdBy !== ownerId || !this.assetKeys(note.blocks).has(key)) throw invalid();
     } else if (revision !== 0 || !key.startsWith(`protected/repair-experiences/${tenantId}/${ownerId}/`)) throw invalid();
-    try { return await this.storage.getObject(key); } catch { throw invalid(); }
+    try {
+      return await this.storage.getObject(key, key.endsWith('.mp4') ? range : undefined);
+    } catch { throw invalid(); }
   }
 
   private async requireNotebook(user: AuthUser, officeId: number, repairType: string, edit: boolean) {
@@ -626,7 +632,7 @@ export class RepairExperiencesService {
       }
       if (block.type === 'document') {
         const html = this.cleanDocumentHtml(String(block.html || ''), documentBudget);
-        if (!this.documentText(html) && !/<img\b[^>]*\bsrc=|<table\b/i.test(html)) throw new BadRequestException('文档正文还是空的');
+        if (!this.documentText(html) && !/<(?:img|video)\b[^>]*\bsrc=|<table\b/i.test(html)) throw new BadRequestException('文档正文还是空的');
         return { id, type: 'document', html };
       }
       if (block.type === 'divider') return { id, type: 'divider' };
