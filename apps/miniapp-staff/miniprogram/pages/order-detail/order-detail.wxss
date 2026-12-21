@@ -980,3 +980,67 @@ page { background: #f1f6fb; }
 .urge-tip { padding: 20rpx 24rpx; border-radius: 16rpx; background: #fffaf0; border: 2rpx solid #ecdcb8; }
 .urge-tip__title { color: #8a6216; font-size: var(--font-md); font-weight: 700; margin-bottom: 6rpx; }
 .urge-tip view { color: var(--color-text-secondary); font-size: var(--font-sm); line-height: 1.6; }
+
+/* 现场工作区：保持报修地址和主要操作醒目，库存和采购用文字区分。 */
+.detail-page, .complete-sheet { background: #f0f4f7; }
+.detail-nav, .complete-head { background: #214e77; }
+.detail-body--with-bar { padding-bottom: calc(188rpx + env(safe-area-inset-bottom)); }
+.site-card, .work-card, .detail-meta-card, .field-actions, .complete-card {
+  border-radius: 22rpx;
+  box-shadow: 0 3rpx 12rpx rgba(25,58,85,.05);
+}
+.site-card:not(.site-card--urgent) { border-top: 0; }
+.site-card__head { padding-bottom: 6rpx; }
+.site-block { padding: 22rpx 28rpx; }
+.site-block__label { color: #536b80; margin-bottom: 10rpx; }
+.material-lock { position: fixed; inset: 0; z-index: 300; background: rgba(255,255,255,.22); }
+.site-block__address, .site-block__problem, .contact-row__body, .ledger-name, .sku__title {
+  min-width: 0; overflow-wrap: anywhere; word-break: break-all;
+}
+.site-block__address { font-size: 39rpx; line-height: 1.4; }
+.contact-call { min-height: 88rpx; flex-shrink: 0; }
+.field-action--transfer { background: #fff; border-color: #b8cbd9; color: #315779; }
+.field-ledger, .ledger-line {
+  display: flex; align-items: center; justify-content: space-between; gap: 20rpx;
+  min-height: 94rpx; padding: 18rpx 0; font-size: 31rpx; line-height: 1.45;
+}
+.field-ledger { margin-top: 18rpx; padding: 20rpx 24rpx; border-radius: 16rpx; background: #eef5fb; }
+.field-ledger__title, .ledger-name, .field-link { font-weight: 600; }
+.field-link { flex-shrink: 0; color: #1c5689; }
+.ledger-line { border-bottom: 2rpx solid #e2ebf1; }
+.ledger-line > text { flex-shrink: 0; font-weight: 700; }
+.field-ledger__meta, .ledger-status, .field-warning { font-size: 28rpx; font-weight: 500; line-height: 1.5; }
+.field-ledger__meta { color: #50677d; }
+.ledger-status { color: #126750; }
+.field-warning { color: #954500; }
+.material-footer .field-warning, .material-footer .error { margin: 0 0 14rpx; text-align: center; }
+.sheet__head { padding: 14rpx 20rpx 14rpx 28rpx; background: #f5f9fc; }
+.sheet__title { color: #193f60; font-weight: 700; }
+.sheet__close, .sheet__link { display: flex; align-items: center; min-height: 76rpx; padding: 0 18rpx; color: #245989; }
+.sheet__body { min-height: 0; }
+.sheet__body--flush { padding-bottom: calc(44rpx + env(safe-area-inset-bottom)); }
+.sheet--top .sku { padding: 20rpx 0; gap: 16rpx; border-bottom: 2rpx solid #e3ebf0; }
+.sheet--top .sku__photo, .sheet--top .sku-head__photo { width: 126rpx; }
+.sheet--top .sku__photo { height: 126rpx; border-radius: 16rpx; }
+.sheet--top .sku__qty { color: #096a50; font-size: 30rpx; max-width: 190rpx; word-break: break-all; }
+.sheet--top .sku__qty--none { color: #964600; font-size: 28rpx; }
+.sheet--top .sku__title { font-size: 31rpx; }
+.complete-head { min-height: 104rpx; }
+.complete-head__title { font-size: 37rpx; }
+.complete-head__close, .complete-head__side { width: 98rpx; min-height: 88rpx; display: flex; align-items: center; }
+.complete-head__side { justify-content: flex-end; font-size: 30rpx; }
+.complete-body { padding-top: 8rpx; }
+.complete-card { margin-top: 18rpx; padding: 26rpx; }
+.complete-card__head { margin-bottom: 22rpx; }
+.complete-card__num { background: #e5eff7; color: #204f77; border-radius: 50%; }
+.complete-submit, .site-action--primary { background: #205f96; }
+@media (max-height: 580px) {
+  .sheet { height: 90vh; }
+  .sheet__head, .complete-head { min-height: 80rpx; padding-top: 6rpx; padding-bottom: 6rpx; }
+  .sheet__search { margin-top: 10rpx; }
+  .site-action { height: 92rpx; }
+}
+
+.complete-jumps { flex-shrink: 0; display: flex; align-items: center; background: #fff; border-bottom: 2rpx solid #dbe5ec; }
+.complete-jump { flex: 1; text-align: center; padding: 22rpx 0; color: #245580; font-size: 29rpx; font-weight: 600; line-height: 1.45; }
+.complete-jump:active { background: #e9f3fa; }

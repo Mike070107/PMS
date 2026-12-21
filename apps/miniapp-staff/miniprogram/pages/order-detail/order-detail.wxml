@@ -24,13 +24,13 @@
       <view class="site-card__number">工单编号：{{detail.workOrder.orderNo}}</view>
 
       <view class="site-block">
-        <view class="site-block__label"><text>1</text> 去哪里</view>
+        <view class="site-block__label">维修地址</view>
         <view class="site-block__address"><view class="icon icon--pin"></view><text>{{detail.request.addressText || '未填地址'}}</text></view>
       </view>
       <view class="site-block">
-        <view class="site-block__label"><text>2</text> 什么问题</view>
+        <view class="site-block__label">报修内容</view>
         <view class="site-block__problem">{{detail.request.content || '未填写故障描述'}}</view>
-        <view wx:if="{{detail.request.originalContent || detail.request.content}}" class="original-entry" bindtap="onToggleOriginalContent">
+        <view wx:if="{{detail.request.originalContent && detail.request.originalContent !== detail.request.content}}" class="original-entry" bindtap="onToggleOriginalContent">
           <view class="original-entry__icon"></view>
           <text>{{originalContentOpen ? '收起原始报修内容' : '查看原始报修内容'}}</text>
           <view class="original-entry__chevron {{originalContentOpen ? 'original-entry__chevron--open' : ''}}"></view>
@@ -38,10 +38,10 @@
         <view wx:if="{{(detail.request.originalContent || detail.request.content) && originalContentOpen}}" class="original-content">{{detail.request.originalContent || detail.request.content}}</view>
       </view>
       <view class="site-block site-block--contact">
-        <view class="site-block__label"><text>3</text> 联系谁</view>
+        <view class="site-block__label">现场联系</view>
         <view class="contact-row">
           <view class="contact-row__body"><view class="contact-row__name">{{detail.request.contactName || '未留联系人姓名'}}</view><view class="contact-row__phone">{{detail.request.contactPhone || '未留联系电话'}}</view></view>
-          <view class="contact-call" bindtap="onCall"><view class="icon icon--phone"></view><text>打电话</text></view>
+          <view wx:if="{{detail.request.contactPhone}}" class="contact-call" bindtap="onCall"><view class="icon icon--phone"></view><text>打电话</text></view>
         </view>
       </view>
 
@@ -78,17 +78,12 @@
     </view>
 
     <view wx:if="{{canComplete || canNeedMaterial}}" class="work-card">
-      <view class="work-card__head"><view><view class="work-card__title">{{guide ? '现场处理顺序' : '现场处理'}}</view><view wx:if="{{guide}}" class="work-card__desc">按下面三步做，不容易漏填</view></view><view class="work-card__assignee">{{assigneeText}}</view></view>
-      <view wx:if="{{guide}}" class="work-steps">
-        <view class="work-step work-step--done"><text>✓</text><view>核对现场</view></view>
-        <view class="work-step__line"></view>
-        <view class="work-step {{materialRows.length || issuedMaterials.length ? 'work-step--done' : 'work-step--on'}}"><text>{{materialRows.length || issuedMaterials.length ? '✓' : '2'}}</text><view>记录用料</view></view>
-        <view class="work-step__line"></view>
-        <view class="work-step work-step--on"><text>3</text><view>提交完工</view></view>
-      </view>
-      <view class="material-summary">
-        <view class="material-summary__label">本单用料</view>
-        <view class="material-summary__value">{{materialRows.length || issuedMaterials.length ? '已记录 ' + (materialRows.length + issuedMaterials.length) + ' 项' : '还没有记录用料'}}</view>
+      <view class="work-card__head"><view><view class="work-card__title">{{guide ? '现场处理顺序' : '现场处理'}}</view><view wx:if="{{guide}}" class="work-card__desc">核对报修信息，按需领料，修好后提交完工</view></view><view class="work-card__assignee">{{assigneeText}}</view></view>
+      <view class="field-ledger" data-panel="material" bindtap="onOpenPanel">
+        <view><view class="field-ledger__title">本单用料</view>
+          <view class="field-ledger__meta">{{issuedMaterials.length ? '已领用 ' + issuedMaterials.length + ' 项' : '暂未领用'}}{{materialRows.length ? ' · 草稿 ' + materialRows.length + ' 项' : ''}}</view>
+        </view>
+        <text class="field-link">{{hasShortage ? '核对缺料' : '管理用料'}} ›</text>
       </view>
       <view wx:if="{{missingText}}" class="material-wait"><text>等待材料</text><view>{{missingText}}</view></view>
     </view>
@@ -120,25 +115,25 @@
     </view>
 
     <view wx:if="{{canAddProgress || canTransfer}}" class="field-actions {{canAddProgress && canTransfer ? 'field-actions--split' : ''}}">
-      <button wx:if="{{canAddProgress}}" class="field-action field-action--progress" data-panel="progress" bindtap="onOpenPanel">添加维修备注</button>
-      <button wx:if="{{canTransfer}}" class="field-action field-action--transfer" data-panel="transfer" bindtap="onOpenPanel">转给其他人修</button>
+      <button wx:if="{{canAddProgress}}" class="field-action field-action--progress" data-panel="progress" bindtap="onOpenPanel">补充维修记录</button>
+      <button wx:if="{{canTransfer}}" class="field-action field-action--transfer" data-panel="transfer" bindtap="onOpenPanel">转交维修</button>
       <view wx:if="{{guide && canTransfer}}" class="field-actions__hint">转单后由所属管理处重新选择工单类型和维修工</view>
     </view>
 
     <!-- 催单：后台一直有，小程序上没有，办公室在外面就催不了（2026-09-09 Mike） -->
     <view wx:if="{{canUrge}}" class="rollback-entry rollback-entry--urge">
-      <view><view class="rollback-entry__title">修得太慢？</view><view wx:if="{{guide}}" class="rollback-entry__desc">给维修工发一条催单：微信和站内信各一条，可以写一句话说明急在哪里</view></view>
+      <view><view class="rollback-entry__title">催办维修</view><view wx:if="{{guide}}" class="rollback-entry__desc">给维修工发一条催单：微信和站内信各一条，可以写一句话说明急在哪里</view></view>
       <button class="rollback-entry__button rollback-entry__button--urge" data-panel="urge" bindtap="onOpenPanel">催一下</button>
     </view>
 
     <view wx:if="{{canRollback}}" class="rollback-entry">
-      <view><view class="rollback-entry__title">刚才处理错了？</view><view wx:if="{{guide}}" class="rollback-entry__desc">办公室可撤回上一笔操作，退回哪一步、要不要退料，点开后由系统告诉你</view></view>
+      <view><view class="rollback-entry__title">撤回处理</view><view wx:if="{{guide}}" class="rollback-entry__desc">办公室可撤回上一笔操作，退回哪一步、要不要退料，点开后由系统告诉你</view></view>
       <button class="rollback-entry__button" data-panel="rollback" bindtap="onOpenPanel">撤回上一步</button>
     </view>
 
     <!-- 作废：和撤回是两格独立权限（2026-09-05） -->
     <view wx:if="{{canVoid}}" class="rollback-entry rollback-entry--void">
-      <view><view class="rollback-entry__title">这单不用修了？</view><view wx:if="{{guide}}" class="rollback-entry__desc">作废会退回已领用的材料、不进统计；记录保留，仍能查到</view></view>
+      <view><view class="rollback-entry__title">停止维修</view><view wx:if="{{guide}}" class="rollback-entry__desc">作废会退回已领用的材料、不进统计；记录保留，仍能查到</view></view>
       <button class="rollback-entry__button rollback-entry__button--void" data-panel="void" bindtap="onOpenPanel">作废工单</button>
     </view>
 
@@ -148,7 +143,7 @@
 
 <!-- 「记录用料 2」那个数字曾被当成步骤号（2026-09-04 Mike），改成按钮下一行明说「已记 N 项」 -->
 <view wx:if="{{detail && (canAccept || canComplete || canRedispatch)}}" class="site-action-bar">
-  <button wx:if="{{canNeedMaterial}}" class="site-action site-action--secondary" data-panel="material" bindtap="onOpenPanel"><view class="btn__icon icon-action--box-blue"></view><view class="site-action__text"><text>记录用料</text><text wx:if="{{materialRows.length || issuedMaterials.length}}" class="site-action__sub">已记 {{materialRows.length + issuedMaterials.length}} 项</text></view></button>
+  <button wx:if="{{canNeedMaterial}}" class="site-action site-action--secondary" data-panel="material" bindtap="onOpenPanel"><view class="btn__icon icon-action--box-blue"></view><view class="site-action__text"><text>记录用料</text><text wx:if="{{materialRows.length || issuedMaterials.length}}" class="site-action__sub">已领 {{issuedMaterials.length}} · 草稿 {{materialRows.length}}</text></view></button>
   <button wx:if="{{canAccept}}" class="site-action site-action--primary" loading="{{busy}}" disabled="{{busy}}" bindtap="onAccept"><view class="btn__icon icon-action--check-white"></view><text>{{acceptText}}</text></button>
   <button wx:if="{{canComplete}}" class="site-action site-action--primary" data-panel="complete" bindtap="onOpenPanel"><view class="btn__icon icon-action--wrench-white"></view><text>去完工</text></button>
   <button wx:if="{{canRedispatch}}" class="site-action site-action--primary" bindtap="onGoRedispatch"><view class="btn__icon icon-action--send-white"></view><text>去派单台重新派单</text></button>
@@ -310,11 +305,12 @@
 <view wx:if="{{panel === 'material'}}" class="sheet-mask" bindtap="onClosePanel" catchtouchmove="noop"/>
 <view wx:if="{{panel === 'material'}}" class="sheet" catchtouchmove="noop">
   <view class="sheet__head">
-    <text class="sheet__title">添加用料</text>
-    <text class="sheet__close" bindtap="onClosePanel">关闭</text>
+    <text class="sheet__title">记录用料</text>
+    <text class="sheet__close" bindtap="onClosePanel">{{fromComplete ? '返回完工' : '关闭'}}</text>
   </view>
 
   <scroll-view class="sheet__body" scroll-y>
+    <view wx:if="{{busy}}" class="material-lock" catchtouchmove="noop"></view>
     <view wx:if="{{issuedMaterials.length}}" class="issued-block">
       <view class="label">已领用·已扣库<text class="label__opt">删除会自动退库</text></view>
       <view wx:for="{{issuedMaterials}}" wx:key="id" class="issued-item">
@@ -327,7 +323,7 @@
     </view>
 
     <view class="label {{issuedMaterials.length ? 'mt' : ''}}">本次新增<text class="label__opt">可连续添加多项</text></view>
-    <view wx:if="{{!materialRows.length}}" class="mat-empty">还没添加。点下方「添加用料」先在材料库里搜，缺少的材料可提交申购。</view>
+    <view wx:if="{{!materialRows.length}}" class="mat-empty">先搜名称、型号或编码。有货直接领用，库存不足只申购差额。</view>
 
     <view class="mat-item" wx:for="{{materialRows}}" wx:key="index">
       <!-- 第一行：名称 + 规格。库存 SKU 固定展示，手填行仍允许输入名称。 -->
@@ -336,7 +332,7 @@
         <input
           wx:else
           class="mat-name"
-          placeholder="材料名称"
+          aria-label="材料名称" maxlength="120" placeholder="材料名称"
           value="{{item.name}}"
           data-index="{{index}}"
           data-field="name"
@@ -352,13 +348,13 @@
         <text class="mat-suggest__label">材料库里有，点一下直接用：</text>
         <view wx:for="{{item.suggestions}}" wx:for-item="s" wx:for-index="si" wx:key="materialId" class="mat-suggest__item" data-index="{{index}}" data-material-id="{{s.materialId}}" catchtap="onUseSuggestion">
           <text class="mat-suggest__name">{{s.name}}{{s.spec ? ' · ' + s.spec : ''}}</text>
-          <text class="mat-suggest__qty {{s.qty > 0 ? '' : 'mat-suggest__qty--none'}}">{{s.qty > 0 ? '库存 ' + s.qty + s.unit : '无货 · 申购'}}</text>
+          <text class="mat-suggest__qty {{s.qty > 0 ? '' : 'mat-suggest__qty--none'}}">{{s.qty > 0 ? '库存 ' + s.qty + s.unit : '库存 0 · 申购'}}</text>
         </view>
       </view>
       <!-- 申购新材料：型号 / 参数单独一行，办公室建档时分别落到名称和规格 -->
       <view wx:if="{{!item.materialId}}" class="mat-row">
         <input
-          class="mat-name mat-spec-input"
+          aria-label="型号或参数" maxlength="120" class="mat-name mat-spec-input"
           placeholder="型号 / 参数（选填，如 86型 二线 白色）"
           value="{{item.spec}}"
           data-index="{{index}}"
@@ -397,7 +393,7 @@
                 bindtap="onStepQty"
               >−</view>
               <input
-                class="stepper__input"
+                aria-label="使用数量" class="stepper__input"
                 type="digit"
                 value="{{item.qty}}"
                 data-index="{{index}}"
@@ -446,25 +442,27 @@
     <!-- 一个入口（2026-09-05 Mike）：要申购的人不会先去查库存、查 SKU，原来两个按钮他直接点「申购新材料」，
          材料库里明明有的东西又让他填型号拍照。现在统一先搜材料库（有货没货都搜得到），搜不到再申购。 -->
     <view class="btn-row mt">
-      <button class="btn btn--primary" bindtap="onOpenSku">
-        <view class="btn__icon icon-action--plus-white"></view><text>{{materialRows.length || issuedMaterials.length ? '继续添加用料' : '添加用料'}}</text>
+      <button class="btn btn--outline" disabled="{{busy || materialRows.length >= 10}}" bindtap="onOpenSku">
+        <view class="btn__icon icon-action--edit-blue"></view><text>{{materialRows.length >= 10 ? '本次已满 10 项' : materialRows.length || issuedMaterials.length ? '继续添加用料' : '添加用料'}}</text>
       </button>
     </view>
-    <view wx:if="{{hasShortage}}" class="label mt">材料申请原因<text class="label__opt">申购时必填</text></view>
+    <view wx:if="{{hasShortage}}" class="label mt">申购说明<text class="label__opt">选填，默认使用现场维修缺料</text></view>
     <button wx:if="{{hasShortage && hasSpeech}}" class="speech-field-button speech-field-button--compact {{(recording || pressing) && speechTarget === 'materialNote' ? 'speech-field-button--on' : ''}}" data-speech-target="materialNote" data-speech-label="缺料补充说明" bindtouchstart="onStartRecord" bindtouchend="onStopRecord" bindtouchcancel="onStopRecord" catchtouchmove="onHoldMove">
       <view class="complete-speech__mic"></view><view><view class="speech-field-button__title">{{recording && speechTarget === 'materialNote' ? '松开结束' : (pressing && speechTarget === 'materialNote' ? '正在准备…' : '按住说申请原因')}}</view><view wx:if="{{guide}}" class="speech-field-button__desc">说明为什么要买、用于哪里</view></view>
     </button>
     <view wx:if="{{hasShortage && recording && speechTarget === 'materialNote'}}" class="speech-field-listening">正在听：{{partial || '请继续说…'}}</view>
     <textarea wx:if="{{hasShortage}}" class="complete-textarea complete-textarea--short" maxlength="255" placeholder="例如：门口机电源板烧坏无法维修，申请同型号电源板更换" value="{{materialNote}}" bindinput="onMaterialNote"/>
 
-    <view class="error" wx:if="{{materialError}}">{{materialError}}</view>
+
   </scroll-view>
 
-  <view class="sheet__foot">
-    <button
+  <view wx:if="{{materialRows.length || materialError}}" class="sheet__foot material-footer">
+    <view class="error" wx:if="{{materialError}}">{{materialError}}</view>
+    <view wx:elif="{{hasShortage}}" class="field-warning">申购后工单将退回工单池等待到货</view>
+    <button wx:if="{{materialRows.length}}"
       class="btn btn--primary mat-submit"
       loading="{{busy}}"
-      disabled="{{busy || !materialRows.length}}"
+      disabled="{{busy || uploading || !materialRows.length}}"
       bindtap="onMaterialPrimaryAction"
     ><view class="btn__icon icon-action--check-white"></view><text>{{materialActionText}}</text></button>
   </view>
@@ -472,7 +470,7 @@
 
 <!-- ============ 完工提交面板 ============ -->
 <view wx:if="{{panel === 'complete'}}" class="sheet-mask" bindtap="onClosePanel" catchtouchmove="noop"/>
-<view wx:if="{{panel === 'complete'}}" class="sheet complete-sheet" catchtouchmove="noop">
+<view wx:if="{{panel === 'complete' || fromComplete}}" style="{{fromComplete ? 'display:none' : ''}}" class="sheet complete-sheet" catchtouchmove="noop">
   <view class="complete-head">
     <view class="complete-head__close" bindtap="onClosePanel">‹</view>
     <view class="complete-head__body">
@@ -482,7 +480,12 @@
     <view class="complete-head__side"></view>
   </view>
 
-  <scroll-view class="complete-body" scroll-y>
+  <view class="complete-jumps">
+    <view class="complete-jump" data-anchor="resultStep" bindtap="onJumpComplete">1 维修结果</view>
+    <view class="complete-jump" data-anchor="feeStep" bindtap="onJumpComplete">2 故障与收费</view>
+    <view class="complete-jump" data-anchor="materialsStep" bindtap="onJumpComplete">3 用料 {{materialRows.length + issuedMaterials.length}}</view>
+  </view>
+  <scroll-view class="complete-body" scroll-y scroll-into-view="{{completeAnchor}}">
     <!-- 上一次完工被撤回：材料已退库，这里是原草稿，重新提交才会再次扣库 -->
     <view wx:if="{{completionDraftNotice}}" class="complete-draft-note">
       <view class="complete-draft-note__title">{{completionDraftNotice}}</view>
@@ -493,10 +496,10 @@
       <view><view class="complete-guide__title">可以按住说一句话</view><view class="complete-guide__desc">{{autoSummary ? '说清做了什么、实际故障、是否收费，AI 先给草稿，由你决定是否采用' : '说完保留识别原文，不做 AI 改写，仍可手工修改'}}</view></view>
     </view>
 
-    <view class="complete-card">
+    <view id="resultStep" class="complete-card">
       <view class="complete-card__head">
         <view class="complete-card__num">1</view>
-        <view><view class="complete-card__title">完工照片、视频和说明</view><view wx:if="{{guide}}" class="complete-card__desc">先拍维修后的样子，再写做了什么；说明业主看得到</view></view>
+        <view><view class="complete-card__title">维修结果</view><view wx:if="{{guide}}" class="complete-card__desc">先拍维修后的样子，再写做了什么；说明业主看得到</view></view>
       </view>
       <!-- 2026-09-04 Mike：完工照片放第一步 -->
       <view class="complete-label">完工照片 / 视频 <text>选填</text></view>
@@ -540,10 +543,10 @@
       </block>
     </view>
 
-    <view class="complete-card">
+    <view id="feeStep" class="complete-card">
       <view class="complete-card__head">
         <view class="complete-card__num">2</view>
-        <view><view class="complete-card__title">现场实际情况</view><view wx:if="{{guide}}" class="complete-card__desc">核对位置、故障和收费</view></view>
+        <view><view class="complete-card__title">故障与收费</view><view wx:if="{{guide}}" class="complete-card__desc">核对位置、故障和收费</view></view>
       </view>
       <view class="complete-label">实际位置 <text>选填</text></view>
       <button class="complete-place-button" bindtap="onOpenCompletePlace" loading="{{editBookLoading}}" disabled="{{editBookLoading || busy}}">{{editBookLoading ? '正在加载房产列表' : '从房产列表选择'}}</button>
@@ -560,27 +563,29 @@
       <view wx:if="{{feeSuggestionText}}" class="ai-basis">{{feeSuggestionText}}。金额不会自动提交，可直接修改。</view>
     </view>
 
-    <view class="complete-card">
+    <view id="materialsStep" class="complete-card">
       <view class="complete-card__head">
         <view class="complete-card__num">3</view>
-        <view><view class="complete-card__title">本单用料</view><view wx:if="{{guide}}" class="complete-card__desc">提交前核对本单已经记录的用料</view></view>
+        <view><view class="complete-card__title">本单用料</view><view wx:if="{{guide}}" class="complete-card__desc">已领用的材料不会重复扣库</view></view>
       </view>
-      <view class="complete-label">本单用料</view>
-      <view wx:if="{{materialRows.length}}" class="used-list">
-        <view wx:for="{{materialRows}}" wx:key="index" class="used-item">
-          <view class="used-item__name">{{item.name}}</view>
-          <view class="used-item__qty">×{{item.qty}}{{item.unit || ''}}</view>
-          <text wx:if="{{!item.materialId}}" class="used-item__tag">手填</text>
-        </view>
+      <view wx:for="{{issuedMaterials}}" wx:key="id" class="ledger-line">
+        <view class="ledger-name">{{item.name}} {{item.spec || ''}}<view class="ledger-status">已扣库 · {{item.warehouseName}}</view></view>
+        <text>× {{item.qty}}{{item.unit || ''}}</text>
       </view>
-      <view wx:else class="complete-empty">还没有记录用料；如使用了材料，请先返回详情页添加用料</view>
+      <view wx:for="{{materialRows}}" wx:key="index" class="ledger-line">
+        <view class="ledger-name">{{item.name || '未填写名称'}} {{item.spec}}<view class="{{item.purchase ? 'field-warning' : 'field-ledger__meta'}}">{{item.purchase ? item.hintText : '待完工扣库 · ' + item.warehouseName}}</view></view>
+        <text>× {{item.qty}}{{item.unit || ''}}</text>
+      </view>
+      <view wx:if="{{!materialRows.length && !issuedMaterials.length}}" class="complete-empty">未使用材料可直接提交完工</view>
+      <button class="btn btn--outline mt" disabled="{{busy || uploading || recording || pressing}}" data-panel="material" bindtap="onOpenPanel">{{materialRows.length || issuedMaterials.length ? '继续记录用料' : '＋ 记录用料'}}</button>
     </view>
 
     <view class="complete-error" wx:if="{{errorMsg}}">{{errorMsg}}</view>
   </scroll-view>
 
   <view class="complete-foot">
-    <button class="complete-submit" loading="{{busy}}" disabled="{{busy || uploading}}" bindtap="onComplete"><view class="complete-submit__check">✓</view><text>确认提交完工</text></button>
+    <button wx:if="{{hasShortage}}" class="complete-submit" data-panel="material" bindtap="onOpenPanel">核对缺料并申购</button>
+    <button wx:else class="complete-submit" loading="{{busy}}" disabled="{{busy || uploading}}" bindtap="onComplete"><view class="complete-submit__check">✓</view><text>确认提交完工</text></button>
   </view>
 </view>
 
@@ -588,7 +593,7 @@
 <view wx:if="{{skuOpen}}" class="sheet-mask sheet-mask--top" bindtap="onCloseSku" catchtouchmove="noop"/>
 <view wx:if="{{skuOpen}}" class="sheet sheet--top" catchtouchmove="noop">
   <view class="sheet__head">
-    <text class="sheet__title">{{skuTitle}}</text>
+    <text class="sheet__title">{{skuWarehouseId ? skuTitle : '全部材料'}}</text>
     <view class="sheet__head-right">
       <!-- 默认仓由后台「小区 + 报修类型」配好；配漏了或那个仓空了，得让人自己挑一个 -->
       <picker
@@ -606,11 +611,10 @@
     </view>
   </view>
 
-  <!-- 没定下仓库就没有「库存」可言，搜索框/筛选/列头一起收起来，只留提示和「选仓库」 -->
-  <block wx:if="{{skuWarehouseId}}">
+  <block>
     <input
       class="input sheet__search"
-      placeholder="搜索名称 / 别名 / 型号 / 编码"
+      maxlength="120" placeholder="搜索名称、别名、型号或编码"
       value="{{skuKeyword}}"
       bindinput="onSkuKeyword"
     />
@@ -630,12 +634,12 @@
     <!-- 列头常驻：列表一滚起来就不知道右边那个数字是什么了 -->
     <view class="sku-head">
       <text class="sku-head__photo">图片</text>
-      <text class="sku-head__name">名称</text>
-      <text class="sku-head__qty">库存数量</text>
+      <text class="sku-head__name">材料 · {{skuTotal}} 项</text>
+      <text class="sku-head__qty">可用库存</text>
     </view>
   </block>
 
-  <scroll-view class="sheet__body sheet__body--flush" scroll-y>
+  <scroll-view class="sheet__body sheet__body--flush" scroll-y bindscrolltolower="onMoreSkus">
     <view wx:if="{{skuLoading}}" class="center muted">加载中…</view>
     <block wx:elif="{{skuError}}">
       <view class="error">{{skuError}}</view>
@@ -644,9 +648,9 @@
     <block wx:else>
       <view wx:if="{{skuEmptyHint}}" class="sku-empty">{{skuEmptyHint}}</view>
 
-      <block wx:if="{{skuWarehouseId}}">
+      <block>
         <view wx:if="{{!skuList.length}}" class="center muted sku-no-result">
-          <text>{{skuKeyword ? '材料库里没有匹配的材料' : '先搜一下：有库存的直接领；库存 0 的选中就进采购申请；搜不到再申购新材料'}}</text>
+          <text>{{skuKeyword ? '材料库里没有匹配的材料' : '暂无材料，请输入名称搜索后申购'}}</text>
           <!-- 搜不到就地申购：带着搜索词新建一行，不用关掉弹层再去找按钮 -->
           <button wx:if="{{skuKeyword}}" class="btn btn--outline mt sku-purchase" data-name="{{skuKeyword}}" bindtap="onAddPurchaseFromSku">
             <view class="btn__icon icon-action--edit-blue"></view><text>申购新材料「{{skuKeyword}}」</text>
@@ -678,19 +682,20 @@
           </view>
           <!-- 有多少货是选料时最该看见的一列 -->
           <view class="sku__qty {{item.qty > 0 ? '' : 'sku__qty--none'}}">
-            {{item.qty > 0 ? item.qty + item.unit : '无货 · 申购'}}
+            {{item.qty > 0 ? item.qty + item.unit : '库存 0 · 申购'}}
           </view>
         </view>
       </block>
 
+      <button wx:if="{{skuList.length < skuTotal}}" class="btn btn--ghost" bindtap="onMoreSkus">查看更多（{{skuList.length}} / {{skuTotal}}）</button>
       <!-- 搜到了但都不是要的：不用关掉弹层再找按钮，就地申购 -->
-      <view wx:if="{{skuWarehouseId && skuKeyword && skuList.length}}" class="sku-footer">
+      <view wx:if="{{skuKeyword && skuList.length}}" class="sku-footer">
         <text>列表里没有要的？</text>
         <text class="sku-footer__link" data-name="{{skuKeyword}}" bindtap="onAddPurchaseFromSku">申购新材料「{{skuKeyword}}」</text>
       </view>
 
       <picker
-        wx:if="{{!skuWarehouseId}}"
+        wx:if="{{!skuWarehouseId && warehouses.length}}"
         mode="selector"
         range="{{skuWarehouseNames}}"
         value="{{skuWarehouseIndex}}"
@@ -702,9 +707,6 @@
           disabled="{{skuLoading || !warehouses.length}}"
         ><view class="btn__icon icon-action--box-blue"></view><text>选仓库</text></button>
       </picker>
-      <view wx:if="{{!skuWarehouseId}}" class="sku-footer">
-        <text class="sku-footer__link" bindtap="onAddPurchaseFromSku">不选仓库，直接申购新材料</text>
-      </view>
     </block>
   </scroll-view>
 </view>

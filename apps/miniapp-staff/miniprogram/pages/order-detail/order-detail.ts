@@ -185,6 +185,9 @@ function decorateRow(row: MaterialRow): MaterialRow {
       ? { ...row, purchase: true, hintText: '材料库里没有 · 提交后进采购申请；没实物可以不拍照，办公室后台补图建档', hintShort: true }
       : { ...row, purchase: false, hintText: '', hintShort: false };
   }
+  if (!row.warehouseId) {
+    return { ...row, purchase: true, hintText: '无可用仓库 · 提交采购申请', hintShort: true };
+  }
   const warehouse = row.warehouseName || '所选仓库';
   if (row.stockQty <= 0) {
     return { ...row, purchase: true, hintText: `${warehouse} · 库存 0 · 提交后加入采购申请`, hintShort: true };
@@ -394,6 +397,9 @@ interface PageData {
   skuLoading: boolean;
   skuError: string;
   skuKeyword: string;
+  completeAnchor: string;
+  fromComplete: boolean;
+  skuTotal: number;
   skuList: WorkOrderStockOption[];
   skuTargetIndex: number;
   /** 类别筛选条：只列这个仓真有的类别，-1 = 全部 */
@@ -542,7 +548,7 @@ Page<PageData, WechatMiniprogram.IAnyObject>({
     skuLoading: false,
     skuError: '',
     skuKeyword: '',
-    skuList: [],
+    completeAnchor: '', fromComplete: false, skuTotal: 0, skuList: [],
     skuTargetIndex: 0,
     skuCategories: [],
     skuCategoryIndex: -1,
@@ -560,6 +566,7 @@ Page<PageData, WechatMiniprogram.IAnyObject>({
   allSkus: [] as WorkOrderStockOption[],
   /** 当前在看的仓库 id：从这里选中的行会把它记进 row.warehouseId */
   warehouseId: null as number | null,
+  materialDraftId: 0,
   materialDraftVersion: 0,
   materialDraftReady: false,
   materialDraftDirty: false,
@@ -786,6 +793,7 @@ Page<PageData, WechatMiniprogram.IAnyObject>({
       await this.applyCompletionDraft(detail);
       if (this.data.canComplete && !this.materialDraftReady) {
         const draft = await repairs.materialDraft(this.data.id);
+        this.materialDraftId = draft.draftId || 0;
         this.materialDraftVersion = draft.version;
         if (draft.version > 0) {
           this.setMaterialRows(draft.rows.map((row) => ({
@@ -1709,6 +1717,11 @@ Page<PageData, WechatMiniprogram.IAnyObject>({
    * 主线（这单现在该干嘛）被淹掉。现在页面只讲「是什么、到哪一步」，
    * 要动手时才从底部拉出对应的表单。
    */
+  onJumpComplete(e: WechatMiniprogram.BaseEvent) {
+    const anchor = String(e.currentTarget.dataset.anchor);
+    this.setData({ completeAnchor: '' }, () => this.setData({ completeAnchor: anchor }));
+  },
+
   onOpenPanel(e: WechatMiniprogram.BaseEvent) {
     const panel = String(e.currentTarget.dataset.panel || '');
     if ((panel === 'material' || panel === 'complete') && this.data.canComplete && !this.materialDraftReady) {
@@ -1716,7 +1729,13 @@ Page<PageData, WechatMiniprogram.IAnyObject>({
       return;
     }
     if (panel === 'complete') this.summaryPanelClosed = false;
-    this.setData({ panel, materialError: '', errorMsg: '' });
+    if (panel === 'material' && (this.data.busy || this.data.recording || this.data.pressing || this.data.uploading)) return;
+    const fromComplete = panel === 'material' && this.data.panel === 'complete';
+    this.setData({ panel, fromComplete, completeAnchor: '', materialError: '', errorMsg: '' });
+    if (panel === 'material' && !this.data.materialRows.length && !this.data.issuedMaterials.length) {
+      this.setData({ skuOpen: true, skuTargetIndex: -1, skuKeyword: '', skuCategoryIndex: -1 });
+      void this.loadSkus(true, this.warehouseId ?? undefined);
+    }
     if (panel === 'rollback') void this.loadRollbackPreview();
     if (panel === 'editIntake') {
       if (!this.data.editTypeOptions.length) void this.loadEditTypes();
@@ -1778,8 +1797,14 @@ Page<PageData, WechatMiniprogram.IAnyObject>({
   },
 
   async onClosePanel() {
+    if (this.data.busy || this.data.uploading || this.confirmingMaterials) return;
     if (this.data.panel === 'material' && this.materialDraftReady) {
       try { await this.flushMaterialDraft(); } catch { return; }
+    }
+    if (this.data.fromComplete) {
+      if (this.data.recording) hold?.release();
+      this.setData({ panel: 'complete', completeAnchor: 'materialsStep', fromComplete: false, recording: false, partial: '' });
+      return;
     }
     if (this.data.completePickerOpen) this.closeCompletePlacePicker();
     this.invalidateSummary();
@@ -1814,10 +1839,10 @@ Page<PageData, WechatMiniprogram.IAnyObject>({
       hasStockUsage,
       materialActionText:
         hasStockUsage && hasShortage
-          ? `记录用料 + 申购 ${parts.missing.length} 项`
+          ? `扣库并申购缺少的 ${parts.missing.length} 项`
           : hasShortage
             ? `提交申购 ${parts.missing.length} 项`
-            : '记录用料',
+            : '确认领用并扣库',
       materialError: '',
     });
     if (persist && this.materialDraftReady) this.queueMaterialDraft();
@@ -1859,6 +1884,7 @@ Page<PageData, WechatMiniprogram.IAnyObject>({
             if (!current || current.version !== this.materialDraftVersion + 1 || comparable(current.rows) !== comparable(rows)) throw error;
             result = current;
           }
+          this.materialDraftId = result.draftId || 0;
           this.materialDraftVersion = result.version;
           if (generation === this.materialDraftGeneration) {
             const current = this.data.materialRows.slice();
@@ -1980,13 +2006,20 @@ Page<PageData, WechatMiniprogram.IAnyObject>({
 
   /** 申购新材料：材料库里根本没有这东西时手填一行，提交后作为新材料进采购申请 */
   onAddMaterialRow(e?: WechatMiniprogram.BaseEvent) {
-    if (this.data.materialRows.length >= 10) return;
+    if (this.data.materialRows.length >= 10 && this.data.skuTargetIndex < 0) return;
     const name = String(e?.currentTarget?.dataset?.name || '').trim();
-    this.setMaterialRows([...this.data.materialRows, { ...emptyMaterialRow(), name }]);
+    const rows = this.data.materialRows.slice();
+    const target = this.data.skuTargetIndex;
+    const row = { ...emptyMaterialRow(), name, suggestions: this.suggestSkus(name) };
+    if (target >= 0 && rows[target]) rows[target] = { ...row, qty: rows[target].qty, note: rows[target].note };
+    else rows.push(row);
+    this.setMaterialRows(rows);
   },
 
   /** 材料库里搜不到：从选料弹层直接带着搜索词新建一行申购，不用关掉再找按钮 */
   onAddPurchaseFromSku(e: WechatMiniprogram.BaseEvent) {
+    const keyword = String(e.currentTarget.dataset.name || '').trim();
+    if (!keyword) return wx.showToast({ icon: 'none', title: '请先输入材料名称' });
     this.setData({ skuOpen: false });
     this.onAddMaterialRow(e);
   },
@@ -2072,16 +2105,21 @@ Page<PageData, WechatMiniprogram.IAnyObject>({
 
   /** 不带 index = 新加一行（从库存挑），带 index = 给这一行换材料 */
   onOpenSku(e: WechatMiniprogram.BaseEvent) {
+    if (this.data.busy || this.data.uploading) return;
     const raw = e.currentTarget.dataset.index;
     const index = raw === undefined || raw === '' ? -1 : Number(raw);
+    if (index < 0 && this.data.materialRows.length >= 10) {
+      return wx.showToast({ icon: 'none', title: '每次最多添加 10 项' });
+    }
     this.setData({ skuOpen: true, skuTargetIndex: index, skuKeyword: '', skuCategoryIndex: -1 });
-    this.loadSkus();
+    void this.loadSkus(true, this.warehouseId ?? undefined);
   },
 
   onCloseSku() {
     this.setData({ skuOpen: false });
   },
 
+  skuRequest: 0,
   async loadSkus(force = false, warehouseId?: number) {
     if (
       this.allSkus.length &&
@@ -2091,21 +2129,23 @@ Page<PageData, WechatMiniprogram.IAnyObject>({
     ) {
       return this.applySkuFilter();
     }
+    const sequence = ++this.skuRequest;
     this.setData({ skuLoading: true, skuError: '' });
     try {
       const resp = await repairs.stockOptions(this.data.id, warehouseId);
+      if (sequence !== this.skuRequest) return;
       this.allSkus = resp.items;
       this.warehouseId = resp.warehouseId;
-      // 类别筛选只列这个仓真有的类别：列一堆点了没结果的类别等于噪音
+      // 分类与搜索覆盖同一份启用材料库，包括本仓零库存项。
       const seen: string[] = [];
-      resp.items.filter((item) => item.qty > 0).forEach((item) => {
+      resp.items.forEach((item) => {
         const name = (item.category || '').trim() || '未分类';
         if (!seen.includes(name)) seen.push(name);
       });
       // 旧版接口没有 warehouses（灰度期间可能撞上），当成「不能切」处理，别在这里炸
       const warehouses = resp.warehouses || [];
       const stocked = warehouses.filter((item) => item.hasStock && item.id !== resp.warehouseId);
-      const typeText = resp.repairTypeLabel || '这个报修类型';
+
       this.setData({
         warehouseName: resp.warehouseName || '',
         skuTitle: resp.warehouseName ? `${resp.warehouseName}库存` : '未匹配到仓库',
@@ -2122,20 +2162,15 @@ Page<PageData, WechatMiniprogram.IAnyObject>({
         // 仓库按工单所在小区 / 管理处自动匹配（同小区仓 → 同管理处仓 → 公司总仓），
         // 匹配不到 = 仓都挂在别的管理处名下：请办公室在「库存与采购」给本管理处建仓，急用自己挑
         skuEmptyHint: !resp.warehouseId
-          ? warehouses.length
-            ? `本单所在的小区 / 管理处还没有自己的仓库，公司也没有总仓。急用先点上面「选仓库」自己挑一个；请办公室在后台「库存与采购」里给本管理处建仓。`
-            : `公司还没建任何仓库，「${typeText}」需要的料请走「手填一项」提报缺料。`
-          : resp.items.every((item) => item.qty <= 0)
-            ? stocked.length
-              ? `「${resp.warehouseName}」里现在一件货都没有，点上面「换仓库」看看「${stocked[0].name}」`
-              : `「${resp.warehouseName}」里现在一件货都没有，需要的料请走「手填一项」提报缺料`
-            : '',
+          ? warehouses.length ? '请先选仓库核对库存。' : '暂无可用仓库，选中材料后可申购。'
+          : resp.items.every(item => item.qty <= 0) && stocked.length
+            ? `本仓暂无库存，可切换至「${stocked[0].name}」查看。` : '',
       });
       this.applySkuFilter();
     } catch (e: any) {
-      this.setData({ skuError: e?.message || '库存加载失败' });
+      if (sequence === this.skuRequest) this.setData({ skuError: e?.message || '库存加载失败' });
     } finally {
-      this.setData({ skuLoading: false });
+      if (sequence === this.skuRequest) this.setData({ skuLoading: false });
     }
   },
 
@@ -2173,24 +2208,28 @@ Page<PageData, WechatMiniprogram.IAnyObject>({
     const kw = this.data.skuKeyword.trim().toLowerCase();
     const category =
       this.data.skuCategoryIndex >= 0 ? this.data.skuCategories[this.data.skuCategoryIndex] : '';
-    // 默认只给现场看拿得到的货；开始搜索后扩大到整个材料库，0 库存 SKU 也能选来报缺料。
-    const source = kw
-      ? (this.allSkus as WorkOrderStockOption[])
-      : (this.allSkus as WorkOrderStockOption[]).filter((item) => item.qty > 0);
+    const source = this.allSkus as WorkOrderStockOption[];
     const all = source.filter(
       (item) => !category || ((item.category || '').trim() || '未分类') === category,
     );
-    const matched = !kw
-      ? all
-      : all.filter((item: WorkOrderStockOption) =>
-          [item.name, item.spec, item.code, item.category, ...(item.aliases || [])]
-            .filter(Boolean)
-            .join(' ')
-            .toLowerCase()
-            .includes(kw),
-        );
-    const list = matched.slice().sort(compareStockOptionName).slice(0, 200);
-    this.setData({ skuList: list });
+    const terms = kw.split(/\s+/);
+    const matched = !kw ? all : all.filter(item => {
+      const text = [item.name, item.spec, item.code, item.category, ...(item.aliases || [])]
+        .filter(Boolean).join(' ').toLowerCase();
+      return terms.every(term => text.includes(term));
+    });
+    this.filteredSkus = matched.slice().sort((a,b) =>
+      Number(b.qty > 0) - Number(a.qty > 0) || compareStockOptionName(a,b));
+    this.setData({ skuList: this.filteredSkus.slice(0, 30), skuTotal: matched.length });
+  },
+
+  filteredSkus: [] as WorkOrderStockOption[],
+  onMoreSkus() {
+    const start = this.data.skuList.length;
+    if (start >= this.filteredSkus.length) return;
+    const patch: Record<string, WorkOrderStockOption> = {};
+    this.filteredSkus.slice(start, start + 30).forEach((row: WorkOrderStockOption,i: number) => { patch[`skuList[${start+i}]`] = row; });
+    this.setData(patch);
   },
 
   onSkuKeyword(e: WechatMiniprogram.Input) {
@@ -2215,7 +2254,10 @@ Page<PageData, WechatMiniprogram.IAnyObject>({
 
   onPickSku(e: WechatMiniprogram.BaseEvent) {
     const sku = this.data.skuList[Number(e.currentTarget.dataset.index)];
-    if (!sku) return;
+    if (!sku || this.data.skuLoading) return;
+    if (!this.warehouseId && this.data.warehouses.length) {
+      return wx.showToast({ icon: 'none', title: '请先选仓库核对库存' });
+    }
     const rows = this.data.materialRows.slice();
     const picked: MaterialRow = {
       ...emptyMaterialRow(),
@@ -2262,14 +2304,12 @@ Page<PageData, WechatMiniprogram.IAnyObject>({
         materialError: '这些料仓库里都够用，直接完工提交即可，不用报缺料',
       });
     }
-    const applicationReason = this.data.materialNote.trim();
-    if (!applicationReason) {
-      return this.setData({ materialError: '请填写材料申请原因，说明为什么要买、用于哪里' });
-    }
-
+    const applicationReason = this.data.materialNote.trim() || '现场维修材料不足，申请采购本单所缺材料';
     this.setData({ busy: true, materialError: '' });
     try {
       await repairs.needMaterial(this.data.id, {
+        draftId: this.materialDraftId || undefined,
+        draftVersion: this.materialDraftId ? this.materialDraftVersion : undefined,
         usedMaterials: used.map((row) => ({
           materialId: row.materialId,
           warehouseId: row.warehouseId,
@@ -2282,7 +2322,7 @@ Page<PageData, WechatMiniprogram.IAnyObject>({
           materialId: row.materialId,
           warehouseId: row.materialId ? row.warehouseId ?? undefined : undefined,
           // 申购行名称和型号分开给：办公室建档要分别落到 SKU 的名称和规格
-          name: row.materialId ? row.name : row.plainName,
+          name: row.plainName,
           spec: row.materialId ? undefined : row.spec,
           qty: row.qty,
           unit: row.unit,
@@ -2291,10 +2331,10 @@ Page<PageData, WechatMiniprogram.IAnyObject>({
         })),
         note: applicationReason,
       });
-      this.setData({ panel: '', materialNote: '' });
+      this.setData({ panel: '', fromComplete: false, materialNote: '' });
       this.materialDraftReady = false;
       this.setMaterialRows([], false);
-      wx.showToast({ title: '已登记缺料', icon: 'success' });
+      wx.showToast({ title: '已提交采购申请', icon: 'success' });
       wx.switchTab({ url: '/pages/my-orders/my-orders' });
     } catch (e: any) {
       this.setData({ materialError: e?.message || '提报失败' });
@@ -2303,26 +2343,75 @@ Page<PageData, WechatMiniprogram.IAnyObject>({
     }
   },
 
-  /** 用料记好了就收起面板，等完工提交时随完工一起扣库存 */
   async onConfirmMaterial() {
-    try { await this.flushMaterialDraft(); } catch { return; }
-    const rows = collectRows(this.data.materialRows);
-    const bad = rows.find((row) => !Number.isFinite(row.qty) || row.qty <= 0);
-    if (bad) {
-      return this.setData({ materialError: `「${bad.name}」的数量要填大于 0 的数字` });
+    if (this.data.busy) return;
+    const id = this.data.id;
+    if (!this.materialDraftId) {
+      return this.setData({ materialError: '当前服务尚未支持即时领用，已保留草稿，可随完工提交扣库。' });
     }
-    this.setData({ panel: '' });
-    if (rows.length) wx.showToast({ title: `已记 ${rows.length} 项用料` });
+    this.setData({ busy: true, materialError: '' });
+    try {
+      const result = await repairs.issueMaterialDraft(id, this.materialDraftId, this.materialDraftVersion);
+      this.materialDraftVersion = result.version;
+      this.setMaterialRows([], false);
+      this.allSkus = [];
+      this.setData({ materialNote: '' });
+      const detail = await repairs.detail(id);
+      this.setData({ issuedMaterials: detail.materialUsages || [], panel: this.data.fromComplete ? 'complete' : '', completeAnchor: this.data.fromComplete ? 'materialsStep' : '', fromComplete: false });
+      wx.showToast({ title: '已领用并扣库' });
+    } catch (error: any) {
+      const draft = await repairs.materialDraft(id).catch(() => null);
+      if (draft && !draft.rows.length) {
+        this.materialDraftId = draft.draftId || 0;
+        this.materialDraftVersion = draft.version;
+        this.setMaterialRows([], false);
+        const detail = await repairs.detail(id).catch(() => null);
+        if (detail) this.setData({ issuedMaterials: detail.materialUsages || [] });
+        this.setData({ materialError: '草稿已清空，请核对已领用清单，勿重复领用。' });
+      } else this.setData({ materialError: error?.message || '领用结果未确认，请刷新核对' });
+    } finally { this.setData({ busy: false }); }
   },
 
-  /** 底部只保留一个主按钮，根据材料构成选择「记录」或「提报并记录」 */
-  onMaterialPrimaryAction() {
-    if (this.data.hasShortage) {
-      this.onSubmitMaterial();
-      return;
-    }
-    this.onConfirmMaterial();
+  async onMaterialPrimaryAction() {
+    if (this.data.busy || this.confirmingMaterials || this.data.uploading) return;
+    this.confirmingMaterials = true;
+    try {
+      if (!this.data.materialRows.length || this.data.materialRows.some(r => !r.name.trim() || !(Number(r.qty) > 0))) {
+        return this.setData({ materialError: '请补全材料名称和数量' });
+      }
+      const normalize = (v?: string | null) => (v || '').trim().toLowerCase();
+      for (const [index,row] of this.data.materialRows.entries()) {
+        if (row.materialId) continue;
+        if (!this.allSkus.length) await this.loadSkus(true, this.warehouseId ?? undefined);
+        if (this.data.skuError) return this.setData({materialError: '材料库加载失败，请重试后再申购'});
+        const exact = (this.allSkus as WorkOrderStockOption[]).find(sku =>
+          normalize(sku.code) === normalize(row.name) ||
+          (normalize(sku.name) === normalize(row.name) && normalize(sku.spec) === normalize(row.spec)));
+        if (exact) {
+          this.setData({skuTargetIndex: index, skuOpen: true, skuKeyword: exact.code || exact.name, skuCategoryIndex: -1});
+          this.applySkuFilter();
+          return this.setData({materialError: '已匹配到同名同规格材料，请选择已有 SKU'});
+        }
+      }
+      const expected = this.data.hasShortage;
+      const preview = JSON.stringify(splitMaterialRows(collectRows(this.data.materialRows)));
+      try { await this.flushMaterialDraft(); } catch { return; }
+      if (expected !== this.data.hasShortage || (expected &&
+          preview !== JSON.stringify(splitMaterialRows(collectRows(this.data.materialRows))))) {
+        return this.setData({ materialError: '库存已更新，请核对领用和申购数量后再确认' });
+      }
+      if (!this.data.hasShortage) return await this.onConfirmMaterial();
+      const generation = this.materialDraftGeneration;
+      const choice = await wx.showModal({
+        title: '提交采购申请？',
+        content: (this.data.hasStockUsage ? '有货部分立即扣库，缺少部分申购。' : '') +
+          '工单将退回工单池等待到货，本次不会提交完工。未提交的完工内容将丢失。',
+        confirmText: '确认申购', cancelText: '继续修改',
+      });
+      if (choice.confirm && generation === this.materialDraftGeneration) await this.onSubmitMaterial();
+    } finally { this.confirmingMaterials = false; }
   },
+  confirmingMaterials: false,
 
   onFeeInput(e: WechatMiniprogram.Input) {
     this.setData({
@@ -2335,6 +2424,10 @@ Page<PageData, WechatMiniprogram.IAnyObject>({
 
   async onComplete() {
     if (this.data.busy || this.data.uploading) return;
+    if (this.data.hasShortage || this.data.materialRows.some(r => !r.name.trim())) {
+      this.setData({ panel: 'material', fromComplete: true, materialError: '请先处理缺料或移除未使用的材料' });
+      return;
+    }
     this.invalidateSummary();
     const fee = this.data.feeYuan.trim();
     if (fee && (!Number.isFinite(Number(fee)) || Number(fee) < 0)) {
@@ -2348,11 +2441,11 @@ Page<PageData, WechatMiniprogram.IAnyObject>({
     if (this.data.busy || this.data.uploading) return;
     const shortage = this.data.materialRows.find((row) => {
       const qty = Number(row.qty);
-      return !!row.materialId && Number.isFinite(qty) && qty > 0 && qty > row.stockQty;
+      return !row.materialId || !Number.isFinite(qty) || qty <= 0 || qty > row.stockQty;
     });
     if (shortage) {
       return this.setData({
-        errorMsg: `“${shortage.name}”当前库存不足，请返回用料记录重新选择，或改为提报缺料。`,
+        errorMsg: `“${shortage.name}”当前库存不足，请在第 3 步核对用料。`,
       });
     }
     // 从库存领的料才带 warehouseId：后端按它扣库存、记出库流水；

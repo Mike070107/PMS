@@ -239,7 +239,9 @@ export interface MaterialDraftRow {
   qty: number; unit?: string; note?: string; code?: string; warehouseName?: string;
   photoUrl?: string; photoUrls?: string[]; stockQty?: number;
 }
-export interface MaterialDraft { version: number; rows: MaterialDraftRow[] }
+export const issueMaterialDraft = (id: number | string, draftId: number, version: number) =>
+  request<{ count: number; version: number }>({ method: 'POST', url: `/work-orders/${id}/material-draft/${draftId}/issue/${version}` });
+export interface MaterialDraft { draftId?: number; version: number; rows: MaterialDraftRow[] }
 export const materialDraft = (id: number | string) =>
   request<MaterialDraft>({ url: `/work-orders/${id}/material-draft` });
 export const saveMaterialDraft = (id: number | string, data: MaterialDraft) =>
@@ -367,6 +369,8 @@ export interface MissingMaterialItem {
 export const needMaterial = (
   id: number | string,
   data: {
+    draftId?: number;
+    draftVersion?: number;
     missingMaterials: MissingMaterialItem[];
     /** 混合选料时同步领用的有库存材料；后端与缺料提报在同一事务中扣减 */
     usedMaterials?: UsedMaterialLine[];

@@ -75,3 +75,32 @@ test('作废或撤单前必须先删除锁定用料，避免形成无法释放�
   await assert.rejects(service.assertNoReservedMaterial({ count: async () => 1 }, 1, 1), /先删除用料/);
   await assert.doesNotReject(service.assertNoReservedMaterial({ count: async () => 0 }, 1, 1));
 });
+
+test('现场领用校验仓库、版本和足额预留，已消费草稿不可重放', async () => {
+  const service: any = Object.create(RepairsService.prototype);
+  const order = { id: 3, status: WorkOrderStatus.IN_PROGRESS, usedMaterials: [] as any[] };
+  const row = { materialId: 2, warehouseId: 4, qty: 3, stockQty: 1 };
+  let active = true, consumed = 0, allowed = false;
+  const manager = {
+    findOne: async (entity: any, {where}: any) => entity === Material ? {id: 2, name:'阀门', unit:'个'} :
+      active && (!where.version || where.version === 1) ? {rows:[row]} : null,
+    delete: async (entity: any) => { if (entity === WorkOrderMaterialDraft) active = false; },
+    save: async (entity:any) => { if (entity === WorkOrderMaterialDraft) active = false; return order; },
+  };
+  Object.assign(service, {
+    resolveTenantId: () => 1, assertWorkOrderScope() {}, ensureAssigneeOrAdmin() {}, writeLog() {},
+    lockWorkOrder: async () => order, listWorkOrderStockOptions: async () => ({warehouseId: allowed ? 4 : null}),
+    consumeWorkOrderMaterials: async (_m:any,_t:number,_id:number,items:any[]) => { consumed += items[0].qty; },
+    dataSource: {getRepository: () => ({findOne: (opts:any) => manager.findOne(WorkOrderMaterialDraft, opts)}), transaction: (fn:any) => fn(manager)},
+  });
+  const issue = (v = 1) => service.issueMaterialDraft(3, 6, v, {id:7});
+  await assert.rejects(issue(2), /已变更/);
+  await assert.rejects(issue(), /足额/);
+  row.stockQty = 3;
+  await assert.rejects(issue(), /可用范围/);
+  allowed = true;
+  await issue();
+  await assert.rejects(issue(), /已变更/);
+  assert.equal(consumed,3);
+  assert.equal(order.usedMaterials[0].name,'阀门');
+});

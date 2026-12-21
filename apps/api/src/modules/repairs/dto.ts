@@ -675,6 +675,9 @@ export class MissingMaterialDto {
 }
 
 export class NeedMaterialDto {
+  @IsOptional() @IsInt() @Min(1) draftId?: number;
+  @IsOptional() @IsInt() @Min(1) draftVersion?: number;
+
   // 只写 @IsArray() 时嵌套对象既不校验也不过滤，[{}] 这种脏数据会原样落库，
   // 办公室汇总时就看到一行空材料。ValidateNested + Type 才会逐项校验并剔除多余字段。
   @IsArray()

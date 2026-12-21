@@ -591,6 +591,13 @@ export class RepairsController {
     return this.repairsService.saveMaterialDraft(id, dto, user, access);
   }
 
+  @Post('work-orders/:id/material-draft/:draftId/issue/:version')
+  @RequirePermission(['work-orders', 'app:my-orders'], 'edit')
+  issueMaterialDraft(@Param('id', ParseIntPipe) id: number, @Param('draftId', ParseIntPipe) draftId: number,
+    @Param('version', ParseIntPipe) version: number, @CurrentUser() user: AuthUser, @CurrentAccess() access: ResolvedAccess) {
+    return this.repairsService.issueMaterialDraft(id, draftId, version, user, access);
+  }
+
   @Delete('work-orders/:id/materials/:usageId')
   @RequirePermission(['work-orders', 'app:my-orders'], 'edit')
   removeWorkOrderMaterial(

@@ -248,6 +248,8 @@ const ROLLBACK_ACTION_LABELS: Record<string, string> = {
   accept: '接单',
   claim: '接单',
   complete: '完工提交',
+  issue_material: '现场领用',
+  return_material: '退回库存',
   need_material: '提报缺料',
   transfer_request: '转单',
   review: '验收',
@@ -1715,7 +1717,7 @@ export class RepairsService implements OnModuleInit {
     this.assertWorkOrderScope(workOrder, access);
     await this.ensureAssigneeOrAdmin(workOrder, user);
     const draft = await this.dataSource.getRepository(WorkOrderMaterialDraft).findOne({ where: { tenantId, workOrderId: id } });
-    return { version: draft?.version ?? 0, rows: draft?.rows ?? [] };
+    return { draftId: draft?.id, version: draft?.version ?? 0, rows: draft?.rows ?? [] };
   }
 
   async saveMaterialDraft(id: number, dto: SaveMaterialDraftDto, user: AuthUser, access?: ResolvedAccess) {
@@ -1736,7 +1738,7 @@ export class RepairsService implements OnModuleInit {
       if ((draft?.version ?? 0) !== dto.version) throw new BadRequestException('用料已在其他设备修改，请刷新后重试');
       for (const row of dto.rows) {
         if (!Number.isFinite(row.qty) || row.qty <= 0 || row.qty > 999 || Math.abs(Math.round(row.qty * 100) - row.qty * 100) > 1e-8) throw new BadRequestException('用料数量必须大于 0，最多两位小数');
-        if (!!row.materialId !== !!row.warehouseId) throw new BadRequestException('库存用料必须选择材料和仓库');
+        if (!row.materialId && row.warehouseId) throw new BadRequestException('库存用料必须选择材料和仓库');
         if (row.materialId && !await manager.findOne(Material, { where: { id: row.materialId, tenantId, enabled: true } })) throw new BadRequestException('所选材料不存在或已停用');
       }
       const existing = await manager.find(StockReservation, { where: { tenantId, workOrderId: id } });
@@ -1770,7 +1772,7 @@ export class RepairsService implements OnModuleInit {
       draft.version += 1;
       draft.updatedBy = user.id;
       await manager.save(WorkOrderMaterialDraft, draft);
-      return { version: draft.version, rows };
+      return { draftId: draft.id, version: draft.version, rows };
     });
   }
 
@@ -4361,6 +4363,54 @@ export class RepairsService implements OnModuleInit {
     return outcome.workOrder;
   }
 
+  /** 仅领用当前版本的整份草稿。清空草稿和出库在同一事务，重放不能消费新草稿。 */
+  async issueMaterialDraft(id: number, draftId: number, version: number, user: AuthUser, access?: ResolvedAccess) {
+    const tenantId = this.resolveTenantId(user);
+    const where = { tenantId, workOrderId: id, id: draftId, version };
+    const draft = await this.dataSource.getRepository(WorkOrderMaterialDraft).findOne({ where });
+    if (!draft?.rows.length) throw new BadRequestException('用料已变更，请刷新工单核对');
+    const rows = draft.rows as Array<MaterialUsageDto & { stockQty: number }>;
+    if (rows.some(r => !r.materialId || !r.warehouseId || !(r.qty > 0) || r.stockQty !== r.qty)) {
+      throw new BadRequestException('有材料未足额锁定，请先核对申购数量');
+    }
+    for (const warehouseId of new Set(rows.map(r => r.warehouseId!))) {
+      const options = await this.listWorkOrderStockOptions(id, user, access, warehouseId);
+      if (options.warehouseId !== warehouseId) throw new ForbiddenException('所选仓库不在可用范围内');
+    }
+    return this.dataSource.transaction(async manager => {
+      const order = await this.lockWorkOrder(manager, id, tenantId);
+      this.assertWorkOrderScope(order, access);
+      await this.ensureAssigneeOrAdmin(order, user);
+      if (![WorkOrderStatus.IN_PROGRESS, WorkOrderStatus.WAITING_MATERIAL].includes(order.status)
+          || !await manager.findOne(WorkOrderMaterialDraft, { where })) {
+        throw new BadRequestException('工单或用料已变更，请刷新核对');
+      }
+      const items: MaterialUsageDto[] = [];
+      for (const row of rows) {
+        const sku = await manager.findOne(Material, { where: { tenantId, id: row.materialId, enabled: true } });
+        if (!sku) throw new BadRequestException('所选材料已停用，请重新选料');
+        items.push({ materialId: sku.id, warehouseId: row.warehouseId, name: [sku.name, sku.spec].filter(Boolean).join(' '),
+          unit: sku.unit, qty: row.qty, note: row.note });
+      }
+      // 保留递增版本的空草稿，避免重新进单时重新带回上次撤回过的用料。
+      await manager.delete(StockReservation, { tenantId, workOrderId: id });
+      draft.rows = [];
+      draft.version += 1;
+      draft.updatedBy = user.id;
+      await manager.save(WorkOrderMaterialDraft, draft);
+      await this.consumeWorkOrderMaterials(manager, tenantId, id, items, user.id, {
+        note: `工单 ${order.orderNo} 现场领用`, refType: 'work_order', sourceAction: 'legacy_issue',
+      });
+      order.usedMaterials = [...(order.usedMaterials || []), ...items.map(({ materialId, name, unit, qty, note }) =>
+        ({ materialId, name: name!, unit, qty, note }))];
+      order.updatedBy = user.id;
+      await manager.save(WorkOrder, order);
+      await this.writeLog(manager, order, order.status, 'issue_material', user.id,
+        '现场领用：' + items.map(r => `${r.name} ×${r.qty}${r.unit || ''}`).join('、'));
+      return { count: items.length, version: draft.version };
+    });
+  }
+
   /**
    * 缺料登记：工单转「等待材料」并退回工单池，同时生成采购申请进审批流。
    *
@@ -4381,7 +4431,7 @@ export class RepairsService implements OnModuleInit {
     // 这个人在该工单上可选的仓，再在事务里建仓库材料关系，避免伪造 id 污染别的仓。
     const requestedWarehouseIds = [
       ...new Set(
-        missingMaterials
+        [...missingMaterials, ...(dto.usedMaterials || [])]
           .map((item) => item.warehouseId)
           .filter((warehouseId): warehouseId is number => !!warehouseId),
       ),
@@ -4416,6 +4466,12 @@ export class RepairsService implements OnModuleInit {
       workOrder.missingMaterials = missingMaterials;
       const usedMaterials =
         dto.usedMaterials?.filter((item) => item.materialId && item.warehouseId) ?? [];
+      if (dto.draftId !== undefined || dto.draftVersion !== undefined) {
+        const current = await manager.findOne(WorkOrderMaterialDraft, { where: { tenantId, workOrderId: id } });
+        if (!current || current.id !== dto.draftId || current.version !== dto.draftVersion) {
+          throw new BadRequestException('用料已变更，请刷新核对申购明细');
+        }
+      }
       await this.releaseMaterialDraft(manager, tenantId, id, usedMaterials, true);
       const usedMaterialNames = usedMaterials.length
         ? await this.materialNamesByIds(
