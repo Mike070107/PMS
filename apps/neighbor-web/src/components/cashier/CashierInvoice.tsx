@@ -1,3 +1,4 @@
+import Icon from '@/components/Icon';
 import {useEffect,useRef,useState} from 'react';
 import {request} from '@pms/api-client';
 import {can} from '@/lib/perm';
@@ -172,11 +173,11 @@ export default function CashierInvoice({id,scope,onClose}:{id:number;scope:strin
   const loginPanel=can('settings','edit')?<details><summary>百旺短信认证</summary><BaiwangSmsLogin onConnected={()=>{if(stage==='result')void run(false);else setRetry(v=>v+1)}}/></details>:null;
   const input=(key:Exclude<keyof Buyer,'kind'|'name'>,label:string,max:number)=><label htmlFor={'ci-'+key}>{label}<input id={'ci-'+key} value={buyer[key]} maxLength={max} aria-invalid={!!errors[key]} aria-describedby={'ci-err-'+key} onChange={e=>edit(key,e.target.value)}/><small id={'ci-err-'+key}>{errors[key]}</small></label>;
   return <dialog ref={dialog} className={'cashier-invoice '+(stage==='edit'?'':stage==='ask'?' ci-ask':' ci-result')} aria-labelledby="ci-title" onCancel={e=>{e.preventDefault();if(!busy)onClose()}}>
-    <div className="ci-head"><h2 id="ci-title">{stage==='ask'?'收款成功，是否开发票？':stage==='edit'?'电子发票（普通发票）':'开票结果'}</h2></div>
+    <div className="ci-head"><h2 id="ci-title"><Icon name={stage==='ask'?'ok-fill':'receipt'} size={22}/>{stage==='ask'?'收款成功，是否开发票？':stage==='edit'?'电子发票（普通发票）':'开票结果'}</h2></div>
     {stage==='ask'?<footer><button className="btn" onClick={onClose}>否</button><button className="btn p" onClick={()=>setStage('edit')}>是，开发票</button></footer>:
     stage==='edit'?<><main>
       {info?<><div className="ci-overview"><span>收款单号　{info.txnNo}</span><b>实收 ¥{(info.amountCents/100).toFixed(2)}</b></div>
-      <div className="ci-parties"><fieldset><legend>购买方</legend><label className="ci-check"><input type="checkbox" checked={buyer.kind==='person'} onChange={e=>toggle(e.target.checked)}/>自然人</label>
+      <div className="ci-parties"><fieldset><legend><Icon name="users" size={17}/>购买方</legend><label className="ci-check"><input type="checkbox" checked={buyer.kind==='person'} onChange={e=>toggle(e.target.checked)}/>自然人</label>
       <div className="ci-grid"><div className="ci-name"><label htmlFor="ci-name">名称</label><input id="ci-name" role="combobox" autoComplete="off" aria-expanded={customers.length>0} aria-controls="ci-customers" aria-autocomplete="list" aria-activedescendant={active>=0?'ci-opt-'+active:undefined} aria-invalid={!!errors.name} aria-describedby="ci-err-name" maxLength={100} value={buyer.name}
         onChange={e=>edit('name',e.target.value)} onBlur={()=>{setSearchError('');setSearch(false);setCustomers([]);setActive(-1)}} onKeyDown={e=>{
           if(!customers.length)return;
@@ -187,7 +188,7 @@ export default function CashierInvoice({id,scope,onClose}:{id:number;scope:strin
         <ul id="ci-customers" role="listbox" hidden={!customers.length}>{customers.map((c,i)=><li key={c.name+c.taxId} id={'ci-opt-'+i} role="option" aria-selected={active===i} onMouseDown={e=>e.preventDefault()} onClick={()=>choose(c)}>{c.name}<span>{c.taxId}</span></li>)}</ul></div>
         {buyer.kind==='company'&&input('taxId','纳税人识别号',20)}</div>
         {buyer.kind==='company'&&<details><summary>地址、电话及开户信息</summary><div className="ci-grid">{input('address','地址',100)}{input('telephone','电话',30)}{input('bank','开户行',100)}{input('account','账号',50)}</div></details>}</fieldset>
-      <fieldset className="ci-seller"><legend>销售方</legend><dl><dt>名称</dt><dd>{face?.xsfMc||'待后台核对'}</dd><dt>纳税人识别号</dt><dd>{face?.xsfNsrsbh||'—'}</dd></dl></fieldset></div>
+      <fieldset className="ci-seller"><legend><Icon name="building" size={17}/>销售方</legend><dl><dt>名称</dt><dd>{face?.xsfMc||'待后台核对'}</dd><dt>纳税人识别号</dt><dd>{face?.xsfNsrsbh||'—'}</dd></dl></fieldset></div>
       <section className="ci-lines" aria-label="收费明细">
         <div className="ci-product"><span>收费项目　<b>{info.project}</b></span><BaiwangProductPicker label="更换发票商品" url={base+'/products'} current={product?.spmcJc||face?.detailParam[0]?.spmcJc} onSelect={item=>{revision.current++;setProduct(item);setDraft(null);setFace(null);setMessage('')}}/></div>
         <div className="ci-table-wrap"><table><thead><tr>{['项目名称','单位','数量','单价（含税）','金额（含税）','税率','税额'].map(h=><th key={h} scope="col">{h}</th>)}</tr></thead>
@@ -196,7 +197,7 @@ export default function CashierInvoice({id,scope,onClose}:{id:number;scope:strin
         <div className="ci-totals"><span>不含税金额　{face?'¥'+face.hjje:'—'}</span><span>税额　{face?'¥'+face.hjse:'—'}</span><b>价税合计　¥{(info.amountCents/100).toFixed(2)}</b></div>
         {info.note&&<p className="ci-note"><span>备注</span>　<b>{info.note}</b></p>}
       </section>
-      <fieldset><legend>发票推送</legend><div className="ci-grid">{input('phone','手机',11)}{input('email','邮箱',85)}</div></fieldset></>:!message&&<p>正在读取收费记录…</p>}
+      <fieldset><legend><Icon name="export" size={17}/>发票推送</legend><div className="ci-grid">{input('phone','手机',11)}{input('email','邮箱',85)}</div></fieldset></>:!message&&<p>正在读取收费记录…</p>}
       <p role="status">{message}</p>{message&&loginPanel}</main><footer><button className="btn" onClick={onClose}>取消</button>{message&&<button className="btn" onClick={()=>setRetry(v=>v+1)}>重新读取</button>}
        <button className="btn p" disabled={!info||busy||(!draft&&!Object.keys(validate(buyer)).length)} onClick={()=>void run(true)}>确认开票</button></footer></>:
     <><main>
@@ -204,12 +205,12 @@ export default function CashierInvoice({id,scope,onClose}:{id:number;scope:strin
       {issued&&<><p>发票号码　<b>{issued}</b></p><InvoicePickup id={id} number={issued}/></>}
       {!busy&&!pdf&&loginPanel}
       {pdf&&<><a href={url.current} target="_blank" rel="noreferrer">查看原票 PDF</a>
-        {printState==='ask'&&<div className="ci-print-choice"><strong>是否直接打印？</strong>
+        {printState==='ask'&&<div className="ci-print-choice"><strong><Icon name="print" size={18}/>是否直接打印？</strong>
           <span>本机默认打印机 · A4 竖向 · 黑白 · 上半页</span></div>}</>}
     </main><footer>
       {!busy&&!pdf&&<button className="btn p" onClick={()=>void run(false)}>继续办理原单</button>}
       <button ref={skipPrint} className="btn" disabled={busy} onClick={onClose}>{pdf&&printState==='ask'?'暂不打印':'关闭'}</button>
-      {pdf&&printState!=='sent'&&<button className="btn p" disabled={busy} onClick={()=>void printOriginal()}>
+      {pdf&&printState!=='sent'&&<button className="btn p" disabled={busy} onClick={()=>void printOriginal()}><Icon name="print" size={18}/>
         {printState==='sending'?'正在打印…':printState==='error'?'重试打印':'直接打印'}</button>}
     </footer></>}
   </dialog>;

@@ -413,7 +413,7 @@ export default function ParkingTab({ house, rules, onCart, initialPlate, selecte
         ? `本次收款对应商铺新办登记 #${focusedIntake.id}`
         : `仅处理本次新办登记 #${focusedIntake.id}，同户其他登记及续费车辆不参与本次收款。`}</div> : house.shopBuildingId ? null : <>
       <div className="panelHd">
-        <b>{plateOnly ? '本次续费车辆' : '这一户的车'}</b>
+        <b className="counter-vehicle-label"><Icon name="car" size={20}/>{plateOnly ? '本次续费车辆' : '这一户的车'}</b>
       {missPlate ? (
         <div className="note2" style={{ background: 'var(--warn-w)', color: 'var(--warn)', marginBottom: 8 }}>
           <Icon name="alert" />{missPlate} 尚未匹配到可续费的停车记录。
@@ -431,7 +431,7 @@ export default function ParkingTab({ house, rules, onCart, initialPlate, selecte
       {local.state === 'failed' ? <div className="note2" style={{ color: 'var(--dang)', marginBottom: 6 }}><Icon name="alert" />本地停车库没查成：{local.error}。不代表没有车。</div> : null}
 
       <div className="card parking-table-scroll" role="region" aria-label={plateOnly ? '本次车辆列表，可左右滚动查看' : '这一户的车辆列表，可左右滚动查看'} tabIndex={0}>
-        <table className="tbl park-tbl">
+        <table className={cars.length ? "tbl park-tbl" : "tbl park-tbl counter-no-vehicles"}>
           <thead><tr><th style={{ width: 40 }}>{cars.length > 1 ? <input type="checkbox" className="ck-lg" checked={allOn} onChange={() => { selectionMade.current = true; setPicked(allOn ? [] : selectableCars.map((c) => c.plate)); }} title="全选" /> : null}</th><th>车牌</th><th>车辆类别</th><th>停车场 / 车库</th><th>车位号</th><th>有效期至</th><th>状态</th></tr></thead>
           <tbody>
             {cars.map((c) => {

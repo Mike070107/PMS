@@ -28,6 +28,8 @@ import { ErrorNote, Loading, toast } from '@/components/ui';
 import { useSession } from '@/lib/auth';
 import { dayjs, formatBeijingDateTime, money, maskPhone } from '@/lib/format';
 import './cashier-bills.css';
+import CounterGlyph from '@/components/cashier/CounterGlyph';
+import './counter-workspace.css';
 import NewOrderSheet, { type RepairPrefill } from '@/components/NewOrderSheet';
 import FeeIcon from '@/components/FeeIcon';
 import ToneIcon from '@/components/ToneIcon';
@@ -592,6 +594,14 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
 
 
 
+  function toggleProjectBills() {
+    const ids = new Set(tabBills.map(b => b.id));
+    setSelBills(previous => {
+      const keep = previous.filter(id => !ids.has(id));
+      const selected = new Set(previous);
+      return tabBills.every(row => selected.has(row.id)) ? keep : [...keep, ...ids];
+    });
+  }
   // 服务端试算（金额不在端上乘）
   useEffect(() => {
     if (tab !== 'ac' || !house || !cardRule || cardFree) { setCardEst(null); return; }
@@ -733,7 +743,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
   // ---------- 结果页 ----------
   if (done && deepReady) {
     return (
-      <div className="resultWrap">
+      <div className="resultWrap counter-result">
         {invoiceDialog}
         <div className="card">
           <div className="resultHero">
@@ -741,7 +751,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
             <h2>{done.card && done.amountCents===0 ? '零元发卡已登记' : '收款已登记'}</h2>
             <div className="amt money">{money(done.amountCents / 100)}</div>
             <p>{businessShop ? `${businessShop.communityName} ${businessShop.buildingNo}` : house ? `${house.communityName} ${house.buildingNo}/${house.roomNo}` : ''} · {done.title}{done.card && done.amountCents===0 ? '' : ' · '+pay}{done.receiptNo !== '—' ? ` · 收据号 ${done.receiptNo}` : ''}</p>
-            <div style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: 18 }}>
+            <div className="counter-result-actions">
               {done.receiptNo !== '—' ? <button className="btn" onClick={() => navigate(`/fees?receipt=${encodeURIComponent(done.receiptNo)}`)}><Icon name="print" size={18} />打印收据</button> : null}
               {!embeddedRenewalPlate && <button className="btn p" onClick={() => { setDone(null); setCardFree(false); setGiftReason(''); setCardQty(1); setSelectedCollectionDate(''); if (house) loadBills(house); }}><Icon name="receipt" size={18} />继续给本户办理</button>}
               {!embedded && !embeddedRenewalPlate ? <button className="btn" onClick={reset}><Icon name="search" size={18} />换一户</button> : null}
@@ -762,7 +772,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
               </div>
             ))}
           </div>
-          <div className="note2" style={{ margin: '0 20px 20px' }}><Icon name="alert" />任何一步失败都不退回已收的款，只把失败的那一步放进「待处理」重试；已成功的记账不会重做。</div>
+          <div className="note2" style={{ margin: '0 20px 20px' }}><Icon name="alert" />{done.card?'请在办理记录中核对写卡和门禁回执。结果未确认时，请勿重复发卡。':'收款已登记。后续任务异常请核对原单，无需再次收款。'}</div>
         </div>
       </div>
     );
@@ -776,7 +786,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
       <div className="ph cashier-heading" style={{ marginBottom: 14, display: embedded || embeddedRenewalPlate ? 'none' : undefined }}>
         <div>
           <div className="h1row"><ToneIcon kind="cashier" /><h1 style={{ fontSize: 22 }}>收银台</h1></div>
-          <p>找到住户 → 按项目办理 → 一次确认收款 <span className="tag mute" style={{ marginLeft: 8 }}><Icon name="building" />数据范围：{scopeLabel}</span></p>
+          <p><span className="counter-scope"><Icon name="building" />数据范围：{scopeLabel}</span></p>
         </div>
         <div className="act"><button className="btn" onClick={() => navigate('/fees')}><Icon name="receipt" size={18} />今日流水 / 红冲</button></div>
       </div>
@@ -799,7 +809,8 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
         </div>
       </section> : null}
 
-      {intakeParam === null ? <div className="findBar">
+      {intakeParam === null ? <div className="findBar counter-find">
+        <span className="counter-find-label"><Icon name="search" size={19}/>查找住户</span>
         <UniSearch
           key={embeddedRenewalPlate ?? renewalSearch ?? ''}
           communities={communities}
@@ -817,10 +828,15 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
       </div> : null}
 
       {!parkingSubject || !deepReady ? (
-        <div className="card" style={{ padding: '64px 20px', marginTop: 16, textAlign: 'center' }}>
-          <Icon name="cash" size={44} style={{ color: 'var(--ink4)', strokeWidth: 1.3, marginBottom: 12 }} />
-          <div className="muted" style={{ fontSize: 15 }}>{intakeParam === null ? '输入房号点选，或按车牌 / 姓名查找，开始收费办理' : '登记及授权住户确认前不展示收费选择'}</div>
-        </div>
+        <section className="card counter-start">
+          <div className="counter-start-title"><Icon name={intakeParam===null?'search':'shield'} size={22}/>
+            <h2>{intakeParam===null?'请先查找住户或车辆':'正在核对登记信息'}</h2></div>
+          <p>{intakeParam===null?'输入房号、商铺、姓名、手机尾号或车牌，选择匹配结果后办理。':'登记及授权住户确认前不展示收费选择'}</p>
+          {intakeParam===null&&<ul aria-label="可办理项目">
+            {(['wy','bw','garage','pk','ac'] as const).map(kind=><li key={kind}><CounterGlyph kind={kind}/>
+              {kind==='pk'?'停车缴费':kind==='ac'?'门禁卡':billLabels[kind]}</li>)}
+          </ul>}
+        </section>
       ) : (
         <div role={embedded ? "region" : undefined} aria-label={embedded ? `本次登记 #${intakeParam}` : undefined} className={embedded ? "registration-workspace" : "cash2"} style={{ marginTop: embedded ? 0 : 18 }}>
           <div className="cashier-mis-bills">
@@ -832,7 +848,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
               </div>
             </div> : businessShop || (linkedIntake && embedded) ? <RegistrationPermit house={parkingSubject} intakeId={linkedIntake?.id} kind={linkedIntake?.kind} /> : house && <div className="card">
               <div className="ownerHead">
-                <div className="ownerAv">{initial}</div>
+                <div className="ownerAv">{house.owner?.name?initial:<Icon name="home" size={24}/>}</div>
                 <div className="ownerMeta">
                   <div className="nm">{house.owner?.name || '未登记业主'}</div>
                   <div className="addr">
@@ -850,26 +866,33 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
             {house && !embedded ? <OwnerBusinessContact key={house.id} houseId={house.id} preferredOwnerId={house.owner?.id} source="cashier" onSaved={owner => { setHouse(h => h && h.id === house.id && h.owner?.id === owner.id ? { ...h, owner: {id:owner.id,name:owner.name,phone:owner.phone} } : h); }} /> : null}
             {house && <div className="projTabs cashier-projects" style={{ marginTop: 18, display: embedded || embeddedRenewalPlate ? 'none' : undefined }}>
               {(Object.keys(billLabels) as BillTab[]).map(key => <button key={key} aria-pressed={tab === key} className={`projTab ${tab === key ? 'on' : ''}`} onClick={() => { setTab(key); if (bills === null) loadBills(house); }}>
-                <Icon name={key === 'wy' ? 'home' : 'car'} /><b>{billLabels[key]}</b>
+                <CounterGlyph kind={key}/><b>{billLabels[key]}</b>
                 <small>{bills === null ? '查询中' : billErr ? '查询失败' : groups[key].length ? `待缴 ${groups[key].length} 笔` : '无待缴'}</small>
               </button>)}
               <button aria-pressed={tab==='pk'} className={`projTab ${tab === 'pk' ? 'on' : ''}`} onClick={() => setTab('pk')}>
-                <Icon name="car" /><b>停车缴费</b><small>{parkCarts.length ? `已选 ${parkCarts.length} 辆` : '车牌 · 车位 · 有效期'}</small>
+                <CounterGlyph kind="pk"/><b>停车缴费</b><small>{parkCarts.length ? `已选 ${parkCarts.length} 辆` : '车牌 · 车位 · 有效期'}</small>
               </button>
               <button aria-pressed={tab==='ac'} className={`projTab ${tab === 'ac' ? 'on' : ''}`} onClick={() => setTab('ac')}>
-                <Icon name="key" /><b>门禁卡</b><small>办卡 · 查卡</small>
+                <CounterGlyph kind="ac"/><b>门禁卡</b><small>办卡 · 查卡</small>
               </button>
             </div>}
 
             {isBillTab && house ? (
               <div key={house.id+':'+tab} className="cashier-bill-list" style={{ marginTop: 16 }}>
                 {(tab === 'bw' || tab === 'garage') && <ParkingMonthInventory onGenerated={(ids,plate)=>{setParkingBillPlates(Object.fromEntries(ids.map(id=>[id,plate])));loadBills(house,ids)}} key={house.id+'-'+tab} houseId={house.id} feeCode={tab === 'bw' ? '04' : '14'} vehicles={housePlates?.houseId === house.id ? housePlates.plates : []} />}
-                <div className="panelHd"><b>未缴{billLabel}</b>{bills === null || billErr ? null : tabBills.length ? <span className="tag dang">待缴 {tabBills.length} 笔 · {money(tabArrears / 100)}</span> : <span className="tag ok"><Icon name="check" />无待缴</span>}
+                <section className="counter-bills" aria-label={billLabel+'待缴账单'}>
+                <div className="panelHd counter-bill-heading"><Icon name="receipt" size={20}/><b>未缴{billLabel}</b>{bills === null || billErr ? null : tabBills.length ? <span className="tag dang">待缴 {tabBills.length} 笔 · {money(tabArrears / 100)}</span> : <span className="tag ok"><Icon name="check" />无待缴</span>}
                   {tab==='wy'&&<button className="btn g sm" style={{ marginLeft: 'auto' }} onClick={() => navigate(`/fees?q=${encodeURIComponent(`${house.buildingNo}/${house.roomNo}`)}`)}><Icon name="plus" size={16} />预缴未来月份</button>}
                 </div>
-                {bills === null ? <div className="empty">正在实时查询 MIS 应收…</div>
-                  : billErr ? <div className="card" style={{ padding: 28, textAlign: 'center' }}><span style={{ color: 'var(--dang)' }}>MIS 查询未完成：{billErr}</span><div className="muted" style={{ marginTop: 6, fontSize: 13 }}><button type="button" className="btn sm" onClick={() => loadBills(house)}>重新查询</button></div></div>
-                  : tabBills.length === 0 ? <div className="card" style={{ padding: 36, textAlign: 'center' }}><span className="muted">MIS 里这一户没有未缴{billLabel}，缴费明细见下方「历史缴费记录」</span></div>
+                {bills&&!billErr&&tabBills.length>0&&<div className="counter-selection">
+                  <button type="button" onClick={toggleProjectBills} aria-label={selBillRows.length===tabBills.length?'清空本项选择':'全选本项账单'}>
+                    <span className={'counter-checkbox '+(selBillRows.length?'active':'')}>{selBillRows.length===tabBills.length?<Icon name="check" size={13}/>:selBillRows.length>0?<i/>:null}</span>
+                    {selBillRows.length===tabBills.length?'取消全选':'全选'}</button>
+                  <span>已选 <b>{selBillRows.length}</b> / {tabBills.length} 笔</span><strong>{money(selBillTotal/100)}</strong>
+                </div>}
+                {bills === null ? <div role="status" className="empty"><Icon name="clock" size={19}/> 正在实时查询 MIS 应收…</div>
+                  : billErr ? <div role="alert" className="counter-bill-empty"><Icon name="alert" size={24}/><span style={{ color: 'var(--dang)' }}>MIS 查询未完成：{billErr}</span><div className="muted" style={{ marginTop: 6, fontSize: 13 }}><button type="button" className="btn sm" onClick={() => loadBills(house)}>重新查询</button></div></div>
+                  : tabBills.length === 0 ? <div className="counter-bill-empty"><Icon name="ok-fill" size={26}/><b>本户暂无待缴{billLabel}</b><span>展开下方「历史缴费记录」可查已缴明细</span></div>
                     : tabBills.map((b) => {
                       const on = selBills.includes(b.id);
                       return (
@@ -877,11 +900,12 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
                           <div className="ck"><Icon name="check" /></div>
                           <b className="cashier-fee-name">{tab === 'garage' ? billLabel : b.feeName}</b>
                           <span className="cashier-period">{b.period?.replace(/^(\d{4})(\d{2})$/, '$1年$2月') || '账期未记录'}</span>
-                          <span className="cashier-bill-note" aria-label="备注">{parkingBillPlates[b.id]?parkingBillPlates[b.id]+' · 当前截止 '+(housePlates?.plates.find(v=>v.plateNo===parkingBillPlates[b.id])?.validUntil||'待核对'):b.remark?.trim() ? b.remark : null}</span>
+                          <span className="cashier-bill-note" aria-label="备注">{tab!=='wy'&&parkingBillPlates[b.id]?parkingBillPlates[b.id]+' · 当前截止 '+(housePlates?.plates.find(v=>v.plateNo===parkingBillPlates[b.id])?.validUntil||'待核对'):b.remark?.trim() ? b.remark : null}</span>
                           <div className="ba money">{money(b.amountCents / 100)}</div>
                         </button>
                       );
                     })}
+                </section>
                 <PaidHistory key={`${house.id}-${tab}`} houseId={house.id} label={billLabel} match={(name, code) => billTab(name, code) === tab} />
               </div>
             ) : null}
@@ -962,7 +986,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
                     </div>
                   ))}
                   {!parkReady ? <div className="muted" style={{ fontSize: 13, padding: '4px 2px' }}>还有勾选的车没算出金额（缺收费标准、没勾系统，或自定日期没填金额/原因），处理后才能收款</div> : null}
-                </>) : <div className="cartEmpty"><Icon name="car" /><div>勾选要缴费的车和续期月份</div></div>
+                </>) : <div className="cartEmpty"><Icon name="car" /><div>选择车辆和续期月份后核对金额</div></div>
               ) : (
                 (cardFree || cardEst) ? (
                   <div className={`cartItem ${cardFree ? 'free' : ''}`}><div className="xi ic amber"><Icon name="key" size={18} /></div><div className="cx"><b>{cardFree ? '零元发卡' : '门禁卡'} × {cardQty}</b><small>{cardFree ? '不收款，不开票，不打印' : '新办 / 补办'}</small></div><div className="cv money">{money(cardFree ? 0 : (cardEst?.amountCents ?? 0) / 100)}</div></div>
@@ -987,7 +1011,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
               <button className="btn p lg" style={{ width: '100%', minHeight:64, fontSize:23, justifyContent: 'center' }} disabled={busy || !canCharge || !paymentReady} onClick={() => void charge()}>
                 <Icon name="check" size={20} />{busy ? '处理中…' : zeroCard ? `确认发卡 · 0 元 × ${cardQty} 张` : isBillTab ? `应收 ${money(cartTotal / 100)} · 请在物业系统收款` : `${cashPayment ? '确认实收' : '确认收款'} · ${money(cartTotal / 100)}`}
               </button>
-              <div className="muted" style={{ fontSize: 12.5, textAlign: 'center', marginTop: 10 }}>{zeroCard ? '确认后由所选发卡电脑写卡并回读' : '系统只登记收款，后续 MIS / 停车 / 写卡自动执行并核验'}</div>
+              <div className="muted" style={{ fontSize: 12.5, textAlign: 'center', marginTop: 10 }}>{zeroCard ? '确认后由所选发卡电脑写卡并回读' : tab==='ac'?'收款后自动发卡，开票前可核对抬头':'收款后自动办理停车续期，可在办理记录中核对'}</div>
             </div>
           </div>}
         </div>

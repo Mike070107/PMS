@@ -31,28 +31,31 @@ export default function PaidHistory({ houseId, label, match }: { houseId: number
   const [open, setOpen] = useState(false);
   const [rows, setRows] = useState<PaidRow[] | null>(null);
   const [err, setErr] = useState('');
-  const [all, setAll] = useState(false);
+  const [page,setPage] = useState(1);
+  const [pageSize,setPageSize] = useState(10);
 
   const load = (force = false) => {
-    setRows(null); setErr('');
+    setRows(null); setErr(''); setPage(1);
     loadPaid(houseId, force)
       .then((r) => setRows(r.filter((x) => match(x.feeName || x.feeCode, x.feeCode)).sort((a, b) => (b.period || '').localeCompare(a.period || '') || (b.paidAt || '').localeCompare(a.paidAt || ''))))
       .catch((e) => setErr(e instanceof Error ? e.message : 'MIS 查询失败'));
   };
   const toggle = () => { const n = !open; setOpen(n); if (n && rows === null && !err) load(); };
-  const shown = rows ? (all ? rows : rows.slice(0, 24)) : [];
+  const shown = rows ? rows.slice((page-1)*pageSize,page*pageSize) : [];
   const total = rows?.reduce((s, r) => s + r.amountCents, 0) ?? 0;
 
   return (
     <div className="card mis-paid-history" style={{ marginTop: 14, overflow: 'hidden' }}>
-      <button className="hist-hd" onClick={toggle}>
-        <Icon name="chev" size={16} style={{ transform: open ? 'rotate(90deg)' : undefined, transition: '.15s' }} />
-        <b>历史缴费记录</b>
+      <div className="counter-history-head">
+      <button type="button" className="hist-hd" aria-expanded={open} onClick={toggle}>
+        <Icon name="clock" size={18} />
+        <b>历史缴费记录</b><Icon name="chev" size={13} style={{transform:open?'rotate(180deg)':undefined}}/>
         <span className="muted" style={{ fontSize: 13.5 }}>
           {!open ? '点开查询 MIS 已缴' : rows === null && !err ? '查询中…' : err ? '查询未完成' : rows!.length ? `${rows!.length} 笔 · 共 ${money(total / 100)}` : `没有${label}缴费记录`}
         </span>
-        {open && (rows || err) ? <span className="btn g sm" style={{ marginLeft: 'auto' }} onClick={(e) => { e.stopPropagation(); load(true); }}><Icon name="refresh" size={14} />重查</span> : null}
       </button>
+      {open && (rows || err) ? <button type="button" className="btn g sm" onClick={() => load(true)}><Icon name="refresh" size={14} />重查</button> : null}
+      </div>
       {open ? (
         rows === null && !err ? <div className="empty" style={{ padding: 20 }}>正在查询 MIS 已缴记录…</div>
           : err ? <div style={{ padding: '14px 16px', color: 'var(--dang)' }}>MIS 查询未完成：{err}<div className="muted" style={{ fontSize: 13 }}>不代表没有缴费记录，请点「重查」</div></div>
@@ -77,7 +80,12 @@ export default function PaidHistory({ houseId, label, match }: { houseId: number
                     </tbody>
                   </table>
                   </div>
-                  {rows!.length > 24 && !all ? <button className="btn g sm" style={{ margin: '8px 12px 12px' }} onClick={() => setAll(true)}>显示全部 {rows!.length} 笔</button> : null}
+                  {rows!.length>10&&<nav className="counter-history-pages" aria-label="历史缴费分页">
+                    <label>每页 <select className="in" value={pageSize} onChange={e=>{setPageSize(Number(e.target.value));setPage(1)}}>{[10,50,100].map(n=><option key={n}>{n}</option>)}</select> 条</label>
+                    <button type="button" className="btn sm" disabled={page===1} onClick={()=>setPage(page-1)}>上一页</button>
+                    <span>{page} / {Math.ceil(rows!.length/pageSize)}</span>
+                    <button type="button" className="btn sm" disabled={page*pageSize>=rows!.length} onClick={()=>setPage(page+1)}>下一页</button>
+                  </nav>}
                 </>
               )
       ) : null}

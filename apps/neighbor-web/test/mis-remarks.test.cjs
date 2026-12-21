@@ -28,6 +28,7 @@ function harness(file, props = {}) {
       if (id === 'react') return react;
       if (id === 'react/jsx-runtime') return require(id);
       if (id === '@pms/api-client') return { address: { tree: () => Promise.resolve([]) }, request: o => { assert.ok(!o.method || o.method === 'GET', 'remarks must not write'); return new Promise((resolve, reject) => requests.push({ o, resolve, reject })); } };
+      if (id.endsWith('/ParkingTab')) return { ...stub('ParkingTab'), payCode: v => v === '现金' ? 'cash' : v };
       if (id.endsWith('/CashierInvoice')) return { ...stub('CashierInvoice'), pendingInvoice: () => undefined };
       if (id === '@/components/cashier/charge-validation') return { ChargeAttempted: { Provider: 'ChargeAttempted.Provider' } };
       if (id === '@/lib/auth') return { useSession: () => session };

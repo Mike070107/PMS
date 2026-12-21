@@ -1,0 +1,147 @@
+/* 收银台的查询、项目与核算区。间距随实际工作区宽度变化。 */
+.cashier-heading.ph {align-items:center;gap:12px;flex-wrap:wrap}
+.cashier-heading .counter-scope,.counter-find-label,.counter-start-title,.counter-clerk,.counter-readiness,.counter-no-bills,.counter-vehicle-label,.counter-pay-title,.counter-policy summary,.counter-selection,.counter-selection button {display:flex;align-items:center;gap:8px}
+.cashier-heading .counter-scope {color:var(--ink2);font-size:14px}
+.cashier-heading .counter-scope svg {width:16px;height:16px;color:var(--acc-t)}
+.findBar.counter-find {display:flex;flex-wrap:wrap;align-items:center;background:var(--surface);border:1px solid var(--line);padding:14px 18px;border-radius:12px;gap:10px 18px}
+.counter-find-label {font-weight:650;font-size:16px;color:var(--acc-t);white-space:nowrap}
+.counter-find>.uni-box {flex:1 1 340px;min-width:0}
+.counter-find .ant-select-single .ant-select-selector {border-color:#bccbdc!important;border-radius:9px!important}
+.counter-find .ant-select-selection-placeholder {color:#65738a}
+.counter-start {margin-top:18px;padding:clamp(20px,4vw,48px) 18px;text-align:center;container-type:inline-size}
+.counter-start-title {justify-content:center;color:var(--acc-t)}
+.counter-start h2 {margin:0;font-size:20px}
+.counter-start p {font-size:15px;line-height:1.65;margin:10px 0 24px;color:var(--ink2)}
+.counter-start ul {max-width:740px;padding:24px 0 0;list-style:none;display:flex;flex-wrap:wrap;gap:24px 4px;justify-content:center;border-top:1px solid var(--line);margin:auto}
+.counter-start li {flex:1 1 100px;display:grid;justify-items:center;gap:9px;font-size:15px;font-weight:600}
+.counter-glyph {display:block;flex:none;overflow:visible}
+.cash2>.cashier-mis-bills {container:cashier / inline-size}
+.cash2 .cashier-projects.projTabs {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;padding:6px;background:#e6ecf3;border:1px solid #dce4ed;align-items:stretch}
+.cash2 .cashier-projects.projTabs .projTab {display:grid;grid-template-columns:auto minmax(0,auto);grid-template-rows:auto auto;align-content:center;justify-content:center;text-align:left;align-items:center;gap:2px 9px;padding:12px 5px;border:1px solid transparent;color:var(--ink);min-width:0;min-height:74px}
+.cash2 .cashier-projects.projTabs .counter-glyph {grid-row:1/3;grid-column:1}
+.cash2 .cashier-projects.projTabs .projTab b {grid-column:2;font-size:16px;line-height:1.45}
+.cash2 .cashier-projects.projTabs .projTab small {grid-column:2;font-size:13px;line-height:1.4;color:#53627a;overflow-wrap:anywhere}
+.cash2 .cashier-projects.projTabs .projTab:hover {background:#f5f8fc}
+.cash2 .cashier-projects.projTabs .projTab.on {color:#1d466f;background:white;border-color:#9db5d0;box-shadow:0 2px 4px #16345212}
+.cash2 .cashier-projects.projTabs .projTab.on small {color:var(--acc-t)}
+@container cashier (max-width:820px){
+ .cash2 .cashier-projects.projTabs .projTab {grid-template-columns:minmax(0,1fr);grid-template-rows:34px auto auto;justify-items:center;text-align:center;padding:9px 1px;gap:3px}
+ .cash2 .cashier-projects.projTabs .counter-glyph {grid-row:1;width:33px;height:33px}
+ .cash2 .cashier-projects.projTabs .projTab :is(b,small) {grid-column:1}
+ .cash2 .cashier-projects.projTabs .projTab b {font-size:15px}
+ .cash2 .cashier-projects.projTabs .projTab small {font-size:12px}
+}
+@container cashier (max-width:555px){
+ .cash2 .cashier-projects.projTabs {grid-template-columns:repeat(6,minmax(0,1fr));gap:4px}
+ .cash2 .cashier-projects.projTabs .projTab {grid-column:span 2}
+ .cash2 .cashier-projects.projTabs .projTab:nth-last-child(-n+2) {grid-column:span 3}
+ .cash2 .cashier-projects.projTabs .projTab b {font-size:14px}
+ .cash2 .cashier-projects.projTabs .projTab small {line-height:1.5}
+}
+.cash2 :is(.counter-bills,.parking-ledger,.mis-paid-history,.parking-household) {min-width:0}
+.counter-bills {background:white;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.counter-bills .counter-bill-heading {display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0;padding:14px 16px;border-bottom:1px solid var(--line2)}
+.counter-bill-heading>.icon,.counter-vehicle-label .icon {color:var(--acc-t);flex:none}
+.counter-bill-heading b,.counter-vehicle-label {font-size:17px;font-weight:700}
+.counter-bill-heading .tag.dang {color:#9c4921;background:#fff2e5;font-size:13px;font-variant-numeric:tabular-nums}
+.counter-selection {padding:5px 16px;background:var(--sunken);border-bottom:1px solid var(--line);font-size:14px;color:var(--ink2);gap:6px 16px;flex-wrap:wrap}
+.counter-selection button {color:var(--acc-t);min-height:36px;padding:0;font-weight:600}
+.counter-selection strong {margin-left:auto;font-size:17px;color:var(--ink)}
+.counter-checkbox,.counter-bills .cashier-bill .ck {display:inline-grid;place-items:center;border-radius:5px;width:20px;height:20px;border:1px solid #96a8bd;background:white}
+.counter-checkbox.active,.counter-bills .cashier-bill.sel .ck {background:var(--acc);border-color:var(--acc);color:white}
+.counter-checkbox i {width:10px;height:2px;background:white}
+.counter-bills .billRow.cashier-bill {border:none;border-radius:0;border-bottom:1px solid #e6ecf2;margin:0;background:white;gap:6px 12px;padding:12px 16px;min-height:52px}
+.counter-bills .billRow.cashier-bill:last-child {border-bottom:none}
+.counter-bills .billRow.cashier-bill.sel {background:#f4f8fc}
+.counter-bills .billRow.cashier-bill:hover {background:#e9f1fa}
+.counter-bills .billRow.cashier-bill .ba {font-size:17px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.counter-bills .cashier-period,.counter-bills .cashier-bill-note {font-size:14px}
+.counter-bills .cashier-bill-note {line-height:1.55}
+.counter-bill-empty {display:grid;justify-items:center;gap:9px;text-align:center;padding:28px 16px;line-height:1.55;font-size:14px;color:var(--ink2)}
+.counter-bill-empty>b {color:var(--ink);font-size:16px}
+.counter-bill-empty .icon {color:var(--ok)}
+.counter-bill-empty[role=alert] .icon {color:var(--dang)}
+.cash2 .mis-paid-history .hist-hd {display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-height:54px;padding:12px 16px}
+.cash2 .parking-ledger .counter-generate {width:100%;display:flex;align-items:center;gap:10px;min-height:48px;background:#fff;color:var(--acc-t);border:1px solid #bccde0;justify-content:flex-start;border-radius:10px}
+.cash2 .counter-generate .icon:last-child {margin-left:auto}
+.counter-generate[aria-expanded=true] .icon:last-child {transform:rotate(180deg)}
+.cash2 .parking-ledger :is(h3,h4) .icon {color:var(--acc-t);margin-right:5px;vertical-align:-2px}
+.cash2 .parking-ledger .pl-panel :is(input:not([type=checkbox]),select) {border:1px solid #b9c9db;border-radius:9px;min-height:44px;font:inherit;padding-inline:10px;max-width:100%;background:white}
+.cash2 .parking-household>.panelHd {display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px}
+.cash2 .parking-household>.panelHd>.tag {color:var(--ink2);padding-left:0;background:none;font-size:14px;flex:1 1 140px}
+.cash2 .parking-household .newplate-bar {display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.cash2 .parking-household .newplate-bar .btn {min-height:44px;color:var(--acc-t)}
+.cash2 .parking-table-scroll .tbl th {font-size:14px;background:#f3f6fa;color:var(--ink2)}
+@container cashier (max-width:420px){
+ .counter-selection {padding-inline:12px;gap:5px 9px;font-size:13px}
+ .counter-selection strong {font-size:15px}
+ .counter-bills .billRow.cashier-bill {padding:12px;column-gap:8px}
+ .counter-bill-heading .btn {padding-inline:6px}
+ .cash2 .parking-household .newplate-bar .btn {flex:1 1 130px;justify-content:center;padding-inline:8px}
+}
+.cash2>.cart2 {container:checkout / inline-size;min-width:0}
+.cash2>.cart2 .cartHd {gap:9px;background:#f8fafc;border-radius:12px 12px 0 0;padding:16px 18px}
+.cash2>.cart2 .cartHd b {font-size:17px}
+.cash2>.cart2 .cartHd .cnt {font-size:14px;white-space:nowrap}
+.cash2 .mis-collection-panel .cartBody>p.counter-clerk {margin:0;line-height:1.55}
+.counter-clerk,.counter-readiness {font-size:14px;color:var(--ink2);line-height:1.55;overflow-wrap:anywhere}
+.counter-clerk b {color:var(--ink);font-weight:600}
+.counter-readiness {align-items:flex-start;margin-top:6px;color:#895110}
+.counter-readiness.ready {color:#196b4c}
+.counter-readiness svg {margin-top:3px;flex:none}
+.counter-no-bills {justify-content:center;padding:18px 10px;color:var(--ink2);background:var(--sunken);font-size:14px;border-radius:8px;margin-top:12px}
+.cash2 .mis-collection-bills {max-height:clamp(145px,26vh,250px);margin:14px -20px 0;overscroll-behavior:contain;scrollbar-color:#a1b4cb var(--sunken);border-block:1px solid var(--line2)}
+.cash2 .mis-collection-bills .cartItem {padding:10px 18px;align-items:center;border-bottom:1px solid var(--line2);gap:10px}
+.cash2 .mis-collection-bills .cx {display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 9px}
+.cash2 .mis-collection-bills .cx small {font-size:13px}
+.cash2 .mis-collection-bills .money {margin-left:auto;font-size:15px;font-weight:600;white-space:nowrap}
+.cash2 .mis-collection-panel .cartTot {padding:15px 0;margin:0;align-items:center;gap:8px;flex-wrap:wrap}
+.cash2 .mis-collection-panel .cartTot>b {font-size:26px;font-variant-numeric:tabular-nums;color:var(--acc-t);overflow-wrap:anywhere}
+.counter-pay-title {color:var(--ink2);font-size:14px;font-weight:600;margin-bottom:8px}
+.cash2 .cart2 .pm-grid {grid-template-columns:repeat(auto-fit,minmax(min(95px,100%),1fr));gap:8px}
+.cash2 .cart2 .pm-opt {flex-direction:row;gap:7px;justify-content:center;align-items:center;border-radius:9px;min-height:48px;border-width:1px;padding:7px 4px}
+.cash2 .cart2 .pm-opt.on {box-shadow:inset 0 0 0 1px var(--acc);background:var(--acc-w)}
+.cash2 .cart2 .pm-tile {flex:none;width:28px;height:28px;border-radius:7px;box-shadow:none}
+.cash2 .cart2 .pm-tile svg {width:19px;height:19px}
+.cash2 .cart2 .pm-other label {color:var(--ink2);font-size:14px}
+.cash2 .counter-policy {font-size:14px;margin-top:14px;color:var(--ink2);line-height:1.6}
+.counter-policy summary {cursor:pointer;color:var(--acc-t);list-style:none;min-height:36px}
+.counter-policy summary::after {content:"";width:7px;height:7px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin-left:auto;margin-right:5px}
+.counter-policy[open] summary::after {transform:rotate(225deg)}
+.cash2 .cart2 .btn.p.lg {height:auto;line-height:1.4;white-space:normal;gap:7px;padding:10px 12px}
+.cash2 .cart2 .btn.p.lg:disabled {cursor:not-allowed;opacity:.56}
+.cash2 .cart2 .btn.p.lg .icon {flex:none}
+.cash2 [aria-label="MIS办理执行状态"] {border-top:1px solid var(--line);margin:14px 0;padding:14px 0;line-height:1.6}
+.cash2 [aria-label="MIS办理执行状态"] h3 {margin:0;font-size:19px;color:var(--acc-t)}
+.cash2 [aria-label="MIS办理执行状态"] p {margin:6px 0;color:var(--ink2)}
+@media(max-height:800px){.cash2>.cart2 {position:static}}
+@media(max-width:600px){
+ .counter-find.findBar {padding:12px}
+ .cashier-heading .act .btn {min-height:40px}
+ .counter-result .resultHero {padding:22px 12px}
+ .counter-result .taskRow {flex-wrap:wrap}
+}
+.counter-result-actions {display:flex;gap:10px;justify-content:center;margin-top:18px;flex-wrap:wrap}
+.counter-result .resultHero p,.counter-result .taskRow small {color:var(--ink2);overflow-wrap:anywhere}
+.counter-result .resultHero .ring {width:62px;height:62px}
+.counter-result .resultHero .ring .icon {width:34px;height:34px}
+.cashier-invoice .ci-head h2,.cashier-invoice legend,.cashier-invoice .ci-print-choice strong {display:flex;gap:8px;align-items:center}
+.cashier-invoice .ci-head .icon,.cashier-invoice legend .icon,.cashier-invoice footer .icon {flex:none}
+.cashier-invoice.ci-ask .ci-head h2 .icon {color:var(--ok)}
+.cashier-invoice .ci-head {background:var(--raise)}
+.cashier-invoice::backdrop {background:#14283d80;backdrop-filter:blur(4px)}
+.cashier-invoice .ci-head h2 {line-height:1.45}
+.cash2 :is(button,summary):focus-visible,.counter-find :is(button,input):focus-visible {outline:2px solid var(--acc-b);outline-offset:2px}
+.counter-bills button.billRow:focus-visible {outline-offset:-3px}
+.counter-history-pages {display:flex;flex-wrap:wrap;gap:9px;align-items:center;justify-content:flex-end;padding:12px;font-size:14px}
+.counter-history-pages label {margin-right:auto;display:flex;gap:6px;align-items:center;white-space:nowrap}
+.counter-history-pages select.in {width:auto;min-height:36px}
+
+.counter-history-head {display:flex;align-items:center}
+.counter-history-head .hist-hd {min-width:0;flex:1}
+.counter-history-head>.btn {flex:none;margin-right:12px}
+.cash2 .parking-table-scroll .tbl.counter-no-vehicles {min-width:0;width:100%;table-layout:fixed}
+.cash2 .counter-no-vehicles td {white-space:normal;overflow-wrap:anywhere;line-height:1.65}
+@container cashier (max-width:680px){
+ .cash2 .counter-no-vehicles thead {display:none}
+}

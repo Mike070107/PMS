@@ -1,3 +1,4 @@
+import Icon from '@/components/Icon';
 import ReceivedAmount from './ReceivedAmount';
 import {useEffect,useRef,useState} from 'react';import {request} from '@pms/api-client';import {useSession} from '@/lib/auth';import {can} from '@/lib/perm';import {money,payLabel} from '@/lib/format';import PayMethods from '@/components/PayMethods';import FeeIcon from '@/components/FeeIcon';import MisPostingStatus from './MisPostingStatus';
 interface Props{houseId:number;label:string;bills:Array<{id:string;amountCents:number;feeName:string;period:string}>;loading?:boolean;onSaved:(posting?:Posting)=>void}
@@ -21,19 +22,21 @@ export default function MisCollectionPanel(props:Props){
   finally{running.current=false;if(generation.current.context===context&&generation.current.n===n)setBusy(false)}
  };
  const recover=async(resume=false)=>{if(running.current||!currentPending?.command||resume&&(!canEdit||!readiness?.enabled||resumeContext!==context))return;running.current=true;setBusy(true);const n=generation.current.n;try{const r=await request<{found:boolean;posting?:Posting}>({url:'/fees/mis/postings/lookup',query:{key:currentPending.command.idempotencyKey}});if(generation.current.context!==context||generation.current.n!==n)return;if(r.found&&r.posting)accept(r.posting);else if(r.found===false&&resume){const data=await request<Posting>({method:'POST',url:'/fees/mis/postings',data:currentPending.command,timeout:25000});if(generation.current.context===context&&generation.current.n===n)accept(data)}else if(r.found===false){setResumeContext(context);setError('原办理单暂未查到；不要再收钱，可用原标识继续保存本次收款')}else throw Error('unconfirmed lookup')}catch{if(generation.current.context===context&&generation.current.n===n)setError('原办理单核对/保存未完成，请重试，不要重新收款')}finally{running.current=false;if(generation.current.context===context&&generation.current.n===n)setBusy(false)}};
- return <div className="card cart2 mis-collection-panel"><div className="cartHd"><b>本次收款 · {props.label}</b></div><div className="cartBody">
-  <p>收款员　{session.user?.name||'本人'}</p><p>{readiness?.reason||'正在核对当前员工的MIS收款映射…'}</p>
+ return <div className="card cart2 mis-collection-panel"><div className="cartHd"><Icon name="wallet" size={21}/><b>本次收款 · {props.label}</b>
+   {!record&&!currentPending&&<span className="cnt">{props.bills.length} 笔</span>}</div><div className="cartBody">
+  <p className="counter-clerk"><Icon name="users" size={16}/><span>收款员</span><b>{session.user?.name||'本人'}</b></p>
+  <div className={'counter-readiness'+(readiness?.enabled?' ready':'')}><Icon name={readiness?.enabled?'ok-fill':readiness?'alert':'clock'} size={15}/><span>{readiness?.reason||'正在核对当前员工的MIS收款映射…'}</span></div>
   {!canEdit?<p>当前账号只有查看权限，不可登记收款。</p>:null}{error?<div role="alert" className="note">{error}</div>:null}
   {record?<><MisPostingStatus id={record.id}/><button className="btn" onClick={()=>{try{sessionStorage.removeItem(storageKey);setPending(null);setPosting(null);setConfirmedStamp('');props.onSaved()}catch{setError('原单本地标识未能清理，请保留原单核对')}}}>办理其他账单（本笔已登记）</button></>:currentPending?<div><p>原收款请求已保留，结果未确认；切换或刷新后也应先核对原办理单。</p><button className="btn" disabled={busy||!currentPending.command} onClick={()=>void recover()}>核对原办理单</button>{!currentPending.command?<p>本机原单标识损坏，请到办理记录核查，不能新建收款。</p>:null}</div>:<>
-   {props.bills.length?<div className="mis-collection-bills" role="region" aria-label="本次选中账单" tabIndex={0}>{props.bills.map(b=><div className="cartItem" key={b.id}><FeeIcon name={b.feeName} size={26}/><div className="cx"><b>{b.feeName}</b><small>{b.period}</small></div><span className="money">{money(b.amountCents/100)}</span></div>)}</div>:null}
+   {props.bills.length?<div className="mis-collection-bills" role="region" aria-label="本次选中账单" tabIndex={0}>{props.bills.map(b=><div className="cartItem" key={b.id}><FeeIcon name={b.feeName} size={26}/><div className="cx"><b>{b.feeName}</b><small>{b.period?.replace(/^(\d{4})(\d{2})$/,'$1年$2月')}</small></div><span className="money">{money(b.amountCents/100)}</span></div>)}</div>:<div className="counter-no-bills"><Icon name="clipboard" size={22}/>{props.loading?'正在读取账单…':'尚未选择账单'}</div>}
    <div className="cartTot"><span>本次应收</span><b>{money(total/100)}</b></div>
-   {readiness?.enabled&&canEdit?<div className="payPick"><PayMethods value={pay} options={readiness.methods.map(value=>({value,label:payLabel(value)}))} onChange={v=>setPay(v)}/></div>:null}
+   {readiness?.enabled&&canEdit?<div className="payPick"><div className="counter-pay-title">收款方式</div><PayMethods value={pay} options={readiness.methods.map(value=>({value,label:payLabel(value)}))} onChange={v=>setPay(v)}/></div>:null}
    {enabled&&cashPayment?<ReceivedAmount key={stamp} due={total} onValid={ok=>setConfirmedStamp(ok?stamp:'')}/>:null}
-   <button className="btn p lg" style={{width:'100%',minHeight:64,fontSize:23,justifyContent:'center'}} disabled={!enabled||!confirmed||busy} onClick={()=>void submit()}>{busy?'保存本次收款…':`${cashPayment?'确认实收':'确认收款'} · ${money(total/100)}`}</button>
+   <button className="btn p lg" style={{width:'100%',minHeight:64,fontSize:23,justifyContent:'center'}} disabled={!enabled||!confirmed||busy} onClick={()=>void submit()}><Icon name="check" size={19}/>{busy?'保存本次收款…':`${cashPayment?'确认实收':'确认收款'} · ${money(total/100)}`}</button>
    {!readiness?<button className="btn" onClick={()=>setRetry(n=>n+1)}>重新核对收款条件</button>:null}
    {props.bills.length&&!validBills?<p>账单含负数、重复或无法确认的金额/标识，请先在MIS核对，不会猜金额或登记收款。</p>:null}
   </>}
   {currentPending&&!record&&resumeContext===context&&canEdit&&readiness?.enabled?<button className="btn" disabled={busy} onClick={()=>void recover(true)}>继续保存原收款（不再收钱）</button>:null}
-  <details><summary>缴费规则</summary><p>按原账单整月缴纳。预缴请先在 MIS 生成应收。</p></details>
+  <details className="counter-policy"><summary><Icon name="book" size={16}/>缴费规则</summary><p>按原账单整月缴纳。预缴请先在 MIS 生成应收。</p></details>
  </div></div>;
 }

@@ -1,3 +1,4 @@
+import Icon from '@/components/Icon';
 import './ParkingMonthInventory.css';
 import { useEffect, useState } from 'react';
 import { request } from '@pms/api-client';
@@ -100,8 +101,8 @@ export default function ParkingMonthInventory({houseId,feeCode,vehicles,onGenera
   const [page,setPage]=useState(1),[size,setSize]=useState(10);
   useEffect(()=>setPage(1),[inputsKey,size,open]);
   return <section className="parking-ledger">
-    <button type="button" className="btn g sm" disabled={binding} aria-expanded={open} onClick={()=>setOpen(!open)}>{open?'收起车位账单':'生成应收并收款'}</button>
-    {open&&<div className="card pl-panel"><h3>{feeCode==='04'?'泊位费':'停车管理费'}续费</h3><div className="pl-fields">
+    <button type="button" className="btn counter-generate" disabled={binding} aria-expanded={open} onClick={()=>setOpen(!open)}><Icon name="clipboard" size={18}/>{open?'收起车位账单':'生成应收并收款'}<Icon name="chev" size={14}/></button>
+    {open&&<div className="card pl-panel"><h3><Icon name="car" size={19}/> {feeCode==='04'?'泊位费':'停车管理费'}续费</h3><div className="pl-fields">
       <label>MIS 车位 <select value={registration} disabled={binding} onChange={e=>{setRegistration(e.target.value);setPlate(rows.find(r=>r.registrationId===e.target.value)?.boundPlate||'');setBindingError('')}}><option value="">请选择车位</option>{rows.map(r=><option key={r.registrationId} value={r.registrationId}>{r.officeCode} 项目 · {r.garageCode} 车库 · {r.spaceNo} 号车位</option>)}</select></label>
       {lookupError&&<span role="alert">{lookupError}</span>}
       <label>本户车牌 <select value={plate} disabled={!registration||binding} onChange={e=>void bindPlate(e.target.value)}><option value="">请选择车牌</option>{vehicles.map(v=><option key={v.plateNo} value={v.plateNo}>{v.plateNo} · 当前截止 {v.validUntil||'待核对'}</option>)}</select></label>
@@ -112,7 +113,7 @@ export default function ParkingMonthInventory({houseId,feeCode,vehicles,onGenera
         <label><input type="checkbox" checked={special} onChange={e=>setSpecial(e.target.checked)}/>经理特批</label>
         {special&&<label>特批实收月数 <input type="number" min={1} max={months} step={1} value={paid} onChange={e=>setPaid(e.target.value)}/></label>}
 
-        </div><h4>续费期限</h4><div className="pl-term"><label>续费月数 <input type="number" min="1" max="60" value={count} onChange={e=>quantity(e.target.value)}/></label>
+        </div><h4><Icon name="today" size={17}/> 续费期限</h4><div className="pl-term"><label>续费月数 <input type="number" min="1" max="60" value={count} onChange={e=>quantity(e.target.value)}/></label>
         <div className="pl-presets">{[1,3,6,12].map(n=><button className="btn sm" key={n} aria-pressed={months===n} onClick={()=>quantity(String(n))}>{n}个月</button>)}<button className="btn sm" aria-label="减少一个月" disabled={months<=1} onClick={()=>quantity(String(months-1))}>−</button><button className="btn sm" aria-label="增加一个月" disabled={months>=60} onClick={()=>quantity(String(months+1))}>＋</button></div>
         <label>开始月份 <input inputMode="numeric" maxLength={6} value={first} onChange={e=>{setFirst(e.target.value);setEnd(monthText(monthIndex(e.target.value)+months-1))}}/></label>
         <label>结束月份 <input inputMode="numeric" maxLength={6} value={end} onChange={e=>{setEnd(e.target.value);const n=monthIndex(e.target.value)-monthIndex(first)+1;setCount(Number.isFinite(n)?String(n):'')}}/></label>
