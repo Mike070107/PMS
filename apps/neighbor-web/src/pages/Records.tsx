@@ -172,6 +172,18 @@ function resultTag(tone:Tone,text:string){
 }
 const projectTitle=(t:Txn)=>t.detail?.mis?.project||LABEL[t.serviceType]||'其他业务';
 const dbName=(db?:string)=>db==='parking2'?'二期停车库':db==='parking1'?'一期停车库':'停车系统';
+// 一个原单可能有多次设备下发。保留全部失败回执，当前状态以本单和未结束任务为准。
+function fieldSummary(t:Txn){
+ const tasks=t.detail?.tasks||[];
+ if(!tasks.length)return '';
+ if(tasks.some(task=>!['completed','failed','cancelled'].includes(task.status)))return '现场任务待核对';
+ if(tasks.some(task=>task.status==='failed')){
+  if(t.detail?.execution?.manualDone)return '有历史失败 · 人工办结';
+  return t.externalSyncStatus==='synced'?'有历史失败 · 查看回执':'现场任务失败';
+ }
+ if(tasks.some(task=>task.status==='cancelled'))return '含已取消任务';
+ return '';
+}
 function recordEvents(t:Txn){
  const events:Point[]=[];
  const add=(at:Point['at'],label:string,result:string,tone:Tone,note?:React.ReactNode)=>{
@@ -205,7 +217,7 @@ function recordEvents(t:Txn){
   if(requested&&op.completedAt)add(requested,label,'已发起','quiet',proof[0]);
   events.push({at:op.completedAt||requested||(op.historyId?t.createdAt:null),label,
     result:taskStates[op.status]||'待核对',tone:stateTone(op.status),
-    note:[op.completedAt?'完成时间':op.historyId?(op.timeBasis==='detected'?'发现时间':op.timeBasis==='operation'?'实际办理时间':'记录时间'):requested?'发起时间':'未记录时间',...proof].filter(Boolean).join(' · ')});
+    note:[op.completedAt?'结束时间':op.historyId?(op.timeBasis==='detected'?'发现时间':op.timeBasis==='operation'?'实际办理时间':'记录时间'):requested?'发起时间':'未记录时间',...proof].filter(Boolean).join(' · ')});
  }
  const issue=t.detail?.cardIssue;
  for(const e of issue?.events||[]){
@@ -275,7 +287,7 @@ export default function Records(){
   }catch(e){if(generation.current.key===previousKey)setCheckNotice(e instanceof Error?e.message:'回查失败，请稍后重试')}
   finally{setChecking(null)}
  }
- const renderDetail=(t:Txn)=>{
+ const renderDetail=(t:Txn,field=fieldSummary(t))=>{
   if(t.operation){
    const op=t.operation,before=op.before;
    const facts:Array<[string,unknown]>=[
@@ -332,6 +344,7 @@ export default function Records(){
      {t.serviceType==='parking_monthly'&&<div className="desk-proof"><Icon name="car"/><b>停车系统</b>
       {resultTag(t.detail?.execution?.manualDone||t.externalSyncStatus==='synced'?'quiet':stateTone(t.externalSyncStatus),t.reversal?reversalSyncLabel(t):txnSyncLabel(t))}
       {!t.detail?.execution?.finishedAt&&!t.detail?.tasks?.length&&<small>暂无后台任务完成时间</small>}</div>}
+     {field&&<div className="desk-proof"><Icon name="cpu"/><b>现场任务</b>{resultTag(field.startsWith('有历史失败')?'quiet':'wait',field)}<span>共 {t.detail?.tasks?.length} 条 · 按每次实际回执列示</span></div>}
      {taskHistory(t)}
     </section>
     <div className="rec-detail-head"><Icon name="clipboard" size={18}/><b>业务明细</b><span className="muted">单号 {t.txnNo}</span></div>
@@ -377,7 +390,7 @@ export default function Records(){
   {loading?<div role="status" className="note"><span className="spin"/>正在读取办理记录与完整筛选汇总…</div>:null}
   <div className="card desk-ledger"><div className="t-scroll" style={{overflowX:'auto',maxWidth:'100%'}}><table className="tbl rec-table" style={{minWidth:1000}}><thead><tr><th>业务 / 对象</th><th>实收金额</th><th>收款方式</th><th>办理时间</th><th>经办人</th><th>收款事实 / 发票</th><th>外部核验</th><th style={{width:136}}>操作</th></tr></thead><tbody>
    {data?.rows.map(t=>{
-    const open=expanded.includes(t.id);
+    const open=expanded.includes(t.id),field=fieldSummary(t);
     if(t.standaloneCard){
       const status:Record<string,string>={waiting_for_card:'等待放卡',processing:'办理中',needs_operator:'待处理',completed:'已完成',cancelled:'已取消'};
       return [<tr key={t.id} className={open?"rec-row open":"rec-row"} onClick={()=>toggle(t.id)}>
@@ -385,13 +398,13 @@ export default function Records(){
         <td>—</td><td>—</td><td>{formatBeijingDateTime(t.createdAt,'YYYY-MM-DD HH:mm:ss')}</td>
         <td>{blank(t.cashier)}</td><td>独立发卡</td><td>{resultTag(stateTone(t.status),status[t.status]||'待核对')}</td>
         <td><button className="btn sm" aria-expanded={open} onClick={e=>{e.stopPropagation();toggle(t.id)}}><Icon name="chev" size={13} style={{transform:open?'rotate(180deg)':undefined}}/>{open?'收起':'详情'}</button></td>
-      </tr>,open?<tr key={t.id+'-detail'} className="rec-detail-row"><td colSpan={8} className="rec-detail-cell">{renderDetail(t)}</td></tr>:null];
+      </tr>,open?<tr key={t.id+'-detail'} className="rec-detail-row"><td colSpan={8} className="rec-detail-cell">{renderDetail(t,field)}</td></tr>:null];
     }
     if(t.operation){const op=t.operation; return [<tr key={t.id} className={open?"rec-row open":"rec-row"} onClick={()=>toggle(t.id)}>
      <td><CounterGlyph kind="pk"/><b>{actions[op.kind]||'车辆操作'} {t.plateNo}</b><div className="muted">{op.taskId?'任务 #'+op.taskId:'历史 #'+op.historyId}</div></td>
      <td>—</td><td>—</td><td>{formatBeijingDateTime(t.createdAt,'YYYY-MM-DD HH:mm:ss')}</td><td>{blank(t.cashier)}</td><td>车辆操作</td>
      <td>{resultTag(stateTone(op.status),taskStates[op.status]||'未记录')}</td><td><button className="btn sm" aria-expanded={open} onClick={e=>{e.stopPropagation();toggle(t.id)}}><Icon name="chev" size={13} style={{transform:open?'rotate(180deg)':undefined}}/>{open?'收起':'详情'}</button></td></tr>,
-     open?<tr key={t.id+'-detail'} className="rec-detail-row"><td colSpan={8} className="rec-detail-cell">{renderDetail(t)}</td></tr>:null];}
+     open?<tr key={t.id+'-detail'} className="rec-detail-row"><td colSpan={8} className="rec-detail-cell">{renderDetail(t,field)}</td></tr>:null];}
     return [
      <tr key={t.id} className={`rec-row${open?' open':''}`} onClick={()=>toggle(t.id)}>
       <td><CounterGlyph kind={t.serviceType==='access_card'?'ac':t.serviceType==='mis_property'?'wy':t.serviceType==='mis_berth'?(t.detail?.mis?.project==='车辆管理费'?'garage':'bw'):'pk'}/><b>{t.reversal?'停车红冲':t.detail?.extra?.newVehicle===true?'新办车牌':projectTitle(t)} {t.plateNo||t.address||'—'}</b><div className="muted" style={{fontSize:13}}>单号 {t.txnNo}</div></td>
@@ -400,7 +413,7 @@ export default function Records(){
       <td className="nw">{backdatedCollection(t) ?? formatBeijingDateTime(t.createdAt, 'YYYY-MM-DD HH:mm')}</td>
       <td className="nw">{blank(t.detail?.operatorName??t.cashier)}</td>
       <td className="nw">{t.reversal?'红冲单':t.reversedByTxnNo?'已红冲':zeroCard(t)?'零元发卡':t.status==='paid'?'已登记收款':t.status==='refunded'?'已退款':t.status==='cancelled'?'已取消':'待核实'}{!t.reversal&&t.status==='paid'&&<div className="muted">{t.invoiceState==='issued'&&t.invoiceNumber?'已开票 · '+t.invoiceNumber:t.invoiceState?'开票待核对':zeroCard(t)?'无需开票':'暂无关联发票'}</div>}</td>
-      <td><span className={`tag ${t.externalSyncStatus==='synced'&&!t.detail?.execution?.manualDone&&t.serviceType!=='access_card'&&!t.detail?.tasks?.some(o=>o.status!=='completed')?'ok':/unknown|failed|manual/.test(t.externalSyncStatus)?'warn':'mute'}`}>{t.reversal?reversalSyncLabel(t):txnSyncLabel(t)}</span>{t.detail?.tasks?.some(o=>o.status!=='completed')&&<div className="muted">现场任务待核对</div>}</td>
+      <td><span className={`tag ${t.externalSyncStatus==='synced'&&!t.detail?.execution?.manualDone&&t.serviceType!=='access_card'&&!field?'ok':/unknown|failed|manual/.test(t.externalSyncStatus)?'warn':'mute'}`}>{t.reversal?reversalSyncLabel(t):txnSyncLabel(t)}</span>{field&&<div className="muted">{field}</div>}</td>
       <td className="nw"><div className="rec-actions">
        <button type="button" className="btn sm rec-detail-btn" aria-expanded={open} onClick={(e)=>{e.stopPropagation();toggle(t.id)}}><Icon name="chev" size={13} style={{transform:open?'rotate(180deg)':undefined}}/>{open?'收起':'详情'}</button>
        {t.invoiceState==='issued'&&t.invoiceNumber&&<button type="button" className="btn sm" onClick={e=>{e.stopPropagation();setInvoice({row:t,scope:key})}}>查看发票</button>}
@@ -408,7 +421,7 @@ export default function Records(){
        {canEditFees&&t.canReverse&&<button type="button" className="btn sm rec-reverse-btn" onClick={e=>{e.stopPropagation();setReverseNotice('');setReverseTarget(t);}}>红冲</button>}
       </div></td>
      </tr>,
-     open?<tr key={`${t.id}-detail`} className="rec-detail-row"><td colSpan={8} className="rec-detail-cell">{renderDetail(t)}</td></tr>:null,
+     open?<tr key={`${t.id}-detail`} className="rec-detail-row"><td colSpan={8} className="rec-detail-cell">{renderDetail(t,field)}</td></tr>:null,
     ];
    })}
    {data&&!data.rows.length?<tr><td colSpan={8} className="muted" style={{padding:28,textAlign:'center'}}>没有匹配的办理记录</td></tr>:null}

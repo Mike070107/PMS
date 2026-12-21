@@ -47,7 +47,7 @@ test('正式收费入口：记录回执、待办和定价分页，大小屏只�
       if(p==='/business/transaction-ledger'){
         reads++;
         const mis={project:'泊位费',attempts:1,bills:Array.from({length:12},(_,i)=>({period:'2026'+String(i+1).padStart(2,'0'),amountCents:10000})),writeStartedAt:at(2),writeFinishedAt:at(8),writeStatus:'synced',receiptNo:'PMS-TEST-0042'};
-        const tasks=[{taskId:9,kind:'renew_vehicle',database:'parking2',status:'completed',requestedAt:at(11),completedAt:at(15)},{taskId:10,kind:'download_vehicle',database:'parking2',status:reads===1?'pending':'completed',requestedAt:at(18),...(reads===1?{}:{completedAt:at(26),deviceVerification:'confirmed'})}];
+        const tasks=[{taskId:8,kind:'download_vehicle',database:'parking2',status:'failed',requestedAt:at(10),completedAt:at(17)},{taskId:9,kind:'renew_vehicle',database:'parking2',status:'completed',requestedAt:at(11),completedAt:at(15)},{taskId:10,kind:'download_vehicle',database:'parking2',status:reads===1?'pending':'completed',requestedAt:at(18),...(reads===1?{}:{completedAt:at(26),deviceVerification:'confirmed'})}];
         const rows=[{...baseTxn,invoiceState:'issued',invoiceNumber:'10000000000000000001',invoiceSubmitAt:at(6),invoiceResultAt:at(9),invoiceOutcome:'accepted',invoiceVerifiedAt:at(14),detail:{mis,tasks}},
           {...baseTxn,id:43,txnNo:'TEST-CARD',serviceType:'access_card',amountCents:0,detail:{cardIssue:{phase:'phase2',batchId:123,events:[{step:'card_write',status:'succeeded',at:at(4),station:'测试电脑发卡器'},{step:'access_grant',status:'waiting',at:at(10),buildings:[{name:'12',status:'controller_uploaded'},{name:'13',status:'controller_failed',databaseWritten:true}]},{step:'legacy_sync',status:'succeeded',at:at(6)},{step:'access_db',status:'succeeded',at:at(8)}]}}},
           {...baseTxn,id:44,txnNo:'TEST-OLD',externalSyncStatus:'mis_unknown',detail:{mis:{project:'车辆管理费',bills:[],attempts:1}}}];
@@ -68,8 +68,12 @@ test('正式收费入口：记录回执、待办和定价分页，大小屏只�
     await first.getByRole('button',{name:'详情'}).click();
     const timeline=page.locator('.desk-history').first();
     assert.match(await timeline.locator('li').first().innerText(),/待执行/);
+    assert.match(await first.innerText(),/现场任务待核对/);
     await page.getByRole('button',{name:'刷新进度'}).click();
     await timeline.getByText(/设备已确认/).waitFor();
+    assert.doesNotMatch(await first.innerText(),/现场任务待核对/);
+    assert.match(await first.innerText(),/有历史失败/);
+    assert.equal(await timeline.locator('.desk-state.bad').count(),1);
     assert.equal(await timeline.locator('li').first().locator('time').innerText(),'2026-12-21 09:03:26');
     const times=await timeline.locator('time').allTextContents();assert.deepEqual(times,[...times].sort().reverse());
     await first.getByRole('button',{name:'收起'}).click();
