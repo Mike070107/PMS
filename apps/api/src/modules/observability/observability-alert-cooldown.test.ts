@@ -63,3 +63,44 @@ test('同一 alert fingerprint 6 小时内只建一次工单，恢复后再次�
   assert.equal((await run(slow)).length, 1, '恢复后再次触发可以新建');
   assert.equal(saved.filter((r) => r.action === 'system_alert').length, 2);
 });
+
+test('已认证助手的重复错误按租户告警，失败回报与打印故障各自去重', async()=>{
+  const details=[
+    {tenantId:'3',source:'receipt-agent',action:'agent_failure',requestPath:'/api/v1/receipt-print-agent/next',statusCode:500,errors:'12'},
+    {tenantId:'3',source:'history-agent',action:'agent_failure',requestPath:'/api/v1/access-card-agent/legacy-history/report',statusCode:400,errors:'4'},
+    {tenantId:'4',source:'receipt-agent',action:'agent_failure',errors:'1'},
+  ];
+  const queue=[[],[],details,[]];
+  const qb=()=>{const rows=queue.shift();const q:any={getRawMany:async()=>rows};
+    for(const m of ['select','addSelect','where','groupBy','addGroupBy','orderBy','addOrderBy'])q[m]=()=>q;
+    return q;};
+  const repo:any={createQueryBuilder:qb,findOne:async()=>null,create:(x:any)=>x,save:async(x:any)=>x};
+  const svc=new ObservabilityService(repo,repo,{} as any,{} as any,{} as any,{} as any,{} as any);
+  const alerts=await svc.detectAlerts();
+  assert.deepEqual(alerts.map(a=>a.tenantId),[3,3]);
+  assert.match(alerts[0].title,/打印/);
+  assert.match(alerts[1].title,/门禁/);
+});
+
+test('助手失败仅按可信绑定归属，日志不含凭据、业务原文或私有字段',async()=>{
+  const logs:any[]=[];
+  const repo:any={create:(v:any)=>v,save:async(v:any)=>logs.push(v)};
+  const db:any={query:async(_sql:string,params:any[])=>{assert.ok(!params.includes('synthetic-secret'));return [{tenant_id:8}]}};
+  const svc=new ObservabilityService(repo,repo,{} as any,{} as any,db,{} as any,{} as any);
+  const fail=(status:number)=>svc.captureAgentFailure('/api/v1/receipt-print-agent/next',status,'Bearer synthetic-secret',undefined,undefined);
+  await fail(201); await fail(401); await fail(500);
+  assert.equal(logs.length,1);
+  assert.equal(logs[0].tenantId,8);
+  assert.ok(!JSON.stringify(logs).includes('synthetic-secret'));
+  const history = (id?: string) => svc.captureAgentFailure('/api/v1/access-card-agent/legacy-history/report',
+    201, 'Bearer synthetic-secret', id, 'retry');
+  await history();
+  assert.equal(logs.length, 1);
+  await history('synthetic-agent');
+  assert.equal(logs.length, 2);
+  assert.equal(logs[1].source, 'history-agent');
+  assert.ok(!JSON.stringify(logs).includes('synthetic-'));
+  db.query=async()=>[];
+  await fail(500);
+  assert.equal(logs.length,2);
+});

@@ -191,3 +191,16 @@ test('流程审批模板仅用于对应员工端，租户可显式清空', async
     else process.env.WX_STAFF_APPID = initial;
   }
 });
+
+test('业主验收缺少模板和授权分别提示，不引导业主进入员工端', async () => {
+  for (const orderReview of ['', 'owner-review']) {
+    const f = fixture(0);
+    f.service.settings.getSettingsByTenant = async () => ({ wxSubscribeTemplates: { orderReview } });
+    const result = await f.service.notifyUser({ tenantId: 1, receiverId: 2, eventKey: 'order_review',
+      title: '完工待验收', template: 'orderReview', templateFields: {} });
+    assert.equal(result.externalSent, false);
+    assert.match(result.reason, orderReview ? /业主小程序.*报修/ : /业主.*验收.*模板/);
+    assert.doesNotMatch(result.reason, /员工|新工单/);
+    assert.equal(f.sends(), 0);
+  }
+});
