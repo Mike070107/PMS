@@ -56,3 +56,19 @@
   .note-page button,.share-sheet button { min-height:44px; min-width:44px; }
   .note-page .title-input,.share-switch { min-height:44px; }
 }
+
+.note-page .title-input { margin:0 0 20rpx; height:96rpx; min-height:96rpx; font-size:35rpx; border-bottom:1px solid #ccdae8 }
+.note-input-actions,.note-prompts,.note-edit-actions { display:flex; align-items:stretch; gap:12rpx }
+.note-input-actions button,.note-prompts button,.note-edit-actions button { flex:1; margin:0; padding:12rpx 8rpx; min-width:0; width:auto; min-height:84rpx; font-size:29rpx; font-weight:500; color:#235384; background:#edf4fb; border-radius:14rpx }
+.note-input-actions button { min-height:96rpx; background:white; border:2rpx solid #aec4df; font-size:32rpx }
+.note-input-actions .voice-btn { background:#24568a; border-color:#24568a; color:white }
+.note-input-actions .voice-btn--on { background:#14715b; border-color:#14715b }
+.note-prompts { margin:18rpx 0; gap:8rpx }
+.note-prompts button { font-size:28rpx; padding:10rpx 4rpx }
+.note-edit-actions { padding:0 12rpx; border-bottom:1px solid #dae3ec }
+.note-edit-actions button { min-height:80rpx; background:transparent; color:#455f78 }
+.note-edit-actions button:first-child { flex:1.5 }
+.note-page .document-editor__body { min-height:340rpx; height:36vh; padding:22rpx }
+.note-page .note-invalid { border:2rpx solid #b43030 }
+.note-page .save-btn { flex:none; width:auto; min-width:200rpx; padding:0 26rpx }
+.note-page .save-status { min-width:0; flex:1; font-size:27rpx }

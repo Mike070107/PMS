@@ -277,3 +277,10 @@ page { background:#f0f4f8; color:#192f49; }
 .repair-nav__subtitle,.repair-nav__back,.repair-nav__title,.repair-nav .nav-help { color:#254f7d; }
 .repair-nav .nav-help { border-color:#7598bc; }
 .repair-media-action { margin-top:20rpx; }
+
+.intake-kind button.intake-select { width:100%; min-width:0; max-width:none; margin:0; white-space:normal; box-sizing:border-box }
+.intake-select>text { flex:none }
+
+.attachment-heading { display:flex; align-items:center; gap:16rpx; margin:32rpx 0 14rpx; font-size:32rpx; font-weight:600; color:#17314d }
+.attachment-heading text { color:#607289; font-size:28rpx; font-weight:400 }
+.field button.repair-media-action { margin:0; width:100%; min-height:96rpx; border:2rpx dashed #9eb4ca; color:#24568a; background:#f5f9fd }

@@ -172,8 +172,8 @@
     <textarea class="complete-textarea" maxlength="1000" placeholder="请填写现场问题" value="{{editContent}}" bindinput="onEditContent"/>
 
     <view class="urgency-choice urgency-choice--sheet">
-      <view class="urgency-choice__item {{!editUrgent ? 'urgency-choice__item--on' : ''}}" data-urgent="0" bindtap="onEditUrgent"><view class="urgency-choice__symbol">✓</view><view>普通</view></view>
-      <view class="urgency-choice__item urgency-choice__item--danger {{editUrgent ? 'urgency-choice__item--on' : ''}}" data-urgent="1" bindtap="onEditUrgent"><view class="urgency-choice__symbol">△</view><view>紧急</view></view>
+      <view aria-role="radio" aria-checked="{{!editUrgent}}" class="urgency-choice__item {{!editUrgent ? 'urgency-choice__item--on' : ''}}" data-urgent="0" bindtap="onEditUrgent"><view class="urgency-radio"></view><text>普通</text></view>
+          <view aria-role="radio" aria-checked="{{editUrgent}}" class="urgency-choice__item urgency-choice__item--danger {{editUrgent ? 'urgency-choice__item--on' : ''}}" data-urgent="1" bindtap="onEditUrgent"><view class="urgency-radio"></view><text>紧急</text></view>
     </view>
 
     <view class="label mt">联系人</view>

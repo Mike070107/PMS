@@ -44,3 +44,29 @@ test('table author sharing and independently permitted deletion remain available
 test('table in unsupported legacy html cannot silently disappear through a sharing update',async()=>{let writes=0;const{p}=page('experience-note',{detail:async()=>note({blocks:[{id:'legacy',type:'paragraph',html:tableHtml,text:'旧格式'}]}),update:async()=>{writes++;return note()}});await p.onLoad({id:'9'});await p.onOpenSharing();p.onVisibility(event({value:'published'}));p.onToggleCommunity(event({id:2}));await p.onSaveSharing();assert.equal(writes,0);assert.equal(p.data.blocks[0].html,tableHtml);assert.match(p.data.sharingError,/旧版表格.*暂不修改分享/);});
 test('table reader has horizontal scroll and explicit Web editing guidance, without a parallel table editor',()=>{const wxml=fs.readFileSync(root+'pages/experience-note/experience-note.wxml','utf8');assert.match(wxml,/reader-table-scroll/);assert.match(wxml,/含表格，请在Web编辑/);assert.match(wxml,/canEdit && !hasTable/);});
 test('templates contain flat library, one share panel and proper touch-safe styles',()=>{const list=fs.readFileSync(root+'pages/experience-notes/experience-notes.wxml','utf8'),detail=fs.readFileSync(root+'pages/experience-note/experience-note.wxml','utf8'),styles=fs.readFileSync(root+'pages/experience-note/experience-note.wxss','utf8');assert.doesNotMatch(list,/onToggleNotebook|notebooks\}\}/);assert.match(list,/经验本/);assert.match(list,/canCreate/);assert.match(detail,/sharingOpen/);assert.match(detail,/onUndo/);assert.match(detail,/onRedo/);assert.match(detail,/onSaveSharing/);assert.match(styles,/safe-area-inset-bottom/);});
+
+test('新经验可直接写正文，首句生成私有标题，手动标题始终优先',async()=>{
+  for(const custom of ['', '手工标题']){
+    let payload;
+    const {p}=page('experience-note',{create:async x=>{payload=x;return note({...x,id:42})}});
+    await p.onLoad({});
+    p.onDocumentInput({detail:{html:'<p>故障现象：厨房水龙头滴水。更换密封圈。</p>'}});
+    if(custom)p.onTitleInput(input(custom));
+    await p.onSave();
+    assert.equal(payload.title,custom||'厨房水龙头滴水');
+    assert.equal(payload.visibility,'private');
+    assert.equal(payload.allowEdit,false);
+  }
+});
+test('经验快捷条只插入允许的段落提示，录音时不能抢先保存',async()=>{
+  let calls=0;
+  const {p}=page('experience-note',{create:async()=>{calls++;return note()}});
+  await p.onLoad({});
+  const inserted=[];
+  p.editorContext={insertText:({text})=>inserted.push(text)};
+  p.onInsertPrompt(event({prompt:'处理方法'}));
+  p.onInsertPrompt(event({prompt:'未知'}));
+  assert.deepEqual(inserted,['处理方法：']);
+  p.onTitleInput(input('已有标题'));p.onDocumentInput({detail:{html:'<p>已处理</p>'}});
+  p.setData({recording:true});await p.onSave();assert.equal(calls,0);
+});

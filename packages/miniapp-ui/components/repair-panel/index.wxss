@@ -5,10 +5,24 @@
 .body{flex:1;height:0;min-height:0;overscroll-behavior:contain}
 button{margin:0;padding:0;display:flex;justify-content:center;align-items:center;box-sizing:border-box;border-radius:18rpx;background:white;color:#193655;font-size:34rpx;line-height:1.35;min-height:88rpx;font-weight:600}
 button::after{border:none}.close{width:88rpx;font-size:48rpx}
-.row,.option{font-size:34rpx;line-height:1.6;word-break:break-all;padding:24rpx 0;margin:0 32rpx;text-align:left}
-.row{border-bottom:1px solid #e0e7ef;white-space:pre-wrap}
-.option{width:calc(100% - 48rpx);margin:8rpx 24rpx;padding:20rpx 24rpx;justify-content:space-between;border:2rpx solid transparent}
-.chosen{background:#eef6ff;border-color:#9fbeda;color:#1b538b}.mark{font-size:30rpx;color:#066759;flex:none}.grow{flex:1;min-width:0}
-.label{color:#53697f;font-size:30rpx;font-weight:400}.end{height:32rpx}
-.actions{border-top:1px solid #dce4ed;padding-bottom:calc(24rpx + env(safe-area-inset-bottom))}
-.actions button{min-height:96rpx;font-size:36rpx}.back{border:2rpx solid #d1dfec;padding:0 32rpx}.primary{flex:1;background:#24568a;color:white}
+
+.panel .head,.panel .actions,.body { box-sizing:border-box; width:100%; min-width:0 }
+.panel .close { flex:none; width:88rpx; min-width:0; margin:0; padding:0; line-height:1 }
+.head>text { flex:1; min-width:0 }
+.row,.option { box-sizing:border-box; width:100%; margin:0; padding:22rpx 32rpx; text-align:left; font-size:34rpx; line-height:1.5; word-break:break-all; border-bottom:1px solid #d6e1ec }
+.row { white-space:pre-wrap; background:#f7f9fc }
+.option { display:flex; align-items:center; min-height:106rpx; gap:24rpx; background:white }
+.grow { flex:1; min-width:0 }
+.option-title { font-weight:600; color:#17314d }
+.label { margin-top:6rpx; font-size:29rpx; color:#526880; line-height:1.55; font-weight:400 }
+.row .label { margin:0 0 6rpx }
+.choice-dot { flex:none; display:flex; align-items:center; justify-content:center; box-sizing:border-box; width:40rpx; height:40rpx; border-radius:50%; border:3rpx solid #9aacbf }
+.choice-dot__center { width:20rpx; height:20rpx; border-radius:50%; background:#23558d }
+.chosen,.option--pressed { background:#edf5ff }
+.chosen .option-title { color:#184e8b }
+.chosen .choice-dot { border-color:#23558d }
+.end { height:40rpx }
+.panel .actions { padding:20rpx 28rpx calc(20rpx + env(safe-area-inset-bottom)); border-top:1px solid #dce4ed }
+.panel .actions button { min-width:0; width:auto; margin:0; min-height:96rpx; padding:12rpx 20rpx; font-size:34rpx; line-height:1.3 }
+.panel .back { flex:2; border:2rpx solid #c6d5e5 }
+.panel .primary { flex:3; background:#24568a; color:white }

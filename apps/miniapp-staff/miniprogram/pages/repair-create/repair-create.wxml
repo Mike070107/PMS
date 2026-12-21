@@ -84,12 +84,13 @@
       <view class="urgency-block">
         <view class="urgency-block__head"><view class="form-label">紧急程度</view><view wx:if="{{guide}}" class="urgency-block__tip">一般情况保持“普通”即可</view></view>
         <view class="urgency-choice">
-          <view class="urgency-choice__item {{!urgent ? 'urgency-choice__item--on' : ''}}" data-urgent="0" bindtap="onPickUrgency"><view class="urgency-choice__symbol">✓</view><view>普通</view></view>
-          <view class="urgency-choice__item urgency-choice__item--danger {{urgent ? 'urgency-choice__item--on' : ''}}" data-urgent="1" bindtap="onPickUrgency"><view class="urgency-choice__symbol">△</view><view>紧急</view></view>
+          <view aria-role="radio" aria-checked="{{!urgent}}" class="urgency-choice__item {{!urgent ? 'urgency-choice__item--on' : ''}}" data-urgent="0" bindtap="onPickUrgency"><view class="urgency-radio"></view><text>普通</text></view>
+          <view aria-role="radio" aria-checked="{{urgent}}" class="urgency-choice__item urgency-choice__item--danger {{urgent ? 'urgency-choice__item--on' : ''}}" data-urgent="1" bindtap="onPickUrgency"><view class="urgency-radio"></view><text>紧急</text></view>
         </view>
         <view wx:if="{{urgent && urgentReasonText}}" class="urgency-reason">AI 判断依据：{{urgentReasonText}}</view>
       </view>
 
+      <view class="attachment-heading">现场照片或视频<text>选填</text></view>
       <button class="repair-media-action" disabled="{{uploading || submitting}}" bindtap="onChooseMedia"><view class="repair-media-camera"></view><text>{{uploading ? '处理中…' : '＋ 照片 / 视频'}}</text></button>
       <media-gallery urls="{{attachments}}" posters="{{mediaPosters}}" editable="{{true}}" disabled="{{uploading || submitting}}" bind:remove="onRemoveMedia"/>
     </view>

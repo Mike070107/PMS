@@ -4,11 +4,19 @@ import { repairExperienceBlocksToDocumentHtml, repairExperienceDocumentPlainText
 import type { RepairExperienceBlock, RepairExperienceRenderBlock, RepairExperienceNoteView, SaveRepairExperienceNoteReq } from '@pms/shared-types';
 import { experienceScope, experienceTypes, experienceError, experienceCancelled, experienceHasTable, experienceTablePresentation, type ExperienceCommunity } from '../../utils/experience-library';
 
+const NOTE_PROMPTS = ['故障现象', '处理方法', '注意事项'];
+function suggestedTitle(html: string) {
+  const text = repairExperienceDocumentPlainText(html.replace(/<\/p>|<br\s*\/?>/gi, '。'));
+  const first = text.split(/[。！？\n]/).map(part => part.trim().replace(/^(故障现象|处理方法|注意事项)[：:]\s*/, '')).find(Boolean);
+  return Array.from(first || '').slice(0, 28).join('');
+}
+
 let speechManager: any = null;
 try { speechManager = requirePlugin('WechatSI').getRecordRecognitionManager(); } catch { speechManager = null; }
 
 Page({
   data: {
+    showFormat: false, prompts: NOTE_PROMPTS, autoTitle: '', titleError: '', bodyError: '',
     noteId: 0, title: '', blocks: [] as RepairExperienceBlock[], readerBlocks: [] as (RepairExperienceRenderBlock & { hasTable: boolean; tableMinWidth: string })[],
     documentHtml: '<p></p>', revision: 1, canEdit: false, canManage: false, canDelete: false, favorite: false,
     editing: false, saving: false, uploading: false, deleting: false, loading: false, loaded: false, error: '', dirty: false,
@@ -117,7 +125,7 @@ Page({
   onStartRecord() { if (this.data.canEdit && this.data.editing && !this.data.saving && !this.data.uploading) this.hold?.press(); },
   onStopRecord() { this.hold?.release(); },
   onHoldMove() {},
-  onTitleInput(e: WechatMiniprogram.Input) { this.setData({ title: e.detail.value }); this.changed(); },
+  onTitleInput(e: WechatMiniprogram.Input) { this.setData({ title: e.detail.value, titleError: '' }); this.changed(); },
   onEditorReady() {
     if (this.tableEditingBlocked()) return;
     wx.createSelectorQuery().in(this).select('#experienceEditor').context((result) => {
@@ -130,7 +138,17 @@ Page({
     if (this.tableEditingBlocked()) return;
     const html = String((e.detail as any).html || '');
     if (html === this.data.documentHtml) return;
-    this.setData({ documentHtml: html }); this.changed();
+    const autoTitle = this.data.noteId ? '' : suggestedTitle(html);
+    this.setData({ documentHtml: html, autoTitle, bodyError: '', ...(autoTitle ? {titleError: ''} : {}) }); this.changed();
+  },
+  onToggleFormat() { this.setData({ showFormat: !this.data.showFormat }); },
+  onInsertPrompt(e: WechatMiniprogram.BaseEvent) {
+    const prompt = String(e.currentTarget.dataset.prompt || '');
+    if (!NOTE_PROMPTS.includes(prompt) || !this.data.canEdit || !this.data.editing || this.data.saving ||
+        this.data.recording || this.data.pressing || this.data.uploading || this.tableEditingBlocked()) return;
+    if (!this.editorContext) return wx.showToast({ title: '编辑器准备中，请稍后再试', icon: 'none' });
+    const prefix = repairExperienceDocumentPlainText(this.data.documentHtml).trim() ? '\n' : '';
+    this.editorContext.insertText({ text: prefix + prompt + '：' });
   },
   onFormat(e: WechatMiniprogram.BaseEvent) { if (this.data.canEdit && !this.data.uploading) this.editorContext?.format(String(e.currentTarget.dataset.name), e.currentTarget.dataset.value || ''); },
   onUndo() { this.editorContext?.undo(); },
@@ -155,7 +173,7 @@ Page({
   },
   async onAddImage() {
     if (this.tableEditingBlocked()) return;
-    if (!this.data.canEdit || !this.data.editing || this.data.uploading || this.data.saving || this.data.sharingSaving) return;
+    if (!this.data.canEdit || !this.data.editing || this.data.uploading || this.data.saving || this.data.sharingSaving || this.data.recording || this.data.pressing) return;
     this.setData({ uploading: true, error: '' }); // 先锁，再打开原生选择器。
     let loading = false;
     try {
@@ -190,9 +208,16 @@ Page({
   async onSave() {
     if (this.tableEditingBlocked()) return;
     if (!this.data.canEdit || !this.data.editing || this.data.saving || this.data.uploading || this.data.sharingSaving || this.data.deleting || this.data.loading) return;
-    const title = this.data.title.trim(), html = this.data.documentHtml.trim();
-    if (!title) { this.setData({ error: '请填写文档标题' }); return; }
-    if (!repairExperienceDocumentPlainText(html) && !/<img\b/i.test(html)) { this.setData({ error: '请至少写一段内容' }); return; }
+    if (this.data.recording || this.data.pressing) return;
+    const html = this.data.documentHtml.trim();
+    const title = this.data.title.trim() || (!this.data.noteId ? suggestedTitle(html) : '');
+    const bodyError = !suggestedTitle(html) && !/<img\b/i.test(html) ? '请写下维修过程，或添加现场照片' : '';
+    const titleError = !title && (this.data.noteId || !bodyError) ? '请填写经验标题' : '';
+    this.setData({ titleError, bodyError });
+    if (titleError || bodyError) {
+      wx.pageScrollTo?.({selector: titleError ? '.title-input' : '.document-editor', duration: 200});
+      return;
+    }
     const version = this.editVersion;
     const payload: SaveRepairExperienceNoteReq = { title, blocks: [{ id: `doc-${this.data.noteId || Date.now()}`, type: 'document', html }], revision: this.data.revision };
     if (!this.data.noteId) { payload.visibility = 'private'; payload.allowEdit = false; payload.allowDelete = false; payload.communityIds = []; payload.repairTypes = []; }

@@ -4,17 +4,28 @@
   <block wx:if="{{loaded}}">
     <view class="note-head"><view class="note-head__meta"><text>{{scopeText}}</text><text wx:if="{{dirty}}"> · 未保存</text></view><view class="note-head__actions"><button wx:if="{{noteId}}" class="quiet-button" bindtap="onToggleFavorite">{{favorite ? '已收藏' : '收藏'}}</button><button wx:if="{{canManage && noteId}}" class="quiet-button share-entry" disabled="{{uploading || saving}}" bindtap="onOpenSharing">分享设置</button></view></view>
     <block wx:if="{{editing && !hasTable}}">
-      <input class="title-input" aria-label="文档标题" maxlength="160" placeholder="无标题文档" value="{{title}}" bindinput="onTitleInput"/>
-      <view class="document-editor">
-        <scroll-view class="document-toolbar" scroll-x enable-flex><view class="document-toolbar__inner">
+      <input class="title-input {{titleError ? 'note-invalid' : ''}}" aria-label="经验标题" aria-invalid="{{!!titleError}}" aria-describedby="note-title-error" maxlength="160" placeholder="{{noteId ? '经验标题' : (autoTitle || '标题可不填，默认用正文首句')}}" value="{{title}}" bindinput="onTitleInput"/>
+      <view wx:if="{{titleError}}" id="note-title-error" class="inline-error">{{titleError}}</view>
+      <view class="note-input-actions">
+        <button class="add-photo" disabled="{{uploading || saving || recording || pressing}}" bindtap="onAddImage">{{uploading ? '上传中…' : '拍照或选图'}}</button>
+      <button wx:if="{{hasSpeech}}" class="voice-btn {{recording || pressing ? 'voice-btn--on' : ''}}" disabled="{{saving || uploading}}" bindtouchstart="onStartRecord" bindtouchend="onStopRecord" bindtouchcancel="onStopRecord" catchtouchmove="onHoldMove">{{recording ? '松开结束' : (pressing ? '正在准备…' : '按住说话')}}</button>
+      </view>
+      <view class="note-prompts">
+        <button wx:for="{{prompts}}" wx:key="*this" data-prompt="{{item}}" bindtap="onInsertPrompt" disabled="{{saving || uploading || recording || pressing}}">＋{{item}}</button>
+      </view>
+      <view class="document-editor {{bodyError ? 'note-invalid' : ''}}">
+        <view class="note-edit-actions">
+          <button bindtap="onToggleFormat">{{showFormat ? '收起格式' : '文字格式'}}</button>
+          <button bindtap="onUndo">撤销</button><button bindtap="onRedo">重做</button>
+        </view>
+        <scroll-view wx:if="{{showFormat}}" class="document-toolbar" scroll-x enable-flex><view class="document-toolbar__inner">
           <button data-name="bold" bindtap="onFormat" aria-label="粗体"><text class="format-bold">B</text></button><button data-name="italic" bindtap="onFormat" aria-label="斜体"><text class="format-italic">I</text></button><button data-name="strike" bindtap="onFormat">删除线</button><button data-name="header" data-value="H2" bindtap="onFormat">标题</button>
           <button data-name="list" data-value="bullet" bindtap="onFormat">列表</button><button data-name="list" data-value="ordered" bindtap="onFormat">编号</button><button data-name="list" data-value="check" bindtap="onFormat">清单</button><button data-name="blockquote" bindtap="onFormat">引用</button><button bindtap="onInsertDivider">分隔线</button>
-          <button disabled="{{uploading || saving}}" bindtap="onAddImage">{{uploading ? '上传中…' : '图片'}}</button><button bindtap="onUndo">撤销</button><button bindtap="onRedo">重做</button>
         </view></scroll-view>
-        <editor id="experienceEditor" class="document-editor__body" placeholder="写下做法与注意事项…" show-img-size show-img-toolbar show-img-resize bindready="onEditorReady" bindinput="onDocumentInput"></editor>
+        <editor id="experienceEditor" aria-label="维修经验正文" aria-invalid="{{!!bodyError}}" aria-describedby="note-body-error" class="document-editor__body" placeholder="{{hasSpeech ? '写下故障和解决办法，或按住说话…' : '写下故障和解决办法…'}}" show-img-size show-img-toolbar show-img-resize bindready="onEditorReady" bindinput="onDocumentInput"></editor>
       </view>
-      <button wx:if="{{hasSpeech}}" class="voice-btn {{recording || pressing ? 'voice-btn--on' : ''}}" disabled="{{saving || uploading}}" bindtouchstart="onStartRecord" bindtouchend="onStopRecord" bindtouchcancel="onStopRecord" catchtouchmove="onHoldMove">{{recording ? '松开结束' : (pressing ? '正在准备…' : '按住说话')}}</button>
-      <view class="save-bar"><text class="save-status">{{uploading ? '图片上传中，请稍候' : (dirty ? '内容尚未保存' : (noteId ? '已保存 · 分享范围未变' : '新文档 · 仅我可见'))}}</text><button class="save-btn" loading="{{saving}}" disabled="{{saving || uploading || sharingSaving}}" bindtap="onSave">保存</button></view>
+      <view wx:if="{{bodyError}}" id="note-body-error" class="inline-error">{{bodyError}}</view>
+      <view class="save-bar"><text class="save-status">{{uploading ? '图片上传中，请稍候' : (dirty ? '内容尚未保存' : (noteId ? '已保存 · 分享范围未变' : '新文档 · 仅我可见'))}}</text><button class="save-btn" loading="{{saving}}" disabled="{{saving || uploading || sharingSaving || pressing || recording}}" bindtap="onSave">{{saving ? '保存中…' : '保存经验'}}</button></view>
     </block>
     <block wx:else>
       <view class="reader-title">{{title}}</view><view wx:if="{{authorText}}" class="reader-author">{{authorText}}</view>
