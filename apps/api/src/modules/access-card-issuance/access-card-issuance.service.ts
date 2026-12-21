@@ -1645,7 +1645,22 @@ export class AccessCardIssuanceService {
     }, 501);
   }
 
+  // 只共享相同可见范围内尚未结束的查询，不复用上一轮的设备写入能力。
+  private readinessQueries?: Map<string, ReturnType<AccessCardIssuanceService['loadReadiness']>>;
+
   async readiness(user: AuthUser, access?: ResolvedAccess) {
+    const tenantId = this.requireTenant(user);
+    const scope = scopeCommunityIds(access);
+    const key = JSON.stringify([tenantId, scope && [...scope].sort((a,b) => a-b)]);
+    const queries = this.readinessQueries ??= new Map();
+    const pending = queries.get(key);
+    if (pending) return pending;
+    const query = this.loadReadiness(user, access).finally(() => queries.delete(key));
+    queries.set(key, query);
+    return query;
+  }
+
+  private async loadReadiness(user: AuthUser, access?: ResolvedAccess) {
     const tenantId = this.requireTenant(user);
     const [agents, communities] = await Promise.all([
       this.agentRepo.find({ where: { tenantId }, order: { id: 'ASC' } }),

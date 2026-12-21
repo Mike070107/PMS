@@ -606,13 +606,19 @@ export class ObservabilityService {
   /** 每 5 分钟聚合一次，达到阈值且不在冷却期才生成告警。 */
   async detectAlerts(): Promise<DetectedAlert[]> {
     const since = new Date(Date.now() - 10 * 60 * 1000);
+    const midpoint = new Date(since.getTime() + 5 * 60_000);
     const metricGroups = await this.metricRepo.createQueryBuilder('m')
       .select('m.tenant_id', 'tenantId').addSelect('m.source', 'source')
       .addSelect('COUNT(*)', 'requests')
       .addSelect('COUNT(*) FILTER (WHERE m.status_code >= 500)', 'errors')
       .addSelect('COUNT(*) FILTER (WHERE m.duration_ms >= 2000)', 'slowRequests')
       .addSelect('COALESCE(ROUND(AVG(m.duration_ms)), 0)', 'avgDurationMs')
-      .where('m.tenant_id IS NOT NULL AND m.created_at >= :since', { since })
+      .addSelect('COUNT(*) FILTER (WHERE m.created_at >= :midpoint)', 'recentRequests')
+      .addSelect('COUNT(*) FILTER (WHERE m.created_at >= :midpoint AND m.duration_ms >= 2000)', 'recentSlow')
+      .addSelect(`EXTRACT(EPOCH FROM (MAX(m.created_at) FILTER (WHERE m.duration_ms >= 2000)
+        - MIN(m.created_at) FILTER (WHERE m.duration_ms >= 2000)))`, 'slowSpan')
+      .where('m.tenant_id IS NOT NULL AND m.created_at >= :since AND m.created_at < :until',
+        { since, midpoint, until: new Date(since.getTime() + 10 * 60_000) })
       .groupBy('m.tenant_id').addGroupBy('m.source').getRawMany();
     const clientGroups = await this.logRepo.createQueryBuilder('log')
       .select('log.tenant_id', 'tenantId').addSelect('log.source', 'source').addSelect('COUNT(*)', 'errors')
@@ -660,7 +666,17 @@ export class ObservabilityService {
           reason: detail?.reason ?? null,
         });
       }
-      if ((slow >= 5 || avg >= 2000) && requests >= 10) candidates.push({ tenantId, source: row.source, fingerprint: `slow:${tenantId}:${row.source}`, title: '访问响应明显变慢', message: `最近10分钟 ${row.source} 平均响应 ${avg}ms，慢请求 ${slow} 次` });
+      // 两个连续五分钟窗口都慢，且首末慢请求至少相隔三分钟，排除跨边界的短突发。
+      const recentRequests = Number(row.recentRequests || 0);
+      const recentSlow = Number(row.recentSlow || 0);
+      const sustained = (n: number, count: number) => n >= 5 && count >= 2 && count / n >= 0.1;
+      if (slow >= 5 && Number(row.slowSpan) >= 180 &&
+          sustained(requests - recentRequests, slow - recentSlow) && sustained(recentRequests, recentSlow)) {
+        candidates.push({
+          tenantId, source: row.source, fingerprint: `slow:${tenantId}:${row.source}`, title: '访问响应持续变慢',
+          message: `${row.source} 慢请求占比 ${(100 * slow / requests).toFixed(1)}%，近10分钟 ${slow}/${requests} 次，平均响应 ${avg}ms`,
+        });
+      }
     }
     for (const row of clientGroups) {
       const tenantId = Number(row.tenantId);

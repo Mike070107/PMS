@@ -195,3 +195,52 @@ test('管理处的单期临停任务按分期授权，创建与按编号回读�
   h.tasks[0].rows=[{database:'parking1',fields:{}}];
   await assert.rejects(h.service.getParkingFeeDetail(task.id,user,scope(102)),/分期与查询不一致/);
 });
+
+test('并行状态查询按租户和可见小区合并，完成或失败后重新读取', async () => {
+  const {service, agentFinds} = harness([]);
+  const limited = {scopeAll:false,communityIds:[1,2]} as any;
+  await Promise.all([service.readiness(user, fullAccess), service.readiness(user, fullAccess),
+    service.readiness(user,limited),service.readiness(user,{...limited,communityIds:[2,1]})]);
+  assert.equal(agentFinds.length, 2);
+  await service.readiness(user,fullAccess);
+  assert.equal(agentFinds.length,3);
+  const instance = service as any;
+  instance.communityRepo.find = async () => {throw Error('fixture')};
+  await assert.rejects(service.readiness(user), /fixture/);
+  instance.communityRepo.find = async () => [];
+  await service.readiness(user);
+  assert.equal(agentFinds.length,5);
+});
+
+test('德立云普通读取不联网，刷新合并、失败关闭写能力、超龄不复用在线结果', async () => {
+  const {DeliyunParkingService} = await import('./deliyun-parking.service');
+  const service: any = new DeliyunParkingService({get: () => '1234567890123456'} as any);
+  let calls = 0;
+  service.probeMiniapp = async () => {calls++; return service.result(true,true,'connected')};
+  assert.equal((await service.status()).connected,false);
+  assert.equal(calls,0);
+  await Promise.all([service.refreshStatus(),service.refreshStatus(),service.status(true)]);
+  assert.equal(calls,1);
+  assert.equal((await service.status()).connected,true);
+  service.cached.expiresAt = 0;
+  assert.equal((await service.status()).connected,false);
+  assert.equal(calls,1);
+  service.probeMiniapp = async () => { throw Error('sensitive') };
+  await service.refreshStatus();
+  const failed = await service.status();
+  assert.equal(failed.writeEnabled,false);
+  assert.doesNotMatch(failed.message,/sensitive/);
+  service.probeMiniapp = async () => service.result(true,true,'ok');
+  await service.refreshStatus();
+  assert.equal((await service.status()).connected,true);
+});
+
+test('后台探测和业务并发获取会话时只登录一次，失败后可重试', async () => {
+  const {DeliyunParkingService} = await import('./deliyun-parking.service');
+  const service: any = new DeliyunParkingService({get: () => ''} as any);
+  let calls = 0;
+  service.loginDefaultSession = async () => { if (++calls === 1) throw Error('test'); return {token:'test'}; };
+  await assert.rejects(service.ensureDefaultMiniappSession(), /test/);
+  await Promise.all([service.ensureDefaultMiniappSession(),service.ensureDefaultMiniappSession()]);
+  assert.equal(calls,2);
+});

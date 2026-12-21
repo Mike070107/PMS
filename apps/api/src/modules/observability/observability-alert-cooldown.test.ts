@@ -46,9 +46,13 @@ test('同一 alert fingerprint 6 小时内只建一次工单，恢复后再次�
     return [...by.values()];
   };
   const run = async (rows: any[]) => { metricRows = rows; logQueue.push([], [], recentAlertRows()); return service.detectAlerts(); };
-  const slow = [{ tenantId: '1', source: 'admin-web', requests: '20', errors: '0', slowRequests: '10', avgDurationMs: '2500' }];
+  const slow = [{ tenantId: '1', source: 'admin-web', requests: '20', errors: '0', slowRequests: '10', recentRequests: '10', recentSlow: '5', slowSpan: '410', avgDurationMs: '2500' }];
   const recovered = [{ tenantId: '1', source: 'admin-web', requests: '20', errors: '0', slowRequests: '0', avgDurationMs: '300' }];
 
+  const incident = { ...slow[0], requests: '336', slowRequests: '5', avgDurationMs: '72', recentRequests: '140', recentSlow: '3', slowSpan: '479.120642' };
+  assert.equal((await run([incident])).length, 0, '16:55 样本 5/336 不报警');
+  assert.equal((await run([{...slow[0],slowSpan:'15'}])).length,0,'短时跨窗口突发不告警');
+  assert.equal((await run([{...slow[0],recentSlow:'0'}])).length,0,'后半段已恢复不告警');
   assert.equal((await run(slow)).length, 1, '首次触发建1条');
   assert.equal(saved.filter((r) => r.action === 'system_alert').length, 1);
   assert.equal((await run(slow)).length, 0, '6小时内同 fingerprint 不重复建单');

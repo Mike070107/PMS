@@ -1,4 +1,5 @@
-import { BadRequestException, Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { Interval } from '@nestjs/schedule';
+import { BadRequestException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import axios from 'axios';
 import { createCipheriv, createHash, randomBytes } from 'node:crypto';
@@ -71,8 +72,47 @@ export class DeliyunParkingService {
 
   constructor(private readonly config: ConfigService) {}
 
+  private readonly logger = new Logger(DeliyunParkingService.name);
+  private refreshing?: Promise<DeliyunParkingStatus>;
+  private signingIn?: Promise<MiniappSession>;
+
+  onApplicationBootstrap() {
+    void this.refreshStatus();
+  }
+
+  @Interval(60_000)
+  async refreshStatus(): Promise<DeliyunParkingStatus> {
+    if (!this.refreshing) {
+      const started = Date.now();
+      this.refreshing = this.probeStatus()
+        .catch(() => this.result(true, false, '德立云状态探测失败，等待后台重试'))
+        .then(value => {
+          const elapsed = Date.now() - started;
+          const prior = this.cached?.value;
+          this.cached = { expiresAt: Date.now() + 150_000, value };
+          if (value.configured && (elapsed >= 2000 || prior?.connected !== value.connected)) {
+            this.logger.log(`德立云状态探测 耗时=${elapsed}ms 在线=${value.connected}`);
+          }
+          return value;
+        }).finally(() => { this.refreshing = undefined; });
+    }
+    return this.refreshing;
+  }
+
   async status(force = false): Promise<DeliyunParkingStatus> {
-    if (!force && this.cached && this.cached.expiresAt > Date.now()) return this.cached.value;
+    if (force) return this.refreshStatus();
+    if (this.cached && this.cached.expiresAt > Date.now()) return this.cached.value;
+    const configured = this.hasMiniappAccount() ||
+      !!(this.value('DELIYUN_ACCESS_KEY_ID') && this.value('DELIYUN_ACCESS_KEY_SECRET'));
+    return {
+      configured, connected: false, readEnabled: false, writeEnabled: false,
+      checkedAt: this.cached?.value.checkedAt ?? null,
+      message: !configured ? '尚未配置德立云专用账号' :
+        this.cached ? '德立云状态已过期，等待后台刷新' : '正在检查德立云连接',
+    };
+  }
+
+  private async probeStatus(): Promise<DeliyunParkingStatus> {
     let value: DeliyunParkingStatus;
     if (this.hasMiniappAccount()) {
       const missing = this.missingMiniappProtocolConfig();
@@ -82,7 +122,6 @@ export class DeliyunParkingService {
     } else {
       value = await this.legacyAccessKeyStatus();
     }
-    this.cached = { expiresAt: Date.now() + 30_000, value };
     return value;
   }
 
@@ -510,9 +549,13 @@ export class DeliyunParkingService {
   }
 
   private async probeMiniapp(): Promise<DeliyunParkingStatus> {
+    const start = Date.now();
+    let sessionMs = 0, countMs = 0;
     try {
       const session = await this.ensureMiniappSession();
+      sessionMs = Date.now() - start;
       const counts = await this.appPost<Record<string, unknown>>('/punit/findParkCount', { unitKey: session.park.unitKey }, session.token);
+      countMs = Date.now() - start - sessionMs;
       this.assertSuccess(counts, '德立云项目统计读取失败');
       const sample = await this.h5Get<Array<Record<string, unknown>>>('/pma/card/findParkCards', {
         unitKey: session.park.unitKey,
@@ -531,6 +574,9 @@ export class DeliyunParkingService {
     } catch (error) {
       this.invalidateSessionOnAuthFailure(error);
       return this.result(true, false, miniappErrorMessage(error));
+    } finally {
+      const elapsed = Date.now() - start;
+      if (elapsed >= 2000) this.logger.warn(`德立云慢探测 已完成会话=${sessionMs}ms 已完成统计=${countMs}ms 其余=${elapsed-sessionMs-countMs}ms`);
     }
   }
 
@@ -553,6 +599,13 @@ export class DeliyunParkingService {
 
   private async ensureDefaultMiniappSession(): Promise<MiniappSession> {
     if (this.session && this.session.expiresAt > Date.now()) return this.session;
+    if (!this.signingIn) {
+      this.signingIn = this.loginDefaultSession().finally(() => { this.signingIn = undefined; });
+    }
+    return this.signingIn;
+  }
+
+  private async loginDefaultSession(): Promise<MiniappSession> {
     const login = await this.appPost<Record<string, unknown>>('/user/login', {
       username: this.value('DELIYUN_MINIAPP_USERNAME'),
       password: this.value('DELIYUN_MINIAPP_PASSWORD'),
