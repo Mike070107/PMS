@@ -92,7 +92,7 @@ page { background:#f0f4f8; color:#192f49; }
 .intake-required { color:#aa3929; font-size:28rpx; }
 .intake-select { display:flex; align-items:center; justify-content:space-between; padding:20rpx 24rpx; margin:0; min-height:104rpx; border-radius:18rpx; background:#f5f8fc; border:2rpx solid #d8e3ef; font-size:32rpx; line-height:1.5; color:#24568a; gap:16rpx; }
 .intake-select::after { border:0; }
-.intake-name { flex:1; min-width:0; word-break:break-all; font-size:34rpx; font-weight:600; text-align:left; }
+.intake-name { flex:1; min-width:0; word-break:normal; overflow-wrap:anywhere; font-size:34rpx; font-weight:600; text-align:left; }
 .intake-selected { background:#e7f7f2; color:#086454; border-color:#b4e5d8; }
 .intake-num,.section-head__num { display:inline-flex; flex:none; align-items:center; justify-content:center; background:#edf3fb; color:#28588b; border-radius:14rpx; min-width:60rpx; height:58rpx; font-size:28rpx; font-weight:700; }
 .intake-tabs { display:flex; padding:8rpx; border-radius:22rpx; background:#e1eaf3; margin:0 0 24rpx; gap:8rpx; }
@@ -119,10 +119,33 @@ page { background:#f0f4f8; color:#192f49; }
 .intake-toggle::after { border:none; }
 .review-button,.submit-bar .btn--primary { background:#24568a; border-radius:20rpx; min-height:100rpx; font-size:36rpx; color:white; }
 .review-bar,.submit-bar { padding:20rpx 26rpx calc(24rpx + env(safe-area-inset-bottom)); background:white; box-shadow:0 -4rpx 18rpx rgba(29,65,102,.06); }
-.repair-nav { background:white; color:#193655; }
+.repair-nav { position:sticky; top:0; z-index:15; background:white; color:#193655; }
 .repair-nav__subtitle,.repair-nav__back,.repair-nav__title,.repair-nav .nav-help { color:#254f7d; }
 .repair-nav .nav-help { border-color:#7598bc; }
 .repair-media-action { margin-top:20rpx; }
+
+/* 报修表单的整行按钮需覆盖微信默认的定宽按钮。 */
+.repair-body { padding:20rpx 24rpx 200rpx; }
+.form-card { padding:24rpx; margin-bottom:18rpx; border-radius:22rpx; box-shadow:none; }
+.form-label,.intake-label { display:flex; align-items:center; gap:12rpx; color:#1c3651; font-size:32rpx; line-height:1.45; }
+.required,.intake-required { font-size:25rpx; font-weight:400; color:#ac3e2e; margin-left:0; }
+.field-icon { width:38rpx; height:38rpx; flex:none; }
+button.place-entry,button.intake-select { width:100% !important; max-width:none; box-sizing:border-box; margin:0 !important; display:flex; align-items:center; gap:12rpx; min-height:94rpx; padding:16rpx 20rpx; line-height:1.45; text-align:left; border-radius:16rpx; }
+.place-entry { border:2rpx solid #cddae6; background:#f7fafd; color:#17314d; font-size:32rpx; font-weight:400; }
+.place-entry::after { border:0; }
+.place-value { flex:1; min-width:0; overflow-wrap:anywhere; }
+.place-prompt { color:#526c85; }
+.field-arrow,.adjust-type { flex:none; white-space:nowrap; color:#285887; }
+.field-arrow { font-size:44rpx; line-height:1; }
+.adjust-type { font-size:29rpx; font-weight:500; }
+.problem-actions { display:flex; gap:16rpx; margin-top:14rpx; }
+.problem-actions button { margin:0 !important; padding:0 16rpx; flex:1; min-width:0; min-height:84rpx; display:flex; justify-content:center; align-items:center; border-radius:16rpx; font-size:30rpx; background:#eff5fb; border:none; gap:12rpx; }
+.problem-actions .speech-button__body { flex:none; }
+.problem-actions .speech-button__title { font-size:30rpx; }
+.problem-actions .speech-button--on { background:#b53d44; color:white; }
+.intake-kind,.urgency-block { margin:22rpx 0 0; padding:0; border:none; }
+.fault-input { height:152rpx; min-height:152rpx; }
+button.repair-media-action { margin-top:22rpx !important; color:#24568a; background:#f3f7fb; border:2rpx dashed #9db6cf; min-height:90rpx; font-size:31rpx; }
 
 .urgency-choice { display:flex; gap:18rpx; margin-top:14rpx }
 .urgency-choice__item { flex:1; display:flex; align-items:center; justify-content:center; box-sizing:border-box; gap:12rpx; min-height:92rpx; padding:12rpx 18rpx; border:2rpx solid #cbd8e5; border-radius:16rpx; color:#48627b; font-size:32rpx; line-height:1.35; background:#fff }

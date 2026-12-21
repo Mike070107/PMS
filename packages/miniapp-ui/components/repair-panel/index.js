@@ -8,6 +8,12 @@ Component({
     content: String,
     rows: Array,
   },
+  data: { hintGroups: [] },
+  observers: {
+    hints(values) {
+      this.setData({ hintGroups: (values || []).map(value => String(value || '').split('、').filter(Boolean)) });
+    },
+  },
   methods: {
     cancel() { this.triggerEvent('cancel'); },
     choose(e) { this.triggerEvent('choose', { value: e.currentTarget.dataset.index }); },
