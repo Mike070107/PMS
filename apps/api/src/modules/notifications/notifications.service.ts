@@ -647,7 +647,9 @@ export class NotificationsService {
       }
     }
     if (!templateId) {
-      await this.recordDeliveryFailure(input.notificationId, '未配置微信通知模板，仅站内通知');
+      await this.recordDeliveryFailure(input.notificationId, input.template === 'orderReview'
+        ? '未配置业主小程序待验收模板，仅站内通知'
+        : '未配置微信通知模板，仅站内通知');
       return;
     }
     const appType = TEMPLATE_APP[input.template];
@@ -668,6 +670,10 @@ export class NotificationsService {
     if (!grant || grant.remaining <= 0) {
       if (input.template === 'familyCarPending') {
         await this.recordDeliveryFailure(input.notificationId, '请在员工端审批中心的亲情车分类订阅待审核通知，仅站内通知');
+        return;
+      }
+      if (appType === 'owner') {
+        await this.recordDeliveryFailure(input.notificationId, '微信订阅未授权或额度用完，业主可在业主小程序下次提交报修时允许订阅。本次仅站内通知');
         return;
       }
       await this.recordDeliveryFailure(input.notificationId, '微信订阅未授权或额度用完，请在员工小程序「我的 → 新工单提醒」重新允许；仅站内通知');

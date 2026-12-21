@@ -45,6 +45,20 @@ test('所有 Controller 写接口均有明确中文业务动作及筛选模块�
   const routes = controllerWrites();
   const added=[['POST','/receipt-printers/register'],['POST','/receipt-printers/:id/reset'],['POST','/receipt-printers/:id/grants'],['POST','/receipt-printers/:id/jobs'],['POST','/receipt-print-agent/bind'],['POST','/receipt-print-agent/next'],['POST','/receipt-print-agent/report'],['POST','/fees/mis/collections/followups'],['POST','/fees/mis/collections/:id/prints'],['POST','/fees/mis/postings'],['POST','/fees/mis/postings/:id/retry'],['POST','/fees/mis/collections/:id/sms'],['POST','/fees/mis/sms/callback'],['POST','/observability/intro-view'],['PATCH','/feedback/:id']];
   added.push(
+    ["POST", "/access-card-issuance/plate-reviews/:id/billing-choice"],
+    ["POST", "/access-card-issuance/plate-reviews/:id/confirm"],
+    ["POST", "/access-card-issuance/plate-reviews/:id/recheck"],
+    ["POST", "/access-card-issuance/plate-reviews/:id/revise"],
+    ["POST", "/access-card-issuance/parking/pending-renewals/:id/continue"],
+    ["POST", "/access-card-issuance/parking/pending-garages/:id/continue"],
+    ["POST", "/access-card-issuance/batches/:batchId/items/:itemId/retry-legacy"],
+    ["POST", "/auth/employee-app-login"],
+    ["POST", "/auth/employee-app-wechat/ticket"],
+    ["POST", "/auth/employee-app-wechat/status"],
+    ["POST", "/patrol/groups"],
+    ["POST", "/patrol/plans"],
+    ["POST", "/patrol/mobile/tasks/:id/start"],
+    ["POST", "/patrol/mobile/tasks/:id/record"],
     ["POST", "/access-card-issuance/plate-reviews"],
     ["POST", "/access-card-issuance/plate-reviews/:id/decision"],
     ["POST", "/access-card-issuance/shops/:shopId/cards/:cardId"],

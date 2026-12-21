@@ -1,4 +1,4 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayUnique,
@@ -254,6 +254,8 @@ export class LegacyHistoryReportDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  // C# 旧版失败报告会序列化未赋值的 int 为 0，此时没有可更新的序号。
+  @Transform(({value,obj}) => value === 0 && ['retry','failed'].includes(obj.result) ? undefined : value)
   nextSequence?: number;
 
   @IsOptional()

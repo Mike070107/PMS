@@ -1,3 +1,4 @@
+import { bearerToken, hashAgentToken } from '../access-card-issuance/agent-auth';
 import { Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, LessThan, MoreThan, Repository } from 'typeorm';
@@ -102,6 +103,27 @@ export class ObservabilityService {
     } catch {
       /* 旁路失败不阻断主流程 */
     }
+  }
+
+  /** 仅在助手出错时按服务端绑定确认所属租户。普通轮询不额外查库。 */
+  async captureAgentFailure(url:string,status:number,authorization:string|undefined,agentId:string|undefined,reported:unknown) {
+    try {
+      const path=url.split('?')[0].replace(/\/$/, '');
+      const printing=/^\/api\/v1\/receipt-print-agent\/(next|report)$/.test(path);
+      const history=path==='/api/v1/access-card-agent/legacy-history/report';
+      const failedResult=status>=200 && status<300 && (history ? reported==='retry'||reported==='failed' : printing && path.endsWith('/report') && reported==='unknown');
+      if ((!printing&&!history)||(!failedResult && status!==400 && status<500)) return;
+      const token=bearerToken(authorization);
+      if(!token || (history&&!agentId))return;
+      const hash=hashAgentToken(token);
+      const rows=printing
+        ?await this.dataSource.query('SELECT tenant_id FROM receipt_printers WHERE token_hash=$1 LIMIT 2',[hash])
+        :await this.dataSource.query("SELECT tenant_id FROM access_card_agents WHERE enabled=true AND kind='legacy_sync' AND agent_key=$1 AND token_hash=$2 AND version<>'awaiting_pair' LIMIT 2",[agentId,hash]);
+      if(rows.length!==1 || !rows[0].tenant_id)return;
+      await this.saveLog({tenantId:rows[0].tenant_id,category:'error',level:'error',action:'agent_failure',
+        source:printing?'receipt-agent':'history-agent',success:false,requestMethod:'POST',requestPath:path,statusCode:status,
+        message:failedResult?(printing?'助手未确认出纸':'旧库历史查询失败'):('助手接口 HTTP '+status)});
+    } catch { /* 监控异常不阻断设备回报 */ }
   }
 
   async recordOperation(input: RequestCapture) {
@@ -627,10 +649,10 @@ export class ObservabilityService {
     const apiErrorDetails = await this.logRepo.createQueryBuilder('log')
       .select('log.tenant_id', 'tenantId').addSelect('log.source', 'source')
       .addSelect('log.request_path', 'requestPath').addSelect('log.status_code', 'statusCode')
-      .addSelect('log.message', 'reason').addSelect('COUNT(*)', 'errors')
-      .where("log.tenant_id IS NOT NULL AND log.category = 'error' AND log.action = 'api_error' AND log.created_at >= :since", { since })
+      .addSelect('log.message', 'reason').addSelect('COUNT(*)', 'errors').addSelect('log.action','action')
+      .where("log.tenant_id IS NOT NULL AND log.category = 'error' AND log.action IN ('api_error','agent_failure') AND log.created_at >= :since", { since })
       .groupBy('log.tenant_id').addGroupBy('log.source').addGroupBy('log.request_path')
-      .addGroupBy('log.status_code').addGroupBy('log.message')
+      .addGroupBy('log.status_code').addGroupBy('log.message').addGroupBy('log.action')
       .orderBy('COUNT(*)', 'DESC').addOrderBy('MAX(log.created_at)', 'DESC')
       .getRawMany();
     const apiErrorDetailBySource = new Map<string, any>();
@@ -640,6 +662,17 @@ export class ObservabilityService {
     }
 
     const candidates: Array<Omit<DetectedAlert, 'id'>> = [];
+    for (const detail of apiErrorDetails) {
+      if (detail.action!=='agent_failure'||Number(detail.errors)<3) continue;
+      const tenantId=Number(detail.tenantId);
+      const printing=detail.source==='receipt-agent';
+      const title=printing?'小票打印助手异常':'旧门禁历史回传异常';
+      const hint=printing?'核对打印助手、Windows 队列与实际出纸，避免重复打印':'核对旧库连接、历史记录格式和助手日志';
+      candidates.push({tenantId,source:detail.source,title,
+        fingerprint:`agent-failure:${tenantId}:${detail.source}:${detail.requestPath}:${detail.statusCode}`,
+        message:`最近10分钟，${title} ${detail.errors} 次。请${hint}。`,
+        requestPath:detail.requestPath,statusCode:Number(detail.statusCode),reason:detail.reason});
+    }
     for (const row of metricGroups) {
       const tenantId = Number(row.tenantId);
       const requests = Number(row.requests || 0);

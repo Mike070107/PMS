@@ -4553,7 +4553,8 @@ export class AccessCardIssuanceService {
       snapshot.lastError = dto.errorMessage || '.80 历史查询失败';
     }
     snapshot.leaseAgentKey = null;
-    snapshot.leaseExpiresAt = null;
+    // 复用领取查询的到期条件，避免故障房间立即重复抢占队列。
+    snapshot.leaseExpiresAt = dto.result === 'retry' ? new Date(Date.now() + 120_000) : null;
     snapshot.updatedBy = null;
     await this.legacySnapshotRepo.save(snapshot);
     return { ok: true, snapshotId: snapshot.id };

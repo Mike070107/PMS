@@ -39,6 +39,11 @@ export class ObservabilityInterceptor implements NestInterceptor {
         result,
       };
       void this.observability.captureRequest(capture);
+      if (req.method === 'POST' && /\/(receipt-print-agent|access-card-agent)\//.test(capture.path)) {
+        const agentId=req.headers['x-agent-id'];
+        void this.observability.captureAgentFailure(capture.path,statusCode,req.headers.authorization,
+          typeof agentId==='string'?agentId:undefined,req.body?.result ?? req.body?.state);
+      }
 
       const login = loginAttemptOf(req.originalUrl || req.url, result, statusCode, capture.errorMessage);
       if (login) {
