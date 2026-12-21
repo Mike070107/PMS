@@ -42,6 +42,8 @@ test('办理记录中文系统操作：真实React与ledger SQL，桌面/窄屏�
  CREATE TABLE local_integration_tasks(tenant_id int,issuance_item_id int,integration_key text,status text,completed_at timestamptz,operation text);
  CREATE TABLE access_card_issue_events(id int,tenant_id int,batch_id int,item_id int,step text,status text,message text,detail jsonb,created_at timestamptz);
  INSERT INTO access_card_issue_batches VALUES(502,1,'phase2',NULL,'[1]','2026-11-16T10:00Z',7,1,10,'合成路1号101','1/101',1,'completed');
+ INSERT INTO access_card_issue_batches VALUES(503,1,'phase2',NULL,'[1]','2026-11-16T10:05Z',7,1,10,'合成路1号101','1/101',1,'waiting_for_card');
+ INSERT INTO business_transactions VALUES(306,'SYNTHETIC-CARD-FREE',1,10,1,7,'access_card','paid',0,NULL,'mocked','2026-11-16T10:05Z','{"cardIssue":{"batchId":503,"quantity":1}}',1,NULL,NULL);
  INSERT INTO access_card_issue_items VALUES(11,1,502,1,'2026-11-16T10:01:12Z','2026-11-16T10:02:13Z','2026-11-16T11:03:15Z','[]','A1234567');
  INSERT INTO access_card_issue_events VALUES
  (1,1,502,NULL,'created','succeeded','建立任务','{}','2026-11-16T10:00Z'),
@@ -88,6 +90,13 @@ test('办理记录中文系统操作：真实React与ledger SQL，桌面/窄屏�
    await page.route('**/*',route=>{assert.equal(new URL(route.request().url()).hostname,'127.0.0.1','不得外联');return route.continue();});
    await page.goto(`http://127.0.0.1:${server.address().port}`);
    if(hold){await page.getByRole('status').waitFor();assert.match(await page.getByRole('status').textContent(),/正在读取/);hold=false;release();}
+   const freeCard=page.getByRole('row').filter({hasText:'SYNTHETIC-CARD-FREE'});
+   const freeText=await freeCard.innerText({timeout:5000});
+   assert.match(freeText,/零元发卡/);assert.match(freeText,/无需开票/);assert.match(freeText,/发卡进度见详情/);
+   assert.doesNotMatch(freeText,/未接自动同步|已登记收款|暂无关联发票/);
+   await freeCard.getByRole('button',{name:'详情'}).click();
+   assert.match(await page.getByRole('region',{name:'门禁发卡进度'}).innerText(),/任务 #503/);
+   await freeCard.getByRole('button',{name:'收起'}).click();
    const card=page.getByRole('row').filter({hasText:'独立发卡'});
    await card.getByRole('button',{name:'详情'}).click();
    const timeline=page.getByTestId('record-card-timeline');
