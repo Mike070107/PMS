@@ -9,6 +9,16 @@ test('worker claims once, preserves the payment fact after unknown COMMIT and on
  f.connector.inspect=async(command:any)=>{inspects++;assert.equal(command.receiptNo,'PMS:SYNTHETIC');return{state:'synced'}};
  await Promise.all([f.service.runOne(1),f.service.runOne(1)]);assert.equal(posts,1);assert.equal(f.stored[0].status,'paid');assert.equal(f.stored[0].externalSyncStatus,'mis_unknown');
  await f.service.runOne(1);assert.equal(inspects,1);assert.equal(posts,1);assert.equal(f.stored[0].externalSyncStatus,'synced');assert.equal(f.stored[0].status,'paid');
+ const entry={billId:'123',before:{收款人:null},after:{收款人:'合成收费员'}};
+ f.stored[0].externalSyncStatus='mis_queued';
+ f.connector.post=async()=>({state:'synced',alreadyPosted:false,fills:[entry]});
+ await f.service.runOne(1);
+ const saved=f.stored[0].snapshot.mis.fillHistory;
+ assert.deepEqual(saved[0].fills,[entry]);
+ assert.equal(saved[0].runId,f.stored[0].snapshot.mis.runId);
+ f.stored[0].externalSyncStatus='mis_unknown';
+ await f.service.runOne(1);
+ assert.deepEqual(f.stored[0].snapshot.mis.fillHistory,saved);
  f.stored[0].externalSyncStatus='mis_queued';f.connector.post=async()=>{f.stored[0].snapshot={...f.stored[0].snapshot,mis:{...f.stored[0].snapshot.mis,runId:'NEW-CLAIM'}};return{state:'synced'}};await f.service.runOne(1);assert.equal(f.stored[0].externalSyncStatus,'mis_running','stale completion must not overwrite a newer claim snapshot');assert.equal(f.stored[0].snapshot.mis.runId,'NEW-CLAIM');
  }finally{old===undefined?delete process.env.MIS_POSTING_MODE:process.env.MIS_POSTING_MODE=old}
 });

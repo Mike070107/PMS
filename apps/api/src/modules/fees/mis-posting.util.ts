@@ -77,10 +77,18 @@ export function planMisPosting(command: MisPostingCommand, rows: MisPostingRow[]
       paid++;
     } else if (r.merchantOrder || r.tradeOrder || r.locked || r.receiptNo) {
       throw new Error('账单已被其他支付渠道占用，不能覆盖');
+    } else if (Object.values(postingFields(r)).some(value => value !== null)) {
+      throw new Error('一通 MIS 已有收款字段，禁止覆盖，请核对原账单');
     }
   }
   if (paid && paid !== rows.length) throw new Error('仅部分账单已销账，需人工核对，不自动补写');
   return { action: paid ? 'already_posted' as const : 'post' as const, amountCents };
+}
+
+// 仅留存本次允许补填的业务字段，不复制整行住户资料。
+function postingFields(r: MisPostingRow) {
+  return { ZJ_SKRQ: r.paidAt, 收款方式ID: r.paymentMethodId, 收款方式: r.paymentMethod,
+    收款人ID: r.collectorId, 收款人: r.collectorName, 凭证号码: r.receiptNo };
 }
 
 /** Fixed SQL templates only. Neither SQL nor collector identity comes from an HTTP payload. */
@@ -98,7 +106,7 @@ export function buildMisPostingSql(command: MisPostingCommand) {
   const select = `SELECT CONVERT(varchar(30),w.ZJ_ID) AS id,CONVERT(varchar(30),w.ZH_ID) AS ownerId,l.管理处 AS officeCode,s.房屋性质 AS propertyType,w.ZJ_LX AS feeCode,w.ZJ_CNY AS period,CONVERT(varchar(50),w.ZJ_JE,2) AS amount,CONVERT(varchar(8),w.ZJ_SKRQ,112) AS paidAt,CONVERT(varchar(8),w.ZJ_TKRQ,112) AS refundedAt,w.凭证号码 AS receiptNo,w.收款方式ID AS paymentMethodId,w.收款人ID AS collectorId,w.收款方式 AS paymentMethod,w.收款人 AS collectorName,w.商户订单号 AS merchantOrder,w.交易订单号 AS tradeOrder,CAST(CASE WHEN w.锁定截止时间>GETDATE() THEN 1 ELSE 0 END AS bit) AS locked ${scope.replace('dbo.WYZJ w','dbo.WYZJ w WITH (UPDLOCK,HOLDLOCK)')} WHERE ${where} ORDER BY w.ZJ_ID;`;
   const guard = `SELECT g.GYD_DH AS officeCode,g.对应部门代号 AS department,CONVERT(varchar(8),MAX(c.封帐日期),112) AS closedDate,CAST(CASE WHEN EXISTS(SELECT 1 FROM dbo.[收款方式列表] m WHERE m.id=@methodId AND m.收款方式=@methodName) THEN 1 ELSE 0 END AS bit) AS methodMatches,CAST(CASE WHEN EXISTS(SELECT 1 FROM dbo.[员工档案] e WHERE e.工号=@collectorId AND e.姓名=@collectorName AND (e.离职日期 IS NULL OR e.离职日期>CONVERT(datetime,@paidDate,112))) THEN 1 ELSE 0 END AS bit) AS collectorMatches FROM dbo.[设置管理处] g WITH(HOLDLOCK) LEFT JOIN dbo.[封帐] c WITH(HOLDLOCK) ON g.对应部门代号=c.职能部门代号 OR LEFT(g.对应部门代号,LEN(c.职能部门代号)+1)=c.职能部门代号+N'-' WHERE g.GYD_DH IN (${offices}) AND ISNULL(g.取消,0)=0 AND (g.终止日期 IS NULL OR g.终止日期>CONVERT(datetime,@paidDate,112)) GROUP BY g.GYD_DH,g.对应部门代号;`;
   const unchanged = command.bills.map((_,i)=>`(w.ZJ_ID=@bill${i} AND w.ZJ_JE=CONVERT(money,@amount${i})/100)`).join(' OR ');
-  const update = `UPDATE w SET ZJ_SKRQ=CONVERT(datetime,@paidDate,112),收款方式ID=@methodId,收款方式=@methodName,收款人ID=@collectorId,收款人=@collectorName,凭证号码=@receiptNo,updatedate=GETDATE() ${scope} WHERE ${where} AND w.ZJ_SKRQ IS NULL AND w.ZJ_TKRQ IS NULL AND w.凭证号码 IS NULL AND w.商户订单号 IS NULL AND w.交易订单号 IS NULL AND (w.锁定截止时间 IS NULL OR w.锁定截止时间<=GETDATE()) AND (${unchanged});`;
+  const update = `UPDATE w SET ZJ_SKRQ=CONVERT(datetime,@paidDate,112),收款方式ID=@methodId,收款方式=@methodName,收款人ID=@collectorId,收款人=@collectorName,凭证号码=@receiptNo,updatedate=GETDATE() ${scope} WHERE ${where} AND w.ZJ_SKRQ IS NULL AND w.收款方式ID IS NULL AND w.收款方式 IS NULL AND w.收款人ID IS NULL AND w.收款人 IS NULL AND w.ZJ_TKRQ IS NULL AND w.凭证号码 IS NULL AND w.商户订单号 IS NULL AND w.交易订单号 IS NULL AND (w.锁定截止时间 IS NULL OR w.锁定截止时间<=GETDATE()) AND (${unchanged});`;
   return {select,guard,update,params};
 }
 
@@ -153,6 +161,7 @@ export async function executeMisPosting(command:MisPostingCommand,driver:MisPost
     const rows=(await tx.query(sql.select,sql.params)).recordset||[];
     let plan:ReturnType<typeof planMisPosting>;
     try {plan=planMisPosting(command,rows);}catch(e){refuse((e as Error).message);}
+    const fills: Array<{billId:string; before:ReturnType<typeof postingFields>; after:ReturnType<typeof postingFields>}> = [];
     if (plan!.action==='post') {
       const guards=(await tx.query(sql.guard,sql.params)).recordset||[];
       for (const office of new Set(rows.map(r=>r.officeCode))) {
@@ -168,10 +177,14 @@ export async function executeMisPosting(command:MisPostingCommand,driver:MisPost
       const after=(await tx.query(sql.select,sql.params)).recordset||[];
       try {if(planMisPosting(command,after).action!=='already_posted')refuse('MIS销账回读不一致，整笔回滚');}
       catch(e){refuse((e as Error).message);}
+      const originals = new Map<string,MisPostingRow>(rows.map(r => [r.id,r]));
+      for (const r of after) {
+        fills.push({billId:r.id,before:postingFields(originals.get(r.id)!),after:postingFields(r)});
+      }
     }
     attemptedCommit=true;
     await tx.commit();
-    return {state:'synced' as const,alreadyPosted:plan!.action==='already_posted',receiptNo:command.receiptNo,amountCents:plan!.amountCents,billIds:command.bills.map(b=>b.id)};
+    return {state:'synced' as const,alreadyPosted:plan!.action==='already_posted',receiptNo:command.receiptNo,amountCents:plan!.amountCents,billIds:command.bills.map(b=>b.id),fills};
   } catch(e) {
     let rolledBack=false;
     if(tx)try{await tx.rollback();rolledBack=true;}catch{/* A failed COMMIT is never safe to repeat blindly. */}

@@ -28,6 +28,16 @@ test('销账只生成固定参数化语句，锁内读回，限制授权管理�
  assert.ok(!q.update.includes('测试收费员'));
 });
 
+test('未付款也不能覆盖一通已填字段，空串和零值均不自动视为空白',()=>{
+ for(const existing of [{paymentMethodId:0},{paymentMethod:'现金'},{collectorId:'OP01'},{collectorName:''},{paidAt:''},{receiptNo:''}]) {
+   assert.throws(()=>posting.planMisPosting(command(),[{...row(),...existing}]),/覆盖/);
+ }
+ const {update}=posting.buildMisPostingSql(command());
+ for(const field of ['ZJ_SKRQ','收款方式ID','收款方式','收款人ID','收款人','凭证号码']) {
+   assert.ok(update.includes('w.'+field+' IS NULL'),field);
+ }
+});
+
 const settled = () => ({...row(),paidAt:'20261106',receiptNo:'PMS:TEST-1',paymentMethodId:1,paymentMethod:'现金',collectorId:'OP01',collectorName:'测试收费员'});
 
 test('同一凭证全字段回读一致才幂等；其他收款、部分销账和退款不补写',()=>{
@@ -73,7 +83,13 @@ test('默认关闭外部写入；开放后在同一SERIALIZABLE事务中核对�
  assert.deepEqual(events,[]);
  const r=await (posting as any).executeMisPosting(command(),driver,true);
  assert.equal(r.state,'synced');
- assert.deepEqual(events,['SERIALIZABLE','locked-read','guard','write','readback','commit']);
+ assert.equal(r.fills.length,1);
+ assert.equal(r.fills[0].billId,row().id);
+ assert.deepEqual(r.fills[0].before,{ZJ_SKRQ:null,收款方式ID:null,收款方式:null,收款人ID:null,收款人:null,凭证号码:null});
+ assert.deepEqual(r.fills[0].after,{ZJ_SKRQ:'20261106',收款方式ID:1,收款方式:'现金',收款人ID:'OP01',收款人:'测试收费员',凭证号码:'PMS:TEST-1'});
+ const replay=await posting.executeMisPosting(command(),driver,true);
+ assert.deepEqual(replay.fills,[]);
+ assert.deepEqual(events,['SERIALIZABLE','locked-read','guard','write','readback','commit','SERIALIZABLE','readback','commit']);
 });
 
 function transactionHarness(options:Record<string,any>={}) {

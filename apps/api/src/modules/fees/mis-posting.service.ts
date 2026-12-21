@@ -41,7 +41,14 @@ export class MisPostingService{
    result=inspect?await this.connector.inspect(mis.command):await this.connector.post(mis.command);
    if(result?.state==='synced')status='synced';else{status=inspect?'mis_manual':'mis_unknown';lastError=inspect?'原凭证未确认销账；收款事实已保留，请核查后在原单重试，勿再次收款':'源库未给出完整核验结果，请按原凭证核查';}
   }catch(e){status=inspect?'mis_unknown':(e as any)?.state==='unknown'?'mis_unknown':'mis_failed';lastError=status==='mis_unknown'?'MIS结果未知：系统只核查原凭证，不自动重复销账或收款':'MIS销账未完成：收款事实已保留，请核查原单后重试';}
-  await this.repo.update({id:row.id,tenantId:row.tenantId,externalSyncStatus:claimedStatus,snapshot:Equal(snapshot)},{externalSyncStatus:status,snapshot:{...snapshot,mis:{...snapshot.mis,lastError,result,finishedAt:new Date().toISOString(),...(!inspect?{writeFinishedAt:new Date().toISOString(),writeStatus:status}:{})}} as any});
+  // 只有本次提交并核实的补填才记入历史。原凭证回读不冒充新写入，也不抹除既有证据。
+  const finishedAt=new Date().toISOString();
+  const fillHistory=Array.isArray(mis.fillHistory)?[...mis.fillHistory]:[];
+  if(!inspect && status==='synced' && result?.alreadyPosted===false && result.fills?.length) {
+    fillHistory.push({runId:snapshot.mis.runId,receiptNo:mis.command.receiptNo,operatorId:row.createdBy,
+      startedAt:now,finishedAt,fills:result.fills});
+  }
+  await this.repo.update({id:row.id,tenantId:row.tenantId,externalSyncStatus:claimedStatus,snapshot:Equal(snapshot)},{externalSyncStatus:status,snapshot:{...snapshot,mis:{...snapshot.mis,lastError,result,fillHistory,finishedAt,...(!inspect?{writeFinishedAt:finishedAt,writeStatus:status}:{})}} as any});
  }
  async retry(id:number,user:AuthUser,access?:ResolvedAccess){
   await this.detail(id,user,access);if(process.env.MIS_POSTING_MODE!=='on')throw new ServiceUnavailableException('MIS正式写入未启用，不会重试销账');
