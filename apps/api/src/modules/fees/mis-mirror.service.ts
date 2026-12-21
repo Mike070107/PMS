@@ -813,8 +813,15 @@ export class MisMirrorService {
     return `${this.categorySql} = $${params.push(q.category)}`;
   }
 
+  // 单一旧 MIS 连接对应一套共享镜像，不能按所有启用租户重复写入和告警。
+  private async scheduledTenants(): Promise<Array<{ id: number }>> {
+    const tenantId = Number(process.env.MIS_FEES_TENANT_ID);
+    if (!Number.isSafeInteger(tenantId) || tenantId <= 0) return [];
+    return this.dataSource.query('SELECT id FROM tenants WHERE enabled=true AND id=$1', [tenantId]);
+  }
+
   async syncAll() {
-    const tenants: any[] = await this.dataSource.query(`SELECT id FROM tenants WHERE enabled=true ORDER BY id`).catch(() => []);
+    const tenants = await this.scheduledTenants();
     let rows = 0;
     const failures: Array<{ tenantId: number; consecutiveFailures: number; lastError: string; lastSuccessAt: string | null }> = [];
     for (const tenant of tenants) {
@@ -826,7 +833,7 @@ export class MisMirrorService {
   }
 
   async reconcileAll() {
-    const tenants: any[] = await this.dataSource.query(`SELECT id FROM tenants WHERE enabled=true ORDER BY id`).catch(() => []);
+    const tenants = await this.scheduledTenants();
     const results: any[] = [];
     for (const tenant of tenants) results.push(await this.reconcile(Number(tenant.id)));
     return results;

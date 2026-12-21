@@ -1,4 +1,4 @@
-﻿import 'reflect-metadata';
+import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
@@ -89,6 +89,32 @@ test('每日对账：金额一致但室/业主维度差 → 不报一致，提�
     assert.match(logs[0].message, /重灌/);
     assert.equal(Number(logs[0].detail.dimensionDiff.rooms), -2);
   } finally {
+    await pg.close();
+  }
+});
+
+test('定时增量和对账只运行在已配置且启用的 MIS 租户，不对其他租户重复统计', async () => {
+  const old = process.env.MIS_FEES_TENANT_ID;
+  const pg = new PGlite();
+  try {
+    await pg.exec('CREATE TABLE tenants(id int primary key, enabled boolean); INSERT INTO tenants VALUES(1,true),(2,true),(3,false)');
+    const db = { query: async (sql: string, params?: any[]) => (await pg.query(sql, params)).rows };
+    const service = new MisMirrorService(db as any, {} as any, {} as any);
+    const calls: string[] = [];
+    (service as any).syncTick = async (id: number) => { calls.push('sync-' + id); return { rows: 3 }; };
+    (service as any).reconcile = async (id: number) => { calls.push('check-' + id); return { tenantId: id }; };
+    process.env.MIS_FEES_TENANT_ID = '2';
+    assert.deepEqual(await service.syncAll(), { rows: 3, tenants: 1, failures: [] });
+    assert.deepEqual(await service.reconcileAll(), [{ tenantId: 2 }]);
+    for (const configured of ['3', '99', '', 'bad', '0', '1.2']) {
+      process.env.MIS_FEES_TENANT_ID = configured;
+      assert.equal((await service.syncAll()).tenants, 0);
+      assert.deepEqual(await service.reconcileAll(), []);
+    }
+    assert.deepEqual(calls, ['sync-2', 'check-2']);
+  } finally {
+    if (old === undefined) delete process.env.MIS_FEES_TENANT_ID;
+    else process.env.MIS_FEES_TENANT_ID = old;
     await pg.close();
   }
 });
