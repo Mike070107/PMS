@@ -15,6 +15,7 @@ import {
   ParkingPlateTag,
   ParkingSpace,
 } from '../../entities';
+import { FeesModule } from '../fees/fees.module';
 import { UploadModule } from '../upload/upload.module';
 import { VehicleIntakeController, VehicleIntakeFormController } from './vehicle-intake.controller';
 import { VehicleIntakeService } from './vehicle-intake.service';
@@ -28,6 +29,7 @@ import { BusinessLedgerService } from './business-ledger.service';
 @Module({
   imports: [
     AccessCardIssuanceModule,
+    FeesModule,
     UploadModule,
     TypeOrmModule.forFeature([
       ParkingSpace,

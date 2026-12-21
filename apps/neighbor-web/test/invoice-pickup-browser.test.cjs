@@ -9,14 +9,18 @@ test('收费确认后能独立展码，手机匿名领取相同原票', {timeout
   try {
     for (const print of [false,true]) {
       const page = await browser.newPage({viewport:print?{width:390,height:570}:{width:1440,height:900}});
-      let jobs=0, confirms=0;
+      let jobs=0, confirms=0, originalReads=0;
+      const sent=[];
       await page.route('**/*', route => {
         const url = new URL(route.request().url());
         if (url.href === 'http://127.0.0.1:18759/invoice') {
           jobs++;
+          sent.push(route.request().postDataBuffer());
+          if(jobs===2)return route.fulfill({status:200,json:{state:'spooled',device:'隔离队列',job:20,driverTest:true}});
           return route.fulfill({status:503,json:{message:'隔离打印机离线'}});
         }
         if (url.pathname.endsWith('/confirm')) confirms++;
+        if (url.pathname.endsWith('/original.pdf'))originalReads++;
         return url.origin === origin ? route.continue() : route.abort();
       });
       await page.goto(origin);
@@ -24,10 +28,15 @@ test('收费确认后能独立展码，手机匿名领取相同原票', {timeout
       await page.locator('input[inputmode="decimal"]:visible').fill('37.60');
       await page.getByRole('button',{name:/^确认实收/}).click();
       await page.getByRole('button',{name:'是，开发票'}).click();
-      await page.getByLabel('打印',{exact:true}).setChecked(print);
       await page.getByRole('button',{name:'确认开票'}).click();
       const originalLink=page.getByRole('link',{name:'查看原票 PDF'});
       await originalLink.waitFor({timeout:45000});
+      assert.equal(jobs,0);
+      if(print){
+        await page.getByRole('button',{name:'直接打印',exact:true}).click();
+        await page.getByText(/隔离打印机离线/).waitFor();
+        assert.equal(confirms,1);
+      }
       const original=await originalLink.evaluate(async el=>Array.from(new Uint8Array(await (await fetch(el.href)).arrayBuffer())));
       const offer=page.waitForResponse(r=>r.url().endsWith('/pickup')&&r.request().method()==='POST');
       await page.getByRole('button',{name:'展示下载二维码'}).click();
@@ -62,6 +71,13 @@ test('收费确认后能独立展码，手机匿名领取相同原票', {timeout
       assert.equal(confirms,1); assert.equal(jobs,print?1:0);
       await page.keyboard.press('Escape');
       assert.ok(await originalLink.isVisible());
+      if(print){
+        const reads=originalReads;
+        await page.getByRole('button',{name:'重试打印'}).click();
+        await page.getByText(/Windows 作业号 20/).waitFor();
+        assert.equal(jobs,2);assert.equal(confirms,1);assert.equal(originalReads,reads);
+        assert.deepEqual(sent[0],Buffer.from(original));assert.deepEqual(sent[1],sent[0]);
+      }
       await page.close();
     }
   } finally {await browser.close()}

@@ -72,7 +72,8 @@ async function main(){
       if(p==='/fees/mis/postings/readiness')return json(200,{enabled:true,methods:['cash'],reason:'隔离测试收费'});
       if(p==='/fees/mis/postings/lookup'){const posting=byKey.get(u.searchParams.get('key'));return json(200,{found:!!posting,posting})}
       if(/^\/fees\/mis\/postings\/\d+$/.test(p))return json(200,postings.get(Number(p.split('/').pop()))??{});
-      if(p==='/business/rules')return json(200,[{id:1,name:'测试卡费',unitPriceCents:3760,serviceType:'access_card',billingUnit:'card',enabled:true}]);
+      if(p==='/access-card-issuance/readiness')return json(200,{agents:[{id:'fixture',name:'隔离测试发卡电脑',kind:'issuer',status:'online',capabilities:{cardWrite:true}}]});
+      if(p==='/business/rules')return json(200,[3760,0].map((unitPriceCents,i)=>({id:i+1,name:'测试卡费',unitPriceCents,serviceType:'access_card',billingUnit:'card',enabled:true})));
       return json(200,[]);
     }catch(e){if(!res.headersSent)json(500,{message:'本机联调失败'});else res.end();console.error(e.message)}
   });

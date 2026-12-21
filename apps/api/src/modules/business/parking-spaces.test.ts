@@ -103,13 +103,14 @@ test('A01: controller 必须向两个 service 方法传递 user/access', async (
   const controller: any = new BusinessController({
     listParkingSpaces: (...args: any[]) => calls.push(args),
     updateParkingSpace: (...args: any[]) => calls.push(args),
-  } as any, {} as any);
+  } as any, {} as any, {} as any);
   controller.parkingSpaces('main', '1', user, scoped);
   controller.updateParkingSpace(1, { ownerName: '张三' }, user, scoped);
   assert.deepEqual(calls, [['main', '1', user, scoped], [1, { ownerName: '张三' }, user, scoped]]);
 });
 
 // 隔离 HTTP 应用：只有真实 controller/guard/service 与内存仓储，无 AppModule、dotenv 或数据库连接。
+import { BaiwangInvoiceService } from '../fees/baiwang-invoice.service';
 import { BusinessExecutionService } from './business-execution.service';
 async function httpHarness(httpAccess: any = scoped) {
   const h = harness();
@@ -118,6 +119,7 @@ async function httpHarness(httpAccess: any = scoped) {
     providers: [
       { provide: BusinessService, useValue: h.service },
       { provide: BusinessExecutionService, useValue: {} },
+      { provide: BaiwangInvoiceService, useValue: {} },
       { provide: AccessService, useValue: { hasAnyPermission: AccessService.prototype.hasAnyPermission.bind(Object.create(AccessService.prototype)) } },
       JwtAuthGuard,
       PermissionsGuard,

@@ -25,6 +25,7 @@ import {
   HouseholdParkingQueryDto,
   ReviewDecisionDto,
 } from './dto';
+import { BaiwangInvoiceService } from '../fees/baiwang-invoice.service';
 import { BusinessService } from './business.service';
 import { UpdateParkingSpaceDto } from './parking-space.dto';
 import { BusinessExecutionService } from './business-execution.service';
@@ -37,6 +38,7 @@ export class BusinessController {
   constructor(
     private readonly businessService: BusinessService,
     private readonly execution: BusinessExecutionService,
+    private readonly invoices: BaiwangInvoiceService,
   ) {}
 
   @Patch('parking-spaces/:id')
@@ -155,12 +157,16 @@ export class BusinessController {
 
   @Post('complete')
   @RequirePermission('business', 'edit')
-  complete(
+  async complete(
     @Body() dto: CompleteBusinessDto,
     @CurrentUser() user: AuthUser,
     @CurrentAccess() access: ResolvedAccess,
   ) {
-    return this.businessService.complete(dto, user, access);
+    const payment = await this.businessService.complete(dto, user, access);
+    if (payment.serviceType === 'access_card' && payment.status === 'paid' && payment.amountCents > 0) {
+      this.invoices.dispatchPreview(payment.id, user, access);
+    }
+    return payment;
   }
 
   @Get('transactions')

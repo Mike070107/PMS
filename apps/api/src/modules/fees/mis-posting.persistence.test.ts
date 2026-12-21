@@ -17,6 +17,32 @@ test('real TypeORM Repository.save transaction, durable idempotency, cross-key b
  await Promise.all([service.runOne(a.id),service.runOne(a.id)]);assert.equal(writes,1);const after=await repo.findOneByOrFail({id:a.id});assert.equal(after.status,'paid');assert.equal(after.externalSyncStatus,'synced');
  await repo.query("UPDATE business_transactions SET external_sync_status='mis_running',updated_at='2000-01-01' WHERE id=$1",[a.id]);await service.sweep();assert.equal(writes,1);assert.equal((await repo.findOneByOrFail({id:a.id})).externalSyncStatus,'mis_manual');
  await service.retry(a.id,user,access);assert.equal((await repo.findOneByOrFail({id:a.id})).externalSyncStatus,'mis_queued');assert.equal(writes,1);
+ // 已提交的原凭证经人工重试核实后，保留回查证据，不能仍显示前一次失败。
+ await repo.query("UPDATE business_transactions SET external_sync_status='mis_manual' WHERE id=$1",[a.id]);
+ connector.inspect=async()=>({state:'synced'});
+ await service.retry(a.id,user,access);
+ const recovered=await repo.findOneByOrFail({id:a.id});
+ assert.equal(recovered.externalSyncStatus,'synced');
+ assert.equal((recovered.snapshot.mis as any).result.state,'synced');
+ assert.equal((recovered.snapshot.mis as any).action,'inspect');
+ assert.equal(writes,1);
+ // 20 个持续断线的旧凭证不能挡住新收款。
+ await repo.query("UPDATE business_transactions SET external_sync_status='mis_unknown' WHERE id=$1",[a.id]);
+ await repo.query(`INSERT INTO business_transactions(tenant_id,txn_no,service_type,status,amount_cents,external_sync_status,snapshot)
+   SELECT 1,'queued-'||i,'mis_property','paid',12345,CASE WHEN i=20 THEN 'mis_queued' ELSE 'mis_unknown' END,snapshot
+   FROM business_transactions CROSS JOIN generate_series(1,20) i WHERE id=$1`,[a.id]);
+ connector.inspect=async()=>{throw Error('系统暂时断线')};
+ await service.sweep();await service.sweep();
+ assert.equal(writes,2);
+ // 核验期间被退款的原单，不得因回查结果再次进入销账队列。
+ await repo.query("UPDATE business_transactions SET external_sync_status='mis_manual' WHERE id=$1",[a.id]);
+ connector.inspect=async()=>{
+   await repo.query("UPDATE business_transactions SET status='refunded' WHERE id=$1",[a.id]);
+   return {state:'unpaid'};
+ };
+ await service.retry(a.id,user,access);
+ assert.equal((await repo.findOneByOrFail({id:a.id})).externalSyncStatus,'mis_manual');
+ await assert.rejects(service.retry(a.id,user,access),/非已收款/);
  assert.ok(queries.some(q=>q.includes('pg_advisory_xact_lock')));assert.ok(queries.some(q=>q.startsWith('INSERT INTO "business_transactions"')));assert.ok(queries.some(q=>q==='COMMIT'));
  }finally{for(const[i,key]of ['MIS_POSTING_MODE','MIS_POSTING_MAPPING'].entries())old[i]===undefined?delete process.env[key]:process.env[key]=old[i];await db.close()}
 });

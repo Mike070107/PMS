@@ -5,6 +5,12 @@
 .cashier-invoice::backdrop{background:#18323975}
 .cashier-invoice.ci-ask{width:min(400px,calc(100vw - 24px))}
 .ci-head,.cashier-invoice main,.cashier-invoice footer{padding:14px 20px}
+.cashier-invoice.ci-result{width:min(500px,calc(100vw - 24px));overflow-wrap:anywhere}
+.ci-result main>p{margin:0 0 10px}
+.ci-result main>a{display:inline-flex;align-items:center;min-height:36px}
+.ci-print-choice{display:grid;gap:4px;margin-top:12px;padding:12px;background:#f3f8f7;border-radius:8px}
+.ci-print-choice strong{font-size:17px;color:#146c66}
+.ci-print-choice span{font-size:14px;color:#425f5b}
 .ci-head{border-bottom:1px solid #dae6e3}
 .ci-head h2{margin:0;font-size:20px;color:var(--acc-t,#146c66)}
 .cashier-invoice main{min-height:0;overflow:auto;overscroll-behavior:contain}

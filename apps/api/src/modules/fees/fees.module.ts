@@ -36,6 +36,6 @@ import { MisCollectionBatch } from '../../entities/mis-collection-batch.entity';
   ],
   controllers: [InvoicePickupController, BaiwangAccountController, BaiwangInvoiceController, ParkingRequestController, ReceiptPrintersController, ReceiptPrintAgentController, ScreenSettingsController, FeesController, FeeTemplatesController, MisPostingController],
   providers: [BaiwangAccounts, BaiwangInvoiceService, BaiwangClient, ParkingRequestService, FeesService, FeeTemplatesService, MisFeesService, MisCollectionSmsService, MisPostingService, MisPostingConnector, MisMirrorService, CollectionTargetsService, ScreenSettingsService, { provide: 'MIS_POSTING_CONNECTOR', useExisting: MisPostingConnector }],
-  exports: [MisMirrorService],
+  exports: [MisMirrorService, BaiwangInvoiceService],
 })
 export class FeesModule {}

@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { BusinessController } from './business.controller';
 import { BusinessService } from './business.service';
 
 import { BusinessTransaction } from '../../entities';
@@ -32,6 +33,23 @@ test('收银正式入口将同一事务创建的发卡批次关联到办理记�
   assert.equal(row.targetType,'access_card_batch');
   assert.equal(row.targetId,77);
   assert.deepEqual(row.snapshot.cardIssue,{batchId:77,quantity:2,workstationId:'fixture',error:null});
+});
+
+test('门禁卡正额实收提交后独立准备预览，赠卡和收款失败不触发',async()=>{
+  const calls:number[]=[];
+  const {service}=fixture({create:async()=>({id:77})});
+  const controller=new BusinessController(service,{} as any,{
+    dispatchPreview:(id:number)=>calls.push(id)
+  } as any);
+  const paid=await controller.complete(dto as any,user,access);
+  assert.deepEqual(calls,[paid.id]);
+  service.complete=async()=>({...paid,amountCents:0});
+  await controller.complete(dto as any,user,access);
+  service.complete=async()=>({...paid,serviceType:'parking_monthly'});
+  await controller.complete(dto as any,user,access);
+  service.complete=async()=>{throw Error('模拟保存失败')};
+  await assert.rejects(controller.complete(dto as any,user,access),/模拟保存失败/);
+  assert.deepEqual(calls,[paid.id]);
 });
 
 test('路由未配置时收银返回建批次失败原因，未产生收费流水', async()=>{

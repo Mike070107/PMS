@@ -16,7 +16,12 @@ export class MisPostingService{
   try{
    // A dead worker may have committed MIS: only inspect its original receipt, never blindly replay.
    await this.repo.createQueryBuilder().update(BusinessTransaction).set({externalSyncStatus:'mis_unknown'}).where('service_type IN (:...kinds)',{kinds:['mis_property','mis_berth']}).andWhere('external_sync_status IN (:...states)',{states:['mis_running','mis_checking']}).andWhere('updated_at<:stale',{stale:new Date(Date.now()-5*60000)}).execute();
-   const due=await this.repo.createQueryBuilder('t').select('t.id','id').where('t.service_type IN (:...kinds)',{kinds:['mis_property','mis_berth']}).andWhere('t.external_sync_status IN (:...states)',{states:['mis_queued','mis_unknown']}).orderBy('t.id','ASC').limit(20).getRawMany<{id:number}>();
+   // 回查失败也会更新 updated_at，按最近尝试时间轮转，避免旧凭证一直占满队列。
+   const due=await this.repo.createQueryBuilder('t').select('t.id','id')
+     .where('t.service_type IN (:...kinds)',{kinds:['mis_property','mis_berth']})
+     .andWhere('t.status = :paid',{paid:'paid'})
+     .andWhere('t.external_sync_status IN (:...states)',{states:['mis_queued','mis_unknown']})
+     .orderBy('t.updated_at','ASC').addOrderBy('t.id','ASC').limit(20).getRawMany<{id:number}>();
    for(const row of due)await this.runOne(Number(row.id));
   }catch{new Logger(MisPostingService.name).error('MIS队列本轮处理未完成，持久办理单已保留；请核查服务状态');}finally{this.sweeping=false;}
  }
@@ -29,7 +34,7 @@ export class MisPostingService{
   const inspect=row.externalSyncStatus==='mis_unknown',claimedStatus=inspect?'mis_checking':'mis_running';
   const now=new Date().toISOString();
   const mis={...(row.snapshot.mis as any)},snapshot={...row.snapshot,mis:{...mis,runId:randomUUID(),attempts:Number(mis.attempts||0)+1,startedAt:now,finishedAt:null,action:inspect?'inspect':'post',...(!inspect?{writeStartedAt:now,writeFinishedAt:null,writeStatus:null}:{})}};
-  const where={id:row.id,tenantId:row.tenantId,serviceType:row.serviceType,externalSyncStatus:row.externalSyncStatus};
+  const where={id:row.id,tenantId:row.tenantId,status:BusinessTransactionStatus.PAID,serviceType:row.serviceType,externalSyncStatus:row.externalSyncStatus,snapshot:Equal(row.snapshot)};
   const claim=await this.repo.update(where,{externalSyncStatus:claimedStatus,snapshot:snapshot as any});if(!claim.affected)return;
   let status:string,lastError:string|null=null,result:any=null;
   try{
@@ -41,12 +46,18 @@ export class MisPostingService{
  async retry(id:number,user:AuthUser,access?:ResolvedAccess){
   await this.detail(id,user,access);if(process.env.MIS_POSTING_MODE!=='on')throw new ServiceUnavailableException('MIS正式写入未启用，不会重试销账');
   const row=await this.repo.findOneByOrFail({id,tenantId:user.tenantId!});
+  if(row.status!==BusinessTransactionStatus.PAID)throw new ConflictException('非已收款单，不能重试销账');
   if(row.externalSyncStatus==='mis_unknown'){await this.runOne(id);return this.detail(id,user,access);}
   if(!['mis_failed','mis_manual'].includes(row.externalSyncStatus))return this.detail(id,user,access);
+  const startedAt=new Date().toISOString();
   let checked:any;try{checked=await this.connector.inspect((row.snapshot.mis as any).command);}catch{throw new ConflictException('原凭证核验未完成，不能安全重试；收款事实仍保留');}
   if(!['synced','unpaid'].includes(checked?.state))throw new ConflictException('原凭证核验结果不明确，不能重试');
   const next=checked.state==='synced'?'synced':'mis_queued';
-  await this.repo.update({id,tenantId:user.tenantId!,externalSyncStatus:row.externalSyncStatus,snapshot:Equal(row.snapshot)},{externalSyncStatus:next,snapshot:{...row.snapshot,mis:{...(row.snapshot.mis as any),lastError:null,retryRequestedBy:user.id,retryRequestedAt:new Date().toISOString()}} as any,updatedBy:user.id});
+  const mis=row.snapshot.mis as Record<string,unknown>;
+  const verified={...mis,action:'inspect',result:checked,startedAt,finishedAt:new Date().toISOString(),
+    attempts:Number(mis.attempts||0)+1,lastError:null,retryRequestedBy:user.id,retryRequestedAt:startedAt};
+  await this.repo.update({id,tenantId:user.tenantId!,status:BusinessTransactionStatus.PAID,externalSyncStatus:row.externalSyncStatus,snapshot:Equal(row.snapshot)},
+    {externalSyncStatus:next,snapshot:{...row.snapshot,mis:verified},updatedBy:user.id});
   return this.detail(id,user,access);
  }
  async detail(id:number,user:AuthUser,access?:ResolvedAccess){

@@ -7,7 +7,14 @@ import {MisPostingService} from './mis-posting.service';import {CreateMisPosting
 export class MisPostingController{
  constructor(private readonly posting:MisPostingService,private readonly invoices:BaiwangInvoiceService){}
  @Post() @RequirePermission('fees','edit')
- async create(@Body() dto:CreateMisPostingDto,@CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess){const row=await this.posting.create(dto,user,access);if(row.externalSyncStatus==='mis_queued')this.posting.dispatchQueued(row.id);this.invoices.dispatchPreview(row.id,user,access);return this.posting.detail(row.id,user,access);}
+ async create(@Body() dto:CreateMisPostingDto,@CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess){
+  const row=await this.posting.create(dto,user,access);
+  if(row.status==='paid'){
+   if(row.externalSyncStatus==='mis_queued')this.posting.dispatchQueued(row.id);
+   if(row.amountCents>0)this.invoices.dispatchPreview(row.id,user,access);
+  }
+  return this.posting.detail(row.id,user,access);
+ }
  @Post(':id/retry') @RequirePermission('fees','edit')
  retry(@Param('id',ParseIntPipe) id:number|string,@CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess){return this.posting.retry(Number(id),user,access);}
  @Get('readiness') @RequirePermission('fees','view')
