@@ -229,3 +229,34 @@
   font-size: 30rpx;
   padding: 20rpx;
 }
+
+
+/* 报修登记：地址、故障、核对使用统一的操作层级。 */
+page { background:#f0f4f8; color:#192f49; }
+.intake-label { font-size:30rpx; font-weight:600; line-height:1.6; margin-bottom:12rpx; }
+.intake-kind { margin:28rpx 0; }
+.intake-required { color:#aa3929; font-size:28rpx; }
+.intake-select { display:flex; align-items:center; justify-content:space-between; padding:20rpx 24rpx; margin:0; min-height:104rpx; border-radius:18rpx; background:#f5f8fc; border:2rpx solid #d8e3ef; font-size:32rpx; line-height:1.5; color:#24568a; gap:16rpx; }
+.intake-select::after { border:0; }
+.intake-name { flex:1; min-width:0; word-break:break-all; font-size:34rpx; font-weight:600; text-align:left; }
+.intake-selected { background:#e7f7f2; color:#086454; border-color:#b4e5d8; }
+.intake-num,.section-head__num { display:inline-flex; flex:none; align-items:center; justify-content:center; background:#edf3fb; color:#28588b; border-radius:14rpx; min-width:60rpx; height:58rpx; font-size:28rpx; font-weight:700; }
+.intake-tabs { display:flex; padding:8rpx; border-radius:22rpx; background:#e1eaf3; margin:0 0 24rpx; gap:8rpx; }
+.intake-tabs button,.intake-tabs view { display:flex; flex:1; min-width:0; align-items:center; justify-content:center; min-height:88rpx; font-size:32rpx; margin:0; padding:0; border-radius:16rpx; color:#425b77; background:transparent; line-height:1.4; }
+.intake-tabs button::after { border:0; }
+.intake-tabs .active { background:white; color:#204e7f; font-weight:600; box-shadow:0 2rpx 8rpx rgba(24,50,78,.1); }
+.intake-invalid { outline:3rpx solid #be392a; outline-offset:5rpx; border-radius:16rpx; }
+.intake-selected-tag { background:#eff6ff; border-color:#759fc9; color:#1e558d; }
+.field-error { margin-top:12rpx; color:#b22f24; font-size:30rpx; line-height:1.55; }
+
+.container { padding:24rpx 22rpx calc(204rpx + env(safe-area-inset-bottom)); }
+.place,.card { background:white; border-radius:28rpx; padding:28rpx; margin:0 0 24rpx; box-shadow:none; }
+.place__label,.card__title { display:flex; align-items:center; gap:16rpx; color:#193655; font-size:36rpx; font-weight:600; }
+.place__text { background:#f5f8fc; padding:20rpx; border-radius:18rpx; color:#193655; font-size:34rpx; word-break:break-all; }
+.place__scope { min-height:88rpx; border-radius:16rpx; }
+.place__scope--on { color:#1b5187; background:#eff6ff; border-color:#83a9cf; }
+.guess,.guess__row { display:block; padding:0; background:white; }
+.guess__label { display:block; font-size:30rpx; margin:20rpx 0 12rpx; font-weight:600; }
+.submit-bar .btn { min-height:100rpx; border-radius:20rpx; background:#24568a; }
+.media { display:flex; gap:16rpx; flex-wrap:wrap; }
+.media .repair-media-action { flex:1; min-height:96rpx; min-width:180rpx; }

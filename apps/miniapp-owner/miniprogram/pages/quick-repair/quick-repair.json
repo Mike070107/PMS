@@ -1,5 +1,8 @@
 {
   "navigationBarTitleText": "AI随手拍报修",
   "enablePullDownRefresh": true,
-  "usingComponents": {"media-gallery": "@pms/miniapp-ui/components/media-gallery/index"}
+  "usingComponents": {
+    "media-gallery": "@pms/miniapp-ui/components/media-gallery/index",
+    "repair-panel": "@pms/miniapp-ui/components/repair-panel/index"
+  }
 }

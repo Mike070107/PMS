@@ -192,3 +192,11 @@
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238c8c8c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 6l6 6-6 6'/%3E%3C/svg%3E");
 }
 .list__empty { padding: 48rpx 0; text-align: center; font-size: 30rpx; color: var(--color-text-tertiary); }
+
+.picker,.picker--compact { min-height:104rpx; padding:20rpx 24rpx; font-size:34rpx; line-height:1.6; border:2rpx solid #d6e1ec; border-radius:20rpx; background:#f6f9fc; color:#1b3552; box-sizing:border-box; word-break:break-all; }
+.panel { border-radius:36rpx 36rpx 0 0; }
+.panel__head { border-bottom:1px solid #dce4ed; }
+.panel__title { color:#193655; font-weight:600; }
+.panel__back,.panel__close { min-height:88rpx; display:flex; align-items:center; color:#24568a; }
+.crumb { font-size:30rpx; line-height:1.55; color:#405d7d; word-break:break-all; }
+.search__input { border-radius:18rpx; min-height:92rpx; font-size:34rpx; }

@@ -6,7 +6,7 @@ import './image-preview.css';
 import '@/styles/work-order-media.css';
 
 /** Display only: preserve stored/signed attachment URLs, never submit or rewrite them. */
-export default function WorkOrderMedia({ urls }: { urls: string[] }) {
+export default function WorkOrderMedia({ urls, onPreview }: { urls: string[]; onPreview?: (url: string) => void }) {
   const [image, setImage] = useState<number | null>(null);
   const [video, setVideo] = useState<string | null>(null);
   const images = urls.filter((url) => !isVideoUrl(url)).map((fileUrl, i) => ({ fileUrl, fileName: `照片 ${i + 1}` }));
@@ -16,13 +16,13 @@ export default function WorkOrderMedia({ urls }: { urls: string[] }) {
     {urls.map((url, i) => {
       if (isVideoUrl(url)) {
         const n = ++videoIndex;
-        return <button type="button" className="wo-media-thumb wo-media-video" key={`${url}-${i}`} aria-label={`预览视频 ${n + 1}`} onClick={() => setVideo(url)}>
+        return <button type="button" className="wo-media-thumb wo-media-video" key={`${url}-${i}`} aria-label={`预览视频 ${n + 1}`} onClick={() => onPreview ? onPreview(url) : setVideo(url)}>
           <video className="wo-media-frame" src={url} muted playsInline preload="metadata" aria-hidden="true" tabIndex={-1} />
           <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 4v16l13-8z" /></svg>
         </button>;
       }
       const n = ++imageIndex;
-      return <button type="button" className="wo-media-thumb" key={`${url}-${i}`} aria-label={`预览照片 ${n + 1}`} onClick={() => setImage(n)}>
+      return <button type="button" className="wo-media-thumb" key={`${url}-${i}`} aria-label={`预览照片 ${n + 1}`} onClick={() => onPreview ? onPreview(url) : setImage(n)}>
         <img src={url} alt={`照片 ${n + 1}`} loading="lazy" onError={(e) => { e.currentTarget.style.visibility = 'hidden'; }} onLoad={(e) => { e.currentTarget.style.visibility = ''; }} />
       </button>;
     })}

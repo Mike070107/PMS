@@ -1,0 +1,25 @@
+<view wx:if="{{mode}}" class="overlay">
+  <view class="mask" catchtap="cancel" catchtouchmove="block"></view>
+  <view class="panel" aria-role="dialog" aria-label="{{mode === 'type' ? '选择报修类型' : '核对报修信息'}}">
+    <view class="head"><text>{{mode === 'type' ? '选择报修类型' : '核对报修信息'}}</text><button class="close" aria-label="关闭" bindtap="cancel">×</button></view>
+    <scroll-view class="body" scroll-y enhanced show-scrollbar="{{true}}">
+      <block wx:if="{{mode === 'type'}}">
+        <view wx:if="{{content}}" class="row"><view class="label">问题描述</view>{{content}}</view>
+        <button wx:for="{{labels}}" wx:key="index" class="option {{selected === index ? 'chosen' : ''}}" data-index="{{index}}" bindtap="choose">
+          <view class="grow"><view>{{item}}</view><view wx:if="{{hints[index]}}" class="label">{{hints[index]}}</view></view>
+          <text wx:if="{{selected === index}}" class="mark">已选</text>
+        </button>
+        <view wx:if="{{!labels.length}}" class="row">暂无可选类型，请返回后重试。</view>
+      </block>
+      <block wx:else>
+        <view wx:for="{{rows}}" wx:key="label" class="row"><view class="label">{{item.label}}</view>{{item.value}}</view>
+      </block>
+      <view class="end"></view>
+    </scroll-view>
+    <view class="actions">
+      <button class="back" bindtap="cancel">{{mode === 'type' ? '取消' : '返回修改'}}</button>
+      <button wx:if="{{mode === 'type'}}" class="primary" bindtap="restore">恢复自动识别</button>
+      <button wx:else class="primary" bindtap="confirm">确认提交</button>
+    </view>
+  </view>
+</view>

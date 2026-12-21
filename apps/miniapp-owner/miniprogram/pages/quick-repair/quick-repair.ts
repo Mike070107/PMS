@@ -46,6 +46,10 @@ const MAX_MEDIA = 3;
 
 Page({
   data: {
+    panelMode: '',
+    reviewRows: [] as {label: string; value: string}[],
+    typeHints: [] as string[],
+
     ready: false,
     placeText: '',
     /** 报修位置的三个范围，默认「我家里」，但可以改；口径见 utils/place-scope */
@@ -422,7 +426,9 @@ Page({
   },
 
   /** 关键词完整命中时规则更可靠；只有规则没认出或只是模糊片段命中时才让 AI 补判 */
+  manualType: false,
   applyAiType(content: string, res: ParsedRepairAddress) {
+    if (this.manualType) return;
     const aiType = res.ai?.repairType;
     if (!aiType) return;
     const local = classifyRepairType(content, this.types);
@@ -447,6 +453,7 @@ Page({
 
   /** 按描述自动判定报修类型；判不出就留空，由后台按「其它」处理 */
   guess(content: string) {
+    if (this.manualType) return;
     const hit = classifyRepairType(content, this.types);
     if (!hit) {
       this.guessType = '';
@@ -466,6 +473,7 @@ Page({
     const index = Number(e.detail.value);
     const type = this.types[index];
     if (!type) return;
+    this.manualType = true;
     this.guessType = type.repairType;
     this.setData({ typeIndex: index, guessLabel: type.label, guessReason: '已手动选择' });
   },
@@ -477,7 +485,30 @@ Page({
     this.setData({ canSubmit: !!this.place && (hasContent || hasMedia) });
   },
 
-  async onSubmit() {
+  openTypes() {
+    this.setData({
+      panelMode: 'type',
+      typeHints: this.types.map((t: PublicRepairType) => (t.configuredKeywords?.length ? t.configuredKeywords : t.keywords || []).slice(0, 4).join('、')),
+    });
+  },
+  pickFromPanel(e: WechatMiniprogram.CustomEvent<{value: number}>) {
+    if (!this.data.typeLabels[e.detail.value]) return;
+    this.onPickType({detail: {value: String(e.detail.value)}} as WechatMiniprogram.PickerChange);
+    this.closePanel();
+  },
+  restoreType() {
+    this.manualType = false;
+    this.guess(this.data.content);
+    this.closePanel();
+  },
+  closePanel() {
+    if (this.data.panelMode) this.setData({ panelMode: '' });
+  },
+  onReview() { return this.submitRepair(false); },
+  onSubmit() { return this.submitRepair(true); },
+
+  async submitRepair(confirmed: boolean) {
+    if (this.data.submitting || this.data.uploading) return;
     if (!this.place || this.data.submitting) return;
     const content = this.data.content.trim();
     const attachments = this.data.media.map((item) => item.url);
@@ -502,6 +533,21 @@ Page({
       spokenContact.name || (detected?.ai?.contactName || '').trim() || reporterRoomLabel;
     const detectedContactPhone =
       spokenContact.phone || (/^1\d{10}$/.test(detected?.ai?.phone || '') ? detected?.ai?.phone || '' : '');
+    const reviewRows = [
+      {label: '报修位置', value: (detected?.matched ? detected.addressText : this.data.placeText) || '未选择'},
+      {label: '问题描述', value: description || '业主随手拍报修，详见照片'},
+      {label: '报修类型', value: this.data.guessLabel || '提交时自动识别'},
+      {label: '紧急程度', value: this.data.urgent ? '紧急' : '普通'},
+      {label: '联系信息', value: [detectedContactName, detectedContactPhone].filter(Boolean).join(' · ') || '未填写'},
+      {label: '现场附件', value: String(attachments.length) + ' 个'},
+    ];
+    // 异步识别可能在核对期间返回。信息变化时更新面板，再由用户确认。
+    if (!confirmed || JSON.stringify(reviewRows) !== JSON.stringify(this.data.reviewRows)) {
+      this.setData({ panelMode: 'review', reviewRows });
+      if (confirmed) wx.showToast({ icon: 'none', title: '识别结果有更新，请重新核对' });
+      return;
+    }
+    this.closePanel();
     // 订阅授权框必须由这次点击同步唤起，放到提交请求之后微信就不认了（见 utils/unread.ts）
     askSubscribeAfterSubmit();
     this.setData({ submitting: true });

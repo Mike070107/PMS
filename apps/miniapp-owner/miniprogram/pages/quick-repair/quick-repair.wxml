@@ -29,8 +29,9 @@
   </view>
 
   <block wx:else>
+    <view class="intake-tabs"><view class="active">随手拍</view><button bindtap="onGoFullForm" disabled="{{uploading || submitting || recording || pressing}}">一键报修</button></view>
     <view class="place">
-      <view class="place__label">报修位置</view>
+      <view class="place__label"><text class="intake-num">01</text> 修哪里</view>
 
       <!-- 描述里识别到了地址：替换默认位置展示，点 × 恢复 -->
       <block wx:if="{{detected}}">
@@ -74,7 +75,7 @@
 
     <!-- 拍照 / 录像 -->
     <view class="card">
-      <view class="card__title">拍下来</view>
+      <view class="card__title"><text class="intake-num">02</text> 现场照片或视频</view>
       <view class="card__desc">拍张照片或一段短视频，师傅一眼就懂</view>
 
       <media-gallery urls="{{mediaUrls}}" posters="{{mediaPosters}}" editable="{{true}}" disabled="{{uploading || submitting}}" bind:remove="onRemoveMedia"/>
@@ -86,8 +87,8 @@
 
     <!-- 描述 -->
     <view class="card">
-      <view class="card__title">说一句</view>
-      <view class="card__desc">打字或按住说话都行，不说也能提交</view>
+      <view class="card__title"><text class="intake-num">03</text> 哪里坏了</view>
+      <view class="card__desc">照片、视频或问题描述至少提供一项</view>
 
       <textarea
         class="desc"
@@ -133,23 +134,22 @@
       </view>
 
       <!-- 自动判定出的类型，允许改 -->
-      <view wx:if="{{guessLabel}}" class="guess">
+      <view wx:if="{{typeLabels.length}}" class="guess">
         <view class="guess__row">
           <text class="guess__label">报修类型</text>
-          <picker mode="selector" range="{{typeLabels}}" value="{{typeIndex}}" bindchange="onPickType">
-            <view class="guess__value">{{guessLabel}} <text class="guess__change">改</text></view>
-          </picker>
+          <button class="intake-select intake-selected" bindtap="openTypes"><text class="intake-name">{{guessLabel || '选择类型'}}</text><text>调整 ›</text></button>
+
         </view>
         <view wx:if="{{guessReason}}" class="guess__reason">{{guessReason}}，提交后物业会再核对</view>
       </view>
     </view>
 
-    <button
+    <view class="submit-bar"><button
       class="btn btn--primary"
       loading="{{submitting}}"
       disabled="{{!canSubmit || submitting || uploading}}"
-      bindtap="onSubmit"
-    >提交报修</button>
+      bindtap="onReview"
+    >核对报修信息</button></view>
 
     <view wx:if="{{canPickAnyPlace}}" class="foot" bindtap="onGoFullForm">
       要报其它楼栋或房号？去一键报修选位置 ›
@@ -157,3 +157,7 @@
     <view wx:else class="foot" bindtap="onGoFullForm">要填详细信息？去一键报修 ›</view>
   </block>
 </view>
+
+<page-container show="{{!!panelMode}}" overlay="{{false}}" duration="{{0}}" custom-style="height:2px;background:transparent" bind:afterleave="closePanel"></page-container>
+
+<repair-panel mode="{{panelMode}}" rows="{{reviewRows}}" labels="{{typeLabels}}" hints="{{typeHints}}" selected="{{typeIndex}}" content="{{content}}" bind:choose="pickFromPanel" bind:restore="restoreType" bind:cancel="closePanel" bind:confirm="onSubmit"/>

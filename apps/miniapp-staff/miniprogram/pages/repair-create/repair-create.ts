@@ -87,6 +87,11 @@ Page({
   onShow() { this.syncGuide(); },
   ...guideHandlers(),
   data: {
+    panelMode: '',
+    showSuggestions: false,
+    reviewRows: [] as {label: string; value: string}[],
+    typeHints: [] as string[],
+
     /** 指导层：说明文字默认收起，点右上角「?」展开，见 utils/guide.ts */
     guide: false,
     /** 自定义导航按胶囊位置排（右侧留白 / 顶边 / 高度），见 utils/custom-nav.ts */
@@ -236,6 +241,9 @@ Page({
   },
 
   // 退无可退时回 tab 页 + 左边缘右滑返回，见 utils/navigation.ts
+  focusSpeech() {
+    wx.pageScrollTo({ selector: '#intake-content', duration: 160, offsetTop: -72 });
+  },
   onBack() {
     this.onEdgeBack();
   },
@@ -249,11 +257,12 @@ Page({
 
   /** 系统级返回被 page-container 拦下：选择器开着就按层退（同 onEdgeBack），再把拦截器挂回去 */
   onOverlayLeave() {
-    if (this.data.pickerOpen) this.onEdgeBack();
+    if (this.data.pickerOpen || this.data.panelMode) this.onEdgeBack();
     this.setData({ overlayPulse: true }, () => this.setData({ overlayPulse: false }));
   },
 
   onEdgeBack() {
+    if (this.data.panelMode) return this.closePanel();
     const picker = this.selectComponent('#placePicker') as
       | (WechatMiniprogram.Component.TrivialInstance & { data: { open?: boolean; level?: string } })
       | null;
@@ -735,7 +744,33 @@ Page({
    * 原型里的“下一步：确认信息”不是直接提交：先做完整校验，再把关键内容
    * 用大字号确认框摆给用户，避免年纪大的办公室人员误点后无法返回修改。
    */
-  onReview() {
+  toggleSuggestions() { this.setData({ showSuggestions: !this.data.showSuggestions }); },
+  openTypes() {
+    this.setData({
+      panelMode: 'type',
+      typeHints: this.types.map((t: PublicRepairType) => (t.configuredKeywords?.length ? t.configuredKeywords : t.keywords || []).slice(0, 4).join('、')),
+    });
+  },
+  pickFromPanel(e: WechatMiniprogram.CustomEvent<{value: number}>) {
+    if (!this.data.typeLabels[e.detail.value]) return;
+    this.onPickType({detail: {value: String(e.detail.value)}} as WechatMiniprogram.PickerChange);
+    this.closePanel();
+  },
+  restoreType() {
+    this.typePickedByUser = false;
+    this.predictedType = '';
+    this.setData({typeIndex: -1, autoTypeHint: ''});
+    this.autoFillFromText(this.data.content);
+    this.closePanel();
+  },
+  closePanel() {
+    if (this.data.panelMode) this.setData({ panelMode: '' });
+  },
+  onReview() { return this.submitRepair(false); },
+  onSubmit() { return this.submitRepair(true); },
+
+  async submitRepair(confirmed: boolean) {
+    if (this.data.submitting || this.data.uploading) return;
     const { communityId, typeIndex, content, contactPhone, detected } = this.data;
     const errors = {
       place: communityId || detected?.matched ? '' : '请先选择报修位置',
@@ -745,37 +780,11 @@ Page({
     };
     this.setData({ errors });
     if (errors.place || errors.type || errors.content || errors.phone) {
-      wx.showToast({ icon: 'none', title: errors.place || errors.content || errors.type || errors.phone });
+      this.closePanel();
+      const first = errors.place ? 'place' : errors.content ? 'content' : errors.type ? 'type' : 'phone';
+      wx.pageScrollTo({ selector: '#intake-' + first, duration: 180, offsetTop: -90 });
       return;
     }
-
-    const addressText = detected?.matched
-      ? composeDetectedAddress(detected, this.data.spotText)
-      : [this.data.placeText, this.data.spotText.trim()].filter(Boolean).join(' ');
-    const typeLabel = this.data.typeOptions[typeIndex]?.label || '未识别';
-    const contact = [this.data.contactName.trim(), contactPhone].filter(Boolean).join('，') || '未填写';
-    wx.showModal({
-      title: '确认报修信息',
-      content: `位置：${addressText}\n类型：${typeLabel}\n故障：${content.trim()}\n联系：${contact}\n紧急程度：${this.data.urgent ? '紧急' : '普通'}`,
-      confirmText: '确认提交',
-      cancelText: '返回修改',
-      success: (res) => {
-        if (res.confirm) this.onSubmit();
-      },
-    });
-  },
-
-  async onSubmit() {
-    if (this.data.uploading || this.data.submitting) return;
-    const { communityId, typeIndex, content, contactPhone, detected } = this.data;
-    const errors = {
-      place: communityId || detected?.matched ? '' : '请先选择报修位置',
-      type: typeIndex < 0 ? '请选择报修类型' : '',
-      content: content.trim().length >= 2 ? '' : '请至少填写 2 个字描述问题',
-      phone: contactPhone && !PHONE_RE.test(contactPhone) ? '请填写正确的手机号' : '',
-    };
-    this.setData({ errors });
-    if (errors.place || errors.type || errors.content || errors.phone) return;
 
     // 描述里识别到了地址就按识别结果提交（id 和文案一起换）；否则用地址簿选的
     const ids = detected?.matched
@@ -785,6 +794,21 @@ Page({
       ? composeDetectedAddress(detected, this.data.spotText)
       : [this.data.placeText, this.data.spotText.trim()].filter(Boolean).join(' ');
 
+    const reviewRows = [
+      {label: '报修位置', value: addressText},
+      {label: '问题描述', value: stripAddress(content, detected?.matched ? detected.matchedRaw || detected.matchedText : undefined)},
+      {label: '报修类型', value: this.data.typeOptions[typeIndex].label},
+      {label: '紧急程度', value: this.data.urgent ? '紧急' : '普通'},
+      {label: '联系信息', value: [this.data.contactName, contactPhone].filter(Boolean).join(' · ') || '未填写'},
+      {label: '现场附件', value: String(this.data.attachments.length) + ' 个'},
+    ];
+    // 异步识别可能在核对期间返回。信息变化时更新面板，再由用户确认。
+    if (!confirmed || JSON.stringify(reviewRows) !== JSON.stringify(this.data.reviewRows)) {
+      this.setData({ panelMode: 'review', reviewRows });
+      if (confirmed) wx.showToast({ icon: 'none', title: '识别结果有更新，请重新核对' });
+      return;
+    }
+    this.closePanel();
     this.setData({ submitting: true });
     try {
       const resp = await repairs.create({
