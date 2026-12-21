@@ -128,6 +128,7 @@ test('所有 Controller 写接口均有明确中文业务动作及筛选模块�
     ["DELETE", "/repair-experiences/:id"],
     ["PATCH", "/work-orders/:id/material-draft"],
     ["PUT", "/work-orders/:id/material-draft"],
+    ["POST", "/work-orders/:id/material-draft/:draftId/issue/:version"],
     ["PATCH", "/settings/dispatch-recipients"],
     ["PATCH", "/settings/notice-template"],
     ["PATCH", "/settings/collection-followup"],

@@ -1,3 +1,4 @@
+import { Cron } from '@nestjs/schedule';
 import { bearerToken, hashAgentToken } from '../access-card-issuance/agent-auth';
 import { Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
@@ -66,9 +67,62 @@ export class ObservabilityService {
     @Optional() @InjectRepository(LoginAttempt) private readonly loginAttemptRepo?: Repository<LoginAttempt>,
   ) {}
 
+  private readonly idleMetrics = new Map<string, {
+    minute: number; source: string; path: string; status: number; count: number; totalMs: number; maxMs: number;
+  }>();
+
+  private recordIdlePoll(input: RequestCapture) {
+    if (input.tenantId != null || input.actorUserId != null || input.method !== 'POST' ||
+        ![200, 201].includes(input.statusCode) || !(input.durationMs >= 0 && input.durationMs < 2000)) return false;
+    const path = input.path.split('?')[0];
+    const result = input.result as {ok?: boolean; task?: unknown} | null;
+    if (path === '/api/v1/access-card-agent/heartbeat') {
+      if (result?.ok !== true) return false;
+    } else if (result?.task !== null || !/^\/api\/v1\/access-card-agent\/(?:(?:legacy-history|legacy-card-check|access-permissions|history-authorizations|parking\/(?:operations|owners\/updates|queries))\/)?claim$/.test(path)) {
+      return false;
+    }
+    const minute = Math.floor(Date.now() / 60000);
+    const source = clip(input.source, 30);
+    const key = [minute, source, path, input.statusCode].join('|');
+    const row = this.idleMetrics.get(key);
+    if (!row && this.idleMetrics.size >= 128) return false;
+    const metric = row ?? {minute, source, path, status:input.statusCode, count:0, totalMs:0, maxMs:0};
+    metric.count++;
+    metric.totalMs += input.durationMs;
+    metric.maxMs = Math.max(metric.maxMs, input.durationMs);
+    this.idleMetrics.set(key, metric);
+    return true;
+  }
+
+  @Cron('2 * * * * *')
+  async flushCompletedMinutes() {
+    await this.flushIdleMetrics(Math.floor(Date.now() / 60000));
+  }
+
+  private async flushIdleMetrics(before: number) {
+    const ready = [...this.idleMetrics].filter(([, row]) => row.minute < before);
+    for (const [key] of ready) this.idleMetrics.delete(key);
+    await Promise.all(ready.map(async ([key, row]) => {
+      const {minute, count, totalMs, maxMs} = row;
+      try {
+        await this.saveLog({category:'usage', level:'info', source:row.source, action:'agent_idle_minute',
+          requestMethod:'POST', requestPath:row.path, statusCode:row.status, success:true,
+          message:'助手正常心跳或空轮询', detail:{minuteStart:new Date(minute * 60000).toISOString(), count, totalMs, maxMs}});
+      } catch {
+        // 监控不可用时只保留有限窗口，避免阻塞助手或无限积压。
+        if (this.idleMetrics.size < 128 && minute >= before - 5) this.idleMetrics.set(key, row);
+      }
+    }));
+  }
+
+  async onModuleDestroy() {
+    await this.flushIdleMetrics(Infinity);
+  }
+
   /** 指标和审计是旁路：任何写入失败都不能影响业务请求。 */
   async captureRequest(input: RequestCapture) {
     try {
+      if (this.recordIdlePoll(input)) return;
       await this.metricRepo.save(this.metricRepo.create({
         tenantId: input.tenantId,
         source: clip(input.source, 30),
@@ -768,7 +822,8 @@ export class ObservabilityService {
     const logBefore = new Date(Date.now() - 180 * 24 * 3600 * 1000);
     const [metrics, logs] = await Promise.all([
       this.metricRepo.delete({ createdAt: LessThan(metricBefore) }),
-      this.logRepo.delete({ createdAt: LessThan(logBefore) }),
+      this.logRepo.delete([{ createdAt: LessThan(logBefore) },
+        { action: 'agent_idle_minute', createdAt: LessThan(metricBefore) }]),
     ]);
     return { metrics: metrics.affected || 0, logs: logs.affected || 0 };
   }

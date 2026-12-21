@@ -84,6 +84,7 @@ const TEMPLATES: ReadonlyArray<readonly [string, string, string, string, string]
   ["DELETE", "/repair-experiences/:id", "delete_repair_experiences_id", "删除维修经验", "维修经验"],
   ["PATCH", "/work-orders/:id/material-draft", "patch_work_orders_id_material_draft", "修改工单用料草稿", "工单"],
   ["PUT", "/work-orders/:id/material-draft", "put_work_orders_id_material_draft", "保存工单用料草稿", "工单"],
+  ["POST", "/work-orders/:id/material-draft/:draftId/issue/:version", "post_work_orders_id_material_draft_id_issue_id","确认工单现场领用","工单"],
   ["PATCH", "/settings/dispatch-recipients", "patch_settings_dispatch_recipients", "设置派单通知人员", "系统设置"],
   ["PATCH", "/settings/notice-template", "patch_settings_notice_template", "设置通知模板", "系统设置"],
   ["PATCH", "/settings/collection-followup", "patch_settings_collection_followup", "设置催缴跟进规则", "系统设置"],
