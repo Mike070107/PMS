@@ -1,3 +1,5 @@
+import '@/styles/fee-desk.css';
+import ToneIcon from '@/components/ToneIcon';
 import PendingStandaloneRenewals from '@/components/parking/PendingStandaloneRenewals';
 import PendingGarageAdjustments from '@/components/parking/PendingGarageAdjustments';
 import PlateReviewHandling from '@/components/parking/PlateReviewHandling';
@@ -321,9 +323,10 @@ function PendingQueues() {
     </>;
   };
   const stats = [
-    { icon: 'file' as IconName, tone: 'amber', v: awaitingPayment.length, section: 'payment', k: '待收款' },
+    {icon:'key' as IconName,tone:'red',v:cardIssues?.length??0,section:'access-cards',k:'门禁发卡'},
+    { icon: 'wallet' as IconName, tone: 'blue', v: awaitingPayment.length, section: 'payment', k: '待收款' },
     ...(familyGroup('returned')?.total ? [{icon: 'file' as IconName, tone: 'amber', v: familyGroup('returned')!.total, section: 'returned', k: '待补正'}] : []),
-    ...(canViewIntakes ? [{ icon: 'file' as IconName, tone: 'amber', v: intakeError ? '—' : intakes === null ? '…' : intakes.length + (familyGroup('office')?.rows.length ?? 0), section: 'office', k: '当前显示待审车牌' }] : []),
+    ...(canViewIntakes ? [{ icon: 'car' as IconName, tone: 'amber', v: intakeError ? '—' : intakes === null ? '…' : intakes.length + (familyGroup('office')?.rows.length ?? 0), section: 'office', k: '当前显示待审车牌' }] : []),
     { icon: 'clock' as IconName, tone: 'amber', v: canViewFamily && (familyError || !familyLoaded) ? '—' : managerCount, section: 'manager', k: '待经理审核' },
     { icon: 'file' as IconName, tone: 'amber', v: groups.docs.length + awaitingSubmission.length + (familyGroup('upload')?.total ?? 0), section: 'docs', k: '待提交资料' },
     { icon: 'alert' as IconName, tone: 'red', v: plateReviews.filter(r=>r.status==='failed').length + groups.needHand.length + (familyGroup('blocked')?.total ?? 0), section: 'manual', k: '需人工处理' },
@@ -389,8 +392,8 @@ function PendingQueues() {
         ) : null}
         {canRetry && can('business','edit') ? <button className="btn sm" disabled={busy === t.id} onClick={() => retry(t)}><Icon name="refresh" size={16} />{t.externalSyncStatus === 'dry_run' ? '按原单正式执行' : '继续未完成步骤'}</button> : null}
         {can('business','edit') && !ex?.steps?.some(step=>step.kind==='local' && step.status!=='done') && ['manual', 'failed'].includes(t.externalSyncStatus) ? (doneFor?.id === t.id ? (
-          <div style={{ display: 'flex', gap: 6 }}>
-            <input className="in" style={{ height: 36, width: 240 }} autoFocus placeholder="在哪个系统怎么办好的（记入日志）" value={doneFor.note} onChange={(e) => setDoneFor({ id: t.id, note: e.target.value })} />
+          <div className="desk-manual">
+            <input className="in" aria-label="人工办结说明" style={{ height: 36, width: 240 }} autoFocus placeholder="在哪个系统怎么办好的（记入日志）" value={doneFor.note} onChange={(e) => setDoneFor({ id: t.id, note: e.target.value })} />
             <button className="btn sm p" disabled={busy === t.id || !doneFor.note.trim()} onClick={() => void markDone(t, doneFor.note.trim())}>确认</button>
             <button className="btn sm" onClick={() => setDoneFor(null)}>取消</button>
           </div>
@@ -400,7 +403,7 @@ function PendingQueues() {
   };
 
   return (
-    <>
+    <div className="fee-desk pending-desk">
       {handling && <PlateReviewHandling key={handling.id} row={handling} canEdit={canReview} vehicleAccess={canViewBusiness}
         choose={needsClass(handling) && canReview ? ()=>{setHandlingId(null);setChoice(handling);} : undefined}
         onClose={()=>setHandlingId(null)} onSaved={refreshPlates}/>}
@@ -420,7 +423,7 @@ function PendingQueues() {
         <p>{choice?.payload.plate} → {choice?.payload.newPlate}</p>
         {choices ? <>
           <p>旧牌收费类别：{choices.oldClass || '未设置'}　新牌收费类别：{choices.newClass || '未设置'}</p>
-          <label>新牌采用的收费类别 <select value={selectedClass} disabled={busy!==null} onChange={e=>setSelectedClass(e.target.value)}>
+          <label>新牌采用的收费类别 <select className="in" value={selectedClass} disabled={busy!==null} onChange={e=>setSelectedClass(e.target.value)}>
             <option value="">请选择</option>{choices.options.map(option=><option key={option}>{option}</option>)}
           </select></label>
           {!choices.options.length && <p role="alert">当前管理范围没有启用的停车收费类别。</p>}
@@ -428,13 +431,14 @@ function PendingQueues() {
         {choiceError && <p role="alert">{choiceError} <button className="btn sm" onClick={()=>setReloadChoices(n=>n+1)}>重新读取</button></p>}
       </Modal>
       <div className="ph" style={{ marginBottom: 14 }}>
-        <div><h1 style={{ fontSize: 22 }}>待处理</h1><p>查看未完成事项、当前进度及下一步操作</p></div>
+        <div><div className="h1row"><ToneIcon kind="tasks"/><h1>待处理</h1></div><p>按状态定位原单，核对已完成步骤和下一步操作。</p></div>
+        {canViewBusiness&&<button className="btn" onClick={()=>nav('/records')}><Icon name="receipt"/>办理记录</button>}
       </div>
 
       <nav aria-label="按待办状态定位" className="pending-shortcuts">
         {stats.filter(s => s.v !== 0).map((s) => (
           <a key={s.k} className={`stat pending-shortcut ${s.tone}`} href={`#pending-${s.section}`}>
-            <Icon name={s.icon} size={16} /><span className="k">{s.k}</span><b className="v">{s.v}</b>
+            <span className="desk-stat-icon"><Icon name={s.icon} size={21} /></span><span className="k">{s.k}</span><b className="v">{s.v}</b>
           </a>
         ))}
       </nav>
@@ -470,19 +474,19 @@ function PendingQueues() {
       {canViewFamily && familyError && <p role="alert">{familyError} <button className="btn sm" onClick={() => setIntakeRefresh(n => n + 1)}>重试</button></p>}
       {canViewFamily && !familyLoaded && !familyError && <Loading />}
       {plateReviews.some(r=>r.status==='failed') || groups.needHand.length || familyGroup('blocked')?.total ? <><div id="pending-manual" className="secTitle"><Icon name="alert" size={18} style={{ color: 'var(--dang)' }} />需人工处理</div>{groups.needHand.map(row)}{familyRows('blocked')}{plateRows('failed')}</> : null}
-      {awaitingPayment.length > 0 && <section id="pending-payment" aria-label="待收款"><h2 className="secTitle">待收款</h2>
+      {awaitingPayment.length > 0 && <section id="pending-payment" aria-label="待收款"><h2 className="secTitle"><Icon name="wallet"/>待收款</h2>
         {awaitingPayment.map(i => <div className="pendRow" key={i.id}>
-          <div className="pm"><b>{i.plate} <span className="tag warn">资料已通过 · 待收款</span></b>
+          <div className="pi ic blue"><Icon name="wallet"/></div><div className="pm"><b>{i.plate} <span className="tag warn">资料已通过 · 待收款</span></b>
             <div className="pending-next">下一步 · 核对金额，在原登记收款</div>
             <small>{i.houseLabel} · 登记 #{i.id}</small><RecentAction entry={i.log?.slice(-1)[0]} /></div>
           <button className="btn sm" onClick={() => nav('/cashier?intakeId=' + i.id)}>查看原登记</button>
         </div>)}</section>}
-      {familyGroup('returned')?.total ? <section id="pending-returned" aria-label="待补正"><h2 className="secTitle">待补正</h2>{familyRows('returned')}</section> : null}
+      {familyGroup('returned')?.total ? <section id="pending-returned" aria-label="待补正"><h2 className="secTitle"><Icon name="edit"/>待补正</h2>{familyRows('returned')}</section> : null}
       {(canViewIntakes || groups.docs.length > 0 || !!familyGroup('upload')?.total) && <section id="pending-docs" aria-label="待提交资料" style={{ marginBottom: 18 }}>
         <h2 className="secTitle"><Icon name="file" size={18}/>待提交资料</h2>
         {familyRows('upload')}{groups.docs.map(row)}
         {awaitingSubmission.map(i => <div className="pendRow" key={i.id} style={{padding:12,marginBottom:8}}>
-          <div className="pm"><b>{registrationTitle(i.kind)} #{i.id}</b> · {i.houseLabel} {i.plate}
+          <div className="pi ic amber"><Icon name="file"/></div><div className="pm"><b>{registrationTitle(i.kind)} #{i.id}</b> · {i.houseLabel} {i.plate}
           <div className="pending-next">下一步 · {i.status === 'reupload' ? '按退回原因补正并重新提交' : '填写并提交登记资料'}</div>
           <RecentAction entry={i.log?.slice(-1)[0] ?? { at: i.createdAt, action: '创建登记' }} /></div>
           <div>{i.status === 'reupload' ? '待补交资料' : '待提交资料'}{!i.qrValid ? ' · 二维码已过期，可在原单重新生成' : ''}
@@ -521,7 +525,7 @@ function PendingQueues() {
       {!hasAny ? (
         <div className="card" style={{ padding: '56px 20px', textAlign: 'center' }}>
           <Icon name="check" size={44} style={{ color: 'var(--ok)', marginBottom: 12 }} />
-          <div className="muted" style={{ fontSize: 15 }}>没有待处理事项：收款后的同步都已完成，现场助手在线</div>
+          <div className="muted" style={{ fontSize: 15 }}>当前可查看的范围内没有待处理事项</div>
         </div>
       ) : null}
 
@@ -564,6 +568,6 @@ function PendingQueues() {
       ) : null}
 
 
-    </>
+    </div>
   );
 }

@@ -217,5 +217,17 @@ test('ledger uses SQL scope, whole-filter aggregates, stable 20/50/100 paging an
  assert.ok(!full.rows.some((r:any)=>r.operation?.taskId===900));
  const dedup=await service.list({includeOperations:1,q:'TEST123'},user,{...access,scopeAll:true});
  assert.equal(dedup.rows.filter((r:any)=>r.operation?.kind==='delete_vehicle').length,1,'注销回执及同一次PMS变更历史只显示一次');
+ // 收费记录筛选不应丢失关联的续期与下发任务，也不能按车牌猜测关联。
+ await db.exec(`UPDATE business_transactions SET service_type='mis_berth' WHERE id=1;
+ INSERT INTO parking_operations VALUES
+ (901,1,'renew_vehicle','parking2','mis-parking:1:21','88','{"businessTxnNo":"T1"}','{}','completed',7,'2026-11-07T05:00Z','2026-11-07T05:01Z',NULL),
+ (902,1,'download_vehicle','parking2','mis-parking:21:download:first','88','{"businessTxnNo":"T1"}','{}','pending',7,'2026-11-07T05:02Z',NULL,NULL),
+ (903,2,'renew_vehicle','parking2','mis-parking:2:21','88','{"businessTxnNo":"T1"}','{}','completed',7,now(),now(),null);`);
+ const filtered=await service.list({includeOperations:1,serviceType:'mis_berth'},user,access);
+ const parkingTasks=filtered.rows.find((r:any)=>r.id===1).detail.tasks;
+ assert.deepEqual(parkingTasks?.map((t:any)=>t.taskId),[902,901]);
+ assert.equal(new Date(parkingTasks[0].requestedAt).toISOString(),'2026-11-07T05:02:00.000Z');
+ assert.equal(parkingTasks[0].completedAt,null);
+ assert.equal(new Date(parkingTasks[1].completedAt).toISOString(),'2026-11-07T05:01:00.000Z');
  }finally{await db.close()}
 });

@@ -215,13 +215,18 @@ export class BusinessLedgerService{
    reversedByTxnNo:text(r.snapshot?.reversedByTxnNo),
    reversal:object(r.snapshot?.reversal).originalTxnNo ? r.snapshot.reversal : null,
   }));
-  if(timeline && payments.some(p=>p.serviceType==='parking_monthly')){
-   const tasks=await this.repo.manager.connection.query(`SELECT t.txn_no AS txn,o.id AS "taskId",o.kind,o.database,o.status,
-    o.completed_at AS "completedAt",o.result->>'deviceVerification' AS "deviceVerification",o.result->'retryChannels' AS "retryChannels"
-    FROM business_transactions t JOIN parking_operations o ON t.tenant_id=o.tenant_id AND
+  // 明细与筛选无关，只查询本页已授权的原单。MIS 续期、设备下发均带原单号。
+  const parkingPayments=payments.filter(p=>p.serviceType==='parking_monthly'||p.serviceType==='mis_berth');
+  if(q.includeOperations===1 && parkingPayments.length){
+   const tasks=await this.repo.manager.connection.query(`SELECT t.id AS "paymentId",o.id AS "taskId",o.kind,o.database,o.status,
+    o.requested_at AS "requestedAt",o.completed_at AS "completedAt",o.result->>'deviceVerification' AS "deviceVerification",o.result->'retryChannels' AS "retryChannels"
+    FROM business_transactions t JOIN parking_operations o ON t.tenant_id=o.tenant_id AND (
       ${linkedParkingTaskSql}
-      WHERE t.tenant_id=$1 AND t.txn_no=ANY($2::text[]) ORDER BY o.id`,[user.tenantId,payments.map(p=>p.txnNo)]);
-   for(const payment of payments)Object.assign(payment.detail,{tasks:tasks.filter((task:any)=>task.txn===payment.txnNo)});
+      OR (t.service_type='mis_berth' AND o.kind IN ('renew_vehicle','download_vehicle')
+          AND o.idempotency_key LIKE 'mis-parking:%' AND t.txn_no=o.payload->>'businessTxnNo'))
+    WHERE t.tenant_id=$1 AND t.id=ANY($2) ORDER BY COALESCE(o.completed_at,o.requested_at) DESC NULLS LAST,o.id DESC`,
+    [user.tenantId,parkingPayments.map(p=>p.id)]);
+   for(const payment of parkingPayments)Object.assign(payment.detail,{tasks:tasks.filter((task:any)=>String(task.paymentId)===String(payment.id))});
   }
   // 门禁卡收费单：把真实发卡批次的节点时间线带出来，办理记录详情才能看到每一步时间与成败。
   const standalone = (timeline?.entries ?? []).filter(e => e.event?.kind === 'standalone_card').map(e => {
