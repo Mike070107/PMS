@@ -132,3 +132,47 @@ test('无抄表授权不显示；撤销授权清旧缓存；外部应用专用�
   assert.equal(f.roles.hasPmsAppAccess(access.pages), false);
   assert.equal(f.component.data.tabs.length, 0);
 });
+
+test('全权限底栏至多五项，展开后每项仅出现一次，收起仍提示待办', () => {
+  const f = fixture();
+  f.remember(Object.fromEntries(f.pages.STAFF_APP_PAGE_KEYS.map(key => [key, { view: true }])));
+  const c = f.component;
+  assert.equal(c.data.primary.length, 5);
+  assert.equal(c.data.primary[4].key, 'me');
+  const items = [...c.data.primary.filter(i => i.key !== 'menu'), ...c.data.overflow];
+  assert.deepEqual(items.map(i => i.key).sort(), Array.from(c.data.tabs, t => t.key).sort());
+  for (const i of items) assert.equal(c.data.tabs[i.index].key, i.key);
+  c.setBadge('maintenance', 122);
+  assert.equal(c.data.primary.find(i => i.key === 'menu').dot, true);
+  assert.equal(c.data.overflow.find(i => i.key === 'more').badge, '99+');
+  c.toggleMenu();
+  assert.equal(c.data.menuOpen, true);
+  c.onTap({ currentTarget: { dataset: { index: c.data.overflow.find(i => i.key === 'cashier').index } } });
+  assert.equal(c.data.menuOpen, false);
+  assert.equal(f.navigations[0].url, '/pages/apartment-cashier/apartment-cashier');
+  c.setActive('cashier');
+  assert.ok(c.data.primary.find(i => i.key === 'menu').active);
+  c.toggleMenu();
+  c.setHidden(true);
+  assert.equal(c.data.menuOpen, false);
+  c.setHidden(false);
+  c.toggleMenu();
+  f.remember({ 'app:my-repairs': { view: true } });
+  assert.equal(c.data.menuOpen, false);
+  assert.equal(c.data.overflow.length, 0);
+  assert.equal(c.data.primary[0].label, '我的报修');
+});
+
+test('不同岗位组合下所有授权项可达，更多菜单不会重复或漏掉入口', () => {
+  const f = fixture();
+  const grants = ['dispatch', 'pool', 'my-orders', 'materials', 'approve-manager', 'apartment-cashier', 'meters'];
+  for (let mask = 0; mask < 2 ** grants.length; mask++) {
+    f.remember(Object.fromEntries(grants.flatMap((name, i) => mask & (1 << i) ? [['app:' + name, { view: true }]] : [])));
+    const { primary, overflow, tabs } = f.component.data;
+    assert.equal(primary.length, Math.min(tabs.length, 5));
+    assert.equal(primary.some(i => i.key === 'menu'), tabs.length > 5);
+    const all = [...primary.filter(i => i.key !== 'menu'), ...overflow];
+    assert.deepEqual(all.map(i => i.key).sort(), Array.from(tabs, t => t.key).sort());
+    for (const i of all) assert.equal(tabs[i.index].key, i.key);
+  }
+});

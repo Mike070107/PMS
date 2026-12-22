@@ -37,7 +37,7 @@ page {
    写成两个类的原因和 .container--with-bar 一样：单写 .container--tabbar 会被
    上面这条同特异度、更靠后的规则整个压掉。 */
 .container.container--tabbar {
-  /* 2026-08-31 tabBar 改成悬浮胶囊后要多让一档：胶囊高 112 + 离底 24 + 呼吸 64。
+  /* 底栏高 128rpx，额外保留 72rpx 列表末尾间距。
      改这个数之前先看 custom-tab-bar/index.wxss 里的 .tabbar 尺寸，两边是一套账。 */
   padding-bottom: calc(200rpx + env(safe-area-inset-bottom));
 }
@@ -305,7 +305,7 @@ textarea {
 
 /* ---------- 层级账本 + 一条硬规矩（员工端所有 fixed 浮层都按这一份来） ----------
 
-   **tab 页里开底部弹层，必须调 setTabBarHidden 把胶囊 tabBar 藏掉。z-index 不管用。**
+   **tab 页里开底部弹层，必须调 setTabBarHidden 把底栏藏掉。z-index 不管用。**
 
    这一条踩了两次，第二次才弄明白：员工端的 tabBar 是自定义组件（custom-tab-bar），
    微信把它渲染在**页面之上的另一层**，不参与页面里的 z-index 比较 ——
@@ -314,11 +314,11 @@ textarea {
    唯一可靠的办法是打开期间不渲染它，见 utils/tabbar.ts 的 setTabBarHidden。
 
    下面这张表仍然有效，但它管的是**浮层之间**的先后（遮罩盖住页面内容、两层面板叠放），
-   跟胶囊没关系：
+   跟底栏没关系：
 
-     8   .action-bar   详情页/随手拍的底部操作条（都不是 tab 页，胶囊压根不在）
-     99  .tabbar-shield
-     100 .tabbar       ← 胶囊自己的层，页面里的浮层跟它不在一个赛道上
+     8   .action-bar   详情页/随手拍的底部操作条（都不是 tab 页，底栏压根不在）
+     99  .shade  更多功能遮罩
+     100 .dock         ← 底栏自己的层，页面里的浮层跟它不在一个赛道上
      200 .sheet-mask   201 .sheet         底部面板
      210 .sheet-mask--top 211 .sheet--top 面板之上再叠一层面板
      220 place-picker 的 .mask  221 .panel（组件自带，见 components/place-picker/index.wxss）

@@ -1,22 +1,33 @@
-<!-- 胶囊离底 24rpx + 安全区，那条缝不挡住的话，滚动时卡片会从胶囊和屏幕
-     下边缘之间穿过去（2026-08-31 用户反馈）。这一层和页面同色，铺满整个屏幕宽度，
-     顶边藏进胶囊后面一截，免得两者之间留一条亚像素缝。 -->
-<block wx:if="{{!hidden}}">
-<view class="tabbar-shield"></view>
-<view class="tabbar">
-  <view
-    wx:for="{{tabs}}"
-    wx:key="key"
-    class="tabbar__item {{selectedKey === item.key ? 'tabbar__item--on' : ''}}"
-    data-index="{{index}}"
-    bindtap="onTap"
-    hover-class="tabbar__item--hover"
-    hover-stay-time="80"
-  >
-    <view class="tabbar__icon tabbar__icon--{{item.key}}">
-      <text wx:if="{{item.badge}}" class="tabbar__badge">{{item.badge}}</text>
+<block wx:if="{{!hidden && primary.length}}">
+  <view wx:if="{{menuOpen}}" class="shade" catchtap="closeMenu" catchtouchmove="stopScroll"></view>
+  <view class="dock">
+    <view wx:if="{{menuOpen}}" class="tray" catchtouchmove="stopScroll">
+      <view class="tray__header">更多功能
+        <view class="tray__close" aria-role="button" aria-label="收起更多功能" bindtap="closeMenu">×</view>
+      </view>
+      <view class="tray__grid">
+        <view wx:for="{{overflow}}" wx:key="key" data-key="{{item.key}}" data-index="{{item.index}}"
+          class="tray__entry {{item.active ? 'tabbar__item--on' : ''}}" bindtap="onTap"
+          aria-role="button" aria-selected="{{item.active}}" hover-class="pressed">
+          <view class="tabbar__icon tabbar__icon--{{item.key}}">
+            <text wx:if="{{item.badge}}" class="tabbar__badge">{{item.badge}}</text>
+          </view>
+          <text>{{item.key === 'more' ? '其他应用' : item.text}}</text>
+        </view>
+      </view>
     </view>
-    <view class="tabbar__text">{{item.text}}</view>
+    <view class="tabbar">
+      <view wx:for="{{primary}}" wx:key="key" data-index="{{item.index}}" data-key="{{item.key}}"
+        class="tabbar__item {{(menuOpen ? item.key === 'menu' : item.active) ? 'tabbar__item--on' : ''}}"
+        bindtap="onTap" aria-role="button" aria-selected="{{item.active}}" hover-class="pressed" hover-stay-time="80">
+        <view class="indicator">
+          <view class="tabbar__icon tabbar__icon--{{item.key === 'menu' ? 'more' : item.key}}">
+            <text wx:if="{{item.badge}}" class="tabbar__badge">{{item.badge}}</text>
+            <view wx:elif="{{item.dot}}" class="dot" aria-label="有待办"></view>
+          </view>
+        </view>
+        <text>{{item.key === 'menu' && menuOpen ? '收起' : item.label}}</text>
+      </view>
+    </view>
   </view>
-</view>
 </block>
