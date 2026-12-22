@@ -31,13 +31,13 @@ test('新车登记业主信息只读；正式收银/公寓/已存车牌/续费�
  if((plateMode||inlineRenewal)&&url==='/business/estimate')return {quantity:12,amountCents:150000,startDate:'2027-01-01',endDate:'2027-12-31'};
  if(inlineRenewal&&url==='/business/complete'&&window.loseNextReceipt){window.loseNextReceipt=false;throw Error('模拟响应中断');}
  if((plateMode||inlineRenewal)&&url==='/business/complete')return {id:99,txnNo:'TEST-INLINE',externalSyncStatus:'queued'};
+ if(method==='POST'&&url==='/fees/mis/postings/preflight')return {ok:true,collectorName:'模拟收款员'};
  if(method!=='GET')throw Error('禁止非联系人业务写入：'+url);
  if(url==='/fees/bills'){if(query.page===2)await new Promise(resolve=>window.finishOldPage=resolve);return {rows:[{id:1,receiptNo:'PAGE-'+query.page,amountCents:100,status:'paid'}],total:120};}
  if(url==='/communities')return [{id:1,name:'测试小区'}];
  if(url==='/buildings')return [{id:1,communityId:1,buildingNo:'3',lane:'198弄'}];
  if(url==='/houses')return [house];
  if(url==='/vehicle-intakes/1')return {id:1,houseId:1,houseLabel:'测试小区/198弄3号/101',ownerName:owner.name,ownerPhone:owner.phone,kind:'paid',status:'submitted',plate:'沪A00001',contactName:owner.name,contactPhone:owner.phone,relation:'本人',vehicleClass:'small',garages:[],garageNumbers:{},expiresAt:'2026-12-01T00:00:00Z',qrValid:true,openedAt:null,submittedAt:'2026-11-12T00:00:00Z',reviewedAt:null,reviewNote:'',files:[],transaction:null,familyCarId:null,createdAt:'2026-11-12T00:00:00Z'};
- if(url==='/fees/mis/postings/preflight')return {ok:true,collectorName:'模拟收款员'};
  if(url==='/fees/mis/postings/readiness')return {enabled:location.pathname==='/cashier',methods:['wechat','alipay','cash'],reason:'演练'};
  if(url==='/fees/mis/bills')return {rows:[{id:'101',feeCode:'01',feeName:'物业费',amountCents:9900},{id:'102',feeCode:'14',feeName:'停车管理费',amountCents:6750},{id:'103',feeCode:'04',feeName:'泊位费',amountCents:8000}].map(r=>({...r,period:'202611',remark:'',status:query.status})),total:3};
  if(url==='/access-card-issuance/cards/history')return {status:'completed',rows:[{id:17,sequence:1,icCardNo:'00007777',roomLabel:'3/101',source:'legacy',communityId:1}],refreshedAt:'2026-11-20T02:00:00Z'};
@@ -115,7 +115,16 @@ test('新车登记业主信息只读；正式收银/公寓/已存车牌/续费�
  assert.equal(await contact.getByLabel('业主姓名',{exact:true}).inputValue(),'入口测试业主');
  await contact.getByLabel('本次已核实 021-12345678',{exact:true}).check();await contact.getByRole('button',{name:'保存联系人与本次确认',exact:true}).click();await page.waitForFunction(()=>window.__entryCalls.some(c=>c.method==='PATCH'&&c.url==='/owners-mgmt/1/business-contact'));if(entry==='vehicle-existing'){await page.locator('.veh-card .veh-head[aria-expanded="false"]').first().click();await contact.getByRole('button',{name:/业务联系人/}).click();await contact.getByLabel('业主姓名',{exact:true}).waitFor();}else{await contact.getByText('联系人已保存，只有本次勾选的号码记录为已确认',{exact:true}).waitFor();}
  const calls=await page.evaluate(()=>window.__entryCalls),writes=calls.filter(c=>c.method==='PATCH');assert.equal(writes.length,1);assert.deepEqual(writes[0].data.confirmedPhones,['021-12345678']);assert.equal(writes[0].data.source,entry==='cashier'||entry==='apartment'?'cashier':'parking');
- assert.equal(calls.filter(c=>c.method&&c.method!=='GET'&&c.method!=='PATCH').length,0);assert.equal(calls.filter(c=>/execute|complete|issue|renew|addVehicle/i.test(c.methodName||'')).length,0);
+ // Only the read-only bill check may use POST. Never allow a receipt or device command.
+ const posts=calls.filter(c=>c.method&&c.method!=='GET'&&c.method!=='PATCH');
+ if(entry==='cashier')assert.ok(posts.length>0,'收银台必须核验选中账单');
+ else assert.equal(posts.length,0,entry);
+ for(const call of posts){
+  assert.equal(call.method,'POST');assert.equal(call.url,'/fees/mis/postings/preflight');
+  assert.deepEqual(Object.keys(call.data).sort(),['amountCents','billIds','houseId','paymentMethod']);
+  assert.ok(call.data.billIds.length>0);assert.equal(call.data.houseId,1);
+ }
+ assert.equal(calls.filter(c=>/execute|complete|issue|renew|addVehicle/i.test(c.methodName||'')).length,0);
  await contact.screenshot({path:path.join(evidence,entry+'-contacts.png')});results.push({entry,contactWrites:1,confirmationSource:writes[0].data.source,businessWrites:0});
  }
  for(const [route,reducedMotion,width,height] of [['vehicles','reduce',1044,600],['vehicles','no-preference',1440,900],['work-orders','reduce',390,640],['maintenance','reduce',1044,600],['owners','reduce',390,640]]){
