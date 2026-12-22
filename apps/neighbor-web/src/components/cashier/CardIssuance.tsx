@@ -102,9 +102,12 @@ function CardResult({batch,card,busy,run}:{
         {edit && <button type="button" className="btn p" disabled={busy}
           onClick={()=>run(()=>accessCardIssuance.retryCardWrite(batch.id,card.id,replace))}>{busy?'正在提交…':'已换卡，重新验卡'}</button>}
       </div> : <>
-        <div>{card.requiresCardCheck||card.lastErrorRef==='STD_CARD'||card.cardStatus==='duplicate_card'?'任务已暂停，请核对原任务与实卡，禁止重新写卡':
+        {card.reviewUid && <div>原卡 {card.reviewUid} · 只读复核，不写卡、不收费</div>}
+        <div>{card.reviewPending?'等待原工作站只读核对，请保持原卡放稳':card.cardStatus==='duplicate_card'?'此卡已发卡，本次未写入':card.requiresCardCheck||card.lastErrorRef==='STD_CARD'?'任务已暂停，请核对原任务与实卡，禁止重新写卡':
           card.preflightStatus?preflightLabel(card):card.writeInProgress?'工作站正在验卡或写卡，请勿移开卡片':retrying?'已提交换卡重试，等待写卡回执':card.cardStatus==='writing'?'正在写卡，请勿移开卡片':'等待写卡回执，请将卡放在读卡器上'}</div>
-        {!card.preflightStatus && card.lastErrorMessage && <div className="is-failed">{card.lastErrorMessage}</div>}
+        {!card.preflightStatus && card.lastErrorMessage && <div className="is-failed">{card.reviewMessage||card.lastErrorMessage}</div>}
+        {edit && card.reviewAttempt!=null && !card.reviewPending && <button className="btn p" disabled={busy}
+          onClick={()=>run(()=>accessCardIssuance.reviewOriginal(batch.id,card.id,card.reviewAttempt!))}>核对原卡并续办</button>}
       </>}
     </div>
   </div>;
@@ -167,6 +170,8 @@ export function CardIssuanceProgress({id,station,initial,onWritten,writeWindow}:
       ? ()=>run(()=>accessCardIssuance.retryCardWrite(id,activeCard.id,attempt)) : undefined;
     return <CardWriteDialog station={station??''} address={writeWindow.address} quantity={writeWindow.quantity}
       batch={detail} active={activeCard} written={written} failure={failure} busy={busy}
+      onReview={activeCard?.reviewAttempt!=null && can('business','edit') && !finished
+        ? ()=>run(()=>accessCardIssuance.reviewOriginal(id,activeCard.id,activeCard.reviewAttempt!)):undefined}
       onClose={writeWindow.onClose} onRetry={retry} onRefresh={()=>setRefresh(n=>n+1)}/>;
   }
   return <section ref={panel} tabIndex={-1} className="issue-progress" aria-label="发卡进度" aria-live="polite">

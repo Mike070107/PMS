@@ -610,6 +610,13 @@ export class AccessCardIssuanceController {
     return this.service.getBatch(id, user, undefined, access);
   }
 
+  @Post('batches/:batchId/items/:itemId/review/:attempt')
+  @RequirePermission('business','edit')
+  reviewOriginal(@Param('batchId',ParseIntPipe) batch:number,@Param('itemId',ParseIntPipe) item:number,
+    @Param('attempt',ParseIntPipe) attempt:number,@CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess) {
+    return this.service.reviewOriginal(batch,item,attempt,user,access);
+  }
+
   @Post('batches/:batchId/items/:itemId/retry-write/:attempt')
   @RequirePermission('business', 'edit')
   retryCardWrite(
@@ -689,10 +696,11 @@ export class AccessCardAgentController {
 
   @Post('claim')
   claim(
+    @Headers('x-card-review') review:string,
     @Headers('x-agent-id') agentKey: string,
     @Headers('authorization') authorization: string,
   ) {
-    return this.service.claimAgentTask(agentKey, bearerToken(authorization));
+    return this.service.claimAgentTask(agentKey, bearerToken(authorization),review==='1');
   }
 
   @Post('report')
@@ -711,6 +719,16 @@ export class AccessCardAgentController {
     @Body() dto: CardPreflightDto,
   ) {
     return this.service.cardPreflight(agentKey, bearerToken(authorization), dto);
+  }
+
+  @Post('card-index/claim')
+  claimIndexPage(@Headers('x-agent-id') key:string,@Headers('authorization') auth:string) {
+    return this.service.cardIndexPage(key,bearerToken(auth));
+  }
+
+  @Post('card-index/report')
+  reportIndexPage(@Headers('x-agent-id') key:string,@Headers('authorization') auth:string,@Body() body:Record<string,unknown>) {
+    return this.service.cardIndexPage(key,bearerToken(auth),body);
   }
 
   @Post('legacy-card-check/claim')

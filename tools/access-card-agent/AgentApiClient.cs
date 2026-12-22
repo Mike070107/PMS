@@ -82,6 +82,23 @@ namespace Pms.AccessCardAgent
             return _json.ConvertToType<ParkingOperationTask>(result["task"]);
         }
 
+        internal AgentApiClient ForIndependentWork()
+        {
+            return new AgentApiClient(_config,_token,_version) { _timeoutMs=15000, _connectionGroup="card-index" };
+        }
+
+        public CardIndexPage ClaimIndexPage()
+        {
+            var result=Post("/access-card-agent/card-index/claim",new {});
+            return result.ContainsKey("task") && result["task"]!=null ? _json.ConvertToType<CardIndexPage>(result["task"]) : null;
+        }
+
+        public bool ReportIndexPage(CardIndexPage task,List<object> rows)
+        {
+            var result=Post("/access-card-agent/card-index/report",new {leaseId=task.leaseId,rows=rows});
+            return result.ContainsKey("more") && Convert.ToBoolean(result["more"]);
+        }
+
         public LegacyCardCheckTask ClaimLegacyCardCheck()
         {
             var result = Post("/access-card-agent/legacy-card-check/claim", new Dictionary<string, object>());
@@ -164,6 +181,7 @@ namespace Pms.AccessCardAgent
             request.ContentType = "application/json; charset=utf-8";
             request.Headers["Authorization"] = "Bearer " + _token;
             request.Headers["X-Agent-Id"] = _config.AgentId;
+            if(path=="/access-card-agent/claim" && _config.Kind=="issuer") request.Headers["X-Card-Review"]="1";
             request.Timeout = _timeoutMs;
             request.ReadWriteTimeout = _timeoutMs;
             if (_connectionGroup != null) request.ConnectionGroupName = _connectionGroup;
@@ -187,6 +205,14 @@ namespace Pms.AccessCardAgent
                 throw new InvalidOperationException("PMS 接口调用失败：" + detail, exception);
             }
         }
+    }
+
+    internal sealed class CardIndexPage
+    {
+        public string leaseId {get;set;}
+        public string afterId {get;set;}
+        public bool fullScan {get;set;}
+        public string since {get;set;}
     }
 
     internal sealed class AgentTask
@@ -237,6 +263,8 @@ namespace Pms.AccessCardAgent
 
     internal sealed class AgentReport
     {
+        public int? reviewAttempt { get; set; }
+        public int? reviewedIcNo { get; set; }
         public int itemId { get; set; }
         public string result { get; set; }
         public string icCardNo { get; set; }

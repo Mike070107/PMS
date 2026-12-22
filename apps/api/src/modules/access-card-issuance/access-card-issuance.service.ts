@@ -1,3 +1,5 @@
+import {acceptIndexPage,claimIndexPage,indexedCard} from './legacy-card-index';
+import {requestCardReview,scanRef} from './original-card-review';
 import { pausedCardWrites, rejectedBeforeWrite, uncertainCardWrites, checkingLegacyCard } from './card-write-rejection';
 import { pendingGarageSql, pendingStandaloneRenewalsSql } from './pending-garage';
 import { Cron, Interval } from '@nestjs/schedule';
@@ -4248,7 +4250,23 @@ export class AccessCardIssuanceService {
     return { ok: true, serverTime: new Date().toISOString() };
   }
 
-  async claimAgentTask(agentKey: string, token: string) {
+  async cardIndexPage(key:string,token:string,body?:Record<string,unknown>) {
+    const agent=await this.authenticateAgent(key,token);
+    if(agent.kind!=='legacy_sync')throw new ForbiddenException('仅捷顺同步工作站可同步卡号索引');
+    const db=this.itemRepo.manager;
+    return body===undefined?claimIndexPage(db,agent.tenantId):acceptIndexPage(db,agent.tenantId,body);
+  }
+
+  async reviewOriginal(batchId:number,itemId:number,attempt:number,user:AuthUser,access:ResolvedAccess) {
+    const tenantId=this.requireTenant(user);
+    return this.itemRepo.manager.transaction(async manager=>{
+      await this.getBatch(batchId,user,manager,access);
+      await requestCardReview(manager,{tenantId,batchId,itemId,attempt},{userId:user.id});
+      return this.getBatch(batchId,user,manager,access);
+    });
+  }
+
+  async claimAgentTask(agentKey: string, token: string,allowReview=false) {
     const agent = await this.authenticateAgent(agentKey, token);
     // 停车网关使用独立的停车任务队列。在该队列落地前必须返回空，
     // 绝不能落入门禁的 legacy_sync 分支而误领发卡任务。
@@ -4297,7 +4315,14 @@ export class AccessCardIssuanceService {
           });
       }
 
-      const item = await qb.getOne();
+      // 旧助手不能把只读复核当成普通写卡。
+      const review=agent.kind==='issuer' && allowReview ? await repo.createQueryBuilder('item')
+        .innerJoinAndSelect('item.batch','batch')
+        .where("item.tenant_id=:tenantId AND batch.workstation_id=:agentKey AND batch.status='needs_operator'",{tenantId:agent.tenantId,agentKey})
+        .andWhere("item.card_status='waiting_for_card' AND item.last_error_ref=:ref AND item.ic_card_no IS NULL",{ref:scanRef})
+        .andWhere('(item.lease_expires_at IS NULL OR item.lease_expires_at<:now)',{now})
+        .orderBy('item.id','ASC').setLock('pessimistic_write').setOnLocked('skip_locked').getOne():null;
+      const item = review ?? await qb.getOne();
       if (!item) return { task: null, retryAfterMs: 2500 };
       const cardCheck = await manager.getRepository(AccessCardLegacyCardCheck).findOne({ where: { itemId: item.id } });
       item.leaseAgentKey = agent.agentKey;
@@ -4315,7 +4340,7 @@ export class AccessCardIssuanceService {
         const building = targetBuildings.find((candidate) => candidate.id === buildingId);
         return !building || !uploadedBuildings.has(normalizeBuildingNo(building.buildingNo));
       });
-      const action = agent.kind === 'issuer'
+      const action = review?'review_card':agent.kind === 'issuer'
         ? 'write_card'
         : agent.kind === 'access_gateway'
           ? 'activate_access'
@@ -4333,7 +4358,7 @@ export class AccessCardIssuanceService {
           batchSequence: item.sequence,
           projectPhase: batch.projectPhase,
           accessSystem: batch.accessSystem,
-          icCardNo: item.icCardNo,
+          icCardNo: review?cardCheck?.icCardNo:item.icCardNo,
           wgCardNo: item.wgCardNo,
           legacyIcNo: cardCheck?.allocatedIcNo ?? null,
           targetBuildingIds: pendingBuildingIds,
@@ -4396,6 +4421,13 @@ export class AccessCardIssuanceService {
       return { status: 'duplicate', message: item.lastErrorMessage };
     }
 
+    if(item.lastErrorRef===scanRef)throw new ConflictException('原卡只读核对禁止重新分配编号');
+    const matches=await indexedCard(this.itemRepo.manager,agent.tenantId,icCardNo);
+    if(matches.length){
+      const message=legacyDuplicateCardMessage(matches);
+      await this.blockDuplicateCard(item,message,agent.name);
+      return {status:'duplicate',message};
+    }
     const pmsDuplicate = await this.itemRepo
       .createQueryBuilder('other')
       .innerJoinAndSelect('other.batch', 'batch')
@@ -4404,7 +4436,7 @@ export class AccessCardIssuanceService {
       .andWhere('other.id <> :itemId', { itemId: item.id })
       .getOne();
     if (pmsDuplicate) {
-      const message = `这张卡已在 PMS 发过：${pmsDuplicate.batch.addressSnapshot}，IC 卡号 ${icCardNo}，不能重复发卡。`;
+      const message = `这张卡已在 PMS 发过：${accessCardUserDisplayName(pmsDuplicate.batch.addressSnapshot,pmsDuplicate.legacyHouseSequence)}，IC 卡号 ${icCardNo}，不能重复发卡。`;
       await this.blockDuplicateCard(item, message);
       return { status: 'duplicate', message };
     }
@@ -4810,11 +4842,31 @@ export class AccessCardIssuanceService {
     });
     if (!item) throw new NotFoundException('代理任务不存在');
     if (item.leaseAgentKey !== agent.agentKey) throw new ForbiddenException('任务租约不属于当前代理');
+    const reviewing=agent.kind==='issuer' && item.lastErrorRef===scanRef;
+    if(reviewing || dto.reviewAttempt!=null){
+      if(!reviewing || item.batch.workstationId!==agentKey || item.attempts!==dto.reviewAttempt ||
+         item.batch.status!=='needs_operator' || item.cardStatus!=='waiting_for_card' || item.icCardNo ||
+         item.cardCompletedAt || !item.leaseExpiresAt || item.leaseExpiresAt<=new Date())
+        throw new ConflictException('复核轮次已失效，请刷新原单');
+      const check=await this.legacyCardCheckRepo.findOneBy({tenantId:agent.tenantId,itemId:item.id});
+      const confirmed=dto.result==='success' && check?.status==='clear' && !!check.allocatedIcNo &&
+        dto.icCardNo===check.icCardNo && dto.reviewedIcNo===check.allocatedIcNo;
+      if(!confirmed){
+        item.leaseAgentKey=null;item.leaseExpiresAt=null;
+        item.lastErrorRef='CARD_REVIEW';
+        item.lastErrorMessage='原卡复核未通过，请放回原卡后重新核对';
+        await this.itemRepo.save(item);
+        await this.recordIssueEvent(this.itemRepo.manager,{tenantId:agent.tenantId,batchId:item.batchId,itemId:item.id,
+          step:'card_review',status:'failed',message:item.lastErrorMessage,detail:{sequence:item.sequence,stationName:agent.name,attempts:item.attempts}});
+        return {ok:false,itemId:item.id};
+      }
+    }
     if (agent.kind === 'access_gateway' && (item.batch.projectPhase !== 'phase2' ||
         item.cardStatus !== 'card_completed' || !item.legacyHouseSequence)) {
       throw new BadRequestException('仅已完成写卡及捷顺登记的二期发卡任务可下发楼栋权限');
     }
 
+    if(agent.kind==='issuer' && dto.errorMessage==='这是未加密空白卡，请先使用独立的“门禁卡加密初始化助手”批量初始化')dto.errorMessage='非本小区卡';
     if (agent.kind === 'issuer' && ['retry','failed'].includes(dto.result)
       && pausedCardWrites.includes(dto.errorMessage ?? '')) {
       const rejected=rejectedBeforeWrite.includes(dto.errorMessage ?? '');
@@ -4914,13 +4966,16 @@ export class AccessCardIssuanceService {
     item.leaseExpiresAt = null;
     item.updatedBy = null;
     await this.itemRepo.save(item);
+    if(reviewing)await this.recordIssueEvent(this.itemRepo.manager,{tenantId:agent.tenantId,batchId:item.batchId,itemId:item.id,
+      step:'card_review',status:'succeeded',message:'原卡卡号、授权数据及原分配编号只读复核通过，未重写或收费',
+      detail:{sequence:item.sequence,stationName:agent.name,attempts:item.attempts}});
     const step = agent.kind === 'issuer'
       ? 'card_write'
       : agent.kind === 'access_gateway' && dto.result === 'access_db_written' ? 'access_db' : agent.kind === 'access_gateway' ? 'access_grant' : 'legacy_sync';
     const succeeded = dto.result === 'success' || dto.result === 'access_db_written';
     const eventMessage = succeeded
       ? step === 'card_write'
-        ? `实卡写入并逐块回读通过 · 用户 ${item.batch.addressSnapshot} · IC ${item.icCardNo ?? ''}${item.wgCardNo ? ` / WG ${item.wgCardNo}` : ''}`
+        ? `${reviewing?'原卡只读复核通过，继续原单':'实卡写入并逐块回读通过'} · 用户 ${item.batch.addressSnapshot} · IC ${item.icCardNo ?? ''}${item.wgCardNo ? ` / WG ${item.wgCardNo}` : ''}`
         : step === 'access_db'
           ? '门禁库已写入，等待控制器下发'
           : step === 'access_grant'
@@ -5082,17 +5137,23 @@ export class AccessCardIssuanceService {
       select:['itemId','message','createdAt'],order:{createdAt:'ASC',id:'ASC'},
     }) : [];
     const reviewByItem=new Map(reviews.map(e=>[e.itemId,e]));
-    const checking=waiting.filter(i=>i.lastErrorMessage===checkingLegacyCard);
+    const checking=waiting.filter(i=>i.lastErrorMessage===checkingLegacyCard || reviewByItem.has(i.id));
     const checks=checking.length ? await manager.getRepository(AccessCardLegacyCardCheck).find({
-      where:{tenantId,itemId:In(checking.map(i=>i.id))},select:['itemId','status','allocatedIcNo'],
+      where:{tenantId,itemId:In(checking.map(i=>i.id))},select:['itemId','status','allocatedIcNo','icCardNo','checkedAt'],
     }) : [];
     return { ...batch, events, deliverable: this.isDeliverable(batch, items),
       items: items.map(item => {
         const review=reviewByItem.get(item.id);
         const requiresCardCheck=item.cardStatus==='waiting_for_card' && (!!review || uncertainCardWrites.includes(item.lastErrorMessage??''));
         const check=checks.find(c=>c.itemId===item.id);
+        const reviewPending=item.lastErrorRef===scanRef;
+        const reviewAttempt=review && check?.status==='clear' && check.checkedAt && check.checkedAt<=review.createdAt &&
+          check.allocatedIcNo && !reviewPending && !item.leaseAgentKey && !['completed','cancelled'].includes(batch.status)
+          ? item.attempts:null;
         const preflightStatus=check?.status==='clear' && !check.allocatedIcNo ? 'allocating' : check?.status;
-        return {...item,requiresCardCheck,preflightStatus:requiresCardCheck ? undefined : preflightStatus,
+        return {...item,requiresCardCheck,reviewPending,reviewAttempt,reviewUid:review?check?.icCardNo:undefined,
+          reviewMessage:review && item.lastErrorRef==='CARD_REVIEW' && item.lastErrorMessage!==review.message?item.lastErrorMessage:null,
+          preflightStatus:requiresCardCheck ? undefined : preflightStatus,
           lastErrorMessage:review?.message??item.lastErrorMessage,reviewAt:review?.createdAt,
           replacementAttempt:requiresCardCheck ? null : replacementAttempt(batch,item),
           writeInProgress:!requiresCardCheck && item.cardStatus==='waiting_for_card' && !!item.leaseAgentKey && !!item.leaseExpiresAt && item.leaseExpiresAt.getTime()>Date.now()};

@@ -78,6 +78,12 @@ export class AgentHeartbeatDto {
 }
 
 export class AgentReportDto {
+  @IsOptional() @IsInt() @Min(1)
+  reviewAttempt?:number;
+
+  @IsOptional() @IsInt() @Min(1)
+  reviewedIcNo?:number;
+
   @Type(() => Number)
   @IsInt()
   itemId: number;

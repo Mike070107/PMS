@@ -25,6 +25,8 @@ namespace Pms.AccessCardAgent
         private readonly Func<bool> _parkingWriteProbe;
         private readonly Action<Dictionary<string, bool>> _parkingHeartbeat;
         private readonly Action<WaitHandle> _parkingWork;
+        private DateTime _nextCardIndex = DateTime.MinValue;
+        private int _indexBusy;
         private bool _accessCardQuery;
         private volatile bool _accessQueryProbeRunning;
         private DateTime _nextAccessCardQueryProbeAt = DateTime.MinValue;
@@ -108,6 +110,8 @@ namespace Pms.AccessCardAgent
                     SetConnectionState(true, message);
                     if (_config.Kind == "legacy_sync")
                     {
+                        if (DateTime.UtcNow >= _nextCardIndex && Interlocked.CompareExchange(ref _indexBusy,1,0)==0)
+                            ThreadPool.QueueUserWorkItem(delegate { SyncCardIndex(stopSignal); });
                         var cardCheckTask = _api.ClaimLegacyCardCheck();
                         if (cardCheckTask != null)
                         {
@@ -450,6 +454,28 @@ namespace Pms.AccessCardAgent
             return false;
         }
 
+        private void SyncCardIndex(WaitHandle stop)
+        {
+            try
+            {
+                var api = _api.ForIndependentWork();
+                while (stop==null || !stop.WaitOne(0))
+                {
+                    var page=api.ClaimIndexPage();
+                    if(page==null) break;
+                    var rows=LegacyDatabase.ReadCardIndex(_config,LoadSecret("legacy-db-password.dat"),page);
+                    if(!api.ReportIndexPage(page,rows) || Wait(stop,200)) break;
+                }
+                _nextCardIndex=DateTime.UtcNow.AddMinutes(1);
+            }
+            catch(Exception ex)
+            {
+                _nextCardIndex=DateTime.UtcNow.AddSeconds(65);
+                RecordActivity("捷顺卡号索引同步","分页读取",false,ex.GetType().Name);
+            }
+            finally {Interlocked.Exchange(ref _indexBusy,0);}
+        }
+
         private void HandleLegacyCardCheck(LegacyCardCheckTask task)
         {
             try
@@ -622,8 +648,28 @@ namespace Pms.AccessCardAgent
             return cards.Length == 1 ? first : first + " 等 " + cards.Length + " 张卡";
         }
 
+        internal static AgentReport VerifyOriginal(AgentTask task, CardInspection card)
+        {
+            bool ok = task.action=="review_card" && task.legacyIcNo.HasValue && card!=null &&
+                card.State==PropertyCardState.Authorized && card.Uid==task.icCardNo && card.IcNo==task.legacyIcNo;
+            return new AgentReport { itemId=task.itemId,reviewAttempt=task.attempt,result=ok?"success":"failed",
+                icCardNo=ok?card.Uid:null,reviewedIcNo=ok?card.IcNo:null,
+                errorMessage=ok?null:"原卡只读核对未通过，未写卡" };
+        }
+
         private void Handle(AgentTask task, bool hasReader)
         {
+            if (_config.Kind=="issuer" && task.action=="review_card")
+            {
+                CardInspection card=null;
+                try {
+                    if(hasReader && CardReader.HasCardPresent())
+                        card=CardReader.Inspect(CardProfiles.Load(_config.CardProfileFile()));
+                } catch (Exception) { /* 不将读卡异常转入写卡路径。 */ }
+                _api.Report(VerifyOriginal(task,card));
+                return;
+            }
+            if (_config.Kind=="issuer" && task.action!="write_card") return;
             if (_config.Kind == "issuer" && !hasReader)
             {
                 _api.Report(new AgentReport
@@ -656,10 +702,14 @@ namespace Pms.AccessCardAgent
                     var allocatedIcNo = Convert.ToInt32(preflight["allocatedIcNo"]);
                     var profiles = CardProfiles.Load(_config.CardProfileFile());
                     var inspection = CardReader.Inspect(profiles);
+                    if (inspection.Uid != icCardNo)
+                        throw new InvalidOperationException("卡片已更换，请核对原卡");
                     if (inspection.State == PropertyCardState.ForeignOrDamaged)
                         throw new InvalidOperationException("非枫桦景苑卡或卡片损坏，已停止写入");
                     if (inspection.State == PropertyCardState.UnencryptedBlank)
-                        throw new InvalidOperationException("这是未加密空白卡，请先使用独立的“门禁卡加密初始化助手”批量初始化");
+                        throw new InvalidOperationException("非本小区卡");
+                    if (inspection.State == PropertyCardState.Authorized)
+                        throw new InvalidOperationException("此卡已授权，请核对原发卡记录");
                     if (inspection.State == PropertyCardState.Initialized)
                         inspection = CardReader.AuthorizeMainGate(profiles, allocatedIcNo);
                     if (inspection.State != PropertyCardState.Authorized || inspection.IcNo != allocatedIcNo)

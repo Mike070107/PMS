@@ -1,4 +1,7 @@
 import 'reflect-metadata';
+import {LegacyCardIndex1797950000000} from '../../migrations/1797950000000-LegacyCardIndex';
+import {AccessCardLegacyCardCheck} from '../../entities';
+import {claimIndexPage,acceptIndexPage,indexedCard} from './legacy-card-index';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PGlite } from '@electric-sql/pglite';
@@ -330,5 +333,59 @@ test('查重通过即更新进度，大铁门授权回读失败必须暂停且�
     await service.retryCardWrite(batch.id,item.id,2,user,{scopeAll:true});
     assert.equal((await service.issueEvents(batch.id,1)).length,count);
     assert.equal(await claim(),null);
+    service.legacyCardCheckRepo=ds.getRepository(AccessCardLegacyCardCheck);
+    const resume=(attempt:number)=>service.reviewOriginal(batch.id,item.id,attempt,user,{scopeAll:true});
+    const inspect=async()=> (await service.claimAgentTask('issuer-a','isolated',true)).task;
+    await assert.rejects(service.reviewOriginal(batch.id,item.id,2,user,{scopeAll:false,communityIds:[99]}),/无权/);
+    await resume(2);await resume(2);
+    assert.equal(await claim(),null,'旧助手没有复核能力');
+    assert.equal((await view()).reviewPending,true);
+    const wrong=await inspect();assert.equal(wrong.action,'review_card');
+    assert.equal(wrong.icCardNo,'ABCD0123');assert.equal(wrong.legacyIcNo,123);
+    assert.equal(await inspect(),null);
+    const answer=(attempt:number,uid:string)=>service.reportAgentTask('issuer-a','isolated',{itemId:item.id,
+      result:'success',icCardNo:uid,reviewedIcNo:123,reviewAttempt:attempt});
+    await answer(wrong.attempt,'11111111');
+    assert.equal((await view()).icCardNo,null);
+    await assert.rejects(resume(2),/本轮/);
+    await resume(wrong.attempt);
+    const right=await inspect();
+    await assert.rejects(answer(wrong.attempt,'ABCD0123'),/失效/);
+    await answer(right.attempt,'ABCD0123');
+    const done=await view();
+    assert.equal(done.cardStatus,'card_completed');assert.equal(done.icCardNo,'ABCD0123');
+    assert.equal(done.legacySyncStatus,'pending');assert.equal(done.accessStatus,'pending');
+    assert.equal(await claim(),null);assert.equal(await inspect(),null);
+    assert.equal((await service.issueEvents(batch.id,1)).filter((e:any)=>e.step==='card_write'&&e.status==='succeeded').length,1);
   } finally {await pg.close();}
+});
+
+test('捷顺卡号索引首轮完整后启用，保留姓名序号，增量更新，租户隔离，过期回源',async()=>{
+ const {pg,ds,service}=await fixture();
+ try{
+   const db=ds.manager;
+   const qr:any={query:(sql:string)=>pg.query(sql)};
+   await new LegacyCardIndex1797950000000().up(qr);
+   await new LegacyCardIndex1797950000000().up(qr);
+   const page=(await claimIndexPage(db,1)).task;
+   assert.equal(page.fullScan,true);assert.equal((await claimIndexPage(db,1)).task,null);
+   const rows=Array.from({length:200},(_,i)=>({sourceId:String(i+1),uid:i?'ABCD'+String(i).padStart(4,'0'):'7070ee94',personNo:'10302',personName:'228/26/1103/10',icNo:'123',status:'1',issuedAt:'2024-04-10T13:21:00'}));
+   await assert.rejects(acceptIndexPage(db,2,{leaseId:page.leaseId,rows}),/租约/);
+   await acceptIndexPage(db,1,{leaseId:page.leaseId,rows});
+   assert.deepEqual(await indexedCard(db,1,'7070EE94'),[]);
+   const end=(await claimIndexPage(db,1)).task;assert.equal(end.afterId,'200');
+   await acceptIndexPage(db,1,{leaseId:end.leaseId,rows:[]});
+   assert.equal((await indexedCard(db,1,'7070EE94'))[0].personName,'228/26/1103/10');
+   assert.deepEqual(await indexedCard(db,2,'7070EE94'),[]);
+   const {item}=await seed(ds,{cardStatus:'waiting_for_card',icCardNo:null,wgCardNo:null,cardCompletedAt:null,leaseAgentKey:'a'});
+   service.authenticateAgent=async()=>({tenantId:1,agentKey:'a',kind:'issuer'});
+   const duplicate=await service.cardPreflight('a','isolated',{itemId:item.id,icCardNo:'7070EE94'});
+   assert.equal(duplicate.status,'duplicate');assert.ok(duplicate.message.includes('228/26/1103/10'));
+   await pg.exec('UPDATE access_card_index_sync SET next_at=now()');
+   const delta=(await claimIndexPage(db,1)).task;assert.equal(delta.fullScan,false);
+   await acceptIndexPage(db,1,{leaseId:delta.leaseId,rows:[{...rows[0],personName:'已注销228/26/1103/10'}]});
+   assert.match((await indexedCard(db,1,'7070EE94'))[0].personName,/已注销/);
+   await pg.exec("UPDATE access_card_index_sync SET last_completed_at=now()-interval '10 minutes'");
+   assert.deepEqual(await indexedCard(db,1,'7070EE94'),[]);
+ }finally{await pg.close()}
 });

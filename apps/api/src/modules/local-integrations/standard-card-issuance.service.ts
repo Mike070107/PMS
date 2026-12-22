@@ -1,3 +1,5 @@
+import {indexedCard} from '../access-card-issuance/legacy-card-index';
+import {legacyDuplicateCardMessage} from '../access-card-issuance/access-card-routing';
 import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository, Not } from 'typeorm';
@@ -70,6 +72,8 @@ export class StandardCardIssuanceService {
     if (!records || records.length!==1 || !/^[0-9A-F]{8}$/.test(records[0].cardUid ?? '')) throw new BadRequestException('需要唯一实卡 UID 回读（8 位大写十六进制）');
     const uid=records[0].cardUid;
     if (task.operation==='card.inspect') {
+      const matches=await indexedCard(manager,item.tenantId,uid);
+      if(matches.length){item.cardStatus='duplicate_card';await this.stop(manager,item,batch,legacyDuplicateCardMessage(matches));return;}
       const occupied=await manager.getRepository(AccessCardIssueItem).findOneBy({tenantId:item.tenantId,icCardNo:uid,id:Not(item.id)});
       if (occupied) {item.cardStatus='duplicate_card';await this.stop(manager,item,batch,'该实卡 UID 已属于另一发卡明细，禁止重复写卡');return;}
       item.icCardNo=uid;item.cardStatus='uid_read';item.lastErrorMessage=null;item.lastErrorRef=null;
@@ -99,7 +103,7 @@ export class StandardCardIssuanceService {
       if(await manager.getRepository(LocalIntegrationTask).findOneBy({tenantId,issuanceItemId:itemId,operation:'card.write'}))return;
       const check=await manager.getRepository(AccessCardLegacyCardCheck).findOne({where:{tenantId,itemId},lock:{mode:'pessimistic_write'}});
       if(!check || check.status==='pending')return;
-      if(check.status!=='clear'){if(check.status==='duplicate')item.cardStatus='duplicate_card';await this.stop(manager,item,batch,check.status==='duplicate'?'旧库发现重复实卡，禁止写卡':'旧库分配失败，未下发写卡');return;}
+      if(check.status!=='clear'){if(check.status==='duplicate')item.cardStatus='duplicate_card';await this.stop(manager,item,batch,check.status==='duplicate'?legacyDuplicateCardMessage(check.matches):'旧库分配失败，未下发写卡');return;}
       if(!Number.isSafeInteger(check.allocatedIcNo) || check.allocatedIcNo! <= 0)return;
       if(check.icCardNo!==item.icCardNo)throw new ConflictException('实卡与分配记录绑定不一致');
       await manager.getRepository(LocalIntegrationTask).save({tenantId,integrationKey:inspect.integrationKey,resourceId:inspect.resourceId,operation:'card.write',revision:1,idempotencyKey:`issuance:${item.id}:write`,

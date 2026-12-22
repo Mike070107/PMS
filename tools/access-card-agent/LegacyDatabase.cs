@@ -253,6 +253,33 @@ ORDER BY p.[ID] DESC;";
         }
 
         /** 写卡前全库查重；不能只查当前房号，否则旧卡换房会被漏掉。 */
+        // 只读分页，按捷顺主键续传；定期全量还会覆盖更名、注销和源记录删除。
+        public static List<object> ReadCardIndex(AgentConfig config, string password, CardIndexPage page)
+        {
+            var rows = new List<object>();
+            using (var connection = new SqlConnection(ConnectionString(config, password)))
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandTimeout = 12;
+                command.CommandText = @"SELECT TOP (200) c.ID,c.IDNO,c.ICNO,c.Status,c.IssueDate,p.[NO],p.Name
+                    FROM MC.CardInfo c LEFT JOIN HR.Person p ON p.ID=c.PersonID
+                    WHERE c.ID>@cursor AND c.IDNO IS NOT NULL AND LTRIM(RTRIM(c.IDNO))<>'' " +
+                    (page.fullScan ? "" : "AND (c.OptDate>=@since OR c.IssueDate>=@since OR p.OptDate>=@since) ") +
+                    "ORDER BY c.ID";
+                command.Parameters.Add("@cursor",SqlDbType.BigInt).Value = Int64.Parse(page.afterId,CultureInfo.InvariantCulture);
+                if (!page.fullScan) command.Parameters.Add("@since",SqlDbType.DateTime).Value =
+                    DateTime.ParseExact(page.since,"yyyy-MM-dd'T'HH:mm:ss",CultureInfo.InvariantCulture);
+                connection.Open();
+                using(var r=command.ExecuteReader())
+                    while(r.Read()) rows.Add(new {
+                        sourceId=Convert.ToString(r[0],CultureInfo.InvariantCulture),uid=Convert.ToString(r[1]).Trim(),
+                        icNo=Convert.ToString(r[2]),status=Convert.ToString(r[3]),issuedAt=ReadDateText(r,4)??"",
+                        personNo=Convert.ToString(r[5]).Trim(),personName=Convert.ToString(r[6]).Trim()
+                    });
+            }
+            return rows;
+        }
+
         public static List<LegacyCardMatch> FindCard(AgentConfig config, string password, string icCardNo)
         {
             var normalized = (icCardNo ?? "").Replace(" ", "").Trim().ToUpperInvariant();

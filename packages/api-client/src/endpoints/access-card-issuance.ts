@@ -66,6 +66,10 @@ export interface AccessCardIssueItem {
   replacementAttempt?: number | null;
   requiresCardCheck?: boolean;
   reviewAt?: string | null;
+  reviewAttempt?: number | null;
+  reviewUid?: string;
+  reviewMessage?: string | null;
+  reviewPending?: boolean;
   preflightStatus?: 'pending'|'allocating'|'clear'|'duplicate'|'error';
   writeInProgress?: boolean;
   legacyHouseSequence?: number | null;
@@ -681,6 +685,9 @@ export const batch = (id: number) =>
 
 export const pendingIssues = () =>
   request<{ rows: AccessCardPendingIssue[]; count: number }>({ url: '/access-card-issuance/batches/pending' });
+
+export const reviewOriginal = (batchId:number,itemId:number,attempt:number) =>
+  request<AccessCardIssueBatch>({method:'POST',url:`/access-card-issuance/batches/${batchId}/items/${itemId}/review/${attempt}`});
 
 export const retryCardWrite = (batchId: number, itemId: number, attempt: number) =>
   request<AccessCardIssueBatch>({

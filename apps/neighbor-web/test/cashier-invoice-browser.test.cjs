@@ -295,17 +295,23 @@ test('同一卡捷顺查重完成后显示写卡进度，回读失败时不允�
   try{
     const page=await browser.newPage({viewport:{width:390,height:590}});
     page.setDefaultTimeout(8000);
-    let stage=0,charges=0;
+    let stage=0,charges=0,reviews=0;
     const unexpected=[];
     await page.route('**/fees/baiwang/**',r=>{unexpected.push('invoice');return r.abort()});
     await page.route('**/business/complete',r=>{charges++;return r.fulfill({json:{
       id:71,txnNo:'TEST-71',amountCents:3760,status:'paid',snapshot:{cardIssue:{batchId:71}}
     }})});
-    await page.route('**/access-card-issuance/batches/71',r=>r.fulfill({json:{
+    const reviewed={id:71,addressSnapshot:'88/6/301',quantity:1,projectPhase:'phase2',status:'processing',events:[],
+      items:[{id:71,sequence:1,cardStatus:'card_completed',icCardNo:'ABCD0071',legacySyncStatus:'pending',accessStatus:'pending'}]};
+    await page.route('**/batches/71/items/71/review/7',r=>{
+      assert.equal(r.request().method(),'POST');reviews++;stage=3;
+      return r.fulfill({json:reviewed});
+    });
+    await page.route('**/access-card-issuance/batches/71',r=>r.fulfill({json:stage===3?reviewed:{
       id:71,addressSnapshot:'88/6/301',quantity:1,projectPhase:'phase2',status:stage===2?'needs_operator':'processing',
       items:[{id:71,sequence:1,cardStatus:'waiting_for_card',legacySyncStatus:'pending',accessStatus:'pending',
         preflightStatus:['pending','clear',undefined][stage],writeInProgress:stage===1,
-        requiresCardCheck:stage===2,reviewAt:stage===2?'2026-12-22T02:20:29Z':null,
+        requiresCardCheck:stage===2,reviewUid:stage===2?'ABCD0071':null,reviewAttempt:stage===2?7:null,reviewAt:stage===2?'2026-12-22T02:20:29Z':null,
         lastErrorMessage:stage===2?'大铁门授权回读校验失败':'正在查询捷顺系统是否已登记这张卡'}],
       events:[{itemId:71,step:'card_write',status:'failed',createdAt:'2026-12-22T02:20:35Z',message:'非枫桦景苑卡或卡片损坏，已停止写入'}]
     }}));
@@ -328,5 +334,10 @@ test('同一卡捷顺查重完成后显示写卡进度，回读失败时不允�
     await dialog.getByRole('button',{name:'收起'}).click();
     await page.getByLabel('发卡进度').getByText('大铁门授权回读校验失败').waitFor();
     assert.equal(charges,1);assert.deepEqual(unexpected,[]);
+    await page.getByRole('button',{name:'打开写卡窗口'}).click();
+    await dialog.getByRole('button',{name:'核对原卡并续办'}).click();
+    await dialog.getByText('写卡成功').waitFor();
+    assert.match(await dialog.innerText(),/ABCD0071/);
+    assert.equal(charges,1);assert.equal(reviews,1);assert.deepEqual(unexpected,[]);
   }finally{await browser.close()}
 });

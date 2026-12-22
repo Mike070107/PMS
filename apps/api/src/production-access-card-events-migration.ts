@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { DataSource, QueryRunner } from 'typeorm';
 import { AccessCardIssueEvents1797400000000 } from './migrations/1797400000000-AccessCardIssueEvents';
 
-// 只允许创建发卡节点表及其索引；不跑全量迁移、不修改任何历史业务行。
+import { LegacyCardIndex1797950000000 } from './migrations/1797950000000-LegacyCardIndex';
+
+// 只允许创建发卡节点表、捷顺卡号索引及同步进度表；不跑全量迁移、不修改任何历史业务行。
 // 与 production-local-integration-migration.ts 同一模式：显式白名单、事务、结构核对。
 const table = 'access_card_issue_events';
 const requiredColumns = ['id', 'tenant_id', 'batch_id', 'item_id', 'step', 'status', 'message', 'detail', 'created_at', 'updated_at', 'created_by', 'updated_by'];
@@ -17,6 +19,9 @@ export async function migrateAccessCardIssueEvents(q: Pick<QueryRunner, 'query'>
     if (apply) {
       await q.query('SELECT pg_advisory_xact_lock(1797400, 1)');
       await new AccessCardIssueEvents1797400000000().up(q as QueryRunner);
+      await new LegacyCardIndex1797950000000().up(q as QueryRunner);
+      await q.query('SELECT tenant_id,source_id,uid,person_no,person_name,ic_no,card_status,issued_at,generation,synced_at FROM access_card_legacy_index LIMIT 0');
+      await q.query('SELECT tenant_id,generation,cursor_id,last_full_at,last_completed_at,cycle_started_at,full_scan,lease_id,lease_until,next_at FROM access_card_index_sync LIMIT 0');
       const columns = await q.query("SELECT column_name,data_type,is_nullable FROM information_schema.columns WHERE table_schema='public' AND table_name=$1", [table]);
       for (const name of requiredColumns) {
         const column = columns.find((c: any) => c.column_name === name);
@@ -34,7 +39,7 @@ export async function migrateAccessCardIssueEvents(q: Pick<QueryRunner, 'query'>
       }
     }
     await q.query(apply ? 'COMMIT' : 'ROLLBACK');
-    return { mode: apply ? 'apply' : 'read-only', migrations: ['1797400000000'], table, tablePresentBefore: before.length > 0, businessRowsWritten: 0 };
+    return { mode: apply ? 'apply' : 'read-only', migrations: ['1797400000000','1797950000000'], table, tablePresentBefore: before.length > 0, businessRowsWritten: 0 };
   } catch (error) {
     await q.query('ROLLBACK');
     throw error;

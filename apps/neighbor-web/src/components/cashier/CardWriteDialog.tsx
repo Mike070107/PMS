@@ -17,6 +17,7 @@ type Props = {
   failure?: string;
   onClose: () => void;
   onRetry?: () => void;
+  onReview?: () => void;
   onRefresh?: () => void;
 };
 
@@ -32,7 +33,7 @@ export function preflightLabel(card?:AccessCardIssueItem) {
 }
 
 export function CardWriteDialog({station,address,quantity,batch,active,written,registering,busy,
-  failure,onClose,onRetry,onRefresh}: Props) {
+  failure,onClose,onRetry,onReview,onRefresh}: Props) {
   const title=useId();
   const dialog=useRef<HTMLDialogElement>(null);
   useLayoutEffect(()=>{
@@ -54,19 +55,22 @@ export function CardWriteDialog({station,address,quantity,batch,active,written,r
   const current=active?.sequence??Math.min(completed.length+1,quantity);
   const alert=!written && (blocked || !!failure);
   const status=written?'写卡成功':cancelled?'任务已取消':registering?'正在登记本次发卡':
-    failure?'正在核对原单':review?'写卡结果待核对':busy?'正在提交换卡重试':rejected?'验卡失败，本张未写入':
+    failure?'正在核对原单':active?.reviewPending?'正在只读核对原卡':active?.cardStatus==='duplicate_card'?'此卡已发卡':review?'写卡结果待核对':busy?'正在提交换卡重试':rejected?'验卡失败，本张未写入':
     blocked?'写卡已暂停':preflight?preflight:active?.writeInProgress||active?.cardStatus==='writing'?'正在验卡或写卡':
     retrying?'已提交换卡重试':!batch?'正在获取写卡进度':current>1?'请放下一张卡':'请放卡';
   const hint=written?'可取走实卡，后续进度请在办理记录查看。':cancelled?'请在办理记录核对已写入的卡片。':
     failure?'系统会自动查询，请勿重复收款或换卡。':registering?'请准备好已初始化的门禁卡。':
     busy?'请保持卡片放稳，等待发卡电脑回执。':
+    active?.reviewPending?'请保持原卡放稳。复核通过后继续登记，不写卡、不收费。':
+    active?.cardStatus==='duplicate_card'?'本次未写入，请核对原登记信息。':
+    review && active?.reviewUid?`请放回原卡 ${active.reviewUid}，只读核对后继续原单。请勿重写或重新初始化。`:
     review?'可能已经写入。请保留原卡，核对原单，请勿重写或重新初始化。':
     preflight?'请保持卡片放稳，等待发卡器回执。':
     rejected?'换一张已初始化的枫桦景苑卡，放稳后重试。':
     blocked?'请核对原任务和实卡，结果未确认前请勿重写。':
     retrying||active?.writeInProgress||active?.cardStatus==='writing'?'请勿移开卡片，等待读卡器回读结果。':
     '将一张门禁卡放在读卡器上，写卡期间请勿移开。';
-  const reason=failure || (!busy && !cancelled && !preflight && active?.lastErrorMessage);
+  const reason=failure || active?.reviewMessage || (!busy && !cancelled && !preflight && active?.lastErrorMessage);
   return <dialog ref={dialog} className="write-dialog" aria-labelledby={title}
     onCancel={e=>{e.preventDefault();onClose();}}>
     <header>
@@ -94,7 +98,7 @@ export function CardWriteDialog({station,address,quantity,batch,active,written,r
     <footer>
       {written||cancelled?<button className="btn p" type="button" onClick={onClose}>{written?'完成':'关闭'}</button>:<>
         <button className="btn" type="button" onClick={onClose}>收起</button>
-        {onRetry && !failure && !review ? <button className="btn p" type="button" disabled={busy}
+        {onReview && !failure && !active?.reviewPending ? <button className="btn p" type="button" disabled={busy} onClick={onReview}>核对原卡并续办</button> :onRetry && !failure && !review ? <button className="btn p" type="button" disabled={busy}
           onClick={onRetry}><Icon name="refresh" size={16}/>{busy?'提交中…':'已换卡，重新验卡'}</button>
           :onRefresh && <button className="btn" type="button" disabled={busy} onClick={onRefresh}>刷新进度</button>}
       </>}

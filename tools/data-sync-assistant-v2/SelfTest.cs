@@ -90,6 +90,16 @@ namespace Pms.DataSyncAssistant
             if (CardReader.ClassifyPropertyCard("test",profiles,initLayout,data).State != PropertyCardState.ForeignOrDamaged ||
                 CardReader.ClassifyPropertyCard("test",profiles,issuedLayout,blank).State != PropertyCardState.ForeignOrDamaged)
                 throw new InvalidOperationException("不同阶段的数据和认证结果不得混用");
+            var originalTask=new AgentTask {itemId=9,attempt=2,action="review_card",icCardNo="test",legacyIcNo=0x2222};
+            var inspected=CardReader.ClassifyPropertyCard("test",profiles,issuedLayout,data);
+            var receipt=AgentLoop.VerifyOriginal(originalTask,inspected);
+            if(receipt.result!="success" || receipt.reviewedIcNo!=originalTask.legacyIcNo || receipt.reviewAttempt!=2 ||
+               AgentLoop.VerifyOriginal(originalTask,null).result!="failed")
+                throw new InvalidOperationException("只读复核未校验原卡");
+            originalTask.icCardNo="other";
+            if(AgentLoop.VerifyOriginal(originalTask,inspected).result!="failed")throw new InvalidOperationException("禁止换卡续办");
+            originalTask.icCardNo="test"; originalTask.legacyIcNo=123;
+            if(AgentLoop.VerifyOriginal(originalTask,inspected).result!="failed")throw new InvalidOperationException("禁止跨编号续办");
             data[52][1] ^= 1;
             if (CardReader.ClassifyPropertyCard("test",profiles,issuedLayout,data).State != PropertyCardState.ForeignOrDamaged)
                 throw new InvalidOperationException("卡内编号不一致不能视为写卡成功");
