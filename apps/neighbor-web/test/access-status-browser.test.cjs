@@ -182,7 +182,7 @@ test('助手在线且读卡器已识别时指出发卡模板未就绪', async ()
     await js("document.getElementById('show-cards').click()");
     await waitFor("[...document.querySelectorAll('.ph .act .tag')].some(el=>el.textContent.includes('发卡模板未就绪'))",'显示工作站已连接和缺少的写卡条件');
     await pickHouse({js,waitFor,click,clickText});
-    await waitFor("document.querySelector('[aria-label=写卡工作站] option:disabled')?.textContent.includes('已绑定电脑 · 发卡模板未就绪')",'单独发卡也展示不可用电脑');
+    await waitFor("document.querySelector('[aria-label=写卡工作站] option:disabled')?.textContent.includes('已绑定电脑 · 请升级助手')",'查卡也标明旧版工作站');
     assert.equal(await js("document.querySelector('[aria-label=写卡工作站]').value"),'');
   });
 });
@@ -598,47 +598,42 @@ test('发卡历史：personCreatedAt 倒序、全量倒序序号 30..21/20..11�
   });
 });
 
-test('formal issuance selects explicit standard resource, retains choice on failure and never presents unknown as complete', { timeout: 90000 }, async () => {
-  await withPage(async ({ js, call, click, clickText, waitFor, screenshot }) => {
-    await pickHouse({ click, clickText, waitFor });
-    const button = "[...document.querySelectorAll('button')].find(b=>b.textContent.includes('开始发卡'))";
-    await waitFor("document.querySelector('[aria-label=写卡工作站]')?.options.length === 4", 'standard and compatible routes');
-    assert.equal(await js(button + '.disabled'), true, 'multiple physical routes require explicit selection');
-    assert.equal(await js("document.querySelector('[aria-label=写卡工作站]').value"), '');
-    await js("(()=>{const e=document.querySelector('[aria-label=写卡工作站]');e.value='local-fixture|profile.b';e.dispatchEvent(new Event('change',{bubbles:true}));window.__createMode='error';})()");
-    await waitFor(button + '.disabled === false', 'chosen route');
-    for (const width of [1440, 375]) {
-      await call('Emulation.setDeviceMetricsOverride', { width, height: 1000, deviceScaleFactor: 1, mobile: width < 500 });
-      await pause(150); assert.equal(await js('document.documentElement.scrollWidth <= innerWidth + 1'), true);
-      await js("document.querySelector('[aria-label=写卡工作站]').scrollIntoView({block:'center'})"); await screenshot('standard-workstation-'+width+'.png');
+test('查卡与注销：默认工作站、核对原卡、离线重试和窄屏布局', {timeout:90000}, async()=>{
+  await withPage(async({js,call,clickText,waitFor,screenshot})=>{
+    await waitFor("!!document.querySelector('[aria-label=写卡工作站] option[value=\"desk|\"]')",'工作站列表');
+    assert.equal(await js("document.body.textContent.includes('开始发卡')"),false);
+    await js("(()=>{const el=document.querySelector('[aria-label=写卡工作站]');el.value='desk|';el.dispatchEvent(new Event('change',{bubbles:true}))})()");
+    await clickText('.card-desk button','设为管理处默认');
+    await waitFor("window.__savedStation==='desk'",'默认设置已保存');
+    await js("document.getElementById('show-devices').click()");await pause(250);
+    await js("document.getElementById('show-cards').click()");
+    await waitFor("document.querySelector('[aria-label=写卡工作站]')?.value==='desk|'",'重新进入沿用默认工作站');
+    await clickText('.card-desk button','查询');
+    await waitFor("document.querySelector('.desk-result')?.textContent.includes('228/26/1103/10')",'完整用户姓名');
+    assert.match(await js("document.querySelector('.desk-result').textContent"),/7070EE94.*2024-04-10.*PMS.*26号楼/);
+    assert.equal(await js("!!document.querySelector('.desk-danger')"),false);
+    await clickText('.card-desk button','操作');await clickText('.desk-actions button','注销');
+    for(const [width,height] of [[1440,850],[390,740],[320,540],[960,480]]){
+      await call('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<500});
+      await pause(170);
+      assert.ok(await js("document.querySelector('.card-desk').scrollWidth<=document.querySelector('.card-desk').clientWidth+1"),'width '+width);
+      await js("document.querySelector('.desk-actions').scrollIntoView({block:'center'})");
+      await screenshot('desk-confirm-'+width+'.png');
     }
-    await clickText('button', '开始发卡'); await waitFor(button + '.disabled === false', 'failure retained form');
-    assert.equal(await js("document.querySelector('[aria-label=写卡工作站]').value"), 'local-fixture|profile.b');
-    await js("window.__createMode='wait'"); await clickText('button', '开始发卡');
-    await waitFor("!!window.__createRelease && [...document.querySelectorAll('button')].some(b=>b.textContent.includes('建立中') && b.disabled)", 'waiting without duplicate submit');
-    const posted = await js("window.__calls.filter(c=>c.url==='/access-card-issuance/batches').at(-1).data");
-    assert.equal(posted.houseId,111); assert.equal(posted.workstationId,'local-fixture'); assert.equal(posted.standardResourceId,'profile.b'); assert.ok(posted.idempotencyKey);
-    assert.equal(posted.idempotencyKey, await js("window.__calls.filter(c=>c.url==='/access-card-issuance/batches')[0].data.idempotencyKey"), 'unknown creation retries the original intent, never another physical batch');
-    await screenshot('standard-workstation-wait.png'); await js('window.__createRelease()');
-    await waitFor("document.body.textContent.includes('任务已暂停') && document.body.textContent.includes('禁止重新写卡')", 'unknown stays stopped');
-    await screenshot('standard-workstation-unknown.png');
-    await clickText('button', '结束 / 看结果');
-    await js("(()=>{const e=document.querySelector('[aria-label=写卡工作站]');e.value='issuer-fixture|';e.dispatchEvent(new Event('change',{bubbles:true}));window.__createMode='success';})()");
-    await clickText('button', '开始发卡'); await waitFor("document.body.textContent.includes('任务已暂停')", 'compatible route preserved');
-    const legacy = await js("window.__calls.filter(c=>c.url==='/access-card-issuance/batches').at(-1).data");
-    assert.equal(legacy.workstationId,'issuer-fixture'); assert.equal(legacy.standardResourceId,undefined);
-  }, '?standard-route');
+    await clickText('.desk-actions button','取消');assert.equal(await js('window.__cancelled'),undefined);
+    await clickText('.desk-actions button','注销');await clickText('.desk-actions button','确认注销');
+    await waitFor("document.body.textContent.includes('26号楼离线')",'离线可见');
+    await clickText('.desk-status button','重试当前步骤');
+    await waitFor("document.body.textContent.includes('注销完成')",'完成回读');
+    assert.equal(await js("window.__calls.filter(c=>c.url.endsWith('/desk/cancel')).length"),1);
+    assert.equal(await js("window.__calls.filter(c=>c.url.endsWith('/batches')).length"),0);
+  },'?card-desk');
 });
 
-
-test('实卡写完仍轮询，读取故障后继续到捷顺登记和楼栋回执完成', {timeout:90000}, async () => {
-  await withPage(async ({js,click,clickText,waitFor})=>{
-    await pickHouse({click,clickText,waitFor});
-    await waitFor("document.querySelector('[aria-label=写卡工作站]')?.options.length === 4",'选择工作站');
-    await js("(()=>{const e=document.querySelector('[aria-label=写卡工作站]');e.value='local-fixture|profile.b';e.dispatchEvent(new Event('change',{bubbles:true}));window.__createMode='stages';})()");
-    await clickText('button','开始发卡');
+test('旧批次链接保留实卡进度，读取故障后继续到捷顺与楼栋回执完成', {timeout:90000}, async()=>{
+  await withPage(async({js,waitFor})=>{
     await waitFor("document.body.textContent.includes('发卡已完成') && window.__batchReads===3",'取得全部回执',20000);
     await pause(3300);
     assert.equal(await js('window.__batchReads'),3);
-  }, '?standard-route');
+  },'?standard-route&batchId=905');
 });

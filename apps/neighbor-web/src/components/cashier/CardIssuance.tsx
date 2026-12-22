@@ -1,3 +1,4 @@
+import {readerDefaults} from '@/components/access/CardDesk';
 import {CardWriteDialog,preflightLabel} from './CardWriteDialog';
 import {WorkstationField,readerHint} from '@/components/access/IssuanceFields';
 import Icon from '@/components/Icon';
@@ -8,7 +9,8 @@ import { accessCardIssuance, request } from '@pms/api-client';
 import type { AccessCardIssueBatch, AccessCardIssueItem } from '@pms/api-client/src/endpoints/access-card-issuance';
 import { cardWorkstations, workstationKey, type CardWorkstation } from '@/components/access/card-workstations';
 
-export function ReaderPicker({selected, onSelect, disabled}: {
+export function ReaderPicker({selected, onSelect, disabled, communityId}: {
+  communityId?: number|null;
   selected: CardWorkstation | null; onSelect: (value: CardWorkstation | null) => void; disabled: boolean;
 }) {
   const [stations,setStations] = useState<CardWorkstation[]>([]);
@@ -22,8 +24,11 @@ export function ReaderPicker({selected, onSelect, disabled}: {
       try {
         const data = await accessCardIssuance.readiness();
         const rows = cardWorkstations(data);
+        const pref = communityId&&!selected ? await readerDefaults(communityId).catch(()=>null) : null;
         if (!active) return;
         setStations(rows);
+        const preferred = rows.find(row=>!row.reason&&!row.resourceId&&row.id===pref?.station);
+        if(!selected&&preferred)onSelect(preferred);
         setMessage(rows.length ? '' : readerHint(data));
         if (selected && !rows.some(row => !row.reason && workstationKey(row) === workstationKey(selected))) onSelect(null);
       } catch (e) {
@@ -35,7 +40,7 @@ export function ReaderPicker({selected, onSelect, disabled}: {
     }
     void refresh();
     return () => {active = false; clearTimeout(timer);};
-  },[selected,onSelect,reload]);
+  },[selected,onSelect,reload,communityId]);
   return <WorkstationField label="发卡电脑" stations={stations} selected={selected} onSelect={onSelect}
     disabled={disabled} pending={pending} hint={pending?'':message} onRefresh={()=>{setPending(true);setReload(v=>v+1)}}/>;
 }

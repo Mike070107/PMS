@@ -1,3 +1,4 @@
+import {CardDesk, guardCardGrant} from './card-desk';
 import {cardPool, prepareCardCheck} from './local-card-pool';
 import {acceptIndexPage,claimIndexPage,indexedCard} from './legacy-card-index';
 import {requestCardReview,scanRef,continuation,continueAtCounter,settleCardSale} from './original-card-review';
@@ -1641,7 +1642,7 @@ export class AccessCardIssuanceService {
     task.leaseExpiresAt = null;
     task.lastError = null;
     task.updatedBy = user.id;
-    return this.historyAuthorizationResponse(await this.authorizationRepo.save(task));
+    return this.saveCardAuthorization(task);
   }
 
   /**
@@ -3923,6 +3924,15 @@ export class AccessCardIssuanceService {
     return [...merged.values()];
   }
 
+  private async saveCardAuthorization(task: AccessCardAuthorization) {
+    if (!task.icCardNo || !['access_database_only','controller_upload','controller_revoke'].includes(task.operation))
+      return this.historyAuthorizationResponse(await this.authorizationRepo.save(task));
+    return this.authorizationRepo.manager.transaction(async em=>{
+      await guardCardGrant(em,task.tenantId,task.icCardNo!,task.createdAt);
+      return this.historyAuthorizationResponse(await em.getRepository(AccessCardAuthorization).save(task));
+    });
+  }
+
   private async enqueueHistoryAuthorization(input: {
     tenantId: number;
     houseId: number;
@@ -3970,7 +3980,7 @@ export class AccessCardIssuanceService {
       createdBy: input.userId,
       updatedBy: input.userId,
     });
-    return this.historyAuthorizationResponse(await this.authorizationRepo.save(task));
+    return this.saveCardAuthorization(task);
   }
 
   private async requireHistoryAuthorizationGateway(tenantId: number): Promise<void> {
@@ -4258,7 +4268,26 @@ export class AccessCardIssuanceService {
     agent.lastSeenAt = new Date();
     agent.updatedBy = null;
     await this.agentRepo.save(agent);
-    return { ok: true, serverTime: new Date().toISOString() };
+    const deskPending=agent.capabilities?.cardDesk===true && await this.desk(agent.tenantId).pending(agent.kind,agent.agentKey);
+    return { ok: true, serverTime: new Date().toISOString(),deskPending };
+  }
+
+  private desk(tenantId:number){
+    return new CardDesk(this.itemRepo.manager,tenantId,async personName=>{
+      const room=await this.resolveLegacyCardRoom(tenantId,{personName});
+      if(!room)return null;
+      const phase=projectPhaseOf(room.community.name);
+      return phase?{communityId:room.community.id,phase2:phase==='phase2'}:null;
+    });
+  }
+  deskCommand(op:string,body:Record<string,unknown>,user:AuthUser,access:ResolvedAccess){
+    return this.desk(this.requireTenant(user)).command(op,body,user.id,scopeCommunityIds(access));
+  }
+  async deskAgent(key:string,token:string,body?:Record<string,unknown>){
+    const agent=await this.authenticateAgent(key,token);
+    if(!agent.capabilities?.cardDesk)throw new ForbiddenException('请先升级并连接门禁助手');
+    const desk=this.desk(agent.tenantId);
+    return body===undefined?desk.claim(agent.kind,key):desk.report(agent.kind,key,body);
   }
 
   async cardIndexPage(key:string,token:string,body?:Record<string,unknown>) {

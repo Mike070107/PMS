@@ -23,6 +23,7 @@ function harness(access, pathname = '/access-cards', states = {}) {
       require(id) {
         if (id === '@pms/shared-types') return require('./shared-types-fixture.cjs');
         if (id === '@/components/access/card-workstations') return load('components/access/card-workstations.ts');
+        if (id === '@/components/cashier/CardIssuance') return load('components/cashier/CardIssuance.tsx');
         if (id === 'react') return react;
         if (id === 'react/jsx-runtime') return { jsx, jsxs: jsx };
         if (id === 'react-router-dom') return { useSearchParams: () => [new URLSearchParams(), () => {}], Route: 'Route', Routes: 'Routes', Navigate: 'Navigate', Outlet: 'Outlet', useLocation: () => ({ pathname }), useNavigate: () => p => navigations.push(p) };
@@ -82,22 +83,24 @@ test('existing business view permission is identical for direct route, sidebar a
 
 test('existing card page keeps scoped house selection and business edit guards for device actions', async () => {
   for (const edit of [false, true]) {
-    const h = harness(grants(true, edit), '/access-cards', { AccessCards: [[{ id: 22 }, { id: 99 }], { houseId: 3, communityName: '合成小区' }, null, '', {id:'station', name:'fixture',resourceId:'synthetic'}] });
+    const h = harness(grants(true, edit), '/access-cards', { AccessCards: [[{ id: 22 }, { id: 99 }], { houseId: 3, communityName: '合成小区' }] });
     const ui = h.render('pages/AccessCards.tsx');
     assert.match(text(ui), /门禁发卡/);
     const picker = nodes(ui).find(n => n.type === '@/components/HousePicker');
     assert.deepEqual(Array.from(picker.props.communities, c => c.id), [22]);
-    const start = nodes(ui).find(n => n.type === 'button' && text(n).includes('开始发卡'));
-    assert.equal(!!start && !start.props.disabled, edit);
-    if (start) await start.props.onClick();
-    await Promise.resolve();
-    assert.equal(h.requests.some(r => r.key === 'createBatch'), edit);
+    const desk = nodes(ui).find(n => n.type === '@/components/access/CardDesk');
+    assert.equal(desk.props.editable, edit);
+    assert.doesNotMatch(text(ui), /开始发卡/);
+    assert.equal(h.requests.some(r => r.key === 'createBatch'), false);
   }
   for (const edit of [false, true]) {
-    const batch = { id: 5, items: [{ id: 6, icCardNo: 'synthetic', accessStatus: 'waiting_retry', cardStatus: 'card_completed' }] };
-    const h = harness(grants(true, edit), '/access-cards', { AccessCards: [[], { houseId: 3 }, [], '', null, 1, batch] });
+    const batch = { id: 5, items: [{ id: 6, icCardNo: 'synthetic', accessStatus: 'waiting_retry', legacySyncStatus: 'synced', cardStatus: 'card_completed' }] };
+    const h = harness(grants(true, edit), '/access-cards', { AccessCards: [[], { houseId: 3 }, null, '', batch] });
     const ui = h.render('pages/AccessCards.tsx');
-    const retry = nodes(ui).find(n => n.type === 'button' && text(n).includes('重试下发'));
+    const progress = nodes(ui).find(n => n.type?.name === 'CardIssuanceProgress');
+    assert.equal(progress.props.id, batch.id);
+    const row = nodes(progress.type(progress.props)).find(n => n.type?.name === 'CardResult');
+    const retry = nodes(row.type(row.props)).find(n => n.type === 'button' && text(n).includes('重试下发'));
     assert.equal(!!retry && !retry.props.disabled, edit);
     if (retry) await retry.props.onClick();
     await Promise.resolve();

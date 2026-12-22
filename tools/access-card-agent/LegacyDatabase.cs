@@ -102,7 +102,7 @@ namespace Pms.AccessCardAgent
     }
 
     /** .80 旧库只读诊断；正式同步会复用同一事务锁后再写 Person/CardInfo。 */
-    internal static class LegacyDatabase
+    internal static partial class LegacyDatabase
     {
         public static LegacyHistoryResult GetRecentCards(AgentConfig config, string password)
         {

@@ -192,8 +192,20 @@ export async function request<T>(options: any): Promise<T> {
   await pause(10);
   const scenario = w.__scenario;
 
+  if(options.url.startsWith('/access-card-issuance/desk/')){
+    const op=options.url.split('/').pop();
+    if(op==='offices')return [{id:1,name:'合成物业管理处',communityId:1,communities:[1,2]}] as T;
+    if(op==='default')w.__savedStation=call.data.station;
+    if(op==='default'||op==='settings')return {station:w.__savedStation??null,pending:[]} as T;
+    const job={id:'test-desk',station:'desk',uid:'7070EE94',card:{source:'PMS',personName:'228/26/1103/10',issuedAt:'2024-04-10T13:21:00',phase2:true,icNo:4386},targets:[{buildingNo:'26'}]};
+    if(op==='scan')return {id:job.id,station:'desk',stage:'scan'} as T;
+    if(op==='cancel'){w.__cancelled=true;return {...job,stage:'revoke',fault:'26号楼离线',cancelling:true} as T}
+    if(op==='retry')return {...job,stage:'done',cancelling:true} as T;
+    return {...job,stage:'ready'} as T;
+  }
   if (options.url === '/address-tree') return COMMUNITIES as T;
   if (options.url === '/access-card-issuance/readiness') {
+    if(location.search.includes('card-desk'))return {...READINESS_NORMAL,features:{...FEATURES,cardWrite:true},agents:[...AGENTS,{id:'desk',name:'办公室发卡器',kind:'issuer',status:'online',capabilities:{cardWrite:true,pcscReader:true,cardDesk:true}}]} as T;
     if (w.__readerWithoutProfile) return { ...READINESS_NORMAL, agents: [...AGENTS, { id:'issuer-bound', kind:'issuer', name:'已绑定电脑', status:'online', capabilities:{pcscReader:true,cardWrite:false} }] } as T;
     if (w.__standardRoutes) return { ...READINESS_NORMAL, features: { ...FEATURES, cardWrite: true }, agents: [...AGENTS, { id: 'issuer-fixture', kind: 'issuer', name: '兼容写卡工作站', status: 'online', capabilities: {cardWrite:true} }], standardWorkstations: [{ id: 'local-fixture', name: '合成标准工作站', resourceId: 'profile.a', resourceName: '读卡器 A' }, { id: 'local-fixture', name: '合成标准工作站', resourceId: 'profile.b', resourceName: '读卡器 B' }] } as T;
     return (scenario === 'nodoor' ? READINESS_NO_DOOR : READINESS_NORMAL) as T;
@@ -307,7 +319,14 @@ export const accessCardIssuance = {
     }
     return w.__syntheticBatch = { id: 901, quantity: data.quantity, status: 'needs_operator', currentSequence: 1, items: [{ id: 1901, sequence: 1, cardStatus: 'writing', accessStatus: 'pending', legacySyncStatus: 'pending', icCardNo: '01AB23CD', lastErrorRef: 'STD_CARD', lastErrorMessage: '合成实卡结果未知，禁止重新写卡' }] };
   },
-  batch: async () => { if (!w.__standardRoutes) throw Error('合成夹具不执行真实发卡'); if(w.__createMode === 'stages') {
+  houseContext:async()=>({house:{id:111,communityId:1,communityName:'合成一期',buildingNo:'6',roomNo:'201',displayAddress:'198/6/201'}}),
+  batch: async () => {
+    if(location.search.includes('batchId=905')&&!w.__syntheticBatch){
+      w.__createMode='stages';w.__batchReads=0;
+      return w.__syntheticBatch={id:905,houseId:111,quantity:1,projectPhase:'phase2',status:'processing',deliverable:false,
+        items:[{id:1,sequence:1,icCardNo:'7070EE94',cardStatus:'card_completed',legacySyncStatus:'pending',accessStatus:'pending'}]};
+    }
+    if (!w.__standardRoutes) throw Error('合成夹具不执行真实发卡'); if(w.__createMode === 'stages') {
     w.__batchReads++;
     if (w.__batchReads===1) throw Error('合成读回超时');
     const complete=w.__batchReads>=3, batch=w.__syntheticBatch;

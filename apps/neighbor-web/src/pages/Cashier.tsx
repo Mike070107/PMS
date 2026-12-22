@@ -588,6 +588,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
   const parkingSubject = house ?? businessShop ?? (plateOnly
     ? { id: null, communityId: parkingCommunity?.id ?? null, communityName: parkingCommunity?.name, buildingNo: '', roomNo: '' } : null);
   const vehiclePhone = linkedIntake?.contactPhone || selectedVehicle?.contactPhone;
+  useEffect(()=>{setStation(null)},[house?.communityId]);
   const cardRules = rules.filter(r => r.serviceType === 'access_card' && (r.communityId == null || r.communityId === house?.communityId));
   const giftRule = cardRules.find(r => r.unitPriceCents === 0);
   const standardRule = cardRules.find(r => r.unitPriceCents > 0);
@@ -966,7 +967,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
                       <CardQuantity value={cardQty} onChange={n=>{setCardEst(null);setCardQty(n)}} disabled={busy}/>
                     </div>
                     <div className={'issue-devices'+(cardFree?' with-note':'')}>
-                      <ReaderPicker selected={station} onSelect={setStation} disabled={busy}/>
+                      <ReaderPicker communityId={house?.communityId} selected={station} onSelect={setStation} disabled={busy}/>
                       {cardFree && <label className="issue-note"><span className="issue-caption">发卡备注<small>选填</small></span>
                         <input className="in" placeholder="可填写零元发卡原因" maxLength={500} disabled={busy} value={giftReason} onChange={e=>setGiftReason(e.target.value)}/></label>}
                     </div>

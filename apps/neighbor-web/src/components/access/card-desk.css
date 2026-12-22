@@ -1,0 +1,19 @@
+.card-desk{padding:16px;margin-bottom:14px;container-type:inline-size}
+.card-desk .panelHd{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px}
+.card-desk .panelHd label{display:flex;align-items:center;gap:10px;margin-left:auto;max-width:100%;white-space:nowrap}
+.card-desk .panelHd label select{min-width:0;width:auto}
+.card-desk .desk-reader{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:12px;align-items:start}
+.card-desk .desk-reader>.btn{margin-top:29px;min-height:42px}
+.card-desk .desk-reader>.btn.p{min-width:110px}
+.card-desk .desk-status,.card-desk .desk-notice{margin-top:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;border-radius:8px;background:var(--blue-w,#eff6ff);color:var(--blue,#245580);line-height:1.6;overflow-wrap:anywhere}
+.card-desk .desk-notice{background:#fff5df;color:#874b05}
+.card-desk .desk-result,.card-desk .desk-actions,.card-desk .desk-steps{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:14px}
+.card-desk dl{flex:1;min-width:0;display:grid;grid-template-columns:1fr 1.3fr 1.65fr 1fr 1.3fr;gap:14px;margin:0}
+.card-desk dt{color:var(--ink3);font-size:13px}
+.card-desk dd{margin:5px 0 0;font-weight:600;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.card-desk .desk-actions{border-top:1px solid var(--line,#e1e8f0);padding-top:12px;justify-content:flex-end}
+.card-desk .desk-actions>div{flex:1 1 380px;line-height:1.65}
+.card-desk .desk-danger{background:#b42318;border-color:#b42318;color:white}
+.card-desk .desk-danger:hover{background:#901d14;color:white}
+@container(max-width:830px){.card-desk dl{grid-template-columns:repeat(2,minmax(0,1fr))}.card-desk .desk-reader{grid-template-columns:1fr auto}.card-desk .desk-reader .issue-reader{grid-column:1/-1;min-width:0}.card-desk .desk-reader>.btn{margin-top:0}.card-desk .desk-result{align-items:flex-start}}
+@container(max-width:480px){.card-desk dl{flex-basis:100%}.card-desk .desk-reader{gap:8px}.card-desk .desk-reader>.btn{min-width:0;padding:8px}.card-desk .desk-reader>.btn.p{min-width:80px}.card-desk .panelHd label{margin-left:0;width:100%}.card-desk .panelHd label select{flex:1}.card-desk .desk-actions{gap:8px}}

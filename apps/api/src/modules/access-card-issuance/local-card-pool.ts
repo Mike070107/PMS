@@ -33,6 +33,10 @@ type Decision = { check: AccessCardLegacyCardCheck } | { blocked: string };
 export async function prepareCardCheck(em: EntityManager, item: AccessCardIssueItem, uid: string): Promise<Decision> {
   const tenantId = item.tenantId;
   const pool = await cardPool(em, tenantId, true);
+  if ((await em.query("SELECT to_regclass('access_card_desk') present"))[0]?.present) {
+    const [retiring]=await em.query("SELECT 1 FROM access_card_desk WHERE tenant_id=$1 AND uid=$2 AND cancelling AND stage<>'done'",[tenantId,uid]);
+    if(retiring)return {blocked:'此卡尚未完成注销，请在门禁发卡页继续注销。'};
+  }
   const repo = em.getRepository(AccessCardLegacyCardCheck);
   const prior = await repo.findOne({ where: { tenantId, itemId: item.id }, lock: { mode: 'pessimistic_write' } });
   if (pool?.fresh) {

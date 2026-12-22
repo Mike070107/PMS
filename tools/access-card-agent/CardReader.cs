@@ -53,7 +53,7 @@ namespace Pms.AccessCardAgent
     }
 
     /** ACR122U PC/SC 适配器：枚举、认证、读块、写块和逐块回读均在这一处实现。 */
-    internal static class CardReader
+    internal static partial class CardReader
     {
         private const uint ScopeSystem = 2, ShareShared = 2, ProtocolT0 = 1, ProtocolT1 = 2;
         private const string DefaultKey = "FFFFFFFFFFFF";

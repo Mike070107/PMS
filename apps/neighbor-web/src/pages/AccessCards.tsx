@@ -1,8 +1,7 @@
 import '@/styles/counter-fields.css';
-import {CardMark, CardQuantity, WorkstationField, readerHint} from '@/components/access/IssuanceFields';
-import {cardWorkstations} from '@/components/access/card-workstations';
+import CardDesk from '@/components/access/CardDesk';
 import { formatBeijingDateTime } from '@pms/shared-types';
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { accessCardIssuance, address, request } from '@pms/api-client';
 import type { AccessCardIssueBatch, AccessCardReadiness } from '@pms/api-client/src/endpoints/access-card-issuance';
 import type { AddressCommunity } from '@pms/shared-types';
@@ -501,7 +500,7 @@ export function CardRecordsTable({
 }
 
 /**
- * 门禁管理：按户发卡 + 查卡 + 发卡历史，全部在本页完成（不再跳旧发卡台）。
+ * 门禁管理：实卡查询、注销与按户历史。保留原发卡批次的进度入口。
  * 发卡走 /access-card-issuance/batches：建批次 → 装读卡器的工作站逐张写卡 →
  * 下发楼栋控制器 / 写旧物业库；页面轮询批次进度，允许单张重试下发。
  */
@@ -585,8 +584,6 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
   const picked = historyHouse ?? selection;
   const [history, setHistory] = useState<CardHistoryResp | null>(null);
   const [err, setErr] = useState('');
-  const [issuer, setIssuer] = useState<{ id: string; name: string; resourceId?: string } | null>(null);
-  const [qty, setQty] = useState(1);
   const [batch, setBatch] = useState<AccessCardIssueBatch | null>(null);
   const batchId = new URLSearchParams(window.location.search).get('batchId');
   useEffect(() => {
@@ -602,8 +599,6 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
     })().catch(e => { if (active) setErr(e.message || '原发卡批次读取失败，请刷新'); });
     return () => { active = false; };
   }, [batchId, historyHouse]);
-  const [busy, setBusy] = useState('');
-  const createIntent = useRef<{ signature: string; key: string } | null>(null);
   const [historyError, setHistoryError] = useState('');
   const [historyRetrying, setHistoryRetrying] = useState(false);
   const [historyRetry, setHistoryRetry] = useState(0);
@@ -656,14 +651,10 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
         if (cancelled) return;
         setReadiness(r ?? null);
         setReadinessError('');
-        const routes = cardWorkstations(r);
-        // Never silently switch a user-selected physical workstation; multiple routes require a choice.
-        setIssuer(previous => routes.find(a => !a.reason && a.id === previous?.id && a.resourceId === previous?.resourceId) ?? null);
       })
       .catch((e) => {
         if (cancelled) return;
         setReadiness(null);
-        setIssuer(null);
         setReadinessError(e instanceof Error && e.message ? e.message : '门禁能力状态读取失败');
       });
     return () => { cancelled = true; };
@@ -931,37 +922,6 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
       }));
     }
   };
-  const workstationOptions = cardWorkstations(readiness);
-  const startBatch = async () => {
-    if (!can('business', 'edit')) return;
-    if (!issuer || !workstationOptions.some(s=>!s.reason && s.id===issuer.id && s.resourceId===issuer.resourceId)) { toast('请选择已就绪的写卡工作站'); return; }
-    if (!picked?.houseId) { toast('先选一户'); return; }
-    const signature = JSON.stringify([picked.houseId, qty, issuer?.id ?? null, issuer?.resourceId ?? null]);
-    if (createIntent.current && createIntent.current.signature !== signature) { setErr('原建卡请求结果尚未核对，请恢复原房号、数量和工作站后重试核对；不要另开写卡任务。'); return; }
-    createIntent.current ??= { signature, key: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) };
-    setBusy('create'); setErr('');
-    try {
-      const r = await accessCardIssuance.createBatch({
-        houseId: picked.houseId,
-        quantity: qty,
-        extraBuildingIds: [],
-        workstationId: issuer?.id,
-        standardResourceId: issuer?.resourceId,
-        idempotencyKey: createIntent.current.key,
-      });
-      createIntent.current = null;
-      setBatch(r);
-      toast(r.status === 'needs_operator' ? '原任务已暂停，请核对实卡，不要重新写卡' : '发卡任务已建立，请把第 1 张卡放到读卡器上');
-    } catch (e) {
-      const status = (e as { httpStatus?: number })?.httpStatus;
-      const definitelyRejected = status !== undefined && [400, 401, 403, 404, 422].includes(status);
-      if (definitelyRejected) createIntent.current = null;
-      const message = e instanceof Error ? e.message : '创建发卡任务失败';
-      setErr(definitelyRejected ? message : `${message}；请求结果尚未核对，请保持原房号、数量和工作站再次点击，按原幂等号核对。不要刷新或另开任务。`);
-      toast(message);
-    } finally { setBusy(''); }
-  };
-
   const historyRows = history?.rows ?? [];
   const recentRows = recent?.rows ?? [];
   const recentErrorText = recentError || (recent?.status === 'error' ? (recent.error || '最近做卡记录读取失败') : '');
@@ -1013,7 +973,7 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
       {!historyHouse && <><div className="ph" style={{ marginBottom: 14 }}>
         <div>
           <div className="h1row"><ToneIcon kind="cards" /><h1 style={{ fontSize: 22 }}>门禁发卡</h1></div>
-          <p>按户发卡、查卡与发卡历史；设备在线与远程开门已移到「设备管理」</p>
+          <p>放卡查询或注销，按房号查看发卡历史。新卡请在收银台办理。</p>
         </div>
         <div className="act ac-cap-abilities">
           {capabilityTags.length ? capabilityTags.map((tag) => (
@@ -1041,6 +1001,9 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
           onIncomplete={() => { setPicked(null); setPickedShop(null); toast('请选择具体室号或商铺'); }} />
       </div>
 
+      {!pickedShop && <CardDesk communityId={picked?.communityId} readiness={readiness} error={readinessError}
+        editable={canEdit} refresh={()=>setReadinessRetry(v=>v+1)}
+        changed={()=>{setHistoryRetry(v=>v+1);setRecentRetry(v=>v+1)}}/>}
       </>}
       {err ? <div className="note2" style={{ background: 'var(--dang-w)', color: 'var(--dang)', marginBottom: 12 }}><Icon name="alert" />{err}</div> : null}
 
@@ -1050,40 +1013,13 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
       ) : !picked ? (
         <div className="card" style={{ padding: '56px 20px', textAlign: 'center' }}>
           <Icon name="key" size={42} style={{ color: 'var(--ink4)', marginBottom: 10 }} />
-          <div className="muted" style={{ fontSize: 15 }}>选择室号或商铺，办理或查看门禁卡</div>
+          <div className="muted" style={{ fontSize: 15 }}>选择室号或商铺，查看发卡历史</div>
         </div>
       ) : (
         <>
-          {!historyHouse && <div className="card" style={{ padding: '14px 16px', marginBottom: 14 }}>
-            <div className="panelHd" style={{ marginBottom: 12 }}>
-              <CardMark/><b>发门禁卡</b>
-              <span className="muted" style={{ marginLeft: 8 }}>{picked.communityName} {picked.buildingNo}/{picked.roomNo}</span>
-            </div>
-            {!batch ? (
-              <div className="issue-independent">
-                <WorkstationField label="写卡工作站" selected={issuer} stations={workstationOptions} disabled={busy==='create'}
-                  onSelect={setIssuer} onRefresh={()=>setReadinessRetry(v=>v+1)}
-                  hint={readinessError || (workstationOptions.length?'':readerHint(readiness))}/>
-                <CardQuantity value={qty} onChange={setQty} disabled={busy==='create'}/>
-                <button className="btn p" disabled={!canEdit || busy === 'create' || (!issuer)} onClick={() => void startBatch()}>
-                  <Icon name="key" size={16} />{busy === 'create' ? '建立中…' : '开始发卡'}
-                </button>
-              </div>
-            ) : (
-              <>
-                <CardIssuanceProgress key={batch.id} id={batch.id} initial={batch}/>
-                <div style={{ marginTop: 12 }}>
-                  <button className="btn" onClick={() => { setBatch(null); setHistoryRetry((value) => value + 1); }}>结束 / 看结果</button>
-                </div>
-              </>
-            )}
-            <div className="note2" style={{ marginTop: 10 }}>
-              <Icon name="alert" />{readiness === null
-                ? (readinessError ? '门禁能力状态暂时读取失败，请刷新页面后重试。' : '正在读取门禁能力状态…')
-                : readiness.features?.cardWrite
-                  ? `写卡要读卡器，由${issuer ? `在线工作站「${issuer.name}」` : '工作站'}自动完成；本页负责建任务、看进度、下发失败单张重试。`
-                  : capabilityTags.find(tag => tag.key === 'cardWrite')?.title}
-            </div>
+          {!historyHouse && batch && <div className="card" style={{padding:16,marginBottom:14}}>
+            <CardIssuanceProgress key={batch.id} id={batch.id} initial={batch}/>
+            <button className="btn" onClick={()=>{setBatch(null);setHistoryRetry(v=>v+1)}}>结束 / 看结果</button>
           </div>}
 
           <div className="card" style={{ padding: '14px 16px', marginBottom: 14 }}>

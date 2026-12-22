@@ -67,6 +67,24 @@ export class AccessCardIssuanceController {
     private readonly parkingProof: ParkingProofService,
   ) {}
 
+  @Post('desk/offices')
+  @RequirePermission('business','view')
+  deskOffices(@CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess) {
+    return this.service.deskCommand('offices',{},user,access);
+  }
+
+  @Post('desk/settings')
+  @RequirePermission('business','view')
+  deskSettings(@Body() body:Record<string,unknown>,@CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess) {
+    return this.service.deskCommand('settings',body,user,access);
+  }
+
+  @Post('desk/:op')
+  @RequirePermission('business','edit')
+  desk(@Param('op') op:string,@Body() body:Record<string,unknown>,@CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess) {
+    return this.service.deskCommand(op,body,user,access);
+  }
+
   @Post('plate-reviews')
   @RequirePermission('business','edit')
   submitPlateReview(@Body() body: {plate:string;newPlate:string;sourceQueryId:number;batchId:string}, @CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess) {
@@ -719,6 +737,16 @@ export class AccessCardAgentController {
     @Body() dto: CardPreflightDto,
   ) {
     return this.service.cardPreflight(agentKey, bearerToken(authorization), dto);
+  }
+
+  @Post('desk/claim')
+  deskClaim(@Headers('x-agent-id') key:string,@Headers('authorization') auth:string) {
+    return this.service.deskAgent(key,bearerToken(auth));
+  }
+
+  @Post('desk/report')
+  deskReport(@Headers('x-agent-id') key:string,@Headers('authorization') auth:string,@Body() body:Record<string,unknown>) {
+    return this.service.deskAgent(key,bearerToken(auth),body);
   }
 
   @Post('card-index/claim')

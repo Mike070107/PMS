@@ -7,7 +7,7 @@ using System.Web.Script.Serialization;
 
 namespace Pms.AccessCardAgent
 {
-    internal sealed class AgentApiClient
+    internal sealed partial class AgentApiClient
     {
         public const string Version = "0.10.0";
         private readonly AgentConfig _config;
@@ -38,13 +38,15 @@ namespace Pms.AccessCardAgent
             _version = String.IsNullOrWhiteSpace(version) ? Version : version;
         }
 
+        public bool DeskPending { get; private set; }
         public void Heartbeat(Dictionary<string, bool> capabilities)
         {
-            Post("/access-card-agent/heartbeat", new Dictionary<string, object>
+            var health=Post("/access-card-agent/heartbeat", new Dictionary<string, object>
             {
                 { "version", _version },
                 { "capabilities", capabilities }
             });
+            DeskPending=health!=null && health.ContainsKey("deskPending") && true.Equals(health["deskPending"]);
         }
 
         public AgentTask Claim()

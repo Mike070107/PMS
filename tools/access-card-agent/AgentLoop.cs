@@ -15,7 +15,7 @@ namespace Pms.AccessCardAgent
         public string Message { get; set; }
     }
 
-    internal sealed class AgentLoop
+    internal sealed partial class AgentLoop
     {
         private readonly AgentConfig _config;
         private readonly AgentApiClient _api;
@@ -102,7 +102,17 @@ namespace Pms.AccessCardAgent
                     }
                     var capabilities = BuildCapabilities(_config, hasReader, false, accessWrite,
                         controllerUpload, accessRead, legacyWrite, legacyRead, accessCardQuery);
+#if PMS_SITE_ASSISTANT
+                    capabilities["cardDesk"] = (_config.Kind=="issuer" && hasReader) || _config.Kind=="legacy_sync" || _config.Kind=="access_gateway";
+#endif
                     _api.Heartbeat(capabilities);
+#if PMS_SITE_ASSISTANT
+                    if (_api.DeskPending && capabilities["cardDesk"])
+                    {
+                        var deskJob=_api.ClaimDesk();
+                        if(deskJob!=null){ HandleDesk(deskJob); continue; }
+                    }
+#endif
                     AgentStatus.MarkConnected();
                     string message = "PMS 心跳正常";
                     if (_config.Kind == "issuer" && !capabilities["cardWrite"])

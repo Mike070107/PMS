@@ -316,6 +316,19 @@ namespace Pms.DataSyncAssistant
         {
             VerifyCardReadback();
             VerifyIssuerLatency();
+            var issuedTargets = new[] {
+                new AccessTargetBuilding { id=1, buildingNo="3", accessSystem="mjsystem" },
+                new AccessTargetBuilding { id=2, buildingNo="26", accessSystem="iccard" }
+            };
+            var remaining = AgentLoop.RemainingTargets(issuedTargets,new[]{
+                new AccessPermissionResult {buildingNo="03",accessSystem="mjsystem"},
+                new AccessPermissionResult {buildingNo="3",accessSystem="mjsystem"}
+            });
+            if(remaining.Length!=1 || remaining[0].id!=1)throw new Exception("注销不得重复撤权");
+            bool unknownTarget=false;
+            try{AgentLoop.RemainingTargets(issuedTargets,new[]{new AccessPermissionResult {buildingNo="9",accessSystem="iccard"}});}
+            catch(InvalidOperationException){unknownTarget=true;}
+            if(!unknownTarget)throw new Exception("注销不得扩大楼栋范围");
             var root = Path.Combine(Path.GetTempPath(), "PmsDataSyncAssistantV2Test-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(root);
             try
