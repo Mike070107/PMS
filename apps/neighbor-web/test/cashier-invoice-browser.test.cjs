@@ -348,7 +348,7 @@ test('未登记授权卡警示，空白卡、已发卡和原单不误报复制�
    for(const [ref,reason,title,replace] of [
     ['CARD_RISK','疑似非法复制卡。已有大铁门权限，捷顺无登记，已停止发卡。','疑似非法复制卡',true],
     ['CARD_REPLACE','非本小区卡','非本小区卡',true],
-    ['CARD_ORIGINAL','请回到原任务 #5 核对原卡并续办。','请回原单续办',false],
+    ['CARD_ORIGINAL','请回到原任务 #5 核对原卡并续办。','本次未重复写卡',false],
     ['duplicate','捷顺用户姓名 228/26/1103/10','此卡已发卡',false]
    ]){
      const page=await browser.newPage({viewport:{width:390,height:590}});
@@ -366,10 +366,46 @@ test('未登记授权卡警示，空白卡、已发卡和原单不误报复制�
      const d=page.getByRole('dialog',{name:'写门禁卡'});
      await d.getByText(title,{exact:true}).waitFor();
      assert.equal((await d.innerText()).includes('非法复制卡'),ref==='CARD_RISK');
+     if(ref==='CARD_ORIGINAL')assert.doesNotMatch(await d.innerText(),/原任务|请回|#5/);
      if(ref==='duplicate')assert.ok((await d.innerText()).includes('228/26/1103/10'));
      assert.equal(await d.getByRole('button',{name:'已换卡，重新验卡'}).count(),replace?1:0);
      if(process.env.CARD_UI_EVIDENCE && ref==='CARD_RISK')await page.screenshot({path:require('node:path').join(process.env.CARD_UI_EVIDENCE,'risk.png')});
      await page.close();
    }
+ }finally{await browser.close()}
+});
+
+test('中断续办直接显示本次房号，自动复核失败后原窗重试，完成前不计费或开票',{timeout:60000},async()=>{
+ const browser=await chromium.launch({channel:'chrome',headless:true});
+ try{
+  for(const [width,height] of [[390,590],[1366,530]]){
+   const page=await browser.newPage({viewport:{width,height}});page.setDefaultTimeout(8500);
+   let stage=0,sales=0,reviews=0,invoices=0;
+   await page.route('**/business/complete',r=>{sales++;return r.fulfill({json:{id:95,txnNo:'TEST-95',amountCents:3760,status:'pending_card',snapshot:{cardIssue:{batchId:95}}}})});
+   await page.route('**/fees/baiwang/**',r=>{invoices++;return r.fulfill({json:{enabled:false}})});
+   const snapshot=()=>({id:95,addressSnapshot:'88/6/301',quantity:1,projectPhase:'phase2',
+     status:stage===3?'completed':stage===2?'processing':'needs_operator',deliverable:stage===3,
+     events:[{itemId:95,step:'card_resume',status:'started',createdAt:'2026-12-22T02:20:29Z'}],
+     items:[{id:95,sequence:1,cardStatus:stage>=2?'card_completed':'waiting_for_card',
+       legacySyncStatus:stage===3?'synced':'pending',accessStatus:stage===3?'controller_uploaded':'pending',
+       icCardNo:stage>=2?'ABCD0095':null,requiresCardCheck:stage<2,reviewUid:'ABCD0095',reviewPending:stage===0,
+       reviewMessage:stage===1?'原卡复核未通过，请放回原卡后重新核对':null,reviewAttempt:stage===1?7:null}]});
+   await page.route('**/access-card-issuance/batches/95',r=>r.fulfill({json:snapshot()}));
+   await page.route('**/batches/95/items/95/review/7',r=>{reviews++;stage=2;return r.fulfill({json:snapshot()})});
+   await page.goto(origin);await page.locator('.projTab').filter({hasText:'门禁卡'}).click();
+   await page.getByLabel('发卡电脑',{exact:true}).selectOption({label:'隔离测试发卡电脑'});
+   await page.locator('input[inputmode="decimal"]:visible').fill('37.60');
+   await page.getByRole('button',{name:/^确认实收/}).click();
+   const dialog=page.getByRole('dialog',{name:'写门禁卡'});
+   await dialog.getByText('已识别原卡，正在续办').waitFor();
+   const text=await dialog.innerText();assert.match(text,/88\/6\/301/);assert.match(text,/ABCD0095/);assert.doesNotMatch(text,/请回|#|验卡失败/);
+   stage=1;const retry=dialog.getByRole('button',{name:'重新核对原卡'});
+   await retry.waitFor();assert.ok(await retry.evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
+   await retry.click();await dialog.getByText('原卡复核通过').waitFor();await dialog.getByRole('button',{name:'完成'}).click();
+   await page.getByText('发卡未办结，暂未计入实收').waitFor();
+   assert.deepEqual([sales,reviews,invoices],[1,1,0]);
+   stage=3;await page.getByText('收款已登记',{exact:true}).waitFor();
+   assert.equal(sales,1);assert.equal(reviews,1);await page.close();
+  }
  }finally{await browser.close()}
 });

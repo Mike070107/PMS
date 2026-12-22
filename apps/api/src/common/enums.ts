@@ -187,6 +187,7 @@ export enum BusinessBillingUnit {
 
 /** 业务办理单状态 */
 export enum BusinessTransactionStatus {
+  PENDING_CARD = 'pending_card',
   PAID = 'paid',
   REFUNDED = 'refunded',
   CANCELLED = 'cancelled',

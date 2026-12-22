@@ -1141,7 +1141,7 @@ export class BusinessService {
         tenantId,
         txnNo: parkingPayment?.txnNo ?? cardPayment?.txnNo ?? plateRenewal?.txnNo ?? this.makeTxnNo(dto.serviceType),
         serviceType: dto.serviceType,
-        status: BusinessTransactionStatus.PAID,
+        status: cardPayment ? BusinessTransactionStatus.PENDING_CARD : BusinessTransactionStatus.PAID,
         ruleId: rule.id,
         communityId,
         houseId: dto.houseId ?? null,
@@ -1172,7 +1172,7 @@ export class BusinessService {
       this.logRepo.create({
         tenantId,
         transactionId: txn.id,
-        action: 'payment_confirmed',
+        action: cardPayment ? 'card_payment_pending' : 'payment_confirmed',
         detail: { amountCents: txn.amountCents, paymentMethod: txn.paymentMethod, ...(dto.collectionDate ? { collectionDate: dto.collectionDate } : {}) },
         createdBy: user.id,
         updatedBy: user.id,

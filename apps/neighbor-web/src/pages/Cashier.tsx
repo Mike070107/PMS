@@ -72,7 +72,7 @@ function resultState(status: string): ResultTask['state'] {
   if (status === 'review' || status === 'awaiting_docs' || status === 'running') return status;
   return ['manual', 'failed', 'mocked', 'dry_run'].includes(status) ? 'attention' : 'queued';
 }
-interface ChargeResult { card?:{ id:number; station:string; txnNo:string; invoice?:{id:number;scope:string} }; title: string; amountCents: number; receiptNo: string; tasks: ResultTask[] }
+interface ChargeResult { card?:{ id:number; station:string; txnNo:string; pending?:boolean; invoice?:{id:number;scope:string} }; title: string; amountCents: number; receiptNo: string; tasks: ResultTask[] }
 
 /** 执行层状态 → 收银结果页提示 */
 const syncNote = (st: string, err?: string | null) => ({
@@ -176,7 +176,9 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
   const cardReady=!done?.card || done.card.id===writtenBatch?.id;
   const [checkedInvoice,setCheckedInvoice]=useState<number|null>(null);
   const cardInvoice=done?.card?.invoice;
-  const readyInvoiceId=cardReady && !writeOpen && cardInvoice?.scope===invoiceScope ? cardInvoice.id : undefined;
+  const [deliveredCard,setDeliveredCard]=useState<number|null>(null);
+  const pendingCard=done?.card?.pending && done.card.id!==deliveredCard;
+  const readyInvoiceId=!pendingCard && cardReady && !writeOpen && cardInvoice?.scope===invoiceScope ? cardInvoice.id : undefined;
   useEffect(()=>{
     if(readyInvoiceId && checkedInvoice!==readyInvoiceId)
       return offerInvoice(readyInvoiceId,()=>setCheckedInvoice(readyInvoiceId));
@@ -708,12 +710,12 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
         });
         sessionStorage.removeItem(cardIntentStorage);
         if(revision!==navigationRevision.current)return;
-        const invoice=!cardFree && payment.status==='paid' && payment.amountCents>0
+        const invoice=!cardFree && ['pending_card','paid'].includes(payment.status) && payment.amountCents>0
           ? {id:payment.id,scope:invoiceScope} : undefined;
         const issue = payment.snapshot?.cardIssue;
         if(!issue?.batchId)setWriteOpen(false);
         setDone({title:cardFree ? `零元发卡 ${cardQty} 张` : `门禁卡 ${cardQty} 张`,amountCents:payment.amountCents,receiptNo:'—',
-          card:issue?.batchId ? {id:issue.batchId,station:station.name,txnNo:payment.txnNo,invoice} : undefined,
+          card:issue?.batchId ? {id:issue.batchId,station:station.name,txnNo:payment.txnNo,pending:payment.status==='pending_card',invoice} : undefined,
           tasks:issue?.batchId ? [] : [{icon:'key',title:'发卡',note:issue?.error || '未取得发卡回执，请核对办理记录',state:'attention'}]});
       }
       setConfirmed(false);
@@ -767,14 +769,15 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
         <div className="card">
             {done.card && <><CardIssuanceProgress key={done.card.id} id={done.card.id} station={done.card.station}
               writeWindow={{open:writeOpen,address:writeAddress,quantity:cardQty,onClose:()=>setWriteOpen(false),onOpen:()=>setWriteOpen(true)}}
+              onDelivered={batch=>setDeliveredCard(batch.id)}
               onWritten={batch=>setWrittenBatch({
               id:batch.id,receipt:`写卡成功 · 用户 ${batch.addressSnapshot} · IC ${batch.items.map(card=>card.icCardNo||'待核对').join('、')}`
             })}/>
               <button className="btn" style={{margin:'0 20px 12px'}} onClick={()=>navigate('/records?q='+encodeURIComponent(done.card!.txnNo))}>查看本笔办理记录</button></>}
           <div className={done.card?'issue-receipt':'resultHero'}>
             {!done.card && <div className="ring"><Icon name="check" /></div>}
-            <h2>{done.card && done.amountCents===0 ? '零元发卡已登记' : '收款已登记'}</h2>
-            <div className="amt money">{money(done.amountCents / 100)}</div>
+            <h2>{pendingCard?(done.amountCents===0?'零元发卡办理中':'发卡未办结，暂未计入实收'):done.card && done.amountCents===0 ? '零元发卡已登记' : '收款已登记'}</h2>
+            <div className="amt money">{pendingCard && done.amountCents>0?'待确认 ':''}{money(done.amountCents / 100)}</div>
             <p>{businessShop ? `${businessShop.communityName} ${businessShop.buildingNo}` : house ? `${house.communityName} ${house.buildingNo}/${house.roomNo}` : ''} · {done.title}{done.card && done.amountCents===0 ? '' : ' · '+pay}{done.receiptNo !== '—' ? ` · 收据号 ${done.receiptNo}` : ''}</p>
             {readyInvoiceId && checkedInvoice!==readyInvoiceId
               ? <p role="status" className="counter-result-actions">写卡成功，正在查询开票服务…</p>

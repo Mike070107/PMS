@@ -41,7 +41,7 @@ interface ParkingEvent {
 const actions:Record<string,string>={delete_vehicle:'注销车辆',add_vehicle:'新增车辆',renew_vehicle:'车辆续期',change_plate:'变更车牌',rebind_owner:'变更绑定用户',update_garages:'调整车库授权',update_vehicle_type:'修改车辆类型',download_vehicle:'下发设备',sync_vehicle_info:'同步车辆资料',owner_info_update:'更新住户资料'};
 const taskStates:Record<string,string>={review:'待审核',approved:'已审核',observed:'旧库变更记录',completed:'已完成',failed:'失败',cancelled:'已取消',pending:'待执行',running:'执行中'};
 const garages:Record<string,string>={main:'二期大车库',civil:'人防车库',phase1:'一期地面车库',phase2:'二期地面车库'};
-const CARD_STEP_CN:Record<string,string>={created:'建立发卡任务',card_inspect:'识别卡片',card_review:'原卡只读复核',card_write:'写入实卡',card_retry:'换卡验卡',legacy_sync:'捷顺门禁系统写入',access_db:'二期门禁系统写入',access_grant:'楼栋门禁权限下发',access_retry:'手动重试下发',access_retry_auto:'离线自动重试'};
+const CARD_STEP_CN:Record<string,string>={created:'建立发卡任务',card_inspect:'识别卡片',card_resume:'原卡续办',card_review:'原卡只读复核',card_write:'写入实卡',card_retry:'换卡验卡',legacy_sync:'捷顺门禁系统写入',access_db:'二期门禁系统写入',access_grant:'楼栋门禁权限下发',access_retry:'手动重试下发',access_retry_auto:'离线自动重试'};
 const CARD_STEP_STATUS_CN:Record<string,string>={succeeded:'成功',failed:'失败',waiting:'等待重试',started:'执行中',unknown:'结果待核对'};
 interface Txn{standaloneCard?:boolean;invoicePreviewAt?:string;invoicePreviewFailedAt?:string;invoiceSubmitAt?:string;invoiceResultAt?:string;invoiceOutcome?:string;invoiceVerifiedAt?:string;invoiceState?:string|null;invoiceNumber?:string|null;operation?:ParkingEvent;id:number;txnNo:string;serviceType:string;status:string;amountCents:number;paymentMethod:string|null;createdAt:string;collectionDate?:string;externalSyncStatus:string;address?:string;plateNo?:string;cashier?:string;detail?:TxnDetail|null;canReverse?:boolean;reversedByTxnNo?:string|null;reversal?:{originalTxnNo:string;reason:string;reviewValidity?:boolean}|null;}
 function backdatedCollection(t: Pick<Txn,'collectionDate'|'createdAt'>) {
@@ -409,11 +409,11 @@ export default function Records(){
     return [
      <tr key={t.id} className={`rec-row${open?' open':''}`} onClick={()=>toggle(t.id)}>
       <td><CounterGlyph kind={t.serviceType==='access_card'?'ac':t.serviceType==='mis_property'?'wy':t.serviceType==='mis_berth'?(t.detail?.mis?.project==='车辆管理费'?'garage':'bw'):'pk'}/><b>{t.reversal?'停车红冲':t.detail?.extra?.newVehicle===true?'新办车牌':projectTitle(t)} {t.plateNo||t.address||'—'}</b><div className="muted" style={{fontSize:13}}>单号 {t.txnNo}</div></td>
-      <td className="nw"><b className="money">{money(t.amountCents/100)}</b></td>
+      <td className="nw"><b className="money">{t.status==='pending_card' || (t.serviceType==='access_card' && t.status==='cancelled')?'—':money(t.amountCents/100)}</b></td>
       <td className="nw">{payText(t.detail?.paymentMethod??t.paymentMethod)}</td>
       <td className="nw">{backdatedCollection(t) ?? formatBeijingDateTime(t.createdAt, 'YYYY-MM-DD HH:mm')}</td>
       <td className="nw">{blank(t.detail?.operatorName??t.cashier)}</td>
-      <td className="nw">{t.reversal?'红冲单':t.reversedByTxnNo?'已红冲':zeroCard(t)?'零元发卡':t.status==='paid'?'已登记收款':t.status==='refunded'?'已退款':t.status==='cancelled'?'已取消':'待核实'}{!t.reversal&&t.status==='paid'&&<div className="muted">{t.invoiceState==='issued'&&t.invoiceNumber?'已开票 · '+t.invoiceNumber:t.invoiceState?'开票待核对':zeroCard(t)?'无需开票':'暂无关联发票'}</div>}</td>
+      <td className="nw">{t.reversal?'红冲单':t.reversedByTxnNo?'已红冲':t.status==='pending_card'?'待发卡办结':zeroCard(t)?'零元发卡':t.status==='paid'?'已登记收款':t.status==='refunded'?'已退款':t.status==='cancelled'?'已取消':'待核实'}{!t.reversal&&t.status==='paid'&&<div className="muted">{t.invoiceState==='issued'&&t.invoiceNumber?'已开票 · '+t.invoiceNumber:t.invoiceState?'开票待核对':zeroCard(t)?'无需开票':'暂无关联发票'}</div>}</td>
       <td><span className={`tag ${t.externalSyncStatus==='synced'&&!t.detail?.execution?.manualDone&&t.serviceType!=='access_card'&&!field?'ok':/unknown|failed|manual/.test(t.externalSyncStatus)?'warn':'mute'}`}>{t.reversal?reversalSyncLabel(t):txnSyncLabel(t)}</span>{field&&<div className="muted">{field}</div>}</td>
       <td className="nw"><div className="rec-actions">
        <button type="button" className="btn sm rec-detail-btn" aria-expanded={open} onClick={(e)=>{e.stopPropagation();toggle(t.id)}}><Icon name="chev" size={13} style={{transform:open?'rotate(180deg)':undefined}}/>{open?'收起':'详情'}</button>
