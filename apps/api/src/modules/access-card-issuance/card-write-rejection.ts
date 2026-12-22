@@ -1,5 +1,7 @@
-// 旧版助手把验卡拒绝也上报为 retry。仅识别写入前明确终止的两种回执。
+// 旧版助手把验卡拒绝也上报为 retry。仅识别写入前明确终止的回执。
+export const unregisteredAuthorized='疑似非法复制卡。已有大铁门权限，捷顺无登记，已停止发卡。';
 export const rejectedBeforeWrite = [
+  unregisteredAuthorized,
   '非本小区卡',
   '此卡已授权，请核对原发卡记录',
   '卡片已更换，请核对原卡',

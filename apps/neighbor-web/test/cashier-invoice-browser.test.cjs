@@ -341,3 +341,35 @@ test('同一卡捷顺查重完成后显示写卡进度，回读失败时不允�
     assert.equal(charges,1);assert.equal(reviews,1);assert.deepEqual(unexpected,[]);
   }finally{await browser.close()}
 });
+
+test('未登记授权卡警示，空白卡、已发卡和原单不误报复制卡',{timeout:45000},async()=>{
+ const browser=await chromium.launch({channel:'chrome',headless:true});
+ try{
+   for(const [ref,reason,title,replace] of [
+    ['CARD_RISK','疑似非法复制卡。已有大铁门权限，捷顺无登记，已停止发卡。','疑似非法复制卡',true],
+    ['CARD_REPLACE','非本小区卡','非本小区卡',true],
+    ['CARD_ORIGINAL','请回到原任务 #5 核对原卡并续办。','请回原单续办',false],
+    ['duplicate','捷顺用户姓名 228/26/1103/10','此卡已发卡',false]
+   ]){
+     const page=await browser.newPage({viewport:{width:390,height:590}});
+     page.setDefaultTimeout(7000);
+     await page.route('**/business/complete',r=>r.fulfill({json:{id:81,txnNo:'TEST-81',amountCents:0,status:'paid',snapshot:{cardIssue:{batchId:31}}}}));
+     await page.route('**/access-card-issuance/batches/31',r=>r.fulfill({json:{
+       id:31,addressSnapshot:'88/6/301',quantity:1,projectPhase:'phase2',status:'needs_operator',
+       items:[{id:31,sequence:1,cardStatus:replace?'waiting_for_card':'duplicate_card',legacySyncStatus:'pending',accessStatus:'pending',
+         replacementAttempt:replace?3:null,lastErrorRef:ref,lastErrorMessage:reason}],events:[]}}));
+     await page.goto(origin);
+     await page.locator('.projTab').filter({hasText:'门禁卡'}).click();
+     await page.getByLabel('发卡电脑',{exact:true}).selectOption({label:'隔离测试发卡电脑'});
+     await page.getByRole('button',{name:'零元发卡',exact:true}).click();
+     await page.getByRole('button',{name:/^确认发卡/}).click();
+     const d=page.getByRole('dialog',{name:'写门禁卡'});
+     await d.getByText(title,{exact:true}).waitFor();
+     assert.equal((await d.innerText()).includes('非法复制卡'),ref==='CARD_RISK');
+     if(ref==='duplicate')assert.ok((await d.innerText()).includes('228/26/1103/10'));
+     assert.equal(await d.getByRole('button',{name:'已换卡，重新验卡'}).count(),replace?1:0);
+     if(process.env.CARD_UI_EVIDENCE && ref==='CARD_RISK')await page.screenshot({path:require('node:path').join(process.env.CARD_UI_EVIDENCE,'risk.png')});
+     await page.close();
+   }
+ }finally{await browser.close()}
+});

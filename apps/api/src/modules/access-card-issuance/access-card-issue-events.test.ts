@@ -389,3 +389,30 @@ test('捷顺卡号索引首轮完整后启用，保留姓名序号，增量更�
    assert.deepEqual(await indexedCard(db,1,'7070EE94'),[]);
  }finally{await pg.close()}
 });
+
+test('空白卡、捷顺查无登记的授权卡和写后中断原卡分别提示，不误报重复写卡',async()=>{
+ const {pg,ds,service}=await fixture();
+ try{
+   const qr:any={query:(sql:string)=>pg.query(sql)};
+   await new LegacyCardIndex1797950000000().up(qr);
+   await new AccessCardLegacyDuplicateCheck1789347600000().up(qr);
+   await new AccessCardIcNoReservation1792018800000().up(qr);
+   service.legacyCardCheckRepo=ds.getRepository(AccessCardLegacyCardCheck);
+   service.authenticateAgent=async()=>({tenantId:1,agentKey:'a',kind:'issuer'});
+   const create=()=>seed(ds,{cardStatus:'waiting_for_card',legacySyncStatus:'pending',icCardNo:null,wgCardNo:null,cardCompletedAt:null,leaseAgentKey:'a'});
+   const report=(itemId:number,errorMessage:string)=>service.reportAgentTask('a','isolated',{itemId,result:'retry',errorMessage});
+   const one=await create();
+   await report(one.item.id,'这是未加密空白卡，请先使用独立的“门禁卡加密初始化助手”批量初始化');
+   assert.equal((await service.getBatch(one.batch.id,user)).items[0].lastErrorMessage,'非本小区卡');
+   const two=await create();
+   await pg.query("INSERT INTO access_card_legacy_card_checks(tenant_id,item_id,ic_card_no,status,allocated_ic_no,requested_at,checked_at) VALUES(1,$1,'ABCD1234','clear',321,now(),now())",[two.item.id]);
+   await report(two.item.id,'此卡已授权，请核对原发卡记录');
+   const risk=(await service.getBatch(two.batch.id,user)).items[0];
+   assert.equal(risk.lastErrorRef,'CARD_RISK');assert.match(risk.lastErrorMessage,/疑似非法复制卡/);
+   await pg.query("INSERT INTO access_card_issue_events(tenant_id,batch_id,item_id,step,status,message) VALUES(1,$1,$2,'card_write','failed','大铁门授权回读校验失败')",[two.batch.id,two.item.id]);
+   const three=await create();
+   const response=await service.cardPreflight('a','isolated',{itemId:three.item.id,icCardNo:'ABCD1234'});
+   assert.equal(response.status,'duplicate');assert.match(response.message,/原任务/);
+   assert.doesNotMatch(response.message,/复制卡/);
+ }finally{await pg.close()}
+});

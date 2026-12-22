@@ -1,6 +1,6 @@
 import {acceptIndexPage,claimIndexPage,indexedCard} from './legacy-card-index';
 import {requestCardReview,scanRef} from './original-card-review';
-import { pausedCardWrites, rejectedBeforeWrite, uncertainCardWrites, checkingLegacyCard } from './card-write-rejection';
+import { unregisteredAuthorized, pausedCardWrites, rejectedBeforeWrite, uncertainCardWrites, checkingLegacyCard } from './card-write-rejection';
 import { pendingGarageSql, pendingStandaloneRenewalsSql } from './pending-garage';
 import { Cron, Interval } from '@nestjs/schedule';
 import { retireConfirmedPlate } from '../../common/vehicle-registration-claim';
@@ -4441,6 +4441,18 @@ export class AccessCardIssuanceService {
       return { status: 'duplicate', message };
     }
 
+    // 已写后中断的原卡优先回原单；不能在另一订单重新分号或当作外来复制卡。
+    const [prior]=await this.itemRepo.manager.query(`SELECT i.batch_id FROM access_card_legacy_card_checks c
+      JOIN access_card_issue_items i ON i.id=c.item_id AND i.tenant_id=c.tenant_id
+      JOIN access_card_issue_events e ON e.item_id=i.id AND e.tenant_id=i.tenant_id AND e.batch_id=i.batch_id
+      WHERE c.tenant_id=$1 AND c.ic_card_no=$2 AND i.id<>$3 AND i.card_completed_at IS NULL
+        AND c.checked_at<=e.created_at AND e.step='card_write' AND e.message=ANY($4::text[])
+      ORDER BY e.id DESC LIMIT 1`,[agent.tenantId,icCardNo,item.id,uncertainCardWrites]);
+    if(prior){
+      const message=`此卡有未完成的发卡记录，请回到原任务 #${prior.batch_id} 核对原卡并续办。`;
+      await this.blockDuplicateCard(item,message,agent.name,'CARD_ORIGINAL');
+      return {status:'duplicate',message};
+    }
     let check = await this.legacyCardCheckRepo.findOne({ where: { itemId: item.id } });
     if (!check) {
       check = await this.legacyCardCheckRepo.save(this.legacyCardCheckRepo.create({
@@ -4866,6 +4878,11 @@ export class AccessCardIssuanceService {
       throw new BadRequestException('仅已完成写卡及捷顺登记的二期发卡任务可下发楼栋权限');
     }
 
+    if(agent.kind==='issuer' && dto.errorMessage==='此卡已授权，请核对原发卡记录'){
+      const verified=await this.legacyCardCheckRepo.findOneBy({tenantId:agent.tenantId,itemId:item.id});
+      if(verified?.status==='clear' && verified.checkedAt && !verified.matches.length && verified.allocatedIcNo)
+        dto.errorMessage=unregisteredAuthorized;
+    }
     if(agent.kind==='issuer' && dto.errorMessage==='这是未加密空白卡，请先使用独立的“门禁卡加密初始化助手”批量初始化')dto.errorMessage='非本小区卡';
     if (agent.kind === 'issuer' && ['retry','failed'].includes(dto.result)
       && pausedCardWrites.includes(dto.errorMessage ?? '')) {
@@ -4880,7 +4897,7 @@ export class AccessCardIssuanceService {
           throw new ConflictException('该次验卡已结束，请回查原单');
         }
         current.lastErrorMessage = dto.errorMessage!;
-        current.lastErrorRef = rejected ? 'CARD_REPLACE' : 'CARD_REVIEW';
+        current.lastErrorRef = dto.errorMessage===unregisteredAuthorized?'CARD_RISK':rejected ? 'CARD_REPLACE' : 'CARD_REVIEW';
         current.leaseAgentKey = null;
         current.leaseExpiresAt = null;
         current.updatedBy = null;
@@ -5940,9 +5957,9 @@ export class AccessCardIssuanceService {
     return icCardNo;
   }
 
-  private async blockDuplicateCard(item: AccessCardIssueItem, message: string, stationName?:string): Promise<void> {
+  private async blockDuplicateCard(item: AccessCardIssueItem, message: string, stationName?:string, reasonRef?:string): Promise<void> {
     item.cardStatus = 'duplicate_card';
-    item.lastErrorRef = randomBytes(4).toString('hex').toUpperCase();
+    item.lastErrorRef = reasonRef ?? randomBytes(4).toString('hex').toUpperCase();
     item.lastErrorMessage = message;
     item.leaseAgentKey = null;
     item.leaseExpiresAt = null;

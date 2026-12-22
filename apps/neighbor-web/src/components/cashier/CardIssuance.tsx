@@ -96,14 +96,14 @@ function CardResult({batch,card,busy,run}:{
         {edit && registered && ['needs_operator','waiting_retry'].includes(card.accessStatus) && <button className="btn sm" disabled={busy}
           onClick={()=>run(()=>accessCardIssuance.retryAccessUpload(batch.id,card.id))}>重试下发</button>}
       </> : cancelled ? '已取消' : replace!=null ? <div className="issue-rejected" role="alert">
-        <strong>验卡失败 · 本张未写入</strong>
+        <strong>{card.lastErrorRef==='CARD_RISK'?'已停止发卡':'验卡失败 · 本张未写入'}</strong>
         <div>{card.lastErrorMessage}</div>
         <div>请换一张已初始化的枫桦景苑卡，放稳后重试。</div>
         {edit && <button type="button" className="btn p" disabled={busy}
           onClick={()=>run(()=>accessCardIssuance.retryCardWrite(batch.id,card.id,replace))}>{busy?'正在提交…':'已换卡，重新验卡'}</button>}
       </div> : <>
         {card.reviewUid && <div>原卡 {card.reviewUid} · 只读复核，不写卡、不收费</div>}
-        <div>{card.reviewPending?'等待原工作站只读核对，请保持原卡放稳':card.cardStatus==='duplicate_card'?'此卡已发卡，本次未写入':card.requiresCardCheck||card.lastErrorRef==='STD_CARD'?'任务已暂停，请核对原任务与实卡，禁止重新写卡':
+        <div>{card.reviewPending?'等待原工作站只读核对，请保持原卡放稳':card.lastErrorRef==='CARD_ORIGINAL'?'请回原单续办':card.cardStatus==='duplicate_card'?'此卡已发卡，本次未写入':card.requiresCardCheck||card.lastErrorRef==='STD_CARD'?'任务已暂停，请核对原任务与实卡，禁止重新写卡':
           card.preflightStatus?preflightLabel(card):card.writeInProgress?'工作站正在验卡或写卡，请勿移开卡片':retrying?'已提交换卡重试，等待写卡回执':card.cardStatus==='writing'?'正在写卡，请勿移开卡片':'等待写卡回执，请将卡放在读卡器上'}</div>
         {!card.preflightStatus && card.lastErrorMessage && <div className="is-failed">{card.reviewMessage||card.lastErrorMessage}</div>}
         {edit && card.reviewAttempt!=null && !card.reviewPending && <button className="btn p" disabled={busy}

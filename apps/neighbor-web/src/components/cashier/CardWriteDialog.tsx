@@ -55,7 +55,7 @@ export function CardWriteDialog({station,address,quantity,batch,active,written,r
   const current=active?.sequence??Math.min(completed.length+1,quantity);
   const alert=!written && (blocked || !!failure);
   const status=written?'写卡成功':cancelled?'任务已取消':registering?'正在登记本次发卡':
-    failure?'正在核对原单':active?.reviewPending?'正在只读核对原卡':active?.cardStatus==='duplicate_card'?'此卡已发卡':review?'写卡结果待核对':busy?'正在提交换卡重试':rejected?'验卡失败，本张未写入':
+    failure?'正在核对原单':active?.reviewPending?'正在只读核对原卡':active?.lastErrorRef==='CARD_ORIGINAL'?'请回原单续办':active?.lastErrorRef==='CARD_RISK'?'疑似非法复制卡':active?.cardStatus==='duplicate_card'?'此卡已发卡':review?'写卡结果待核对':busy?'正在提交换卡重试':rejected?'验卡失败，本张未写入':
     blocked?'写卡已暂停':preflight?preflight:active?.writeInProgress||active?.cardStatus==='writing'?'正在验卡或写卡':
     retrying?'已提交换卡重试':!batch?'正在获取写卡进度':current>1?'请放下一张卡':'请放卡';
   const hint=written?'可取走实卡，后续进度请在办理记录查看。':cancelled?'请在办理记录核对已写入的卡片。':
@@ -70,7 +70,7 @@ export function CardWriteDialog({station,address,quantity,batch,active,written,r
     blocked?'请核对原任务和实卡，结果未确认前请勿重写。':
     retrying||active?.writeInProgress||active?.cardStatus==='writing'?'请勿移开卡片，等待读卡器回读结果。':
     '将一张门禁卡放在读卡器上，写卡期间请勿移开。';
-  const reason=failure || active?.reviewMessage || (!busy && !cancelled && !preflight && active?.lastErrorMessage);
+  const reason=failure || active?.reviewMessage || (active?.lastErrorRef==='CARD_RISK'?'已有大铁门权限，捷顺无登记，已停止发卡。':null) || (!busy && !cancelled && !preflight && active?.lastErrorMessage);
   return <dialog ref={dialog} className="write-dialog" aria-labelledby={title}
     onCancel={e=>{e.preventDefault();onClose();}}>
     <header>
