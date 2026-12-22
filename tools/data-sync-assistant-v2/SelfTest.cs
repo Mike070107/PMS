@@ -181,6 +181,50 @@ namespace Pms.DataSyncAssistant
             }
         }
 
+        private static void VerifyOfficeTemplate(string root)
+        {
+            var dir = Path.Combine(root, "isolated-profiles");
+            Directory.CreateDirectory(dir);
+            var files = new[] { "blank", "initial", "issued" }.Select(name => Path.Combine(dir, name + ".txt")).ToArray();
+            for (int i = 0; i < files.Length; i++)
+            {
+                string bytes = String.Join(" ", Enumerable.Repeat(new string((char)('1' + i), 2), 16));
+                File.WriteAllLines(files[i], Enumerable.Range(0, 64).Select(n => n + " block: " + bytes));
+            }
+            var order = new[] { files[2], files[0], files[1] };
+            var fingerprint = OfficeCardTemplate.Fingerprint(files.Select((file, i) => CardProfiles.Parse("test", file)));
+            var path = Path.Combine(dir, CardProfiles.ProtectedFileName);
+            bool denied = false;
+            try { OfficeCardTemplate.Import(dir, order); }
+            catch (InvalidOperationException) { denied = true; }
+            if (!denied || File.Exists(path)) throw new Exception("生产导入不得接受合成样本");
+            OfficeCardTemplate.InstallVerified(dir, order, fingerprint);
+            var original = File.ReadAllBytes(path);
+            var result = CardProfiles.Load(path);
+            if (result.Blank.Blocks[0][0] != '1' || result.Initialized.Blocks[0][0] != '2' || result.Authorized.Blocks[0][0] != '3')
+                throw new Exception("模板顺序未自动识别");
+            if (Encoding.UTF8.GetString(original).Contains(new string('2', 32))) throw new Exception("模板明文落盘");
+            if (OfficeCardTemplate.InstallVerified(dir, order, fingerprint)) throw new Exception("重复导入应保留旧文件");
+            foreach (var invalid in new[] { new[] { files[0], files[1] }, new[] { files[0], files[0], files[2] } })
+            {
+                bool blocked = false;
+                try { OfficeCardTemplate.InstallVerified(dir, invalid, fingerprint); }
+                catch (InvalidOperationException) { blocked = true; }
+                if (!blocked) throw new Exception("不得接受不完整或重复模板");
+            }
+            File.WriteAllText(files[2], "truncated");
+            denied = false;
+            try { OfficeCardTemplate.InstallVerified(dir, order, fingerprint); }
+            catch (InvalidOperationException) { denied = true; }
+            if (!denied || !original.SequenceEqual(File.ReadAllBytes(path)) || Directory.GetFiles(dir, "*.tmp").Length != 0)
+                throw new Exception("错误模板不得损坏可用配置");
+            var config = AgentConfig.CreateDefaults("issuer");
+            config.ProtectedCardProfilePath = path;
+            if (!AgentLoop.BuildCapabilities(config, true)["cardWrite"] ||
+                AgentLoop.BuildCapabilities(config, false)["cardWrite"])
+                throw new Exception("写卡状态须同时检查本机模板和读卡器");
+        }
+
         public static void Run()
         {
             VerifyCardReadback();
@@ -189,6 +233,7 @@ namespace Pms.DataSyncAssistant
             Directory.CreateDirectory(root);
             try
             {
+                VerifyOfficeTemplate(root);
                 var state=Path.Combine(root,"receipt-test");
                 Directory.CreateDirectory(state);
                 var job=new ReceiptService.Job {id=1,lines=new[]{"合成小票"}};

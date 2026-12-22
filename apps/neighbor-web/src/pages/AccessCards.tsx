@@ -658,7 +658,7 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
         setReadinessError('');
         const routes = cardWorkstations(r);
         // Never silently switch a user-selected physical workstation; multiple routes require a choice.
-        setIssuer(previous => routes.find(a => a.id === previous?.id && a.resourceId === previous?.resourceId) ?? null);
+        setIssuer(previous => routes.find(a => !a.reason && a.id === previous?.id && a.resourceId === previous?.resourceId) ?? null);
       })
       .catch((e) => {
         if (cancelled) return;
@@ -934,7 +934,7 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
   const workstationOptions = cardWorkstations(readiness);
   const startBatch = async () => {
     if (!can('business', 'edit')) return;
-    if (!issuer) { toast('请选择实际写卡工作站'); return; }
+    if (!issuer || !workstationOptions.some(s=>!s.reason && s.id===issuer.id && s.resourceId===issuer.resourceId)) { toast('请选择已就绪的写卡工作站'); return; }
     if (!picked?.houseId) { toast('先选一户'); return; }
     const signature = JSON.stringify([picked.houseId, qty, issuer?.id ?? null, issuer?.resourceId ?? null]);
     if (createIntent.current && createIntent.current.signature !== signature) { setErr('原建卡请求结果尚未核对，请恢复原房号、数量和工作站后重试核对；不要另开写卡任务。'); return; }

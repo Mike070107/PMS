@@ -10,7 +10,7 @@ test('收银台发卡：设备与助手状态、断开恢复、金额切换及�
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   let mode='ready';
   await page.route('**/*',r=>new URL(r.request().url()).hostname==='127.0.0.1'?r.continue():r.abort());
-  await page.route('**/access-card-issuance/readiness',r=>mode==='error'?r.fulfill({status:503,json:{message:'暂时无法连接'}}):r.fulfill({json:{agents:[{id:'s1',name:'测试电脑发卡器',kind:'issuer',status:'online',capabilities:{cardWrite:mode==='ready',pcscReader:mode!=='missing'}},{id:'s2',kind:'issuer',name:'物业办公室一号窗口发卡电脑'.repeat(6),status:mode==='ready'?'online':'offline',capabilities:{cardWrite:true}}]}}));
+  await page.route('**/access-card-issuance/readiness',r=>mode==='error'?r.fulfill({status:503,json:{message:'暂时无法连接'}}):r.fulfill({json:{agents:[{id:'s1',name:'测试电脑发卡器',kind:'issuer',status:'online',capabilities:{cardWrite:mode==='ready',pcscReader:mode!=='missing'}},{id:'s2',kind:'issuer',name:'物业办公室一号窗口发卡电脑'.repeat(6),status:mode==='ready'||mode==='mixed'?'online':'offline',capabilities:{cardWrite:true}}]}}));
   await page.goto('http://127.0.0.1:18758/');
   await page.locator('.projTab').filter({hasText:'门禁卡'}).click();
   const reader=page.getByLabel('发卡电脑',{exact:true});
@@ -35,6 +35,16 @@ test('收银台发卡：设备与助手状态、断开恢复、金额切换及�
   mode='missing';await button('刷新').click();await panel.getByText(/助手在线.*未检测到/).waitFor();
   assert.equal(await reader.inputValue(),'');assert.ok(await page.getByRole('button',{name:/^确认发卡/}).isDisabled());
   mode='profile';await button('刷新').click();await panel.getByText(/写卡服务未就绪/).waitFor();
+  assert.equal(await reader.isEnabled(),true,'没有就绪设备时仍能展开查看已绑定电脑');
+  assert.deepEqual(await reader.locator('option:disabled').allTextContents(),['测试电脑发卡器 · 发卡模板未就绪','物业办公室一号窗口发卡电脑'.repeat(6)+' · 助手离线']);
+  assert.match(await panel.innerText(),/测试电脑发卡器.*发卡模板未就绪/);
+  assert.ok(await panel.evaluate(e=>e.scrollWidth<=e.clientWidth+1),'状态文字不得超宽');
+  if(process.env.PMS_VIEW_DIR)await panel.screenshot({animations:'disabled',path:process.env.PMS_VIEW_DIR+'/unavailable-'+width+'.png'});
+  mode='mixed';await button('刷新').click();await panel.getByText('1 台可用',{exact:true}).waitFor();
+  assert.equal(await reader.inputValue(),'');
+  await reader.evaluate(e=>{e.value='s1|';e.dispatchEvent(new Event('change',{bubbles:true}));});
+  assert.equal(await reader.inputValue(),'');assert.ok(await page.getByRole('button',{name:/^确认发卡/}).isDisabled());
+  await reader.selectOption({value:'s2|'});await panel.getByText('已就绪',{exact:true}).waitFor();
   mode='error';await button('刷新').click();await panel.getByText(/未能读取发卡电脑/).waitFor();
   mode='ready';await button('刷新').click();await reader.selectOption({label:'测试电脑发卡器'});assert.equal(await note.inputValue(),'住户补办');
   assert.deepEqual(errors,[]);await page.close();

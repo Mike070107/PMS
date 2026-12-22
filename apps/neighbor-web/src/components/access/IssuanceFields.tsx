@@ -29,11 +29,7 @@ export function CardQuantity({value,onChange,disabled}:{value:number;onChange:(n
 
 export function readerHint(data: AccessCardReadiness | null){
   if (!data) return '正在读取发卡电脑…';
-  const issuers=data.agents?.filter(a=>a.kind==='issuer') ?? [];
-  const active=issuers.filter(a=>a.status==='online');
-  if(active.some(a=>a.capabilities?.pcscReader))return '已检测到读卡器，写卡服务未就绪。请检查助手中的发卡模板与写卡服务。';
-  if(active.length)return '助手在线，未检测到读卡器。请接入 ACR122U 后刷新。';
-  return issuers.length?'发卡电脑离线。请启动对应电脑上的现场助手后刷新。':'暂无就绪的发卡电脑。请在现场助手绑定发卡器后刷新。';
+  return '暂无就绪的发卡电脑。请在现场助手绑定发卡器后刷新。';
 }
 
 export function WorkstationField({label,stations,selected,disabled,onSelect,onRefresh,pending=false,hint}:{
@@ -41,25 +37,33 @@ export function WorkstationField({label,stations,selected,disabled,onSelect,onRe
   onSelect:(s:CardWorkstation|null)=>void;onRefresh:()=>void;pending?:boolean;hint:string;
 }){
   const id=useId();
-  const ready=stations.find(s=>selected&&workstationKey(s)===workstationKey(selected));
-  const status=pending?'正在刷新':ready?'已就绪':stations.length?stations.length+' 台可用':'';
+  const blocked=stations.filter(s=>s.reason);
+  const available=stations.length-blocked.length;
+  const ready=stations.find(s=>!s.reason&&selected&&workstationKey(s)===workstationKey(selected));
+  const status=pending?'正在刷新':ready?'已就绪':available?available+' 台可用':stations.length?'暂无可用设备':'';
   return <div className="issue-reader">
     <div className="issue-label"><label className="issue-caption" htmlFor={id}>{label}</label>
-      <span className={'issue-state'+(!pending&&stations.length?' ready':'')} role="status">{status}</span>
+      <span className={'issue-state'+(!pending&&available?' ready':'')} role="status">{status}</span>
     </div>
     <div className="issue-reader-row">
       <div className="issue-choose">
         <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round"><rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M8 21h8M12 17v4"/></svg>
         <select className="in" id={id} aria-label={label} required disabled={disabled||!stations.length} title={ready?.name}
-          aria-describedby={hint?id+'-hint':undefined} value={ready ? workstationKey(ready) : ''}
-          onChange={e=>onSelect(stations.find(s=>workstationKey(s)===e.target.value)??null)}>
-          <option value="">{stations.length?(label==='发卡电脑'?'请选择已绑定发卡器的电脑':'请选择实际写卡工作站'):pending?'正在查询…':'暂无可用设备'}</option>
-          {stations.map(s=><option key={workstationKey(s)} value={workstationKey(s)}>{s.name}</option>)}
+          aria-describedby={hint||blocked.length?id+'-hint':undefined} value={ready ? workstationKey(ready) : ''}
+          onChange={e=>onSelect(stations.find(s=>!s.reason&&workstationKey(s)===e.target.value)??null)}>
+          <option value="">{available?(label==='发卡电脑'?'请选择已绑定发卡器的电脑':'请选择实际写卡工作站'):pending?'正在查询…':stations.length?'查看已绑定设备及原因':'暂无可用设备'}</option>
+          {stations.map(s=><option key={workstationKey(s)} value={workstationKey(s)} disabled={!!s.reason}>{s.name}{s.reason?' · '+s.reason:''}</option>)}
         </select>
         <Icon name="chev" size={15}/>
       </div>
       <button className="btn" type="button" disabled={disabled||pending} onClick={onRefresh}><Icon name="refresh" size={16}/>刷新</button>
     </div>
-    {hint&&<div className="issue-hint" role="status" id={id+'-hint'}>{hint}</div>}
+    {(hint||blocked.length>0)&&<div className="issue-hint" role="status" id={id+'-hint'}>
+      {hint}
+      {blocked.map(s=><div key={workstationKey(s)} className="issue-unavailable">
+        <strong>{s.name} · {s.reason}</strong>
+        {!available && <div>{s.action}</div>}
+      </div>)}
+    </div>}
   </div>;
 }

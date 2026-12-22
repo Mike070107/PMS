@@ -112,3 +112,7 @@
   .issue-progress-row {grid-template-columns:minmax(0,1fr);gap:4px}
   .issue-progress {margin-inline:14px}
 }
+
+.issue-unavailable {line-height:1.5;font-size:13px;overflow-wrap:anywhere}
+.issue-unavailable+.issue-unavailable {margin-top:6px}
+.issue-unavailable strong {font-weight:600}

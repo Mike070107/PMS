@@ -175,12 +175,15 @@ async function pickHouse({ click, clickText, waitFor }) {
 }
 
 test('助手在线且读卡器已识别时指出发卡模板未就绪', async () => {
-  await withPage(async ({js,waitFor}) => {
+  await withPage(async ({js,waitFor,click,clickText}) => {
     await waitFor("!!document.getElementById('show-devices')",'设备管理入口');
     await js("window.__readerWithoutProfile=true;document.getElementById('show-devices').click()");
     await waitFor("!!document.querySelector('.door-panel')",'切换设备页');
     await js("document.getElementById('show-cards').click()");
     await waitFor("[...document.querySelectorAll('.ph .act .tag')].some(el=>el.textContent.includes('发卡模板未就绪'))",'显示工作站已连接和缺少的写卡条件');
+    await pickHouse({js,waitFor,click,clickText});
+    await waitFor("document.querySelector('[aria-label=写卡工作站] option:disabled')?.textContent.includes('已绑定电脑 · 发卡模板未就绪')",'单独发卡也展示不可用电脑');
+    assert.equal(await js("document.querySelector('[aria-label=写卡工作站]').value"),'');
   });
 });
 

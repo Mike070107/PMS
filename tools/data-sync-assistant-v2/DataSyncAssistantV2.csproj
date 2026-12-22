@@ -62,6 +62,7 @@
     <Compile Include="SiteReceiptPrinter.cs" />
     <Compile Include="..\receipt-printer\ReceiptService.cs"><Link>Adapters\ReceiptService.cs</Link></Compile>
     <Compile Include="..\receipt-printer\RollPrinter.cs"><Link>Adapters\RollPrinter.cs</Link></Compile>
+    <Compile Include="OfficeCardTemplate.cs" />
     <Compile Include="ConfigurationStore.cs" />
     <Compile Include="ActivityStore.cs" />
     <Compile Include="LegacyConfigurationMigrator.cs" />

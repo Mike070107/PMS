@@ -93,6 +93,33 @@ namespace Pms.DataSyncAssistant
             EnsureBackgroundRunning(true);
         }
 
+        private void ImportCardProfile_Click(object sender, RoutedEventArgs e)
+        {
+            var button = sender as Button;
+            if (button == null || !_configuration.Connections.Any(c => c.Id == button.Tag as string && c.Type == ConnectionTypes.CardReader)) return;
+            var dialog = new Microsoft.Win32.OpenFileDialog {
+                Title = "枫桦景苑固定模板 · 同目录任选一份原文件，改名后请同时选择三份",
+                Filter = "卡片模板 (*.txt)|*.txt", Multiselect = true, CheckFileExists = true, RestoreDirectory = true
+            };
+            if (dialog.ShowDialog(this) != true) return;
+            button.IsEnabled = false;
+            try
+            {
+                var saved = OfficeCardTemplate.Import(_store.RootPath, dialog.FileNames);
+                var text = saved ? "三份固定模板已校验，并已在本机加密保存。" : "本机已安装相同的枫桦景苑模板，无需重复导入。";
+                MessageBox.Show(this, text + "\n\n接好 ACR122U，稍后在收银台点击“刷新”，选择本机发卡器即可。", "发卡模板已就绪", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            catch (InvalidOperationException error)
+            {
+                MessageBox.Show(this, error.Message, "发卡模板未导入", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            catch (Exception)
+            {
+                MessageBox.Show(this, "模板未安装。请检查文件读取权限和本机配置目录的写入权限，再重试。", "发卡模板未导入", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            finally { button.IsEnabled = true; }
+        }
+
         private void EditConnection_Click(object sender, RoutedEventArgs e)
         {
             var button = sender as Button;

@@ -170,7 +170,7 @@ namespace Pms.AccessCardAgent
                 return sha.ComputeHash(Encoding.UTF8.GetBytes("PMS-FHJY-ACR122U-PROFILE-SEED-v1"));
         }
 
-        private static CardProfile Parse(string name, string path)
+        internal static CardProfile Parse(string name, string path)
         {
             if (!File.Exists(path)) throw new FileNotFoundException("找不到卡片数据", path);
             var blocks = BlockLine.Matches(File.ReadAllText(path))

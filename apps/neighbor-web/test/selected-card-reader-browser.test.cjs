@@ -69,7 +69,7 @@ test('IC卡在收款页选择就绪电脑、重试原收款并回查发卡结果
     online=true;
     await page.getByRole('button',{name:'刷新',exact:true}).click();
     await station.selectOption({label:'西台'});
-    assert.deepEqual(await station.locator('option').allTextContents(),['请选择已绑定发卡器的电脑','东台','西台']);
+    assert.deepEqual(await station.locator('option').allTextContents(),['请选择已绑定发卡器的电脑','东台','西台','未插读卡器 · 未检测到读卡器']);
     await page.setViewportSize({width:360,height:540});
     await page.getByPlaceholder('0.00').fill('20');
     await pay.click();

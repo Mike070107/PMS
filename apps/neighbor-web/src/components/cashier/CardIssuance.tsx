@@ -25,7 +25,7 @@ export function ReaderPicker({selected, onSelect, disabled}: {
         if (!active) return;
         setStations(rows);
         setMessage(rows.length ? '' : readerHint(data));
-        if (selected && !rows.some(row => workstationKey(row) === workstationKey(selected))) onSelect(null);
+        if (selected && !rows.some(row => !row.reason && workstationKey(row) === workstationKey(selected))) onSelect(null);
       } catch (e) {
         if (!active) return;
         setStations([]); onSelect(null); setMessage('未能读取发卡电脑，请刷新重试。'+(e instanceof Error ? e.message : ''));

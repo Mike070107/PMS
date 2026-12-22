@@ -67,6 +67,7 @@ namespace Pms.DataSyncAssistant
         public ConnectionConfiguration Model { get { return _model; } }
         public string Id { get { return _model.Id; } }
         public string Name { get { return _model.Name; } }
+        public bool IsIssuer { get { return _model.Type == ConnectionTypes.CardReader; } }
         public string TypeLabel { get { return ConnectionTypes.Label(_model.Type); } }
         public string HostDisplay { get { return _model.HostName + " · " + _model.HostIp; } }
         public string DataLocation { get { return _model.DataLocation; } }
