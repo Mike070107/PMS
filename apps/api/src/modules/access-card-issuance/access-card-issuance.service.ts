@@ -1,5 +1,6 @@
 import {acceptIndexPage,claimIndexPage,indexedCard} from './legacy-card-index';
 import {requestCardReview,scanRef,continuation,continueAtCounter,settleCardSale} from './original-card-review';
+import { withObservedCards } from './observed-card';
 import { unregisteredAuthorized, pausedCardWrites, rejectedBeforeWrite, uncertainCardWrites, checkingLegacyCard } from './card-write-rejection';
 import { pendingGarageSql, pendingStandaloneRenewalsSql } from './pending-garage';
 import { Cron, Interval } from '@nestjs/schedule';
@@ -4435,7 +4436,7 @@ export class AccessCardIssuanceService {
     const matches=await indexedCard(this.itemRepo.manager,agent.tenantId,icCardNo);
     if(matches.length){
       const message=legacyDuplicateCardMessage(matches);
-      await this.blockDuplicateCard(item,message,agent.name,preflightDuplicate);
+      await this.blockDuplicateCard(item,message,agent.name,preflightDuplicate,icCardNo);
       return {status:'duplicate',message};
     }
     const pmsDuplicate = await this.itemRepo
@@ -4447,14 +4448,14 @@ export class AccessCardIssuanceService {
       .getOne();
     if (pmsDuplicate) {
       const message = `这张卡已在 PMS 发过：${accessCardUserDisplayName(pmsDuplicate.batch.addressSnapshot,pmsDuplicate.legacyHouseSequence)}，IC 卡号 ${icCardNo}，不能重复发卡。`;
-      await this.blockDuplicateCard(item, message, agent.name, preflightDuplicate);
+      await this.blockDuplicateCard(item, message, agent.name, preflightDuplicate, icCardNo);
       return { status: 'duplicate', message };
     }
 
     const resume=await continueAtCounter(this.itemRepo.manager,item,icCardNo,agent.agentKey);
     if(resume){
       // duplicate 是已部署发卡助手的停止写卡信号。续办由下一次只读领取触发。
-      if(resume!==continuation)await this.blockDuplicateCard(item,resume,agent.name,'CARD_HOLD');
+      if(resume!==continuation)await this.blockDuplicateCard(item,resume,agent.name,'CARD_HOLD',icCardNo);
       return {status:'duplicate',message:resume};
     }
     // 新助手持有原租约等待编号，不会先上报 retry。首次实际读到卡才切换界面状态。
@@ -4504,7 +4505,7 @@ export class AccessCardIssuanceService {
     }
     if (check.status === 'duplicate') {
       const message = legacyDuplicateCardMessage(check.matches);
-      await this.blockDuplicateCard(item, message, agent.name, preflightDuplicate);
+      await this.blockDuplicateCard(item, message, agent.name, preflightDuplicate, icCardNo);
       return { status: 'duplicate', message, matches: check.matches };
     }
     if (!check.allocatedIcNo) return { status: 'pending', message: '正在由 .80 分配唯一 ICNO' };
@@ -4917,6 +4918,9 @@ export class AccessCardIssuanceService {
           current.cardStatus !== 'waiting_for_card' || ['completed','cancelled'].includes(batch.status)) {
           throw new ConflictException('该次验卡已结束，请回查原单');
         }
+        // 只有查重通过并获分号后，发卡器才会执行实卡校验。此号仅作本轮证据。
+        const checked=await manager.getRepository(AccessCardLegacyCardCheck).findOneBy({tenantId:agent.tenantId,itemId:current.id});
+        const observedIcCardNo=checked?.status==='clear' && checked.checkedAt && checked.allocatedIcNo ? checked.icCardNo : null;
         current.lastErrorMessage = dto.errorMessage!;
         current.lastErrorRef = dto.errorMessage===unregisteredAuthorized?'CARD_RISK':rejected ? 'CARD_REPLACE' : 'CARD_REVIEW';
         current.leaseAgentKey = null;
@@ -4927,11 +4931,15 @@ export class AccessCardIssuanceService {
         await batches.save(batch);
         await this.recordIssueEvent(manager,{tenantId:agent.tenantId,batchId:batch.id,itemId:item.id,
           step:'card_write',status:'failed',message:current.lastErrorMessage,
-          detail:{...timingDetail,sequence:current.sequence,stationName:agent.name,attempts:current.attempts,reason:rejected?'rejected_before_write':'readback_mismatch'}});
+          detail:{...timingDetail,observedIcCardNo,sequence:current.sequence,stationName:agent.name,attempts:current.attempts,reason:rejected?'rejected_before_write':'readback_mismatch'}});
         return {ok:true,itemId:item.id};
       });
     }
 
+    // 读卡器报错、查重失败等非终态回执也只使用本轮已确认读卡的证据。
+    const failedScan=agent.kind==='issuer' && !reviewing && ['retry','failed'].includes(dto.result);
+    const scanDetail=failedScan ? {observedIcCardNo: item.lastErrorMessage===checkingLegacyCard && '查重及分号' in timing
+      ? (await this.legacyCardCheckRepo.findOneBy({tenantId:agent.tenantId,itemId:item.id}))?.icCardNo??null : null} : {};
     if (dto.result === 'access_db_written') {
       if (agent.kind !== 'access_gateway') {
         throw new BadRequestException('只有楼栋门禁助手可以上报门禁数据库写入');
@@ -4950,7 +4958,7 @@ export class AccessCardIssuanceService {
           .andWhere('item.id <> :itemId', { itemId: item.id })
           .getExists();
         if (duplicate) {
-          await this.blockDuplicateCard(item, `这张卡已在 PMS 登记：IC 卡号 ${icCardNo}，本次已停止，不会重复写卡。`,agent.name);
+          await this.blockDuplicateCard(item, `这张卡已在 PMS 登记：IC 卡号 ${icCardNo}，本次已停止，不会重复写卡。`,agent.name,undefined,icCardNo);
           return { ok: false, itemId: item.id, status: 'duplicate_card', message: item.lastErrorMessage };
         }
         item.icCardNo = icCardNo;
@@ -5024,7 +5032,7 @@ export class AccessCardIssuanceService {
       tenantId: agent.tenantId, batchId: item.batchId, itemId: item.id, step,
       status: succeeded ? 'succeeded' : dto.result === 'retry' ? 'waiting' : 'failed',
       message: succeeded && step==='card_write' && timingText ? eventMessage+' · '+timingText : eventMessage,
-      detail: { ...timingDetail, result: dto.result, agent: agent.kind, stationName: agent.name, stationId: agent.id, sequence: item.sequence,
+      detail: { ...timingDetail, ...scanDetail, result: dto.result, agent: agent.kind, stationName: agent.name, stationId: agent.id, sequence: item.sequence,
         attempts: item.attempts, errorRef: item.lastErrorRef, controllerResults: dto.controllerResults ?? [] },
     });
     await this.refreshBatchStatus(item.batch, agent.tenantId);
@@ -5176,6 +5184,8 @@ export class AccessCardIssuanceService {
       select:['itemId','message','createdAt'],order:{createdAt:'ASC',id:'ASC'},
     }) : [];
     const reviewByItem=new Map(reviews.map(e=>[e.itemId,e]));
+    const lastScan=new Map(events.filter(e=>['card_write','card_retry','card_review'].includes(e.step))
+      .map(e=>[e.itemId,e]));
     const checking=waiting.filter(i=>i.lastErrorMessage===checkingLegacyCard || reviewByItem.has(i.id));
     const checks=checking.length ? await manager.getRepository(AccessCardLegacyCardCheck).find({
       where:{tenantId,itemId:In(checking.map(i=>i.id))},select:['itemId','status','allocatedIcNo','icCardNo','checkedAt'],
@@ -5190,7 +5200,13 @@ export class AccessCardIssuanceService {
           check.allocatedIcNo && !reviewPending && !item.leaseAgentKey && !['completed','cancelled'].includes(batch.status)
           ? item.attempts:null;
         const preflightStatus=check?.status==='clear' && !check.allocatedIcNo ? 'allocating' : check?.status;
-        return {...item,requiresCardCheck,reviewPending,reviewAttempt,reviewUid:review?check?.icCardNo:undefined,
+        const receipt=lastScan.get(item.id);
+        const observed=receipt?.step==='card_write' && ['failed','waiting'].includes(receipt.status) &&
+          receipt.detail?.attempts===item.attempts && receipt.message===item.lastErrorMessage
+          ? receipt.detail.observedIcCardNo : null;
+        const observedIcCardNo=item.lastErrorMessage===checkingLegacyCard ? check?.icCardNo??null :
+          typeof observed==='string' ? observed : null;
+        return {...item,observedIcCardNo,requiresCardCheck,reviewPending,reviewAttempt,reviewUid:review?check?.icCardNo:undefined,
           reviewMessage:review && item.lastErrorRef==='CARD_REVIEW' && item.lastErrorMessage!==review.message?item.lastErrorMessage:null,
           preflightStatus:requiresCardCheck ? undefined : preflightStatus,
           lastErrorMessage:review?.message??item.lastErrorMessage,reviewAt:review?.message===continuation?undefined:review?.createdAt,
@@ -5235,11 +5251,12 @@ export class AccessCardIssuanceService {
   async issueEvents(batchId: number, tenantId: number, transaction?: EntityManager) {
     const repo = (transaction ?? this.itemRepo?.manager)?.getRepository(AccessCardIssueEvent);
     if (!repo) return [];
-    return repo.find({
+    const rows=await repo.find({
       where: { batchId, tenantId },
       order: { createdAt: 'DESC', id: 'DESC' },
       take: 500,
-    }).then(rows => rows.reverse());
+    });
+    return withObservedCards(transaction ?? this.itemRepo.manager,tenantId,rows.reverse());
   }
 
   /** 追加一条发卡节点记录：每步成功/失败都留时间，重试只追加不覆盖。 */
@@ -5989,7 +6006,7 @@ export class AccessCardIssuanceService {
     return icCardNo;
   }
 
-  private async blockDuplicateCard(item: AccessCardIssueItem, message: string, stationName?:string, reasonRef?:string): Promise<void> {
+  private async blockDuplicateCard(item: AccessCardIssueItem, message: string, stationName?:string, reasonRef?:string, observedIcCardNo?:string): Promise<void> {
     item.cardStatus = 'duplicate_card';
     item.lastErrorRef = reasonRef ?? randomBytes(4).toString('hex').toUpperCase();
     item.lastErrorMessage = message;
@@ -6003,7 +6020,7 @@ export class AccessCardIssuanceService {
     await this.recordIssueEvent(this.itemRepo.manager, {
       tenantId: item.tenantId, batchId: item.batchId, itemId: item.id,
       step: 'card_write', status: 'failed', message,
-      detail: { reason: 'duplicate_card', errorRef: item.lastErrorRef, stationName, sequence:item.sequence },
+      detail: { reason: 'duplicate_card', observedIcCardNo:observedIcCardNo??null, attempts:item.attempts, errorRef: item.lastErrorRef, stationName, sequence:item.sequence },
     });
   }
 

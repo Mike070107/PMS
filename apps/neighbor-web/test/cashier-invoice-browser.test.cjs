@@ -125,6 +125,7 @@ test('零元发卡在原单换卡重试，写卡成功后持续显示后台登�
       const batch=()=>({id:3,addressSnapshot:'228/26/102',quantity:1,projectPhase:'phase2',
         status:['needs_operator','waiting_for_card','processing','processing','completed'][stage],deliverable:stage===4,
         items:[{id:7,sequence:1,replacementAttempt:stage===0?6+retries:null,cardStatus:stage>=2?'card_completed':'waiting_for_card',
+          observedIcCardNo:stage===0?(retries?'0022DD44':'0936D803'):null,
           icCardNo:stage>=2?'ABCD1234':null,cardCompletedAt:stage>=2?'2026-12-22T01:10:30Z':null,
           lastErrorMessage:stage===0?'非枫桦景苑卡或卡片损坏，已停止写入':null,
           legacySyncStatus:stage>=3?'synced':'pending',legacyHouseSequence:stage>=3?10:null,
@@ -174,6 +175,7 @@ test('零元发卡在原单换卡重试，写卡成功后持续显示后台登�
       }finally{releasePayment()}
       await popup.getByText(/非枫桦景苑卡或卡片损坏/).waitFor();
       assert.match(await popup.innerText(),/隔离测试发卡电脑/);
+      assert.match(await popup.innerText(),/0936D803/);
       assert.match(await popup.innerText(),/228\/26\/102/);
       await page.keyboard.press('Escape');
       await popup.waitFor({state:'hidden'});
@@ -193,8 +195,11 @@ test('零元发卡在原单换卡重试，写卡成功后持续显示后台登�
       assert.equal(await page.getByRole('button',{name:'继续给本户办理'}).count(),0);
       await retry.click();
       await progress.getByText(/已提交换卡重试/).waitFor();
+      assert.doesNotMatch(await progress.innerText(),/0936D803/);
       stage=0;
       await retry.waitFor();
+      assert.match(await progress.innerText(),/0022DD44/);
+      assert.doesNotMatch(await progress.innerText(),/0936D803/);
       assert.equal(await progress.getByText(/非枫桦景苑卡或卡片损坏/).count(),1);
       await retry.click();
       await progress.getByText(/已提交换卡重试/).waitFor();
@@ -357,6 +362,7 @@ test('未登记授权卡警示，空白卡、已发卡和原单不误报复制�
      await page.route('**/access-card-issuance/batches/31',r=>r.fulfill({json:{
        id:31,addressSnapshot:'88/6/301',quantity:1,projectPhase:'phase2',status:'needs_operator',
        items:[{id:31,sequence:1,cardStatus:replace?'waiting_for_card':'duplicate_card',legacySyncStatus:'pending',accessStatus:'pending',
+         observedIcCardNo:ref==='CARD_RISK'?'0A00BC12':ref==='duplicate'?'0B001133':null,
          replacementAttempt:replace?3:null,lastErrorRef:ref,lastErrorMessage:reason}],events:[]}}));
      await page.goto(origin);
      await page.locator('.projTab').filter({hasText:'门禁卡'}).click();
@@ -365,6 +371,9 @@ test('未登记授权卡警示，空白卡、已发卡和原单不误报复制�
      await page.getByRole('button',{name:/^确认发卡/}).click();
      const d=page.getByRole('dialog',{name:'写门禁卡'});
      await d.getByText(title,{exact:true}).waitFor();
+     if(ref==='CARD_RISK')assert.match(await d.innerText(),/0A00BC12/);
+     if(ref==='duplicate')assert.match(await d.innerText(),/0B001133/);
+     if(ref==='CARD_REPLACE')assert.match(await d.innerText(),/本次未读到卡号/);
      assert.equal((await d.innerText()).includes('非法复制卡'),ref==='CARD_RISK');
      if(ref==='CARD_ORIGINAL')assert.doesNotMatch(await d.innerText(),/原任务|请回|#5/);
      if(ref==='duplicate')assert.ok((await d.innerText()).includes('228/26/1103/10'));

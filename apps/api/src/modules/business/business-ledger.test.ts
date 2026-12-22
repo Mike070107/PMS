@@ -251,6 +251,8 @@ test('回读失败后出现二次验卡或换卡记录，保留原回读时间�
  const error:CardNode={at:new Date(100),sequence:1,step:'card_write',status:'waiting',message:'大铁门授权回读校验失败',station:null,buildings:[]};
  const later={...error,at:new Date(200),status:'failed',message:'非枫桦景苑卡或卡片损坏，已停止写入'};
  const retry={...later,at:new Date(300),step:'card_retry',status:'started',message:'重新验卡'};
+ assert.match(cardMilestones([{...later,observedIcCardNo:'0936D803'}])[0].message!,/0936D803.*换卡/);
+ assert.match(cardMilestones([{...later,observedIcCardNo:null}])[0].message!,/未读到卡号/);
  const nodes=cardMilestones([later,error,retry,{...later,sequence:2}]);
  assert.equal(nodes.length,2);
  const first=nodes.find(n=>n.sequence===1)!;

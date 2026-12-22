@@ -1,9 +1,10 @@
+import {withObservedCards} from '../access-card-issuance/observed-card';
 import {rejectedBeforeWrite,uncertainCardWrites} from '../access-card-issuance/card-write-rejection';
 import {accessCardUserDisplayName} from '../access-card-issuance/access-card-routing';
 import {DataSource} from 'typeorm';
 import {AccessCardIssueEvent} from '../../entities/access-card-issue-event.entity';
 
-export type CardNode = {at:string|Date;step:string;status:string;message:string|null;station:string|null;sequence:number|null;
+export type CardNode = {observedIcCardNo?:string|null;at:string|Date;step:string;status:string;message:string|null;station:string|null;sequence:number|null;
   buildings:{name:string;status:string;databaseWritten:boolean}[]};
 
 // 保留原始审计记录，办理详情只取每张卡、每栋楼各步骤的最新回执。
@@ -63,12 +64,17 @@ export function cardMilestones(nodes:CardNode[]) {
       node.status='failed';
       node.message+='。请核对原卡，禁止重新写卡。';
     }
+    if (node.step==='card_write' && node.status==='failed' && node.observedIcCardNo!==undefined) {
+      const label=node.observedIcCardNo?'本次读取 IC 卡号 '+node.observedIcCardNo:'本次未读到卡号';
+      if (!node.observedIcCardNo || !node.message?.includes(node.observedIcCardNo)) node.message=label+' · '+(node.message||'写卡失败');
+    }
     latest.push(node);
   }
   return latest;
 }
 
 export async function recordCardProgress(db:DataSource,tenant:number,batches:number[],events:AccessCardIssueEvent[]){
+  await withObservedCards(db.manager,tenant,events);
   const items=await db.query(`SELECT i.id,i.batch_id,i.sequence,i.card_completed_at,i.legacy_synced_at,i.access_completed_at,
     i.controller_results,i.ic_card_no,i.legacy_house_sequence,b.address_snapshot,b.project_phase,b.workstation_id,
     COALESCE((SELECT jsonb_object_agg(g.id::text,g.building_no) FROM buildings g
@@ -95,6 +101,7 @@ export async function recordCardProgress(db:DataSource,tenant:number,batches:num
       const sequence=item?.sequence??(Number(detail.sequence)||null);
       const rows=Array.isArray(detail.controllerResults)?detail.controllerResults:[];
       const node:CardNode={at:e.createdAt,step:e.step,status:e.status,message:e.message,sequence,
+        ...(typeof detail.observedIcCardNo==='string'||detail.observedIcCardNo===null ? {observedIcCardNo:detail.observedIcCardNo} : {}),
         station:typeof detail.stationName==='string'?detail.stationName:e.step==='card_write'?item?.bound_station||null:null,
         buildings:e.step==='access_db'?buildings(rows):[]};
       if(e.step!=='access_grant'||!rows.length){nodes.push(node);continue;}

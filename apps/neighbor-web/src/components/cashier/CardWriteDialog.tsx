@@ -91,6 +91,11 @@ export function CardWriteDialog({station,address,quantity,batch,active,written,r
       <div className={'write-state '+(written?'success':alert?'attention':'')} role="status" aria-live="polite">
         <div className="write-symbol">{written?<Icon name="ok-fill" size={38}/>:alert?<Icon name="warn-fill" size={38}/>:<CardMark/>}</div>
         <strong>{status}</strong>
+        {active && !written && !busy && !cancelled && !prior && !active.reviewPending && !failure &&
+          (active.observedIcCardNo || (!preflight && (blocked || reason))) &&
+          <div className="write-observed">{active.observedIcCardNo
+            ? <>本次读取 IC 卡号 <b>{active.observedIcCardNo}</b></>
+            : active.reviewUid ? <>原卡 IC 卡号 <b>{active.reviewUid}</b></> : '本次未读到卡号'}</div>}
         {reason && <div className="write-reason">{reason}</div>}
         <p>{hint}</p>
         {receiptAt && !written && <time dateTime={receiptAt}>回读失败 {formatBeijingDateTime(receiptAt,'HH:mm:ss')}</time>}

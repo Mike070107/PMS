@@ -18,6 +18,8 @@ dialog.write-dialog {
 .write-target span .icon {flex:none}
 .write-state {text-align:center;padding:22px 0 10px;color:var(--acc-t)}
 .write-state.attention,.write-reason {color:var(--dang)}
+.write-observed {margin:5px 0;color:var(--ink2);font-size:15px;overflow-wrap:anywhere}
+.write-observed b {color:var(--ink);font-size:18px;font-variant-numeric:tabular-nums;letter-spacing:.04em}
 .write-state.success {color:var(--ok)}
 .write-state strong {display:block;font-size:21px;margin:8px 0}
 .write-state p {margin:6px 0 0;font-size:15px;color:var(--ink2)}

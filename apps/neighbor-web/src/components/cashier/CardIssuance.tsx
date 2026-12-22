@@ -98,11 +98,13 @@ function CardResult({batch,card,busy,run}:{
           onClick={()=>run(()=>accessCardIssuance.retryAccessUpload(batch.id,card.id))}>重试下发</button>}
       </> : cancelled ? '已取消' : replace!=null ? <div className="issue-rejected" role="alert">
         <strong>{card.cardStatus==='duplicate_card'?'此卡已发卡，本次未写入':card.lastErrorRef==='CARD_RISK'?'已停止发卡':'验卡失败 · 本张未写入'}</strong>
+        <div>{card.observedIcCardNo?'本次读取 IC 卡号 '+card.observedIcCardNo:'本次未读到卡号'}</div>
         <div>{card.lastErrorMessage}</div>
         <div>请换一张已初始化的枫桦景苑卡，放稳后重试。</div>
         {edit && <button type="button" className="btn p" disabled={busy}
           onClick={()=>run(()=>accessCardIssuance.retryCardWrite(batch.id,card.id,replace))}>{busy?'正在提交…':'已换卡，重新验卡'}</button>}
       </div> : <>
+        {!card.reviewUid && card.observedIcCardNo && <div>本次读取 IC 卡号 {card.observedIcCardNo}</div>}
         {card.reviewUid && <div>原卡 {card.reviewUid} · 只读复核，不写卡、不收费</div>}
         <div>{card.reviewPending?'等待原工作站只读核对，请保持原卡放稳':card.lastErrorRef==='CARD_ORIGINAL'?'本次未重复写卡':card.cardStatus==='duplicate_card'?'此卡已发卡，本次未写入':card.requiresCardCheck||card.lastErrorRef==='STD_CARD'?'任务已暂停，请核对原任务与实卡，禁止重新写卡':
           card.preflightStatus?preflightLabel(card):card.writeInProgress?'工作站正在验卡或写卡，请勿移开卡片':retrying?'已提交换卡重试，等待写卡回执':card.cardStatus==='writing'?'正在写卡，请勿移开卡片':'等待写卡回执，请将卡放在读卡器上'}</div>
@@ -187,7 +189,8 @@ export function CardIssuanceProgress({id,station,initial,onWritten,onDelivered,w
       written?'写卡成功，可继续办理。后台进度可在办理记录查看。':activeCard?.reviewPending?'已识别原卡，正在按本次房号续办，请保持卡片放稳':activeCard?.lastErrorRef==='CARD_ORIGINAL'?'本次未重复写卡':activeCard?.preflightStatus?preflightLabel(activeCard):rejected?'写卡已暂停，等待换卡':review?'回读结果不一致，请核对原卡':detail.status==='needs_operator'?'任务已暂停，请核对现场结果':'正在办理写卡，请等待回读结果'}</p>
     {failure && <p role="alert">{failure} · 正在重新查询原单</p>}
     {!writeWindow && detail && activeCard && <CardResult key={activeCard.id} batch={detail} card={activeCard} busy={busy} run={run}/>}
-    {writeWindow && !activeCard?.reviewPending && activeCard?.lastErrorRef!=='CARD_ORIGINAL' && !activeCard?.preflightStatus && activeCard?.lastErrorMessage && <div className="is-failed">{activeCard.lastErrorMessage}</div>}
+    {writeWindow && !activeCard?.reviewPending && activeCard?.lastErrorRef!=='CARD_ORIGINAL' && !activeCard?.preflightStatus && activeCard?.lastErrorMessage && <div className="is-failed">
+      {activeCard.observedIcCardNo?'本次读取 IC 卡号 '+activeCard.observedIcCardNo+' · ':activeCard.reviewUid?'原卡 IC 卡号 '+activeCard.reviewUid+' · ':'本次未读到卡号 · '}{activeCard.lastErrorMessage}</div>}
     {detail?.items.filter(card=>card!==activeCard).map(card=>card.cardCompletedAt || card.cardStatus==='card_completed'
       ? <CardResult key={card.id} batch={detail} card={card} busy={busy} run={run}/>
       : <div key={card.id} className="muted">第 {card.sequence} 张 · 等待前一张写完</div>)}

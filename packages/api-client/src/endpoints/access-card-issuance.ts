@@ -63,6 +63,8 @@ export interface AccessCardHouseContext {
 }
 
 export interface AccessCardIssueItem {
+  /** 仅供核对本轮读到的实卡，不能当作写卡成功回执。 */
+  observedIcCardNo?: string | null;
   replacementAttempt?: number | null;
   requiresCardCheck?: boolean;
   reviewAt?: string | null;

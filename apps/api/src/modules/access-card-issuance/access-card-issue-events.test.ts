@@ -274,6 +274,7 @@ test('验卡拒绝只反馈一次，原单按失败轮次换卡，写卡成功�
     await rejectCard();
     assert.equal(await claim(),null,'助手不可重复领取被拒绝的卡');
     const paused=await service.getBatch(batch.id,user);
+    assert.equal(paused.items[0].observedIcCardNo,null);
     assert.equal(paused.items[0].replacementAttempt,1);
     assert.equal(paused.events.at(-1).status,'failed');
     await assert.rejects(service.retryCardWrite(batch.id,item.id,1,user,{scopeAll:false,communityIds:[99]}),/无权/);
@@ -331,6 +332,9 @@ test('查重通过即更新进度，大铁门授权回读失败必须暂停且�
     await report(failure);
     assert.equal(await claim(),null,'写后失败禁止自动领回原单');
     assert.equal(afterCheck.preflightStatus,'clear');
+    assert.equal(afterCheck.observedIcCardNo,'ABCD0123');
+    assert.equal((await view()).observedIcCardNo,'ABCD0123');
+    assert.equal((await service.issueEvents(batch.id,1)).at(-1).detail.observedIcCardNo,'ABCD0123');
     assert.equal((await view()).requiresCardCheck,true);
     assert.equal((await view()).replacementAttempt,null);
     assert.equal((await service.issueEvents(batch.id,1)).at(-1).status,'failed');
@@ -420,6 +424,14 @@ test('空白卡、捷顺查无登记的授权卡和写后中断原卡分别提�
    await pg.query("INSERT INTO access_card_legacy_card_checks(tenant_id,item_id,ic_card_no,status,allocated_ic_no,requested_at,checked_at) VALUES(1,$1,'ABCD1234','clear',321,now(),now())",[two.item.id]);
    await report(two.item.id,'此卡已授权，请核对原发卡记录');
    const risk=(await service.getBatch(two.batch.id,user)).items[0];
+   assert.equal(risk.observedIcCardNo,'ABCD1234');
+   // 旧助手只有本轮完成的查重和验卡计时，读取时补展示，不能拿下一张卡的查重去填。
+   await pg.query(`UPDATE access_card_issue_events SET detail=(detail-'observedIcCardNo')||'{"cardTimingMs":{"验卡":4000}}'::jsonb
+     WHERE item_id=$1 AND step='card_write'`,[two.item.id]);
+   assert.equal((await service.getBatch(two.batch.id,user)).items[0].observedIcCardNo,'ABCD1234');
+   await pg.query("UPDATE access_card_legacy_card_checks SET checked_at=now()+interval '1 minute',ic_card_no='12340000' WHERE item_id=$1",[two.item.id]);
+   assert.equal((await service.getBatch(two.batch.id,user)).items[0].observedIcCardNo,null);
+   await pg.query("UPDATE access_card_legacy_card_checks SET checked_at=requested_at,ic_card_no='ABCD1234' WHERE item_id=$1",[two.item.id]);
    assert.equal(risk.lastErrorRef,'CARD_RISK');assert.match(risk.lastErrorMessage,/疑似非法复制卡/);
    await pg.query("INSERT INTO access_card_issue_events(tenant_id,batch_id,item_id,step,status,message) VALUES(1,$1,$2,'card_write','failed','大铁门授权回读校验失败')",[two.batch.id,two.item.id]);
    const three=await create();
@@ -481,9 +493,12 @@ test('已发卡提示支持在同一单换卡，重复扫码仍拦截，写后�
   const page=(await claimIndexPage(ds.manager,1)).task;
   await acceptIndexPage(ds.manager,1,{leaseId:page.leaseId,rows:[{sourceId:'1',uid:'ABCD1234',personName:'228/26/202/8',personNo:'123',icNo:'321',status:'1',issuedAt:''}]});
   assert.equal((await scan('ABCD1234')).status,'duplicate');
+  assert.equal((await view()).observedIcCardNo,'ABCD1234');
+  assert.equal((await view()).icCardNo,null);
   assert.equal((await view()).replacementAttempt,2);
   await retry(1);assert.equal(await claim(),null);
-  await retry(2);assert.equal((await claim()).itemId,item.id);
+  await retry(2);assert.equal((await view()).observedIcCardNo,null);
+  assert.equal((await claim()).itemId,item.id);
   assert.equal((await scan('ABCD5678')).status,'pending');
   assert.equal((await view()).preflightStatus,'pending','原租约内查重应立即显示进度，不需要释放任务');
   assert.equal((await scan('ABCD5678')).status,'pending');
