@@ -28,6 +28,13 @@ test('发卡节点表生产迁移只建表建索引、可重复执行、不动�
   const indexes = (await pg.query("SELECT indexdef FROM pg_indexes WHERE tablename='access_card_issue_events'")).rows.map((row: any) => row.indexdef).join('\n');
   assert.match(indexes, /\(tenant_id, batch_id, created_at\)/);
   assert.match(indexes, /\(tenant_id, item_id, created_at\)/);
+  assert.ok(applied.migrations.includes('1797970000000'));
+  const desk = await pg.query("SELECT station, office_id, changed_by FROM access_card_office_readers");
+  assert.equal(desk.rows.length,0);
+  const pending = await pg.query("SELECT uid, stage, lease, events FROM access_card_desk");
+  assert.equal(pending.rows.length,0);
+  const fence = await pg.query("SELECT 1 FROM pg_indexes WHERE tablename='access_card_desk' AND indexname='uq_card_desk_retiring' AND indexdef LIKE 'CREATE UNIQUE INDEX%'");
+  assert.equal(fence.rows.length,1);
   const kept = (await pg.query('SELECT note FROM business_transactions WHERE id=1')).rows[0] as any;
   assert.equal(kept.note, 'keep-me');
   await pg.close();

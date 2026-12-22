@@ -5,7 +5,9 @@ import { AccessCardIssueEvents1797400000000 } from './migrations/1797400000000-A
 
 import { LegacyCardIndex1797950000000 } from './migrations/1797950000000-LegacyCardIndex';
 
-// 只允许创建发卡节点表、捷顺卡号索引及同步进度表；不跑全量迁移、不修改任何历史业务行。
+import { CardServiceDesk1797970000000 } from './migrations/1797970000000-CardServiceDesk';
+
+// 只创建发卡节点、捷顺卡号索引、同步进度、管理处工作站和查卡注销任务表，保留历史业务行。
 // 与 production-local-integration-migration.ts 同一模式：显式白名单、事务、结构核对。
 const table = 'access_card_issue_events';
 const requiredColumns = ['id', 'tenant_id', 'batch_id', 'item_id', 'step', 'status', 'message', 'detail', 'created_at', 'updated_at', 'created_by', 'updated_by'];
@@ -20,6 +22,11 @@ export async function migrateAccessCardIssueEvents(q: Pick<QueryRunner, 'query'>
       await q.query('SELECT pg_advisory_xact_lock(1797400, 1)');
       await new AccessCardIssueEvents1797400000000().up(q as QueryRunner);
       await new LegacyCardIndex1797950000000().up(q as QueryRunner);
+      await new CardServiceDesk1797970000000().up(q as QueryRunner);
+      await q.query('SELECT tenant_id,office_id,station,changed_by,changed_at FROM access_card_office_readers LIMIT 0');
+      await q.query('SELECT id,tenant_id,office_id,community_id,operator_id,station,uid,stage,card,targets,cancelling,fault,lease,agent,until_at,created_at,changed_at,events FROM access_card_desk LIMIT 0');
+      const fence = await q.query("SELECT 1 FROM pg_indexes WHERE schemaname='public' AND tablename='access_card_desk' AND indexname='uq_card_desk_retiring' AND indexdef LIKE 'CREATE UNIQUE INDEX%'");
+      assert.equal(fence.length, 1, 'Missing access card retirement guard');
       await q.query('SELECT tenant_id,source_id,uid,person_no,person_name,ic_no,card_status,issued_at,generation,synced_at FROM access_card_legacy_index LIMIT 0');
       await q.query('SELECT tenant_id,generation,cursor_id,last_full_at,last_completed_at,cycle_started_at,full_scan,lease_id,lease_until,next_at FROM access_card_index_sync LIMIT 0');
       const columns = await q.query("SELECT column_name,data_type,is_nullable FROM information_schema.columns WHERE table_schema='public' AND table_name=$1", [table]);
@@ -39,7 +46,7 @@ export async function migrateAccessCardIssueEvents(q: Pick<QueryRunner, 'query'>
       }
     }
     await q.query(apply ? 'COMMIT' : 'ROLLBACK');
-    return { mode: apply ? 'apply' : 'read-only', migrations: ['1797400000000','1797950000000'], table, tablePresentBefore: before.length > 0, businessRowsWritten: 0 };
+    return { mode: apply ? 'apply' : 'read-only', migrations: ['1797400000000','1797950000000','1797970000000'], table, tablePresentBefore: before.length > 0, businessRowsWritten: 0 };
   } catch (error) {
     await q.query('ROLLBACK');
     throw error;
