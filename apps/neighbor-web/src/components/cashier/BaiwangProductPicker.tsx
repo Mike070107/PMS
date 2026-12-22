@@ -3,8 +3,8 @@ import {request} from '@pms/api-client';
 import './baiwang-product-picker.css';
 
 export type ListedProduct={id:string;spmc:string;spmcJc:string;spbm:string;rateBps:number};
-interface Props {url:string;label:string;current?:string;disabled?:boolean;invalid?:boolean;onSelect:(row:ListedProduct)=>void}
-export default function BaiwangProductPicker({url,label,current,disabled,invalid,onSelect}:Props){
+interface Props {url:string;label:string;current?:string;disabled?:boolean;invalid?:boolean;error?:string;onSelect:(row:ListedProduct)=>void}
+export default function BaiwangProductPicker({url,label,current,disabled,error:fieldError,invalid=!!fieldError,onSelect}:Props){
   const [open,show]=useState(false),[term,search]=useState(''),[rows,setRows]=useState<ListedProduct[]>([]);
   const [loading,setLoading]=useState(false),[error,setError]=useState(''),[retry,setRetry]=useState(0);
   const id=useId(),button=useRef<HTMLButtonElement>(null);
@@ -25,7 +25,7 @@ export default function BaiwangProductPicker({url,label,current,disabled,invalid
     <button ref={button} type="button" className="bw-picker-trigger" aria-label={label} aria-expanded={open}
       aria-controls={open?id:undefined} aria-invalid={invalid||undefined} aria-describedby={invalid?id+'-error':undefined}
       disabled={disabled} onClick={()=>{if(open)close();else{reset();search('');show(true)}}}>{current||'从百旺选择商品'} <span aria-hidden="true">▾</span></button>
-    {invalid&&<small id={id+'-error'}>请选择百旺商品</small>}
+    {invalid&&<small id={id+'-error'}>{fieldError||'请选择百旺商品'}</small>}
     {open&&<div id={id} className="bw-picker-panel">
       <input autoFocus aria-label="搜索百旺商品" placeholder="搜索百旺商品名称" maxLength={100} value={term} onChange={e=>{reset();search(e.target.value)}}/>
       {loading?<p role="status">正在读取百旺商品…</p>:error?<p role="alert">{error} <button type="button" onClick={()=>{reset();setRetry(r=>r+1)}}>重试</button></p>:

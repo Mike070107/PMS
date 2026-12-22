@@ -73,3 +73,54 @@ test('收费办理菜单内保存草稿、回读、认证和启停；并发更�
   }catch(e){console.error(errors,(await page.locator('body').innerText()).slice(-1100));throw e}
   finally{await browser.close()}
 });
+
+test('旧简称按百旺精确匹配，避开相似商品，保留手选，重名和税率变化逐项拦截',async()=>{
+  const browser=await chromium.launch({channel:'chrome',headless:true});
+  try{
+    const page=await browser.newPage({viewport:{width:1366,height:640}});
+    const names={'01':'物业管理费','14':'车库管理费','04':'泊位费',access_card:'IC卡'};
+    const product=(name,id)=>({id,spmc:name,spmcJc:'*生产生活服务*'+name,spbm:'3079900000000000000',rateBps:600});
+    const catalog=Object.fromEntries(Object.entries(names).map(([k,n])=>[k,{...product(n),spmc:k==='01'?'物业管理':n,spmcJc:'*现代服务*'+(k==='01'?'物业费':n)}]));
+    const record={account:{loginPhone:'13000000000',sellerTaxId:'913100000000000001',issuingEnabled:false,catalog},connected:true,tenantName:'隔离测试物业公司',revision:'old'};
+    let saves=0,problem=true,submitted;
+    await page.route('**/fees/baiwang/account',async route=>{
+      if(route.request().method()==='PUT'){
+        saves++;submitted=route.request().postDataJSON();
+        if(Object.keys(submitted.selections).length!==4)return route.fulfill({status:409,json:{message:'百旺商品不存在、已变更或有重名，请从商品列表重新选择'}});
+        for(const [k,row] of Object.entries(submitted.selections))catalog[k]=product(row.term,row.id);
+        record.account.issuingEnabled=submitted.issuingEnabled;
+      }
+      return route.fulfill({json:record});
+    });
+    await page.route('**/fees/baiwang/account/products*',route=>{
+      const term=new URL(route.request().url()).searchParams.get('term');
+      const rows=Object.entries(names).map(([k,n])=>product(n,'vendor-'+k));
+      rows.unshift(product('电梯IC卡','lift'),product('泊位费（置业）','other'),product('物业管理','short'));
+      if(problem){rows.push(product('IC卡','dup'));rows.find(r=>r.spmc==='泊位费').rateBps=300}
+      return route.fulfill({json:rows.filter(r=>r.spmc.includes(term||''))});
+    });
+    await page.goto(origin+'/invoice-account');
+    const save=page.getByRole('button',{name:'保存配置'});
+    await page.getByLabel('启用正式开票').check();
+    await save.click();
+    assert.equal(saves,0,'存在冲突时不提交旧简称');
+    assert.equal(await page.locator('.bw-picker-trigger[aria-invalid=true]').count(),2);
+    assert.ok(await page.getByText('*生产生活服务*物业管理费',{exact:false}).isVisible());
+    assert.ok(await page.getByText('*生产生活服务*车库管理费',{exact:false}).isVisible());
+    problem=false;
+    await page.setViewportSize({width:360,height:540});
+    await page.getByRole('button',{name:'从百旺匹配商品'}).click();
+    await page.getByText(/已匹配 4 项/).waitFor({timeout:6000});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    const picker=page.getByRole('button',{name:'IC卡对应的百旺商品'});
+    await picker.click();
+    await page.getByRole('button',{name:/生产生活服务.*IC卡 307/}).filter({hasText:'*生产生活服务*IC卡'}).click();
+    await save.click();
+    await page.getByText('配置已保存，正式开票已启用').waitFor({timeout:6000});
+    assert.equal(saves,1);
+    for(const [k,n] of Object.entries(names))assert.deepEqual(submitted.selections[k],{id:'vendor-'+k,term:n});
+    await page.reload();await page.getByText('正式开票已启用',{exact:true}).waitFor();
+    assert.equal(await page.locator('.bw-picker-trigger').filter({hasText:'生产生活服务'}).count(),4);
+    assert.ok(await save.isDisabled());
+  }finally{await browser.close()}
+});
