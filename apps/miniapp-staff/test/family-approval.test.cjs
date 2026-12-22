@@ -48,6 +48,10 @@ function fixture({ confirm = true, modalError, reviewError, modalWait, reviewWai
     exports: exposed, wx, console, getApp: () => ({ baseURL: 'https://synthetic.invalid/api/v1' }), Page: (options) => { config = options; },
     require(name) {
       if (name === '@pms/api-client') return client;
+      if (name.endsWith('/unread')) return {
+        readFamilyReminder: async () => client.reminder,
+        topUpFamilyQuietly: id => client.renew?.(id),
+      };
       if (name === '@pms/miniapp-ui') return { formatDateTimeCn: String };
       if (name.endsWith('/guide')) return { guideHandlers: () => ({}) };
       return {};
@@ -231,4 +235,30 @@ test('亲情车只订阅待审核模板，拒绝不记额度，允许后回读',
   await page.onSubscribeFamily();
   assert.deepEqual(calls, ['approval']);
   assert.match(page.data.familySubscriptionText, /剩余 2 次/);
+});
+
+test('经理通过或退回时同步尝试续订，不等待微信回执、不阻断业务', async()=>{
+  for (const method of ['onApproveFamily','onReturnFamily']) {
+    const {page,client,reviews,dialogs}=fixture({reason:'补充资料'});
+    page.data.familyTemplate='approval';
+    const order=[];
+    client.renew=id=>{order.push([id,dialogs.length]);return new Promise(()=>{});};
+    await page[method](tap);
+    assert.deepEqual(order,[['approval',0]]);
+    assert.equal(reviews.length,1);
+  }
+});
+test('已记住允许时显示真实余量，切换到亲情车分类触发续订',async()=>{
+  const {page,client}=fixture();
+  page.data.familyTemplate='approval';
+  client.reminder={always:true,remaining:3};
+  await page.refreshFamilyReminder();
+  assert.equal(page.data.familyAuto,true);
+  assert.match(page.data.familySubscriptionText,/剩余 3 次/);
+  let calls=0;
+  client.renew=async()=>{calls++;return 4};
+  page.onCenterCategory({currentTarget:{dataset:{category:'family'}}});
+  await new Promise(setImmediate);
+  assert.equal(calls,1);
+  assert.match(page.data.familySubscriptionText,/剩余 4 次/);
 });

@@ -1,5 +1,6 @@
 import { notifications, approvals, familyCars, maintenance, purchases } from '@pms/api-client';
 import { formatDateTimeCn } from '@pms/miniapp-ui';
+import { readFamilyReminder, topUpFamilyQuietly } from '../../utils/unread';
 import { getSession } from '../../utils/session';
 import { cachedApprovalMode, rememberApprovalMode, setTabBadge, syncTabBar } from '../../utils/tabbar';
 import { refreshTabBadges } from '../../utils/badges';
@@ -126,6 +127,7 @@ Page({
     section: 'purchase' as 'purchase' | 'family',
     linkedFamilyId: 0,
     familyTemplate: '',
+    familyAuto: false,
     subscribingFamily: false,
     familySubscriptionText: '',
     canApproveFamilyCar: false,
@@ -159,6 +161,8 @@ Page({
   /** 固定本次入栈的应用模式，避免审批/养护共用缓存影响返回后的页面。 */
   _entryMode: '' as '' | 'approvals' | 'maintenance',
 
+  _reminderSerial: 0,
+  onUnload() { ++this._reminderSerial; ++this._loadSerial; },
   onLoad(options: Record<string, string | undefined>) {
     this._entryMode = options.mode === 'maintenance' ? 'maintenance' : 'approvals';
     rememberApprovalMode(this._entryMode);
@@ -228,6 +232,7 @@ Page({
         selectedMap, selectedCount: Object.keys(selectedMap).length, loaded: true,
       });
       setTabBadge(this, 'approvals', response.tabs.pending);
+      if (!append && this.data.centerTab === 'pending' && this.data.category === 'family') void this.refreshFamilyReminder();
     } catch (e: any) {
       if (serial === this._loadSerial) this.setData({ loaded: true, centerError: e?.message || '加载失败，请重试' });
       wx.showToast({ icon: 'none', title: e?.message || '加载失败' });
@@ -239,18 +244,44 @@ Page({
   onCenterTab(e: WechatMiniprogram.BaseEvent) {
     const tab = e.currentTarget.dataset.tab === 'done' ? 'done' : 'pending';
     if (tab === this.data.centerTab) return;
+    if (tab === 'pending') this.renewFamilyOnTap();
     this.setData({ linkedFamilyId: 0, centerTab: tab, centerRows: [], genericRows: [], list: [], familyList: [], summaryList: [], selectedMap: {}, selectedCount: 0 });
     this.load();
   },
   onCenterCategory(e: WechatMiniprogram.BaseEvent) {
+    if (e.currentTarget.dataset.category === 'family') this.renewFamilyOnTap();
     this.setData({ linkedFamilyId: 0, category: e.currentTarget.dataset.category || 'all', centerRows: [], genericRows: [], list: [], familyList: [], summaryList: [], selectedMap: {}, selectedCount: 0 });
     this.load();
   },
   onSearchInput(e: WechatMiniprogram.Input) { this.setData({ keyword: e.detail.value }); },
   onSearchCenter() { this.setData({ linkedFamilyId: 0 }); this.load(); },
+  async refreshFamilyReminder() {
+    const id = this.data.familyTemplate;
+    if (!id || !this.data.canApproveFamilyCar || this.data.subscribingFamily) return;
+    const serial = ++this._reminderSerial;
+    const snapshot = await readFamilyReminder(id).catch(() => undefined);
+    if (!snapshot || serial !== this._reminderSerial || id !== this.data.familyTemplate) return;
+    this.setData({
+      familyAuto: snapshot.always,
+      familySubscriptionText: snapshot.remaining < 0 ? '暂时无法查询余量' : `剩余 ${snapshot.remaining} 次提醒`,
+    });
+  },
+  renewFamilyOnTap() {
+    const id = this.data.familyTemplate;
+    if (!id || !this.data.canApproveFamilyCar || this.data.subscribingFamily) return;
+    const pending = topUpFamilyQuietly(id);
+    if (!pending) return;
+    const serial = ++this._reminderSerial;
+    void pending.then(remaining => {
+      if (serial !== this._reminderSerial || id !== this.data.familyTemplate) return;
+      if (remaining === null) { void this.refreshFamilyReminder(); return; }
+      this.setData({ familyAuto: true, familySubscriptionText: `剩余 ${remaining} 次提醒` });
+    });
+  },
   async onSubscribeFamily() {
     const id = this.data.familyTemplate;
-    if (!id || this.data.subscribingFamily) return;
+    if (!id || !this.data.canApproveFamilyCar || this.data.subscribingFamily) return;
+    ++this._reminderSerial;
     this.setData({ subscribingFamily: true, familySubscriptionText: '' });
     try {
       const result = await wx.requestSubscribeMessage({ tmplIds: [id] });
@@ -265,6 +296,7 @@ Page({
       this.setData({ familySubscriptionText: '未能确认订阅结果，请稍后重试。站内消息不受影响。' });
     } finally {
       this.setData({ subscribingFamily: false });
+      if (this.data.familySubscriptionText.startsWith('已订阅')) void this.refreshFamilyReminder();
     }
   },
 
@@ -327,6 +359,7 @@ Page({
     const plate = String(e.currentTarget.dataset.plate || '');
     if (!id || this.data.familyBusyId) return;
     // Lock before opening the native dialog as well as during the API request.
+    this.renewFamilyOnTap();
     this.setData({ familyBusyId: id });
     try {
       const row = this.data.familyList.find(item => item.id === id);
@@ -352,6 +385,7 @@ Page({
     const id = Number(e.currentTarget.dataset.id);
     const plate = String(e.currentTarget.dataset.plate || '');
     if (!id || this.data.familyBusyId) return;
+    this.renewFamilyOnTap();
     this.setData({ familyBusyId: id });
     try {
     const res = await wx.showModal({

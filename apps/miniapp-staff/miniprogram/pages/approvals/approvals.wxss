@@ -69,3 +69,7 @@
 
 /* 卡片上的「详情 / 编辑 ›」：进申请单详情页看全部照片、改明细、补图（2026-09-06） */
 .pr-detail-link { flex-shrink: 0; margin-left: 16rpx; padding: 8rpx 0; color: var(--color-brand); font-size: var(--font-sm); font-weight: 600; }
+
+.family-notice {display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:12rpx}
+.family-notice__title {font-weight:600;color:#193752}
+.family-notice__count {font-size:26rpx;color:#31558a;overflow-wrap:anywhere}
