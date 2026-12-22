@@ -1,3 +1,4 @@
+import {CardWriteDialog} from './CardWriteDialog';
 import {WorkstationField,readerHint} from '@/components/access/IssuanceFields';
 import Icon from '@/components/Icon';
 import { useEffect, useRef, useState } from 'react';
@@ -45,6 +46,7 @@ type ProgressProps = {
   station?: string;
   initial?: AccessCardIssueBatch;
   onWritten?: (batch:AccessCardIssueBatch) => void;
+  writeWindow?: {open:boolean;address:string;quantity:number;onClose:()=>void;onOpen:()=>void};
 };
 
 function CardResult({batch,card,busy,run}:{
@@ -108,14 +110,18 @@ function CardResult({batch,card,busy,run}:{
   </div>;
 }
 
-export function CardIssuanceProgress({id,station,initial,onWritten}:ProgressProps) {
+export function CardIssuanceProgress({id,station,initial,onWritten,writeWindow}:ProgressProps) {
   const [detail,setDetail]=useState<AccessCardIssueBatch|null>(initial??null);
   const [failure,setFailure]=useState('');
   const [busy,setBusy]=useState(false);
   const [refresh,setRefresh]=useState(0);
   const revision=useRef(0);
   const panel=useRef<HTMLElement>(null);
-  useEffect(()=>{panel.current?.focus({preventScroll:true});panel.current?.scrollIntoView({block:'start'});},[id]);
+  useEffect(()=>{
+    if(writeWindow?.open)return;
+    panel.current?.focus({preventScroll:true});
+    panel.current?.scrollIntoView({block:'start'});
+  },[id,writeWindow?.open]);
   const written=!!detail?.items.length && detail.items.length===detail.quantity && detail.items.every(item=>item.cardStatus==='card_completed'||!!item.cardCompletedAt);
   const finished=detail?.deliverable || detail?.status==='cancelled';
   const notified=useRef(false);
@@ -155,13 +161,23 @@ export function CardIssuanceProgress({id,station,initial,onWritten}:ProgressProp
   const review=detail?.items.some(item=>item.requiresCardCheck);
   const activeCard=detail?.items.find(item=>item.replacementAttempt!=null || item.requiresCardCheck || item.writeInProgress)
     ?? detail?.items.find(item=>item.cardStatus!=='card_completed'&&!item.cardCompletedAt);
+  if(writeWindow?.open){
+    const attempt=activeCard?.replacementAttempt;
+    const retry=activeCard && attempt!=null && can('business','edit') && !finished
+      ? ()=>run(()=>accessCardIssuance.retryCardWrite(id,activeCard.id,attempt)) : undefined;
+    return <CardWriteDialog station={station??''} address={writeWindow.address} quantity={writeWindow.quantity}
+      batch={detail} active={activeCard} written={written} failure={failure} busy={busy}
+      onClose={writeWindow.onClose} onRetry={retry} onRefresh={()=>setRefresh(n=>n+1)}/>;
+  }
   return <section ref={panel} tabIndex={-1} className="issue-progress" aria-label="发卡进度" aria-live="polite">
     <div className="issue-progress-head"><Icon name="cpu" size={18}/><b>任务 #{id}{station?' · '+station:''}</b>
+      {writeWindow && !written && !finished && <button className="btn p" type="button" onClick={writeWindow.onOpen}>打开写卡窗口</button>}
       {!finished && <button className="btn sm" type="button" disabled={busy} onClick={()=>setRefresh(n=>n+1)}>刷新进度</button>}</div>
     <p role="status">{detail?.status==='cancelled'?'已取消':detail?.deliverable?'发卡已完成':!detail?'正在回查发卡进度…':
       written?'写卡成功，可继续办理。后台进度可在办理记录查看。':rejected?'写卡已暂停，等待换卡':review?'回读结果不一致，请核对原卡':detail.status==='needs_operator'?'任务已暂停，请核对现场结果':'正在办理写卡，请等待回读结果'}</p>
     {failure && <p role="alert">{failure} · 正在重新查询原单</p>}
-    {detail && activeCard && <CardResult key={activeCard.id} batch={detail} card={activeCard} busy={busy} run={run}/>}
+    {!writeWindow && detail && activeCard && <CardResult key={activeCard.id} batch={detail} card={activeCard} busy={busy} run={run}/>}
+    {writeWindow && activeCard?.lastErrorMessage && <div className="is-failed">{activeCard.lastErrorMessage}</div>}
     {detail?.items.filter(card=>card!==activeCard).map(card=>card.cardCompletedAt || card.cardStatus==='card_completed'
       ? <CardResult key={card.id} batch={detail} card={card} busy={busy} run={run}/>
       : <div key={card.id} className="muted">第 {card.sequence} 张 · 等待前一张写完</div>)}

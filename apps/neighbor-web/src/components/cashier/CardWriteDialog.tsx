@@ -1,0 +1,86 @@
+import {useId, useLayoutEffect, useRef} from 'react';
+import type {AccessCardIssueBatch, AccessCardIssueItem} from '@pms/api-client/src/endpoints/access-card-issuance';
+import {formatBeijingDateTime} from '@pms/shared-types';
+import Icon from '@/components/Icon';
+import {CardMark} from '@/components/access/IssuanceFields';
+import './card-write-dialog.css';
+
+type Props = {
+  station: string;
+  address: string;
+  quantity: number;
+  batch?: AccessCardIssueBatch | null;
+  active?: AccessCardIssueItem;
+  written?: boolean;
+  registering?: boolean;
+  busy?: boolean;
+  failure?: string;
+  onClose: () => void;
+  onRetry?: () => void;
+  onRefresh?: () => void;
+};
+
+export function CardWriteDialog({station,address,quantity,batch,active,written,registering,busy,
+  failure,onClose,onRetry,onRefresh}: Props) {
+  const title=useId();
+  const dialog=useRef<HTMLDialogElement>(null);
+  useLayoutEffect(()=>{
+    const node=dialog.current!;
+    node.showModal();
+    return ()=>node.close();
+  },[]);
+
+  const cancelled=batch?.status==='cancelled';
+  const rejected=active?.replacementAttempt!=null;
+  const uncertain=active?.requiresCardCheck || active?.lastErrorRef==='STD_CARD' || active?.cardStatus==='duplicate_card';
+  const last=batch?.events?.slice().reverse().find(e=>e.itemId===active?.id);
+  const retrying=busy || last?.step==='card_retry';
+  const blocked=cancelled || rejected || uncertain || batch?.status==='needs_operator';
+  const completed=batch?.items.filter(item=>item.cardStatus==='card_completed'||item.cardCompletedAt)??[];
+  const current=active?.sequence??Math.min(completed.length+1,quantity);
+  const alert=!written && (blocked || !!failure);
+  const status=written?'写卡成功':cancelled?'任务已取消':registering?'正在登记本次发卡':
+    failure?'正在核对原单':busy?'正在提交换卡重试':rejected?'验卡失败，本张未写入':
+    blocked?'写卡已暂停':active?.writeInProgress||active?.cardStatus==='writing'?'正在验卡或写卡':
+    retrying?'已提交换卡重试':!batch?'正在获取写卡进度':current>1?'请放下一张卡':'请放卡';
+  const hint=written?'可取走实卡，后续进度请在办理记录查看。':cancelled?'请在办理记录核对已写入的卡片。':
+    failure?'系统会自动查询，请勿重复收款或换卡。':registering?'请准备好已初始化的门禁卡。':
+    busy?'请保持卡片放稳，等待发卡电脑回执。':
+    rejected?'换一张已初始化的枫桦景苑卡，放稳后重试。':
+    blocked?'请核对原任务和实卡，结果未确认前请勿重写。':
+    retrying||active?.writeInProgress||active?.cardStatus==='writing'?'请勿移开卡片，等待读卡器回读结果。':
+    '将一张门禁卡放在读卡器上，写卡期间请勿移开。';
+  const reason=failure || (!busy && !cancelled && active?.lastErrorMessage);
+  return <dialog ref={dialog} className="write-dialog" aria-labelledby={title}
+    onCancel={e=>{e.preventDefault();onClose();}}>
+    <header>
+      <h2 id={title}><Icon name="key" size={20}/>写门禁卡</h2>
+      <span>{written?`已写 ${completed.length} 张`:`第 ${current} / ${quantity} 张`}</span>
+    </header>
+    <div className="write-dialog-body">
+      <div className="write-target"><b>{batch?.addressSnapshot || address}</b>
+        <span><Icon name="laptop" size={16}/>{station}</span>
+      </div>
+      <div className={'write-state '+(written?'success':alert?'attention':'')} role="status" aria-live="polite">
+        <div className="write-symbol">{written?<Icon name="ok-fill" size={38}/>:alert?<Icon name="warn-fill" size={38}/>:<CardMark/>}</div>
+        <strong>{status}</strong>
+        {reason && <div className="write-reason">{reason}</div>}
+        <p>{hint}</p>
+        {last && !written && !busy && !failure && <time dateTime={last.createdAt}>最近回执 {formatBeijingDateTime(last.createdAt,'HH:mm:ss')}</time>}
+      </div>
+      {completed.map(card=><div className="write-card-number" key={card.id}>
+        <span>{quantity>1?'第 '+card.sequence+' 张 · ':''}IC 卡号</span>
+        <b>{card.icCardNo||'请核对原单'}</b>
+        {card.legacyHouseSequence && <small>用户 {batch?.addressSnapshot}/{card.legacyHouseSequence}</small>}
+      </div>)}
+    </div>
+    <footer>
+      {written||cancelled?<button className="btn p" type="button" onClick={onClose}>{written?'完成':'关闭'}</button>:<>
+        <button className="btn" type="button" onClick={onClose}>收起</button>
+        {onRetry && !failure ? <button className="btn p" type="button" disabled={busy}
+          onClick={onRetry}><Icon name="refresh" size={16}/>{busy?'提交中…':'已换卡，重新验卡'}</button>
+          :onRefresh && <button className="btn" type="button" disabled={busy} onClick={onRefresh}>刷新进度</button>}
+      </>}
+    </footer>
+  </dialog>;
+}

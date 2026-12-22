@@ -1,4 +1,5 @@
 import {CardMark, CardQuantity} from '@/components/access/IssuanceFields';
+import {CardWriteDialog} from '@/components/cashier/CardWriteDialog';
 import { ReaderPicker, CardIssuanceProgress } from '@/components/cashier/CardIssuance';
 import type { CardWorkstation } from '@/components/access/card-workstations';
 import CashierInvoice, {pendingInvoice} from '@/components/cashier/CashierInvoice';
@@ -71,7 +72,7 @@ function resultState(status: string): ResultTask['state'] {
   if (status === 'review' || status === 'awaiting_docs' || status === 'running') return status;
   return ['manual', 'failed', 'mocked', 'dry_run'].includes(status) ? 'attention' : 'queued';
 }
-interface ChargeResult { card?:{ id:number; station:string; txnNo:string }; title: string; amountCents: number; receiptNo: string; tasks: ResultTask[] }
+interface ChargeResult { card?:{ id:number; station:string; txnNo:string; invoice?:{id:number;scope:string} }; title: string; amountCents: number; receiptNo: string; tasks: ResultTask[] }
 
 /** 执行层状态 → 收银结果页提示 */
 const syncNote = (st: string, err?: string | null) => ({
@@ -101,11 +102,14 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
   const invoiceScope=JSON.stringify([session.actingTenant?.id??session.user?.tenantId,session.user?.id,session.actingOffice?.id]);
   const [invoiceOrder,setInvoiceOrder]=useState<{id:number;scope:string}|null>(null);
   useEffect(()=>{const id=pendingInvoice(invoiceScope);setInvoiceOrder(id?{id,scope:invoiceScope}:null)},[invoiceScope]);
-  const offerInvoice=(id:number)=>{
-    void request<{enabled:boolean}>({url:'/fees/baiwang/availability'}).then(r=>{
-      if(r.enabled)setInvoiceOrder({id,scope:invoiceScope});
-    }).catch(()=>toast('收款已登记，开票服务状态暂未取得'));
-  };
+  const offerInvoice=useCallback((id:number,onChecked?:()=>void)=>{
+    let active=true;
+    void request<{enabled:boolean}>({url:'/fees/baiwang/availability',timeout:10000}).then(r=>{
+      if(active && r.enabled)setInvoiceOrder({id,scope:invoiceScope});
+    }).catch(()=>{if(active)toast('收款已登记，开票服务状态暂未取得');})
+      .finally(()=>{if(active)onChecked?.();});
+    return ()=>{active=false;};
+  },[invoiceScope]);
   const [params] = useSearchParams();
   const renewalSearch = params.get('renewPlate');
   const embedded = embeddedIntakeId !== undefined;
@@ -166,8 +170,17 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
   const charging = useRef(false);
   useEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
   const [done, setDone] = useState<ChargeResult | null>(null);
+  const [writeOpen,setWriteOpen]=useState(false);
+  const writeAddress=house ? [house.lane,house.buildingNo,house.roomNo].filter(Boolean).join('/') : '';
   const [writtenBatch,setWrittenBatch]=useState<{id:number;receipt:string}|null>(null);
   const cardReady=!done?.card || done.card.id===writtenBatch?.id;
+  const [checkedInvoice,setCheckedInvoice]=useState<number|null>(null);
+  const cardInvoice=done?.card?.invoice;
+  const readyInvoiceId=cardReady && !writeOpen && cardInvoice?.scope===invoiceScope ? cardInvoice.id : undefined;
+  useEffect(()=>{
+    if(readyInvoiceId && checkedInvoice!==readyInvoiceId)
+      return offerInvoice(readyInvoiceId,()=>setCheckedInvoice(readyInvoiceId));
+  },[readyInvoiceId,checkedInvoice,offerInvoice]);
   const invoiceDialog=invoiceOrder?.scope===invoiceScope?<CashierInvoice key={invoiceScope+invoiceOrder.id} id={invoiceOrder.id} scope={invoiceScope} writeReceipt={done?.card && cardReady ? writtenBatch?.receipt : undefined} onClose={()=>setInvoiceOrder(null)}/>:null;
 
   useEffect(() => {
@@ -197,7 +210,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
   // globally, parse houseLabel, or search a room string to guess an owner.
   useEffect(() => {
     const revision = ++navigationRevision.current;
-    setDeep(null); setHouse(null); setPicked(null); setPickedShop(null); setResult(null); setDone(null); setErr('');
+    setWriteOpen(false); setDeep(null); setHouse(null); setPicked(null); setPickedShop(null); setResult(null); setDone(null); setErr('');
     setParkPlate(null); setParkCarts([]); setParkReady(false); setConfirmed(false); setBills(null);
     if (intakeParam === null || !validIntakeId) return;
     if (!tree || !session.access) return;
@@ -685,6 +698,8 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
         const intent: {signature:string;key:string} = stored ? JSON.parse(stored) : {signature,key:crypto.randomUUID()};
         if (intent.signature !== signature) throw new Error('上次收款结果待核对，请先按原资料查询或查看办理记录');
         sessionStorage.setItem(cardIntentStorage,JSON.stringify(intent));
+        setWrittenBatch(null);
+        setWriteOpen(true);
         const payment = await request<{id:number;txnNo:string;amountCents:number;status:string;snapshot?:{cardIssue?:{batchId?:number;error?:string}}}>({
           method:'POST',url:'/business/complete',data:{...data,cardPaymentKey:intent.key},
         }).catch(error=>{
@@ -693,14 +708,16 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
         });
         sessionStorage.removeItem(cardIntentStorage);
         if(revision!==navigationRevision.current)return;
-        if(!cardFree && payment.status==='paid' && payment.amountCents>0)offerInvoice(payment.id);
+        const invoice=!cardFree && payment.status==='paid' && payment.amountCents>0
+          ? {id:payment.id,scope:invoiceScope} : undefined;
         const issue = payment.snapshot?.cardIssue;
+        if(!issue?.batchId)setWriteOpen(false);
         setDone({title:cardFree ? `零元发卡 ${cardQty} 张` : `门禁卡 ${cardQty} 张`,amountCents:payment.amountCents,receiptNo:'—',
-          card:issue?.batchId ? {id:issue.batchId,station:station.name,txnNo:payment.txnNo} : undefined,
+          card:issue?.batchId ? {id:issue.batchId,station:station.name,txnNo:payment.txnNo,invoice} : undefined,
           tasks:issue?.batchId ? [] : [{icon:'key',title:'发卡',note:issue?.error || '未取得发卡回执，请核对办理记录',state:'attention'}]});
       }
       setConfirmed(false);
-    } catch (e) { if (revision === navigationRevision.current) { const message = e instanceof Error ? e.message : '收款失败'; setErr(message); toast(message); } }
+    } catch (e) { if (revision === navigationRevision.current) { setWriteOpen(false); const message = e instanceof Error ? e.message : '收款失败'; setErr(message); toast(message); } }
     finally { charging.current = false; setBusy(false); }
   };
 
@@ -746,9 +763,11 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
   if (done && deepReady) {
     return (
       <div className="resultWrap counter-result">
-        {cardReady && invoiceDialog}
+        {cardReady && !writeOpen && invoiceDialog}
         <div className="card">
-            {done.card && <><CardIssuanceProgress key={done.card.id} id={done.card.id} station={done.card.station} onWritten={batch=>setWrittenBatch({
+            {done.card && <><CardIssuanceProgress key={done.card.id} id={done.card.id} station={done.card.station}
+              writeWindow={{open:writeOpen,address:writeAddress,quantity:cardQty,onClose:()=>setWriteOpen(false),onOpen:()=>setWriteOpen(true)}}
+              onWritten={batch=>setWrittenBatch({
               id:batch.id,receipt:`写卡成功 · 用户 ${batch.addressSnapshot} · IC ${batch.items.map(card=>card.icCardNo||'待核对').join('、')}`
             })}/>
               <button className="btn" style={{margin:'0 20px 12px'}} onClick={()=>navigate('/records?q='+encodeURIComponent(done.card!.txnNo))}>查看本笔办理记录</button></>}
@@ -757,7 +776,9 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
             <h2>{done.card && done.amountCents===0 ? '零元发卡已登记' : '收款已登记'}</h2>
             <div className="amt money">{money(done.amountCents / 100)}</div>
             <p>{businessShop ? `${businessShop.communityName} ${businessShop.buildingNo}` : house ? `${house.communityName} ${house.buildingNo}/${house.roomNo}` : ''} · {done.title}{done.card && done.amountCents===0 ? '' : ' · '+pay}{done.receiptNo !== '—' ? ` · 收据号 ${done.receiptNo}` : ''}</p>
-            {cardReady && <div className="counter-result-actions">
+            {readyInvoiceId && checkedInvoice!==readyInvoiceId
+              ? <p role="status" className="counter-result-actions">写卡成功，正在查询开票服务…</p>
+              : cardReady && <div className="counter-result-actions">
               {done.receiptNo !== '—' ? <button className="btn" onClick={() => navigate(`/fees?receipt=${encodeURIComponent(done.receiptNo)}`)}><Icon name="print" size={18} />打印收据</button> : null}
               {!embeddedRenewalPlate && <button className="btn p" onClick={() => { setDone(null); setCardFree(false); setGiftReason(''); setCardQty(1); setSelectedCollectionDate(''); if (house) loadBills(house); }}><Icon name="receipt" size={18} />继续给本户办理</button>}
               {!embedded && !embeddedRenewalPlate ? <button className="btn" onClick={reset}><Icon name="search" size={18} />换一户</button> : null}
@@ -786,7 +807,9 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
 
   return (
     <>
-      {invoiceDialog}
+      {writeOpen && busy && station
+        ? <CardWriteDialog registering station={station.name} address={writeAddress} quantity={cardQty} onClose={()=>setWriteOpen(false)}/>
+        : invoiceDialog}
       <div className="ph cashier-heading" style={{ marginBottom: 14, display: embedded || embeddedRenewalPlate ? 'none' : undefined }}>
         <div>
           <div className="h1row"><ToneIcon kind="cashier" /><h1 style={{ fontSize: 22 }}>收银台</h1></div>
@@ -1015,7 +1038,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
               <button className="btn p lg" style={{ width: '100%', minHeight:64, fontSize:23, justifyContent: 'center' }} disabled={busy || !canCharge || !paymentReady} onClick={() => void charge()}>
                 <Icon name="check" size={20} />{busy ? '处理中…' : zeroCard ? `确认发卡 · 0 元 × ${cardQty} 张` : isBillTab ? `应收 ${money(cartTotal / 100)} · 请在物业系统收款` : `${cashPayment ? '确认实收' : '确认收款'} · ${money(cartTotal / 100)}`}
               </button>
-              <div className="muted" style={{ fontSize: 12.5, textAlign: 'center', marginTop: 10 }}>{zeroCard ? '确认后由所选发卡电脑写卡并回读' : tab==='ac'?'收款后自动发卡，开票前可核对抬头':'收款后自动办理停车续期，可在办理记录中核对'}</div>
+              <div className="muted" style={{ fontSize: 12.5, textAlign: 'center', marginTop: 10 }}>{zeroCard ? '确认后打开写卡窗口，按提示放卡' : tab==='ac'?'收款后打开写卡窗口，写卡成功后可开票':'收款后自动办理停车续期，可在办理记录中核对'}</div>
             </div>
           </div>}
         </div>

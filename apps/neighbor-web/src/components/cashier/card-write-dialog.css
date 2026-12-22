@@ -1,0 +1,35 @@
+dialog.write-dialog {
+  box-sizing:border-box;width:min(456px,calc(100vw - 24px));max-width:none;max-height:calc(100dvh - 24px);
+  border:1px solid var(--line);border-radius:16px;padding:0;margin:auto;overflow:hidden;
+  color:var(--ink);background:var(--panel,#fff);box-shadow:0 24px 72px #12294540;line-height:1.5;
+}
+.write-dialog[open] {display:flex;flex-direction:column}
+.write-dialog::backdrop {background:rgba(15,32,54,.46)}
+.write-dialog header,.write-dialog footer,.write-target,.write-card-number {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.write-dialog header,.write-dialog footer {flex:none;padding:16px 22px}
+.write-dialog header {justify-content:space-between;border-bottom:1px solid var(--line)}
+.write-dialog h2,.write-target span {display:flex;align-items:center;gap:8px}
+.write-dialog h2 {margin:0;font-size:19px}
+.write-dialog h2 .icon {color:var(--acc)}
+.write-dialog header span,.write-target span,.write-card-number span {font-size:14px;color:var(--ink2)}
+.write-dialog-body {padding:18px 22px;overflow-y:auto;overscroll-behavior:contain;overflow-wrap:anywhere}
+.write-target,.write-card-number {justify-content:space-between;gap:4px 12px}
+.write-target b {font-size:17px}
+.write-target span .icon {flex:none}
+.write-state {text-align:center;padding:22px 0 10px;color:var(--acc-t)}
+.write-state.attention,.write-reason {color:var(--dang)}
+.write-state.success {color:var(--ok)}
+.write-state strong {display:block;font-size:21px;margin:8px 0}
+.write-state p {margin:6px 0 0;font-size:15px;color:var(--ink2)}
+.write-state time {display:block;font-size:13px;margin-top:10px;color:var(--ink2)}
+.write-symbol {height:42px;display:grid;place-items:center}
+.write-card-number {background:var(--bg,#f3f6fa);padding:12px 14px;border-radius:9px;margin-top:10px}
+.write-card-number b {font-variant-numeric:tabular-nums;letter-spacing:.04em;font-size:19px}
+.write-card-number small {width:100%;font-size:14px}
+.write-dialog footer {justify-content:flex-end;border-top:1px solid var(--line);padding-bottom:max(16px,env(safe-area-inset-bottom))}
+.write-dialog footer .btn {min-height:44px;white-space:normal;min-width:80px}
+@media (max-height:520px),(max-width:400px) {
+  .write-dialog header,.write-dialog footer,.write-dialog-body {padding:12px 14px}
+  .write-state {padding:10px 0 4px}
+}
+@media (max-height:440px){.write-symbol{display:none}}

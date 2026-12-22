@@ -25,6 +25,7 @@ test('真实收银页四个入口：预览、后台确认、原票和本机默�
         if(project==='IC卡')await page.getByLabel('发卡电脑',{exact:true}).selectOption({label:'隔离测试发卡电脑'});
         await page.locator('input[inputmode="decimal"]:visible').fill('37.60');
         await page.getByRole('button',{name:/^确认实收/}).click();
+        if(project==='IC卡')await page.getByRole('dialog',{name:'写门禁卡'}).getByRole('button',{name:'完成',exact:true}).click();
         await page.getByRole('button',{name:'是，开发票'}).click();
         const dialog=page.getByRole('dialog');
         await dialog.locator('.ci-product').getByText(project,{exact:true}).waitFor();
@@ -99,14 +100,14 @@ test('真实收银页四个入口：预览、后台确认、原票和本机默�
         await page.locator('#ci-name').fill('取消前修改的抬头');
         await page.locator('.cashier-invoice').getByRole('button',{name:'取消',exact:true}).click();
       }
-      else await page.getByText(free?'零元发卡已登记':'本次登记结果未确认',{exact:free}).first().waitFor();
+      else if(free)await page.getByRole('dialog',{name:'写门禁卡'}).getByRole('button',{name:'完成',exact:true}).click();
+      if(free||outcome==='failed')await page.getByText(free?'零元发卡已登记':'本次登记结果未确认',{exact:free}).first().waitFor();
       if(free){
         await page.getByText(/楼栋 6 · 下发成功/).waitFor();
         assert.match(await page.getByLabel('发卡进度').innerText(),/写卡回读成功.*捷顺已登记/);
         assert.ok(!calls.some(url=>url.includes('/fees/baiwang/')));
       }
       assert.equal(await page.getByRole('dialog').count(),0);
-      assert.match(await page.locator('.issue-receipt').innerText(),/26\/102/);
       if(outcome==='cancelPreview')assert.ok(calls.every(url=>!url.endsWith('/confirm')&&!url.includes(':18759/')));
       else assert.ok(calls.every(url=>(!url.includes('/fees/baiwang/')||url.endsWith('/availability'))&&!url.includes(':18759/')));
       await page.close();
@@ -131,9 +132,27 @@ test('零元发卡在原单换卡重试，写卡成功后持续显示后台登�
         events:[{itemId:7,step:['card_write','card_retry','card_write','legacy_sync','access_grant'][stage],
           status:stage===0?'failed':stage===1?'started':'succeeded',createdAt:new Date(Date.UTC(2026,11,22,1,10,22+retries*3+stage)).toISOString()}]});
       await page.route('**/address-tree',route=>route.fulfill({json:[{id:1,name:'联调小区',buildings:[{id:1,lane:'228',buildingNo:'26',houses:[{id:1,roomNo:'102'}]}]}]}));
-      await page.route('**/fees/baiwang/availability',route=>route.fulfill({json:{enabled:true}}));
-      await page.route('**/business/complete',route=>{
+      const invoiceCalls=[];
+      await page.route('**/fees/baiwang/**',route=>{
+        const path=new URL(route.request().url()).pathname.split('/fees/baiwang/')[1];
+        invoiceCalls.push(path);
+        const order={state:'issued',number:'TEST-0001',hash:'test-draft',amountCents:3760};
+        switch(path){
+          case 'availability':return route.fulfill({json:{enabled:true}});
+          case 'cashier/81':return route.fulfill({json:{room:'228/26/102',project:'IC卡',amountCents:3760,txnNo:'TEST-81',order:null}});
+          case 'cashier/81/preview':return route.fulfill({json:{hash:order.hash,invoice:{xsfMc:'联调销售方',hjje:'37.60',hjse:'0.00',detailParam:[{spmc:'IC卡',sl:'1',je:'37.60',slv:'0'}]}}});
+          case 'cashier/81/confirm':
+          case 'cashier/81/reconcile':return route.fulfill({json:order});
+          case 'cashier/81/original.pdf':return route.fulfill({contentType:'application/pdf',body:'%PDF-1.4\\n%%EOF'});
+          case 'cashier/81/pickup':return route.fulfill({status:503,json:{message:'测试不发送发票'}});
+          default:return route.abort();
+        }
+      });
+      let releasePayment;
+      const holdPayment=new Promise(resolve=>{releasePayment=resolve});
+      await page.route('**/business/complete',async route=>{
         payments++;
+        await holdPayment;
         return route.fulfill({json:{id:81,txnNo:'TEST-81',amountCents:paid?3760:0,status:'paid',snapshot:{cardIssue:{batchId:3}}}});
       });
       await page.route('**/access-card-issuance/batches/3',route=>route.fulfill({json:batch()}));
@@ -148,14 +167,29 @@ test('零元发卡在原单换卡重试，写卡成功后持续显示后台登�
       if(paid)await page.locator('input[inputmode="decimal"]:visible').fill('37.60');
       else await page.getByRole('button',{name:'零元发卡',exact:true}).click();
       await page.getByRole('button',{name:paid?/^确认实收/:/^确认发卡/}).click();
-      const progress=page.getByLabel('发卡进度');
+      const popup=page.getByRole('dialog',{name:'写门禁卡'});
+      try {
+        await popup.getByText(/正在登记本次发卡/).waitFor({timeout:3500});
+        assert.ok(await popup.evaluate(d=>d.matches(':modal')));
+      }finally{releasePayment()}
+      await popup.getByText(/非枫桦景苑卡或卡片损坏/).waitFor();
+      assert.match(await popup.innerText(),/隔离测试发卡电脑/);
+      assert.match(await popup.innerText(),/228\/26\/102/);
+      await page.keyboard.press('Escape');
+      await popup.waitFor({state:'hidden'});
+      await page.getByRole('button',{name:'打开写卡窗口'}).click();
+      await popup.waitFor();
+      const progress=popup;
       await progress.getByText(/非枫桦景苑卡或卡片损坏/).waitFor();
       const retry=progress.getByRole('button',{name:'已换卡，重新验卡'});
       await retry.waitFor();
       if(process.env.CARD_UI_EVIDENCE)await page.screenshot({path:require('node:path').join(process.env.CARD_UI_EVIDENCE,'retry-'+width+'.png')});
       const box=await retry.boundingBox();
       assert.ok(box.y>=0&&box.y+box.height<=height);
-      assert.equal(await page.getByRole('dialog').count(),0);
+      assert.equal(await page.getByRole('dialog').count(),1);
+      assert.ok(await popup.evaluate(d=>d.scrollWidth<=d.clientWidth+1&&d.getBoundingClientRect().width<=520));
+      assert.ok(await popup.evaluate(d=>d.contains(document.activeElement)));
+      assert.match(await page.locator('.issue-receipt').innerText(),/26\/102/);
       assert.equal(await page.getByRole('button',{name:'继续给本户办理'}).count(),0);
       await retry.click();
       await progress.getByText(/已提交换卡重试/).waitFor();
@@ -164,25 +198,94 @@ test('零元发卡在原单换卡重试，写卡成功后持续显示后台登�
       assert.equal(await progress.getByText(/非枫桦景苑卡或卡片损坏/).count(),1);
       await retry.click();
       await progress.getByText(/已提交换卡重试/).waitFor();
+      assert.deepEqual(invoiceCalls,[],'写卡回执未成功时不进入开票流程');
       stage=2;
+      await popup.getByText(/ABCD1234/).first().waitFor();
+      assert.match(await popup.innerText(),/写卡成功/);
+      assert.doesNotMatch(await popup.innerText(),/已换卡|门禁库写入|开票|继续给本户办理/);
+      if(process.env.CARD_UI_EVIDENCE)await page.screenshot({path:require('node:path').join(process.env.CARD_UI_EVIDENCE,'written-'+width+'.png')});
+      await popup.getByRole('button',{name:'完成',exact:true}).click();
+      await popup.waitFor({state:'hidden'});
       if(paid){
         await page.getByRole('dialog').getByText(/写卡成功.*ABCD1234/).waitFor();
-        await page.getByRole('button',{name:'否',exact:true}).click();
+        assert.deepEqual(invoiceCalls,['availability']);
+        if(process.env.CARD_UI_EVIDENCE)await page.screenshot({path:require('node:path').join(process.env.CARD_UI_EVIDENCE,'invoice-after-write.png')});
+        await page.getByRole('button',{name:'是，开发票'}).click();
+        await page.getByRole('dialog').getByText(/实收 ¥37.60/).waitFor();
+        await page.getByRole('dialog').getByText('联调销售方').waitFor();
+        assert.deepEqual(invoiceCalls,['availability','cashier/81','cashier/81/preview']);
+        await page.getByRole('button',{name:'确认开票'}).click();
+        await page.getByText('开票成功，已核对原票。').waitFor();
+        await page.getByRole('button',{name:'暂不打印'}).click();
       }
-      await progress.getByText(/ABCD1234/).first().waitFor();
-      assert.match(await progress.innerText(),/228\/26\/102/);
+      const background=page.getByLabel('发卡进度');
+      await background.getByText(/ABCD1234/).first().waitFor();
+      assert.match(await background.innerText(),/228\/26\/102/);
       assert.equal(await retry.count(),0);
       await page.getByRole('button',{name:'继续给本户办理'}).waitFor();
       stage=3;
-      await progress.getByText(/228\/26\/102\/10/).first().waitFor();
-      assert.doesNotMatch(await progress.innerText(),/发卡已完成/);
+      await background.getByText(/228\/26\/102\/10/).first().waitFor();
+      assert.doesNotMatch(await background.innerText(),/发卡已完成/);
       stage=4;
-      await progress.getByText(/发卡已完成/).waitFor();
-      assert.match(await progress.innerText(),/楼栋 26 · 下发成功/);
+      await background.getByText(/发卡已完成/).waitFor();
+      assert.match(await background.innerText(),/楼栋 26 · 下发成功/);
       if(process.env.CARD_UI_EVIDENCE)await page.screenshot({path:require('node:path').join(process.env.CARD_UI_EVIDENCE,'done-'+width+'.png')});
       assert.equal(payments,1);assert.equal(retries,2);
+      if(paid)assert.deepEqual(invoiceCalls.filter(p=>!p.endsWith('/pickup')),['availability','cashier/81','cashier/81/preview','cashier/81/confirm','cashier/81/reconcile','cashier/81/original.pdf']);
+      else assert.deepEqual(invoiceCalls,[]);
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
       await page.close();
     }
   }finally{await browser.close();}
+});
+
+test('写卡小窗逐张显示回读，结果不明确时不允许重新写卡',{timeout:45000},async()=>{
+  const browser=await chromium.launch({channel:'chrome',headless:true});
+  try{
+    const page=await browser.newPage({viewport:{width:340,height:400}});
+    page.setDefaultTimeout(9000);
+    let stage=0,payments=0,checks=0;
+    await page.route('**/fees/baiwang/availability',route=>{checks++;return route.fulfill({json:{enabled:true}})});
+    const first={id:91,sequence:1,cardStatus:'card_completed',icCardNo:'ABCD0091',legacySyncStatus:'pending'};
+    await page.route('**/business/complete',route=>{
+      payments++;
+      assert.equal(route.request().postDataJSON().quantity,2);
+      assert.equal(route.request().postDataJSON().expectedAmountCents,7520);
+      return route.fulfill({json:{id:92,txnNo:'TEST-92',amountCents:7520,status:'paid',snapshot:{cardIssue:{batchId:92}}}});
+    });
+    await page.route('**/access-card-issuance/batches/92',route=>route.fulfill({json:{
+      id:92,addressSnapshot:'88/6/301',quantity:2,projectPhase:'phase2',status:stage===1?'needs_operator':'processing',
+      items:[first,stage===2?{...first,id:92,sequence:2,icCardNo:'ABCD0092'}:
+        {id:92,sequence:2,cardStatus:'waiting_for_card',requiresCardCheck:stage===1,
+          lastErrorMessage:stage===1?'写卡后状态或 ICNO 回读不一致':null,legacySyncStatus:'pending'}],events:[]
+    }}));
+    await page.goto(origin);
+    await page.locator('.projTab').filter({hasText:'门禁卡'}).click();
+    await page.getByLabel('发卡电脑',{exact:true}).selectOption({label:'隔离测试发卡电脑'});
+    await page.getByRole('button',{name:'增加发卡张数'}).click();
+    await page.getByRole('button',{name:/^确认实收.*75.20/}).waitFor();
+    await page.locator('input[inputmode="decimal"]:visible').fill('75.20');
+    await page.getByRole('button',{name:/^确认实收/}).click();
+    const popup=page.getByRole('dialog',{name:'写门禁卡'});
+    await popup.getByText('请放下一张卡').waitFor();
+    assert.match(await popup.innerText(),/ABCD0091/);
+    assert.equal(await popup.getByRole('button',{name:'完成'}).count(),0);
+    stage=1;
+    await popup.getByText(/请勿重写/).waitFor();
+    assert.equal(await popup.getByRole('button',{name:/重新验卡/}).count(),0);
+    assert.ok(await popup.evaluate(d=>d.scrollWidth<=d.clientWidth+1 && d.getBoundingClientRect().bottom<=innerHeight));
+    stage=2;
+    await popup.getByText('写卡成功').waitFor();
+    assert.match(await popup.innerText(),/ABCD0092/);
+    const finish=popup.getByRole('button',{name:'完成'});
+    const box=await finish.boundingBox();
+    assert.ok(box.y>=0&&box.y+box.height<=400);
+    assert.equal(checks,0);
+    await finish.click();
+    await page.getByRole('dialog').getByText(/ABCD0091、ABCD0092/).waitFor();
+    await page.getByRole('button',{name:'否',exact:true}).click();
+    await page.getByRole('button',{name:'继续给本户办理'}).waitFor();
+    assert.equal(checks,1);
+    assert.equal(payments,1);
+  }finally{await browser.close()}
 });
