@@ -97,7 +97,7 @@ function CardResult({batch,card,busy,run}:{
         {edit && registered && ['needs_operator','waiting_retry'].includes(card.accessStatus) && <button className="btn sm" disabled={busy}
           onClick={()=>run(()=>accessCardIssuance.retryAccessUpload(batch.id,card.id))}>重试下发</button>}
       </> : cancelled ? '已取消' : replace!=null ? <div className="issue-rejected" role="alert">
-        <strong>{card.lastErrorRef==='CARD_RISK'?'已停止发卡':'验卡失败 · 本张未写入'}</strong>
+        <strong>{card.cardStatus==='duplicate_card'?'此卡已发卡，本次未写入':card.lastErrorRef==='CARD_RISK'?'已停止发卡':'验卡失败 · 本张未写入'}</strong>
         <div>{card.lastErrorMessage}</div>
         <div>请换一张已初始化的枫桦景苑卡，放稳后重试。</div>
         {edit && <button type="button" className="btn p" disabled={busy}

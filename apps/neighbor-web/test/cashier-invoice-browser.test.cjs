@@ -409,3 +409,30 @@ test('中断续办直接显示本次房号，自动复核失败后原窗重试�
   }
  }finally{await browser.close()}
 });
+
+test('重复卡换卡按钮在当前小窗重新验卡，不再次收银',{timeout:45000},async()=>{
+ const browser=await chromium.launch({channel:'chrome',headless:true});
+ try{
+  for(const [width,height] of [[390,590],[1280,420]]){
+   const page=await browser.newPage({viewport:{width,height}});page.setDefaultTimeout(5500);
+   let payments=0,retries=0;
+   const snapshot=()=>({id:98,addressSnapshot:'88/6/301',quantity:1,projectPhase:'phase2',status:retries?'processing':'needs_operator',
+    items:[{id:99,sequence:1,cardStatus:retries?'card_completed':'duplicate_card',legacySyncStatus:'pending',accessStatus:'pending',
+     icCardNo:retries?'ABCD0099':null,replacementAttempt:retries?null:1,lastErrorRef:retries?null:'DEADBEEF',
+     lastErrorMessage:retries?null:'这张卡已在捷顺系统发过：88/6/302/8，捷顺系统编号 123。本次已停止，不会重复写卡。'}],events:[]});
+   await page.route('**/business/complete',r=>{payments++;return r.fulfill({json:{id:98,txnNo:'TEST-98',amountCents:0,status:'pending_card',snapshot:{cardIssue:{batchId:98}}}})});
+   await page.route('**/access-card-issuance/batches/98',r=>r.fulfill({json:snapshot()}));
+   await page.route('**/batches/98/items/99/retry-write/1',r=>{assert.equal(r.request().method(),'POST');retries++;return r.fulfill({json:snapshot()})});
+   await page.goto(origin);await page.locator('.projTab').filter({hasText:'门禁卡'}).click();
+   await page.getByLabel('发卡电脑',{exact:true}).selectOption({label:'隔离测试发卡电脑'});
+   await page.getByRole('button',{name:'零元发卡',exact:true}).click();await page.getByRole('button',{name:/^确认发卡/}).click();
+   const d=page.getByRole('dialog',{name:'写门禁卡'});await d.getByText('此卡已发卡',{exact:true}).waitFor();
+   assert.match(await d.innerText(),/88\/6\/302\/8/);
+   assert.match(await d.innerText(),/换一张已初始化/);
+   const btn=d.getByRole('button',{name:'已换卡，重新验卡'});
+   assert.ok(await btn.evaluate(b=>b.getBoundingClientRect().bottom<=innerHeight));
+   await btn.click();await d.getByText('ABCD0099').waitFor();assert.deepEqual([payments,retries],[1,1]);
+   await page.close();
+  }
+ }finally{await browser.close()}
+});

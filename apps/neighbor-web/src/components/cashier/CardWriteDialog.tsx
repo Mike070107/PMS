@@ -66,6 +66,7 @@ export function CardWriteDialog({station,address,quantity,batch,active,written,r
     carried && active?.reviewPending?`请放稳原卡 ${active.reviewUid||''}，按本次房号办理，不重复写卡或收费。`:
     active?.reviewPending?'请保持原卡放稳。复核通过后继续登记，不写卡、不收费。':
     prior?'本次已停止，请在当前页面核对办理进度，勿重复收款。':
+    active?.cardStatus==='duplicate_card' && onRetry?'请换一张已初始化的本小区卡，放稳后点“已换卡，重新验卡”。无需重新收银。':
     active?.cardStatus==='duplicate_card'?'本次未写入，请核对原登记信息。':
     review && active?.reviewUid?`请放回原卡 ${active.reviewUid}，只读核对后继续原单。请勿重写或重新初始化。`:
     review?'可能已经写入。请保留原卡，核对原单，请勿重写或重新初始化。':

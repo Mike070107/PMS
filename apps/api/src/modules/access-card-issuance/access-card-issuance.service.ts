@@ -202,11 +202,20 @@ const RECENT_LEGACY_WAIT_TIMEOUT_MS = 8_000;
 /** 等待期间轮询快照的间隔。 */
 const RECENT_LEGACY_POLL_MS = 300;
 
+const preflightDuplicate = 'CARD_ISSUED';
 function replacementAttempt(batch: AccessCardIssueBatch, item: AccessCardIssueItem) {
   if (!batch.workstationId || batch.workstationId.startsWith('local-') || ['completed','cancelled'].includes(batch.status)
-    || item.cardStatus !== 'waiting_for_card' || item.cardCompletedAt || item.icCardNo || item.legacySyncStatus !== 'pending'
-    || item.lastErrorRef === 'STD_CARD' || item.leaseAgentKey || !rejectedBeforeWrite.includes(item.lastErrorMessage ?? '')) return null;
-  return item.attempts;
+    || item.cardCompletedAt || item.icCardNo || item.legacySyncStatus !== 'pending' || item.legacySyncedAt
+    || item.accessCompletedAt || item.lastErrorRef === 'STD_CARD' || item.leaseAgentKey) return null;
+  if (item.cardStatus === 'duplicate_card') {
+    // 旧版写前查重只有随机错误号。写后冲突的“已在 PMS 登记”不能进入换卡分支。
+    const oldPreflight = /^[0-9A-F]{8}$/.test(item.lastErrorRef ?? '')
+      && /^(这张卡已在捷顺系统发过：|这张卡已在 PMS 发过：)/.test(item.lastErrorMessage ?? '');
+    return batch.status==='needs_operator' && (item.lastErrorRef===preflightDuplicate || oldPreflight)
+      ? item.attempts : null;
+  }
+  return item.cardStatus==='waiting_for_card' && rejectedBeforeWrite.includes(item.lastErrorMessage ?? '')
+    ? item.attempts : null;
 }
 
 @Injectable()
@@ -4426,7 +4435,7 @@ export class AccessCardIssuanceService {
     const matches=await indexedCard(this.itemRepo.manager,agent.tenantId,icCardNo);
     if(matches.length){
       const message=legacyDuplicateCardMessage(matches);
-      await this.blockDuplicateCard(item,message,agent.name);
+      await this.blockDuplicateCard(item,message,agent.name,preflightDuplicate);
       return {status:'duplicate',message};
     }
     const pmsDuplicate = await this.itemRepo
@@ -4438,7 +4447,7 @@ export class AccessCardIssuanceService {
       .getOne();
     if (pmsDuplicate) {
       const message = `这张卡已在 PMS 发过：${accessCardUserDisplayName(pmsDuplicate.batch.addressSnapshot,pmsDuplicate.legacyHouseSequence)}，IC 卡号 ${icCardNo}，不能重复发卡。`;
-      await this.blockDuplicateCard(item, message);
+      await this.blockDuplicateCard(item, message, agent.name, preflightDuplicate);
       return { status: 'duplicate', message };
     }
 
@@ -4488,7 +4497,7 @@ export class AccessCardIssuanceService {
     }
     if (check.status === 'duplicate') {
       const message = legacyDuplicateCardMessage(check.matches);
-      await this.blockDuplicateCard(item, message);
+      await this.blockDuplicateCard(item, message, agent.name, preflightDuplicate);
       return { status: 'duplicate', message, matches: check.matches };
     }
     if (!check.allocatedIcNo) return { status: 'pending', message: '正在由 .80 分配唯一 ICNO' };
@@ -5142,7 +5151,7 @@ export class AccessCardIssuanceService {
       this.issueEvents(id, tenantId, transaction),
     ]);
     const manager=transaction ?? itemRepo.manager;
-    const waiting=items.filter(i=>i.cardStatus==='waiting_for_card');
+    const waiting=items.filter(i=>i.cardStatus==='waiting_for_card' || i.cardStatus==='duplicate_card');
     // 旧版可能在回读失败后又报验卡拒绝。按条目查原始证据，不受时间线 500 条上限影响。
     const reviews=waiting.length ? await manager.getRepository(AccessCardIssueEvent).find({
       where:[{tenantId,batchId:id,itemId:In(waiting.map(i=>i.id)),step:'card_write',message:In(uncertainCardWrites)},
@@ -5168,7 +5177,7 @@ export class AccessCardIssuanceService {
           reviewMessage:review && item.lastErrorRef==='CARD_REVIEW' && item.lastErrorMessage!==review.message?item.lastErrorMessage:null,
           preflightStatus:requiresCardCheck ? undefined : preflightStatus,
           lastErrorMessage:review?.message??item.lastErrorMessage,reviewAt:review?.message===continuation?undefined:review?.createdAt,
-          replacementAttempt:requiresCardCheck ? null : replacementAttempt(batch,item),
+          replacementAttempt:requiresCardCheck || review ? null : replacementAttempt(batch,item),
           writeInProgress:!requiresCardCheck && item.cardStatus==='waiting_for_card' && !!item.leaseAgentKey && !!item.leaseExpiresAt && item.leaseExpiresAt.getTime()>Date.now()};
       }) };
   }
@@ -5189,6 +5198,7 @@ export class AccessCardIssuanceService {
         {tenantId,batchId,itemId,step:'card_write',message:In(uncertainCardWrites)},
         {tenantId,batchId,itemId,step:'card_resume',message:continuation},
       ])) {
+        item.cardStatus='waiting_for_card';
         item.lastErrorMessage=null;
         item.lastErrorRef=null;
         item.updatedBy=user.id;

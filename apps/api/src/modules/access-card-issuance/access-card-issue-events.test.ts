@@ -450,3 +450,43 @@ test('空白卡、捷顺查无登记的授权卡和写后中断原卡分别提�
    assert.doesNotMatch(response.message,/复制卡/);
  }finally{await pg.close()}
 });
+
+test('已发卡提示支持在同一单换卡，重复扫码仍拦截，写后冲突禁止重写',async()=>{
+ const {pg,ds,service}=await fixture();
+ try{
+  const qr:any={query:(sql:string)=>pg.query(sql)};
+  for(const migration of [new LegacyCardIndex1797950000000(),new AccessCardLegacyDuplicateCheck1789347600000(),new AccessCardIcNoReservation1792018800000()])await migration.up(qr);
+  service.legacyCardCheckRepo=ds.getRepository(AccessCardLegacyCardCheck);
+  service.authenticateAgent=async()=>({tenantId:1,agentKey:'a',kind:'issuer',capabilities:{cardWrite:true}});
+  service.config={get:()=> 'test-profile'};
+  const {batch,item}=await seed(ds,{cardStatus:'duplicate_card',legacySyncStatus:'pending',accessStatus:'pending',controllerResults:[],
+    icCardNo:null,wgCardNo:null,cardCompletedAt:null,attempts:1,lastErrorRef:'DEADBEEF',
+    lastErrorMessage:'这张卡已在捷顺系统发过：228/26/202/8，捷顺系统编号 123，原发卡时间 2026-12-22 11:09:14。本次已停止，不会重复写卡。'});
+  const batches=ds.getRepository(AccessCardIssueBatch);
+  await batches.update(batch.id,{status:'needs_operator',workstationId:'a',targetBuildingIds:[]});
+  const view=async()=>(await service.getBatch(batch.id,user)).items[0];
+  const retry=(attempt:number)=>service.retryCardWrite(batch.id,item.id,attempt,user,{scopeAll:true});
+  const claim=async()=> (await service.claimAgentTask('a','isolated')).task;
+  const scan=(icCardNo:string)=>service.cardPreflight('a','isolated',{itemId:item.id,icCardNo});
+  assert.equal((await view()).replacementAttempt,1);
+  assert.equal(await claim(),null);
+  await assert.rejects(service.retryCardWrite(batch.id,item.id,1,user,{scopeAll:false,communityIds:[2]}),/无权/);
+  await Promise.all([retry(1),retry(1)]);
+  assert.equal((await service.issueEvents(batch.id,1)).filter((e:any)=>e.step==='card_retry').length,1);
+  assert.equal((await claim()).itemId,item.id);
+  const page=(await claimIndexPage(ds.manager,1)).task;
+  await acceptIndexPage(ds.manager,1,{leaseId:page.leaseId,rows:[{sourceId:'1',uid:'ABCD1234',personName:'228/26/202/8',personNo:'123',icNo:'321',status:'1',issuedAt:''}]});
+  assert.equal((await scan('ABCD1234')).status,'duplicate');
+  assert.equal((await view()).replacementAttempt,2);
+  await retry(1);assert.equal(await claim(),null);
+  await retry(2);assert.equal((await claim()).itemId,item.id);
+  assert.equal((await scan('ABCD5678')).status,'pending');
+  assert.equal((await service.legacyCardCheckRepo.findOneBy({itemId:item.id})).icCardNo,'ABCD5678');
+  await service.itemRepo.update(item.id,{cardStatus:'duplicate_card',leaseAgentKey:null,leaseExpiresAt:null,
+    lastErrorRef:'BEEFDEAD',lastErrorMessage:'这张卡已在 PMS 登记：IC 卡号 ABCD5678，本次已停止，不会重复写卡。'});
+  await batches.update(batch.id,{status:'needs_operator'});
+  assert.equal((await view()).replacementAttempt,null);
+  await retry(3);assert.equal(await claim(),null);
+  assert.equal(await batches.count(),1);
+ }finally{await pg.close()}
+});
