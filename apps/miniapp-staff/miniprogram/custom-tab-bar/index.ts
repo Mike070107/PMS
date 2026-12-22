@@ -54,29 +54,47 @@ function visibleTabs(access: TabAccess) {
     }
     return tab;
   });
-  // 企业管理员可能同时拥有全部 7 个入口。胶囊宽度固定，继续用五字标题会互相压住；
-  // 只在入口超过 6 个时用短标题，权限较少的普通岗位仍保留完整名称。
-  if (tabs.length <= 6) return tabs;
-  const compact: Record<TabKey, string> = {
-    dispatch: '派单', pool: '工单池', mine: '在手', maintenance: '养护',
-    materials: '库存', approvals: '审批', cashier: '收费', meters: '抄表', more: '更多', me: '我的',
-  };
-  return tabs.map((tab) => ({ ...tab, text: compact[tab.key] }));
+  return tabs;
 }
+
+type Entry = TabDef & { badge: string };
+const shortNames: Partial<Record<TabKey, string>> = {
+  mine: '在手单', materials: '库存', approvals: '审批', cashier: '收费',
+};
+
+// index 始终指向原权限列表，切换高亮和刷新角标都不改变入口顺序。
+function layout(tabs: Entry[], selected: string) {
+  const items = tabs.map((tab, index) => ({
+    ...tab, index, active: tab.key === selected, label: shortNames[tab.key] || tab.text,
+  }));
+  if (items.length <= 5) return { primary: items, overflow: [] };
+  const profile = items.filter(i => i.key === 'me');
+  const pinned = items.filter(i => i.key !== 'more' && i.key !== 'me').slice(0, 4 - profile.length);
+  const overflow = items.filter(i => i.key !== 'me' && !pinned.includes(i));
+  const menu = {
+    key: 'menu', label: '更多', index: -1, active: overflow.some(i => i.active),
+    dot: overflow.some(i => !!i.badge),
+  };
+  return { primary: [...pinned, menu, ...profile], overflow };
+}
+
+const initialTabs = visibleTabs({ pages: null }).map(tab => ({ ...tab, badge: '' }));
 
 Component({
   data: {
     selectedKey: 'pool',
     /**
-     * 页面上有底部弹层开着时整条胶囊都不渲染。
+     * 页面上有底部弹层开着时整条底栏都不渲染。
      *
-     * 2026-08-31 实测：胶囊不参与页面内的 z-index 比较 —— 把弹层排到 200（胶囊是 100）
+     * 2026-08-31 实测：底栏不参与页面内的 z-index 比较 —— 把弹层排到 200（底栏是 100）
      * 之后，真机上「确认派单」那排按钮**照样被压住**。微信把自定义 tabBar 渲染在页面
      * 之上的另一层，页面里的 fixed 元素再高也盖不过它。所以唯一可靠的办法是藏掉它。
      * 由 utils/tabbar.ts 的 setTabBarHidden 驱动，tab 页的弹层开关处必须调。
      */
     hidden: false,
-    tabs: visibleTabs({ pages: null }).map((tab) => ({ ...tab, badge: '' })),
+    tabs: initialTabs,
+    menuOpen: false,
+    ...layout(initialTabs, 'pool'),
   },
 
   lifetimes: {
@@ -96,15 +114,28 @@ Component({
     },
   },
 
+  pageLifetimes: {
+    hide() { this.closeMenu(); },
+  },
+
   methods: {
+    closeMenu() {
+      if (this.data.menuOpen) this.setData({ menuOpen: false });
+    },
+    toggleMenu() {
+      if (this.data.overflow.length) this.setData({ menuOpen: !this.data.menuOpen });
+    },
+    stopScroll() {},
+
     applyAccess(access: TabAccess) {
       const badges: Record<string, string> = {};
       this.data.tabs.forEach((tab: any) => {
         badges[tab.key] = tab.badge;
       });
-      this.setData({
-        tabs: visibleTabs(access).map((tab) => ({ ...tab, badge: badges[tab.key] || '' })),
-      });
+      const tabs = visibleTabs(access).map(tab => ({ ...tab, badge: badges[tab.key] || '' }));
+      const unchanged = tabs.length === this.data.tabs.length &&
+        tabs.every((tab, i) => tab.key === this.data.tabs[i].key);
+      this.setData({ tabs, ...layout(tabs, this.data.selectedKey), menuOpen: unchanged && this.data.menuOpen });
     },
 
     onTap(e: WechatMiniprogram.BaseEvent) {
@@ -112,7 +143,10 @@ Component({
       // 微信要求授权请求必须由点击直接触发，「打开小程序就自动补」做不到，
       // 切 tab 是打开之后最先发生的点击，效果最接近「自动」。必须放在任何 await 之前。
       const index = Number(e.currentTarget.dataset.index);
+      if (index === -1) return this.toggleMenu();
+      this.closeMenu();
       const tab = this.data.tabs[index];
+      if (e.currentTarget.dataset.key && e.currentTarget.dataset.key !== tab?.key) return;
       topUpQuietly(tab?.key === 'approvals');
       if (!tab || tab.key === this.data.selectedKey) return;
 
@@ -139,7 +173,7 @@ Component({
          * 等下次从别的 tab 回来，页面会莫名其妙换成另一种模式。
          * 所以这一步不走 switchTab：直接换高亮，再让页面自己重载。
          */
-        this.setData({ selectedKey: tab.key });
+        this.setActive(tab.key);
         const pages = getCurrentPages();
         const page = pages[pages.length - 1] as any;
         if (page && typeof page.load === 'function') page.load();
@@ -154,12 +188,13 @@ Component({
 
     /** 各 tab 页在 onShow 里调，告诉 tabBar 现在在哪一屏 */
     setActive(key: string) {
-      if (this.data.selectedKey !== key) this.setData({ selectedKey: key });
+      this.closeMenu();
+      if (this.data.selectedKey !== key) this.setData({ selectedKey: key, ...layout(this.data.tabs, key) });
     },
 
-    /** 有弹层开着时把整条胶囊藏起来，见 data.hidden 的说明 */
+    /** 有弹层开着时把整条底栏藏起来，见 data.hidden 的说明 */
     setHidden(hidden: boolean) {
-      if (this.data.hidden !== !!hidden) this.setData({ hidden: !!hidden });
+      if (this.data.hidden !== !!hidden) this.setData({ hidden: !!hidden, menuOpen: false });
     },
 
     /** 未处理数量：0 或空表示不显示 */
@@ -170,7 +205,9 @@ Component({
       if (index < 0) return;
       const value = Number(count) > 0 ? (Number(count) > 99 ? '99+' : String(count)) : '';
       if ((this.data.tabs[index] as any).badge === value) return;
-      this.setData({ [`tabs[${index}].badge`]: value });
+      const tabs = this.data.tabs.slice();
+      tabs[index] = { ...tabs[index], badge: value };
+      this.setData({ [`tabs[${index}].badge`]: value, ...layout(tabs, this.data.selectedKey) });
     },
   },
 });
