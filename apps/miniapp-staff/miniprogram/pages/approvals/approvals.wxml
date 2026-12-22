@@ -58,8 +58,15 @@
     <view wx:for="{{categories}}" wx:key="key" class="center-chip {{category === item.key ? 'center-chip--on' : ''}}" data-category="{{item.key}}" bindtap="onCenterCategory">{{item.label}} {{item.count}}</view>
   </scroll-view>
   <view wx:if="{{centerTab === 'pending' && category === 'family' && canApproveFamilyCar && familyTemplate}}" class="card">
-    <button class="btn btn--outline" bindtap="onSubscribeFamily" loading="{{subscribingFamily}}" disabled="{{subscribingFamily}}">订阅亲情车待审核通知</button>
-    <view wx:if="{{familySubscriptionText}}" class="muted mt">{{familySubscriptionText}}</view>
+    <view class="family-notice" aria-role="status">
+      <text class="family-notice__title">亲情车待审核通知</text>
+      <text class="family-notice__count">{{familySubscriptionText}}</text>
+    </view>
+    <view wx:if="{{familyAuto}}" class="muted mt">已开启自动补充，进入审批中心或办理审批时补充提醒次数。</view>
+    <block wx:else>
+      <view class="muted mt">在微信弹窗中勾选「总是保持以上选择」，再点「允许」。以后办理审批时自动补充。</view>
+      <button class="btn btn--outline mt" bindtap="onSubscribeFamily" loading="{{subscribingFamily}}" disabled="{{subscribingFamily}}">{{subscribingFamily ? '正在开启…' : '开启待审核通知'}}</button>
+    </block>
   </view>
   <view wx:if="{{loadingCenter}}" class="card center-state">正在加载审批记录…</view>
   <view wx:elif="{{centerError}}" class="card center-state"><text>{{centerError}}</text><button class="btn btn--outline" bindtap="onRetryCenter">重新加载</button></view>

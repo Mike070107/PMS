@@ -203,12 +203,86 @@ function noteDialogBehaviour(tmplIds: string[], res: Record<string, string>, ela
  * 预热订阅授权要用的两样东西。失败保持上次的值 —— 拿不到会话不该把授权入口弄坏。
  * 走会话缓存，不会多打 /auth/me；getSetting 是本地调用。
  */
+// 审批订阅独立于工单模板。只信微信对当前模板的记住选择，不借用工单的本地标记。
+function currentLogin() {
+  try { return getApp<{ getToken(): string | undefined }>()?.getToken() || ''; }
+  catch { return ''; }
+}
+function newFamilyState(id: string, login: string) {
+  return { id, login, always: false, last: 0, version: 0, checked: 0, remaining: -1,
+    pending: undefined as Promise<number | null> | undefined };
+}
+let family = newFamilyState('', '');
+
+async function primeFamily(id: string, login: string) {
+  if (login !== currentLogin()) return;
+  if (family.id !== id || family.login !== login) family = newFamilyState(id, login);
+  const s = family;
+  const version = ++s.version;
+  if (!id || !login) return;
+  const allowed = await isAlwaysAllowed(id).catch(() => false);
+  if (s === family && s.version === version) s.always = allowed;
+}
+
+export async function readFamilyReminder(id: string) {
+  const login = currentLogin();
+  if (!id || !login) return;
+  await primeFamily(id, login);
+  const s = family;
+  if (s.id !== id || s.login !== login) return;
+  if (s.pending) await s.pending;
+  const version = s.version;
+  const state = await notifications.subscribeState([id]).catch(() => null);
+  if (s !== family || currentLogin() !== login) return;
+  if (version === s.version && !s.pending && state) {
+    s.remaining = state[id] ?? 0;
+    s.checked = Date.now();
+  }
+  return { always: s.always, remaining: s.remaining };
+}
+
+// 只从点击处理函数同步进入。一次点击至多发起一个模板请求，不重试记账。
+export function topUpFamilyQuietly(expectedId?: string): Promise<number | null> | undefined {
+  const s = family;
+  if (!s.id || !s.login || currentLogin() !== s.login || !s.always ||
+      (expectedId && expectedId !== s.id) || s.pending || (s.remaining >= 20 && Date.now() - s.checked < 60000) ||
+      Date.now() - s.last < 30000) return;
+  s.last = Date.now();
+  ++s.version;
+  const active = () => s === family && currentLogin() === s.login;
+  s.pending = (async () => {
+    try {
+      const result = await wx.requestSubscribeMessage({ tmplIds: [s.id] });
+      if (!active()) return null;
+      if (result[s.id] !== 'accept') {
+        ++s.version;
+        s.always = false;
+        return null;
+      }
+      await notifications.subscribe([s.id]);
+      if (!active()) return null;
+      const state = await notifications.subscribeState([s.id]);
+      if (!active()) return null;
+      s.remaining = state[s.id] ?? 0;
+      s.checked = Date.now();
+      return s.remaining;
+    } catch {
+      return null;
+    }
+  })().finally(() => { s.pending = undefined; });
+  return s.pending;
+}
+
 export async function primeSubscribeState(): Promise<void> {
   try {
+    const login = currentLogin();
     const me = (await getSession()).me;
+    if (login !== currentLogin()) return;
+    const approval = primeFamily(me?.familyCarPendingTemplate || '', login);
     const ids = (me?.subscribeTemplates || []).filter(Boolean).slice(0, 3);
     cachedTmplIds = ids;
     cachedAlways = ids.length ? (await isAlwaysAllowed(ids[0])) || alwaysFlag() : false;
+    await approval;
   } catch {
     // 保持上次的缓存
   }
@@ -315,7 +389,8 @@ async function settle(tmplIds: string[], outcome: SubscribeOutcome, silent: bool
 /** 上次静默补额度的时刻：切 tab、点工单都会调，30 秒内只补一次，别把每次点击都变成两个请求 */
 let lastTopUpAt = 0;
 
-export function topUpQuietly(): void {
+export function topUpQuietly(preferApproval = false): void {
+  if (preferApproval && topUpFamilyQuietly()) return;
   const tmplIds = cachedTmplIds;
   if (!tmplIds?.length || !(cachedAlways || alwaysFlag())) return;
   const now = Date.now();
