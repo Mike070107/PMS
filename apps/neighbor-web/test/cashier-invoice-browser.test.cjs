@@ -289,3 +289,44 @@ test('写卡小窗逐张显示回读，结果不明确时不允许重新写卡',
     assert.equal(payments,1);
   }finally{await browser.close()}
 });
+
+test('同一卡捷顺查重完成后显示写卡进度，回读失败时不允许换卡或开票',{timeout:35000},async()=>{
+  const browser=await chromium.launch({channel:'chrome',headless:true});
+  try{
+    const page=await browser.newPage({viewport:{width:390,height:590}});
+    page.setDefaultTimeout(8000);
+    let stage=0,charges=0;
+    const unexpected=[];
+    await page.route('**/fees/baiwang/**',r=>{unexpected.push('invoice');return r.abort()});
+    await page.route('**/business/complete',r=>{charges++;return r.fulfill({json:{
+      id:71,txnNo:'TEST-71',amountCents:3760,status:'paid',snapshot:{cardIssue:{batchId:71}}
+    }})});
+    await page.route('**/access-card-issuance/batches/71',r=>r.fulfill({json:{
+      id:71,addressSnapshot:'88/6/301',quantity:1,projectPhase:'phase2',status:stage===2?'needs_operator':'processing',
+      items:[{id:71,sequence:1,cardStatus:'waiting_for_card',legacySyncStatus:'pending',accessStatus:'pending',
+        preflightStatus:['pending','clear',undefined][stage],writeInProgress:stage===1,
+        requiresCardCheck:stage===2,reviewAt:stage===2?'2026-12-22T02:20:29Z':null,
+        lastErrorMessage:stage===2?'大铁门授权回读校验失败':'正在查询捷顺系统是否已登记这张卡'}],
+      events:[{itemId:71,step:'card_write',status:'failed',createdAt:'2026-12-22T02:20:35Z',message:'非枫桦景苑卡或卡片损坏，已停止写入'}]
+    }}));
+    await page.goto(origin);
+    await page.locator('.projTab').filter({hasText:'门禁卡'}).click();
+    await page.getByLabel('发卡电脑',{exact:true}).selectOption({label:'隔离测试发卡电脑'});
+    await page.locator('input[inputmode="decimal"]:visible').fill('37.60');
+    await page.getByRole('button',{name:/^确认实收/}).click();
+    const dialog=page.getByRole('dialog',{name:'写门禁卡'});
+    await dialog.getByText('正在查询捷顺登记').waitFor();
+    stage=1;
+    await dialog.getByText(/捷顺查重通过，正在验卡或写卡/).waitFor();
+    assert.doesNotMatch(await dialog.innerText(),/正在查询捷顺/);
+    stage=2;
+    await dialog.getByText('写卡结果待核对').waitFor();
+    assert.match(await dialog.innerText(),/大铁门授权回读校验失败/);
+    assert.match(await dialog.innerText(),/10:20:29/);
+    assert.doesNotMatch(await dialog.innerText(),/10:20:35|未写入|重新验卡|非枫桦景苑卡/);
+    if(process.env.CARD_UI_EVIDENCE)await page.screenshot({path:require('node:path').join(process.env.CARD_UI_EVIDENCE,'readback-review.png')});
+    await dialog.getByRole('button',{name:'收起'}).click();
+    await page.getByLabel('发卡进度').getByText('大铁门授权回读校验失败').waitFor();
+    assert.equal(charges,1);assert.deepEqual(unexpected,[]);
+  }finally{await browser.close()}
+});

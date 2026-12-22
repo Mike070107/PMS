@@ -1,4 +1,4 @@
-import { pausedCardWrites, rejectedBeforeWrite, uncertainCardWrite } from './card-write-rejection';
+import { pausedCardWrites, rejectedBeforeWrite, uncertainCardWrites, checkingLegacyCard } from './card-write-rejection';
 import { pendingGarageSql, pendingStandaloneRenewalsSql } from './pending-garage';
 import { Cron, Interval } from '@nestjs/schedule';
 import { retireConfirmedPlate } from '../../common/vehicle-registration-claim';
@@ -4279,7 +4279,10 @@ export class AccessCardIssuanceService {
           .andWhere(`NOT EXISTS (SELECT 1 FROM access_card_issue_items paused
             WHERE paused.batch_id=item.batch_id AND paused.tenant_id=item.tenant_id
             AND paused.card_status='waiting_for_card' AND paused.last_error_message IN (:...pausedCardWrites))`,
-            { pausedCardWrites });
+            { pausedCardWrites })
+          .andWhere(`NOT EXISTS (SELECT 1 FROM access_card_issue_events e
+            WHERE e.tenant_id=item.tenant_id AND e.batch_id=item.batch_id AND e.item_id=item.id
+            AND e.step='card_write' AND e.message IN (:...uncertainCardWrites))`,{uncertainCardWrites});
       } else if (agent.kind === 'access_gateway') {
         qb.andWhere('batch.project_phase = :phase', { phase: 'phase2' })
           .andWhere('item.card_status = :cardStatus', { cardStatus: 'card_completed' })
@@ -4423,7 +4426,7 @@ export class AccessCardIssuanceService {
         createdBy: null,
         updatedBy: null,
       }));
-      return { status: 'pending', message: '正在查询捷顺系统是否已登记这张卡' };
+      return { status: 'pending', message: checkingLegacyCard };
     }
     if (check.icCardNo !== icCardNo) {
       check.icCardNo = icCardNo;
@@ -4436,10 +4439,10 @@ export class AccessCardIssuanceService {
       check.leaseExpiresAt = null;
       check.lastError = null;
       await this.legacyCardCheckRepo.save(check);
-      return { status: 'pending', message: '正在查询捷顺系统是否已登记这张卡' };
+      return { status: 'pending', message: checkingLegacyCard };
     }
     if (check.status === 'pending') {
-      return { status: 'pending', message: '正在查询捷顺系统是否已登记这张卡' };
+      return { status: 'pending', message: checkingLegacyCard };
     }
     if (check.status === 'error') {
       return { status: 'error', message: check.lastError || '捷顺系统查重失败，已停止写卡' };
@@ -5071,10 +5074,29 @@ export class AccessCardIssuanceService {
       itemRepo.find({ where: { batchId: id, tenantId }, order: { sequence: 'ASC' } }),
       this.issueEvents(id, tenantId, transaction),
     ]);
+    const manager=transaction ?? itemRepo.manager;
+    const waiting=items.filter(i=>i.cardStatus==='waiting_for_card');
+    // 旧版可能在回读失败后又报验卡拒绝。按条目查原始证据，不受时间线 500 条上限影响。
+    const reviews=waiting.length ? await manager.getRepository(AccessCardIssueEvent).find({
+      where:{tenantId,batchId:id,itemId:In(waiting.map(i=>i.id)),step:'card_write',message:In(uncertainCardWrites)},
+      select:['itemId','message','createdAt'],order:{createdAt:'ASC',id:'ASC'},
+    }) : [];
+    const reviewByItem=new Map(reviews.map(e=>[e.itemId,e]));
+    const checking=waiting.filter(i=>i.lastErrorMessage===checkingLegacyCard);
+    const checks=checking.length ? await manager.getRepository(AccessCardLegacyCardCheck).find({
+      where:{tenantId,itemId:In(checking.map(i=>i.id))},select:['itemId','status','allocatedIcNo'],
+    }) : [];
     return { ...batch, events, deliverable: this.isDeliverable(batch, items),
-      items: items.map(item => ({ ...item, replacementAttempt: replacementAttempt(batch,item),
-        writeInProgress:item.cardStatus==='waiting_for_card' && !!item.leaseAgentKey && !!item.leaseExpiresAt && item.leaseExpiresAt.getTime()>Date.now(),
-        requiresCardCheck:item.cardStatus==='waiting_for_card' && item.lastErrorMessage===uncertainCardWrite })) };
+      items: items.map(item => {
+        const review=reviewByItem.get(item.id);
+        const requiresCardCheck=item.cardStatus==='waiting_for_card' && (!!review || uncertainCardWrites.includes(item.lastErrorMessage??''));
+        const check=checks.find(c=>c.itemId===item.id);
+        const preflightStatus=check?.status==='clear' && !check.allocatedIcNo ? 'allocating' : check?.status;
+        return {...item,requiresCardCheck,preflightStatus:requiresCardCheck ? undefined : preflightStatus,
+          lastErrorMessage:review?.message??item.lastErrorMessage,reviewAt:review?.createdAt,
+          replacementAttempt:requiresCardCheck ? null : replacementAttempt(batch,item),
+          writeInProgress:!requiresCardCheck && item.cardStatus==='waiting_for_card' && !!item.leaseAgentKey && !!item.leaseExpiresAt && item.leaseExpiresAt.getTime()>Date.now()};
+      }) };
   }
 
   async retryCardWrite(batchId:number,itemId:number,attempt:number,user:AuthUser,access:ResolvedAccess) {
@@ -5089,7 +5111,9 @@ export class AccessCardIssuanceService {
       const item=await repo.findOne({where:{id:itemId,batchId,tenantId},lock:{mode:'pessimistic_write'}});
       if (!item) throw new NotFoundException('发卡记录不存在');
       // 重复点击、旧页面或网络重放只能读回当前结果，不能再次启动。
-      if (replacementAttempt(batch,item) === attempt) {
+      if (replacementAttempt(batch,item) === attempt && !await manager.getRepository(AccessCardIssueEvent).existsBy({
+        tenantId,batchId,itemId,step:'card_write',message:In(uncertainCardWrites),
+      })) {
         item.lastErrorMessage=null;
         item.lastErrorRef=null;
         item.updatedBy=user.id;

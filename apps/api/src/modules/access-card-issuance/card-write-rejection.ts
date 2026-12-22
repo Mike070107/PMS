@@ -4,5 +4,7 @@ export const rejectedBeforeWrite = [
   '这是未加密空白卡，请先使用独立的“门禁卡加密初始化助手”批量初始化',
 ];
 
-export const uncertainCardWrite='写卡后状态或 ICNO 回读不一致';
-export const pausedCardWrites=[...rejectedBeforeWrite,uncertainCardWrite];
+// 两种错误都发生在写操作后，不能当作未写入或再次领取。
+export const uncertainCardWrites=['写卡后状态或 ICNO 回读不一致','大铁门授权回读校验失败'];
+export const pausedCardWrites=[...rejectedBeforeWrite,...uncertainCardWrites];
+export const checkingLegacyCard='正在查询捷顺系统是否已登记这张卡';

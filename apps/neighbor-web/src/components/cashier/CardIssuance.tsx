@@ -1,4 +1,4 @@
-import {CardWriteDialog} from './CardWriteDialog';
+import {CardWriteDialog,preflightLabel} from './CardWriteDialog';
 import {WorkstationField,readerHint} from '@/components/access/IssuanceFields';
 import Icon from '@/components/Icon';
 import { useEffect, useRef, useState } from 'react';
@@ -58,7 +58,7 @@ function CardResult({batch,card,busy,run}:{
   const written=!!card.cardCompletedAt || card.cardStatus==='card_completed';
   const registered=card.legacySyncStatus==='synced';
   const cancelled=batch.status==='cancelled';
-  const replace=card.replacementAttempt;
+  const replace=card.requiresCardCheck ? null : card.replacementAttempt;
   const edit=can('business','edit') && !cancelled && !batch.deliverable;
   const retrying=latest?.step==='card_retry' && !written && replace==null;
   const retryingAccess=['access_retry','access_retry_auto'].includes(latest?.step??'') && card.accessStatus==='pending';
@@ -103,8 +103,8 @@ function CardResult({batch,card,busy,run}:{
           onClick={()=>run(()=>accessCardIssuance.retryCardWrite(batch.id,card.id,replace))}>{busy?'正在提交…':'已换卡，重新验卡'}</button>}
       </div> : <>
         <div>{card.requiresCardCheck||card.lastErrorRef==='STD_CARD'||card.cardStatus==='duplicate_card'?'任务已暂停，请核对原任务与实卡，禁止重新写卡':
-          card.writeInProgress?'工作站正在验卡或写卡，请勿移开卡片':retrying?'已提交换卡重试，等待写卡回执':card.cardStatus==='writing'?'正在写卡，请勿移开卡片':'等待写卡回执，请将卡放在读卡器上'}</div>
-        {card.lastErrorMessage && <div className="is-failed">{card.lastErrorMessage}</div>}
+          card.preflightStatus?preflightLabel(card):card.writeInProgress?'工作站正在验卡或写卡，请勿移开卡片':retrying?'已提交换卡重试，等待写卡回执':card.cardStatus==='writing'?'正在写卡，请勿移开卡片':'等待写卡回执，请将卡放在读卡器上'}</div>
+        {!card.preflightStatus && card.lastErrorMessage && <div className="is-failed">{card.lastErrorMessage}</div>}
       </>}
     </div>
   </div>;
@@ -163,7 +163,7 @@ export function CardIssuanceProgress({id,station,initial,onWritten,writeWindow}:
     ?? detail?.items.find(item=>item.cardStatus!=='card_completed'&&!item.cardCompletedAt);
   if(writeWindow?.open){
     const attempt=activeCard?.replacementAttempt;
-    const retry=activeCard && attempt!=null && can('business','edit') && !finished
+    const retry=activeCard && !activeCard.requiresCardCheck && attempt!=null && can('business','edit') && !finished
       ? ()=>run(()=>accessCardIssuance.retryCardWrite(id,activeCard.id,attempt)) : undefined;
     return <CardWriteDialog station={station??''} address={writeWindow.address} quantity={writeWindow.quantity}
       batch={detail} active={activeCard} written={written} failure={failure} busy={busy}
@@ -174,10 +174,10 @@ export function CardIssuanceProgress({id,station,initial,onWritten,writeWindow}:
       {writeWindow && !written && !finished && <button className="btn p" type="button" onClick={writeWindow.onOpen}>打开写卡窗口</button>}
       {!finished && <button className="btn sm" type="button" disabled={busy} onClick={()=>setRefresh(n=>n+1)}>刷新进度</button>}</div>
     <p role="status">{detail?.status==='cancelled'?'已取消':detail?.deliverable?'发卡已完成':!detail?'正在回查发卡进度…':
-      written?'写卡成功，可继续办理。后台进度可在办理记录查看。':rejected?'写卡已暂停，等待换卡':review?'回读结果不一致，请核对原卡':detail.status==='needs_operator'?'任务已暂停，请核对现场结果':'正在办理写卡，请等待回读结果'}</p>
+      written?'写卡成功，可继续办理。后台进度可在办理记录查看。':activeCard?.preflightStatus?preflightLabel(activeCard):rejected?'写卡已暂停，等待换卡':review?'回读结果不一致，请核对原卡':detail.status==='needs_operator'?'任务已暂停，请核对现场结果':'正在办理写卡，请等待回读结果'}</p>
     {failure && <p role="alert">{failure} · 正在重新查询原单</p>}
     {!writeWindow && detail && activeCard && <CardResult key={activeCard.id} batch={detail} card={activeCard} busy={busy} run={run}/>}
-    {writeWindow && activeCard?.lastErrorMessage && <div className="is-failed">{activeCard.lastErrorMessage}</div>}
+    {writeWindow && !activeCard?.preflightStatus && activeCard?.lastErrorMessage && <div className="is-failed">{activeCard.lastErrorMessage}</div>}
     {detail?.items.filter(card=>card!==activeCard).map(card=>card.cardCompletedAt || card.cardStatus==='card_completed'
       ? <CardResult key={card.id} batch={detail} card={card} busy={busy} run={run}/>
       : <div key={card.id} className="muted">第 {card.sequence} 张 · 等待前一张写完</div>)}

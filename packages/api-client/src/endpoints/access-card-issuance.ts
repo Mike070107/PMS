@@ -65,6 +65,8 @@ export interface AccessCardHouseContext {
 export interface AccessCardIssueItem {
   replacementAttempt?: number | null;
   requiresCardCheck?: boolean;
+  reviewAt?: string | null;
+  preflightStatus?: 'pending'|'allocating'|'clear'|'duplicate'|'error';
   writeInProgress?: boolean;
   legacyHouseSequence?: number | null;
   legacySyncedAt?: string | null;

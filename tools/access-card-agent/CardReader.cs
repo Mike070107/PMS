@@ -134,10 +134,26 @@ namespace Pms.AccessCardAgent
                 }
             if (selected.Any(String.IsNullOrEmpty)) return Result(uid, null, PropertyCardState.ForeignOrDamaged, "读取密钥不匹配，或卡片损坏（未能认证全部扇区）", blocks);
             if (selected.All(k => String.Equals(k, readKey, StringComparison.OrdinalIgnoreCase)) && Matches(blocks, profiles.Blank, false)) return Result(uid, null, PropertyCardState.UnencryptedBlank, "默认读取密钥正确：未加密空白卡", blocks);
+            return ClassifyPropertyCard(uid, profiles, selected, blocks);
+        }
+
+        internal static CardInspection ClassifyPropertyCard(string uid, CardProfileSet profiles, string[] selected, byte[][] blocks)
+        {
             var icNo = blocks[48] == null ? (int?)null : (blocks[48][0] << 8) | blocks[48][1];
-            if (!MatchesPropertyKeyLayout(selected, profiles.Initialized)) return Result(uid, icNo, PropertyCardState.ForeignOrDamaged, "非本小区卡或卡片密钥不匹配", blocks);
-            if (Matches(blocks, profiles.Authorized, true)) return Result(uid, icNo, PropertyCardState.Authorized, "枫桦景苑大铁门有效卡", blocks);
-            if (Matches(blocks, profiles.Initialized, true)) return Result(uid, icNo, PropertyCardState.Initialized, "枫桦景苑已加密初始卡（未授权）", blocks);
+            // 每个阶段必须同时匹配本阶段的认证结果和数据。写后不能先套用初始化卡的规则。
+            var authorized = MatchesPropertyKeyLayout(selected, profiles.Authorized);
+            var initialized = MatchesPropertyKeyLayout(selected, profiles.Initialized);
+            if (authorized && Matches(blocks, profiles.Authorized, true))
+            {
+                if (!icNo.HasValue || icNo.Value == 0 || !new[] { 52, 56, 60 }.All(i =>
+                    blocks[i][0] == blocks[48][0] && blocks[i][1] == blocks[48][1]))
+                    return Result(uid, icNo, PropertyCardState.ForeignOrDamaged, "授权卡编号回读不一致", blocks);
+                return Result(uid, icNo, PropertyCardState.Authorized, "枫桦景苑大铁门有效卡", blocks);
+            }
+            if (initialized && Matches(blocks, profiles.Initialized, true))
+                return Result(uid, icNo, PropertyCardState.Initialized, "枫桦景苑已加密初始卡（未授权）", blocks);
+            if (!initialized && !authorized)
+                return Result(uid, icNo, PropertyCardState.ForeignOrDamaged, "非本小区卡或卡片密钥不匹配", blocks);
             return Result(uid, icNo, PropertyCardState.ForeignOrDamaged, "非本小区卡或数据不完整", blocks);
         }
 

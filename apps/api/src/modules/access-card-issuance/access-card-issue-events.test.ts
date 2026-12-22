@@ -292,3 +292,43 @@ test('验卡拒绝只反馈一次，原单按失败轮次换卡，写卡成功�
     assert.equal((await service.getBatch(batch.id,user)).items[0].replacementAttempt,null);
   } finally {await pg.close();}
 });
+
+test('查重通过即更新进度，大铁门授权回读失败必须暂停且不能被旧版二次验卡覆盖',async()=>{
+  const {ds,pg,service}=await fixture();
+  try {
+    const qr:any={query:(sql:string)=>pg.query(sql)};
+    await new AccessCardLegacyDuplicateCheck1789347600000().up(qr);
+    await new AccessCardIcNoReservation1792018800000().up(qr);
+    const {batch,item}=await seed(ds,{cardStatus:'waiting_for_card',icCardNo:null,wgCardNo:null,cardCompletedAt:null,
+      accessStatus:'pending',legacySyncStatus:'pending',controllerResults:[],lastErrorMessage:null});
+    await ds.getRepository(AccessCardIssueBatch).update(batch.id,{workstationId:'issuer-a',targetBuildingIds:[]});
+    service.authenticateAgent=async(key:string)=>({tenantId:1,agentKey:key,kind:'issuer',capabilities:{cardWrite:true}});
+    service.config={get:()=> 'test-profile'};
+    const claim=async()=> (await service.claimAgentTask('issuer-a','isolated')).task;
+    const view=async()=> (await service.getBatch(batch.id,user)).items[0];
+    const report=(errorMessage:string)=>service.reportAgentTask('issuer-a','isolated',{itemId:item.id,result:'retry',errorMessage});
+    const failure='大铁门授权回读校验失败';
+    await claim();
+    await report('正在查询捷顺系统是否已登记这张卡');
+    await pg.query("INSERT INTO access_card_legacy_card_checks(tenant_id,item_id,ic_card_no,status,allocated_ic_no,requested_at,checked_at) VALUES(1,$1,'ABCD0123','clear',123,now(),now())",[item.id]);
+    const afterCheck=await view();
+    assert.equal((await claim()).itemId,item.id);
+    await report(failure);
+    assert.equal(await claim(),null,'写后失败禁止自动领回原单');
+    assert.equal(afterCheck.preflightStatus,'clear');
+    assert.equal((await view()).requiresCardCheck,true);
+    assert.equal((await view()).replacementAttempt,null);
+    assert.equal((await service.issueEvents(batch.id,1)).at(-1).status,'failed');
+    // 还原旧版先报回读失败、被自动再次验卡、后来又点过重试的原单。
+    await pg.query("UPDATE access_card_issue_events SET status='waiting' WHERE item_id=$1 AND message=$2",[item.id,failure]);
+    await ds.getRepository(AccessCardIssueItem).update(item.id,{lastErrorRef:'CARD_REPLACE',lastErrorMessage:'非枫桦景苑卡或卡片损坏，已停止写入'});
+    await ds.getRepository(AccessCardIssueBatch).update(batch.id,{status:'waiting_for_card'});
+    assert.equal((await view()).lastErrorMessage,failure);
+    assert.equal((await view()).replacementAttempt,null);
+    assert.equal((await view()).requiresCardCheck,true);
+    const count=(await service.issueEvents(batch.id,1)).length;
+    await service.retryCardWrite(batch.id,item.id,2,user,{scopeAll:true});
+    assert.equal((await service.issueEvents(batch.id,1)).length,count);
+    assert.equal(await claim(),null);
+  } finally {await pg.close();}
+});

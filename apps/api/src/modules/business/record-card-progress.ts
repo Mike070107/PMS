@@ -1,4 +1,4 @@
-import {rejectedBeforeWrite,uncertainCardWrite} from '../access-card-issuance/card-write-rejection';
+import {rejectedBeforeWrite,uncertainCardWrites} from '../access-card-issuance/card-write-rejection';
 import {accessCardUserDisplayName} from '../access-card-issuance/access-card-routing';
 import {DataSource} from 'typeorm';
 import {AccessCardIssueEvent} from '../../entities/access-card-issue-event.entity';
@@ -11,7 +11,17 @@ export function cardMilestones(nodes:CardNode[]) {
   const seen=new Set<string>();
   const retrying=new Set<string>();
   const latest:CardNode[]=[];
-  for(const source of [...nodes].sort((a,b)=>new Date(b.at).getTime()-new Date(a.at).getTime())){
+  const ordered=[...nodes].sort((a,b)=>new Date(b.at).getTime()-new Date(a.at).getTime());
+  // 旧助手曾在写后校验失败后再次验卡。只有后续写卡成功回执能解除待核对。
+  const decisive=new Map<number|null,CardNode>();
+  for(const n of ordered){
+    if(n.step==='card_write' && !decisive.has(n.sequence) &&
+       (n.status==='succeeded'||uncertainCardWrites.includes(n.message??'')))decisive.set(n.sequence,n);
+  }
+  for(const source of ordered){
+    const evidence=decisive.get(source.sequence);
+    if(evidence && evidence!==source && evidence.status!=='succeeded' &&
+       (source.step==='card_write'||source.step==='card_retry'))continue;
     const node={...source};
     const step=node.step==='card_retry'?'card_write':['access_retry','access_retry_auto'].includes(node.step)?'access_grant':node.step;
     const key=String(node.sequence)+':'+step;
@@ -49,7 +59,7 @@ export function cardMilestones(nodes:CardNode[]) {
       node.status='failed';
       node.message+='。请换卡后在原单重新验卡。';
     }
-    if(step==='card_write'&&node.message===uncertainCardWrite){
+    if(step==='card_write'&&uncertainCardWrites.includes(node.message??'')){
       node.status='failed';
       node.message+='。请核对原卡，禁止重新写卡。';
     }

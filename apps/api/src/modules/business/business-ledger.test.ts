@@ -246,3 +246,17 @@ test('多栋下发重试时保留已成功楼栋，恢复后清除旧失败和�
  assert.deepEqual(final.flatMap(n=>n.buildings.map(b=>b.name)),['19','18']);
  assert.ok(final.every(n=>n.status==='succeeded'&&!n.message?.includes('离线')));
 });
+
+test('回读失败后出现二次验卡或换卡记录，保留原回读时间和核对提示，已确认写卡的除外',()=>{
+ const error:CardNode={at:new Date(100),sequence:1,step:'card_write',status:'waiting',message:'大铁门授权回读校验失败',station:null,buildings:[]};
+ const later={...error,at:new Date(200),status:'failed',message:'非枫桦景苑卡或卡片损坏，已停止写入'};
+ const retry={...later,at:new Date(300),step:'card_retry',status:'started',message:'重新验卡'};
+ const nodes=cardMilestones([later,error,retry,{...later,sequence:2}]);
+ assert.equal(nodes.length,2);
+ const first=nodes.find(n=>n.sequence===1)!;
+ assert.equal(first.at,error.at);assert.equal(first.status,'failed');
+ assert.match(first.message!,/回读校验失败.*核对原卡/);
+ assert.match(nodes.find(n=>n.sequence===2)!.message!,/换卡/);
+ const success={...later,at:new Date(400),status:'succeeded',message:'回读通过'};
+ assert.deepEqual(cardMilestones([error,later,success]),[success]);
+});

@@ -74,8 +74,34 @@ namespace Pms.DataSyncAssistant
             if (!expiryRejected) throw new InvalidOperationException("应拒绝未按期失效的旧车期");
         }
 
+        internal static void VerifyCardReadback()
+        {
+            // 仅合成状态样本，不连接读卡器。
+            var initial = new CardProfile { Blocks = System.Linq.Enumerable.Repeat(new string('1', 32),64).ToArray() };
+            var issued = new CardProfile { Blocks = System.Linq.Enumerable.Repeat(new string('2', 32),64).ToArray() };
+            var profiles = new CardProfileSet { Initialized = initial, Authorized = issued };
+            var initLayout = System.Linq.Enumerable.Repeat(new string('1', 12),16).ToArray();
+            var issuedLayout = System.Linq.Enumerable.Repeat(new string('2', 12),16).ToArray();
+            var data = System.Linq.Enumerable.Range(0,64).Select(issued.Block).ToArray();
+            var blank = System.Linq.Enumerable.Range(0,64).Select(initial.Block).ToArray();
+            if (CardReader.ClassifyPropertyCard("test",profiles,issuedLayout,data).State != PropertyCardState.Authorized ||
+                CardReader.ClassifyPropertyCard("test",profiles,initLayout,blank).State != PropertyCardState.Initialized)
+                throw new InvalidOperationException("写后回读必须按授权阶段校验");
+            if (CardReader.ClassifyPropertyCard("test",profiles,initLayout,data).State != PropertyCardState.ForeignOrDamaged ||
+                CardReader.ClassifyPropertyCard("test",profiles,issuedLayout,blank).State != PropertyCardState.ForeignOrDamaged)
+                throw new InvalidOperationException("不同阶段的数据和认证结果不得混用");
+            data[52][1] ^= 1;
+            if (CardReader.ClassifyPropertyCard("test",profiles,issuedLayout,data).State != PropertyCardState.ForeignOrDamaged)
+                throw new InvalidOperationException("卡内编号不一致不能视为写卡成功");
+            data[52][1] ^= 1;
+            data[10][3] ^= 1;
+            if (CardReader.ClassifyPropertyCard("test",profiles,issuedLayout,data).State != PropertyCardState.ForeignOrDamaged)
+                throw new InvalidOperationException("数据不完整不能视为写卡成功");
+        }
+
         public static void Run()
         {
+            VerifyCardReadback();
             var root = Path.Combine(Path.GetTempPath(), "PmsDataSyncAssistantV2Test-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(root);
             try
