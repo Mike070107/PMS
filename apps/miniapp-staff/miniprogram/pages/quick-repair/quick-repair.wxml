@@ -139,7 +139,7 @@
         <!-- 「正在听」和识别到的字都放在按钮**上方**：底栏贴着屏幕底，
              往下加字会把按钮顶上去，一动人就以为没按住（2026-09-04 反馈） -->
         <view class="action-dock__status {{recording || pressing ? 'action-dock__status--on' : ''}}">
-          <text>{{recording ? (partial || '正在听，请继续说…') : (pressing ? '正在打开麦克风，按住别松手…' : '↓ 按住下面蓝色按钮说，说完松手（最长 60 秒）')}}</text>
+          <text>{{recording ? (partial || '正在听，请继续说…') : (pressing ? '正在打开麦克风，按住别松手…' : '↓ 按住绿色按钮说话，说完松手（最长 60 秒）')}}</text>
         </view>
         <!-- 按下就变色，不等插件的 onStart：那一步要起录音器、首次还要等授权，
              中间几百毫秒没反馈就会被当成没按上（createHoldToTalk 的 onPressing） -->

@@ -14,7 +14,7 @@ function fixture(app,page) {
     const exports={};
     const code=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText;
     vm.runInNewContext(code,{exports,Page:x=>def=x,requirePlugin(){throw Error('offline')},setTimeout(){},clearTimeout(){},
-      wx:{getStorageSync:()=>'',pageScrollTo(){},showToast:e=>notices.push(e.title)},
+      wx:{showModal:e=>notices.push(e.content),getStorageSync:()=>'',pageScrollTo(){},showToast:e=>notices.push(e.title)},
       require:id=>{
         if(id==='@pms/shared-types')return {REPAIR_TYPE_OPTIONS:[],DEFAULT_CONTENT_SUGGESTIONS:[],DEFAULT_LOCATION_SUGGESTIONS:[],
           extractContact:()=>({}),extractFaultDescription:t=>t,...load(path.join(root,'packages/shared-types/src/repair-classify.ts'))};
@@ -76,4 +76,13 @@ test('业主更换描述后清除过期的自动类型',()=>{
   ctx.suggestType('闭门器坏');
   ctx.suggestType('');
   assert.equal(ctx.data.typeIndex,-1);
+});
+
+test('员工语音报修问号和录音提示均指向绿色按钮', () => {
+  const {ctx, notices} = fixture('staff', 'quick-repair');
+  ctx.onHelp();
+  assert.match(notices[0], /绿色.*按住说话/);
+  const view = fs.readFileSync(path.join(__dirname, '../miniprogram/pages/quick-repair/quick-repair.wxml'), 'utf8');
+  assert.match(view, /按住.*绿色按钮/);
+  assert.doesNotMatch(notices[0] + view, /蓝色按钮/);
 });
