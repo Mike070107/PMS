@@ -106,7 +106,6 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
       if(r.enabled)setInvoiceOrder({id,scope:invoiceScope});
     }).catch(()=>toast('收款已登记，开票服务状态暂未取得'));
   };
-  const invoiceDialog=invoiceOrder?.scope===invoiceScope?<CashierInvoice key={invoiceScope+invoiceOrder.id} id={invoiceOrder.id} scope={invoiceScope} onClose={()=>setInvoiceOrder(null)}/>:null;
   const [params] = useSearchParams();
   const renewalSearch = params.get('renewPlate');
   const embedded = embeddedIntakeId !== undefined;
@@ -167,6 +166,9 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
   const charging = useRef(false);
   useEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
   const [done, setDone] = useState<ChargeResult | null>(null);
+  const [writtenBatch,setWrittenBatch]=useState<{id:number;receipt:string}|null>(null);
+  const cardReady=!done?.card || done.card.id===writtenBatch?.id;
+  const invoiceDialog=invoiceOrder?.scope===invoiceScope?<CashierInvoice key={invoiceScope+invoiceOrder.id} id={invoiceOrder.id} scope={invoiceScope} writeReceipt={done?.card && cardReady ? writtenBatch?.receipt : undefined} onClose={()=>setInvoiceOrder(null)}/>:null;
 
   useEffect(() => {
     request<BusinessRule[]>({ url: '/business/rules' }).then((r) => setRules(r.filter((x) => x.enabled))).catch(() => undefined);
@@ -744,26 +746,28 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
   if (done && deepReady) {
     return (
       <div className="resultWrap counter-result">
-        {invoiceDialog}
+        {cardReady && invoiceDialog}
         <div className="card">
-          <div className="resultHero">
-            <div className="ring"><Icon name="check" /></div>
+            {done.card && <><CardIssuanceProgress key={done.card.id} id={done.card.id} station={done.card.station} onWritten={batch=>setWrittenBatch({
+              id:batch.id,receipt:`写卡成功 · 用户 ${batch.addressSnapshot} · IC ${batch.items.map(card=>card.icCardNo||'待核对').join('、')}`
+            })}/>
+              <button className="btn" style={{margin:'0 20px 12px'}} onClick={()=>navigate('/records?q='+encodeURIComponent(done.card!.txnNo))}>查看本笔办理记录</button></>}
+          <div className={done.card?'issue-receipt':'resultHero'}>
+            {!done.card && <div className="ring"><Icon name="check" /></div>}
             <h2>{done.card && done.amountCents===0 ? '零元发卡已登记' : '收款已登记'}</h2>
             <div className="amt money">{money(done.amountCents / 100)}</div>
             <p>{businessShop ? `${businessShop.communityName} ${businessShop.buildingNo}` : house ? `${house.communityName} ${house.buildingNo}/${house.roomNo}` : ''} · {done.title}{done.card && done.amountCents===0 ? '' : ' · '+pay}{done.receiptNo !== '—' ? ` · 收据号 ${done.receiptNo}` : ''}</p>
-            <div className="counter-result-actions">
+            {cardReady && <div className="counter-result-actions">
               {done.receiptNo !== '—' ? <button className="btn" onClick={() => navigate(`/fees?receipt=${encodeURIComponent(done.receiptNo)}`)}><Icon name="print" size={18} />打印收据</button> : null}
               {!embeddedRenewalPlate && <button className="btn p" onClick={() => { setDone(null); setCardFree(false); setGiftReason(''); setCardQty(1); setSelectedCollectionDate(''); if (house) loadBills(house); }}><Icon name="receipt" size={18} />继续给本户办理</button>}
               {!embedded && !embeddedRenewalPlate ? <button className="btn" onClick={reset}><Icon name="search" size={18} />换一户</button> : null}
-            </div>
+            </div>}
           </div>
-          <hr className="hr" />
+          {!done.card && <><hr className="hr" />
           <div style={{ padding: '18px 20px 8px' }}>
-            <div className="taskHd"><Icon name="flow" size={16} />{done.card ? '发卡执行进度' : '后续自动任务（收款已完成，与下列执行相互独立）'}</div>
+            <div className="taskHd"><Icon name="flow" size={16} />后续自动任务（收款已完成，与下列执行相互独立）</div>
           </div>
           <div style={{ paddingBottom: 10 }}>
-            {done.card && <><CardIssuanceProgress key={done.card.id} id={done.card.id} station={done.card.station}/>
-              <button className="btn" style={{margin:'0 20px 12px'}} onClick={()=>navigate('/records?q='+encodeURIComponent(done.card!.txnNo))}>查看本笔办理记录</button></>}
             {done.tasks.map((t, i) => (
               <div className="taskRow" key={i}>
                 <div className={`ti ic ${t.state === 'done' ? 'green' : 'amber'}`}>{t.state === 'running' ? <div className="spin" /> : <Icon name={t.state === 'done' ? 'check' : t.state === 'queued' ? 'clock' : 'alert'} />}</div>
@@ -772,7 +776,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
               </div>
             ))}
           </div>
-          <div className="note2" style={{ margin: '0 20px 20px' }}><Icon name="alert" />{done.card?'请在办理记录中核对写卡和门禁回执。结果未确认时，请勿重复发卡。':'收款已登记。后续任务异常请核对原单，无需再次收款。'}</div>
+          <div className="note2" style={{ margin: '0 20px 20px' }}><Icon name="alert" />收款已登记。后续任务异常请核对原单，无需再次收款。</div></>}
         </div>
       </div>
     );

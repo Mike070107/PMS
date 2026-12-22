@@ -4,7 +4,7 @@ import {cardWorkstations} from '@/components/access/card-workstations';
 import { formatBeijingDateTime } from '@pms/shared-types';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { accessCardIssuance, address, request } from '@pms/api-client';
-import type { AccessCardIssueBatch, AccessCardIssueItem, AccessCardReadiness } from '@pms/api-client/src/endpoints/access-card-issuance';
+import type { AccessCardIssueBatch, AccessCardReadiness } from '@pms/api-client/src/endpoints/access-card-issuance';
 import type { AddressCommunity } from '@pms/shared-types';
 import { useSession } from '@/lib/auth';
 import { can } from '@/lib/perm';
@@ -13,7 +13,7 @@ import Icon from '@/components/Icon';
 import { Loading, Sheet, toast } from '@/components/ui';
 import HousePicker, { type PickedHouse } from '@/components/HousePicker';
 import type { PickedAddress } from '@/components/HouseAddressPicker';
-import { accessStatusLabel, legacyStatusLabel, rawTitle } from '@/lib/access-card-status';
+import { CardIssuanceProgress } from '@/components/cashier/CardIssuance';
 import '@/styles/access-door.css';
 import ToneIcon from '@/components/ToneIcon';
 interface CardHistoryRow {
@@ -188,26 +188,6 @@ function buildingNoFromRoomLabel(roomLabel?: string | null): string | null {
   if (parts.length === 2) return parts[0];
   return null;
 }
-
-const CARD_STATUS: Record<string, { text: string; tone: string }> = {
-  pending: { text: '等放卡', tone: 'mute' },
-  card_completed: { text: '已写卡', tone: 'ok' },
-  card_failed: { text: '写卡失败', tone: 'dang' },
-};
-const cardStatusLabel = (v?: string | null) => CARD_STATUS[v || ''] ?? { text: v ? '处理中' : '—', tone: 'mute' };
-
-/** 发卡节点：每一行都是服务端记录的真实时间与结果，不按当前状态倒推。 */
-const ISSUE_STEP_CN: Record<string, string> = {
-  created: '建立发卡任务',
-  card_inspect: '识别卡片',
-  card_write: '写入实卡',
-  legacy_sync: '捷顺库登记',
-  access_db: '写入门禁库',
-  access_grant: '授权楼栋下发',
-  access_retry: '手动重试下发',
-  access_retry_auto: '离线自动重试',
-};
-const ISSUE_STATUS_CN: Record<string, string> = { succeeded: '成功', failed: '失败', waiting: '等待重试', started: '执行中' };
 
 const fmtCardTime = (value?: string | null) => value && dayjs(value).isValid() ? formatBeijingDateTime(value, 'YYYY-MM-DD HH:mm') : '—';
 const actionText = (value: unknown) => typeof value === 'string' ? value : value == null ? '' : JSON.stringify(value);
@@ -623,7 +603,6 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
     return () => { active = false; };
   }, [batchId, historyHouse]);
   const [busy, setBusy] = useState('');
-  const [pollError, setPollError] = useState(false);
   const createIntent = useRef<{ signature: string; key: string } | null>(null);
   const [historyError, setHistoryError] = useState('');
   const [historyRetrying, setHistoryRetrying] = useState(false);
@@ -952,27 +931,6 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
       }));
     }
   };
-  useEffect(() => {
-    setPollError(false);
-    if (!batch || batch.deliverable || batch.status === 'cancelled') return;
-    const id = batch.id;
-    let active = true;
-    let timer: number;
-    const poll = async () => {
-      try {
-        const latest = await accessCardIssuance.batch(id);
-        if (active) setBatch(latest);
-      } catch {
-        if (active) {
-          setPollError(true);
-          timer = window.setTimeout(poll, 3000);
-        }
-      }
-    };
-    timer = window.setTimeout(poll, 3000);
-    return () => { active = false; window.clearTimeout(timer); };
-  }, [batch]);
-
   const workstationOptions = cardWorkstations(readiness);
   const startBatch = async () => {
     if (!can('business', 'edit')) return;
@@ -1003,17 +961,6 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
       toast(message);
     } finally { setBusy(''); }
   };
-
-  const retryAccess = async (item: AccessCardIssueItem) => {
-    if (!can('business', 'edit')) return;
-    if (!batch) return;
-    setBusy(`retry-${item.id}`);
-    try { setBatch(await accessCardIssuance.retryAccessUpload(batch.id, item.id)); toast('已重新下发'); }
-    catch (e) { toast(e instanceof Error ? e.message : '重试失败'); }
-    finally { setBusy(''); }
-  };
-
-  const cur = batch?.items.find((i) => i.cardStatus !== 'card_completed');
 
   const historyRows = history?.rows ?? [];
   const recentRows = recent?.rows ?? [];
@@ -1124,63 +1071,7 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
               </div>
             ) : (
               <>
-                <div className="note" style={{ marginBottom: 10 }}>
-                  任务 #{batch.id} · 共 {batch.quantity} 张{batch.currentSequence ? ` · 当前第 ${batch.currentSequence} 张` : ''}
-                  {batch.deliverable ? ' · 发卡已完成' : batch.status === 'needs_operator' ? batch.items.some(i => i.accessStatus === 'needs_operator')
-                    ? ' · 门禁权限待人工处理' : '：任务已暂停，请核对原任务与实卡；结果未知时禁止重新写卡'
-                    : cur && cur.cardStatus !== 'card_completed' ? '：请把这张卡放到读卡器上' : ''}
-                </div>
-                <div className="t-scroll">
-                  <table className="t" style={{ minWidth: 760 }}>
-                    <thead><tr><th style={{ width: 60 }}>序号</th><th>卡号</th><th>写卡</th><th>门禁授权</th><th>旧库同步</th><th style={{ width: 96 }}>操作</th></tr></thead>
-                    <tbody>
-                      {batch.items.map((it) => {
-                        const cs = cardStatusLabel(it.cardStatus);
-                        const as = accessStatusLabel(it.accessStatus, it.controllerResults);
-                        const ls = legacyStatusLabel(it.legacySyncStatus);
-                        const canRetry = !!it.icCardNo && /^(waiting_retry|needs_operator|permission_check_failed|not_uploaded)$/.test(it.accessStatus || '');
-                        return (
-                          <tr key={it.id}>
-                            <td className="nw muted">{it.sequence}</td>
-                            <td className="nw"><b>{it.icCardNo || '—'}</b>{it.wgCardNo ? <span className="muted"> · WG {it.wgCardNo}</span> : null}</td>
-                            <td className="nw"><span className={`tag ${cs.tone}`}>{cs.text}</span></td>
-                            <td className="nw"><span className={`tag ${as.tone}`} title={rawTitle(it.accessStatus)}>{as.text}</span></td>
-                            <td className="nw"><span className={`tag ${ls.tone}`} title={rawTitle(it.legacySyncStatus)}>{ls.text}</span></td>
-                            <td className="nw">
-                              {it.legacySyncStatus==='conflict' && <div>请先核对捷顺中的 IC 卡号与房号。{canEdit && <button className="btn sm" disabled={!!busy} onClick={async()=>{
-                                setBusy('legacy-'+it.id);
-                                try {setBatch(await request<AccessCardIssueBatch>({method:'POST',url:`/access-card-issuance/batches/${batch.id}/items/${it.id}/retry-legacy`}));toast('已交回原捷顺归档任务');}
-                                catch(e){toast(e instanceof Error?e.message:'请刷新原批次回执');}finally{setBusy('');}
-                              }}>仅继续捷顺归档</button>}</div>}
-                              {canEdit && canRetry ? <button className="btn g sm" disabled={busy === `retry-${it.id}`} onClick={() => void retryAccess(it)}><Icon name="refresh" size={15} />重试下发</button> : null}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-                {pollError && <p role="status">暂时无法读取最新进度，正在重试。</p>}
-                {batch.items.some((i) => i.lastErrorMessage) ? (
-                  <div className="note2" style={{ marginTop: 8, color: 'var(--dang)' }}>{batch.items.filter((i) => i.lastErrorMessage).map((i) => `第 ${i.sequence} 张：${i.lastErrorMessage}`).join('；')}</div>
-                ) : null}
-                {(batch.events?.length ?? 0) > 0 ? (
-                  <div className="ac-log-list" data-testid="batch-timeline" style={{ marginTop: 12 }}>
-                    <b>发卡节点记录（最新在上）</b>
-                    {(batch.events ?? []).slice().reverse().map((event) => (
-                      <div key={event.id} className={`ac-log-line ${event.status === 'succeeded' ? 'ok' : event.status === 'failed' ? 'dang' : 'warn'}`} data-step={event.step} data-status={event.status}>
-                        <span className="ac-log-time">{fmtCardTime(event.createdAt)}</span>
-                        <span className="ac-log-sep">·</span>
-                        <span className="ac-log-op">{ISSUE_STEP_CN[event.step] || event.step}</span>
-                        {event.itemId ? <><span className="ac-log-sep">·</span><span className="ac-log-building">第 {batch.items.find((item) => item.id === event.itemId)?.sequence ?? '—'} 张</span></> : null}
-                        <span className="ac-log-sep">·</span>
-                        <span className="ac-log-status">{ISSUE_STATUS_CN[event.status] || event.status}</span>
-                        <span className="ac-log-sep">·</span>
-                        <span className="ac-log-detail" title={event.message || ''}>{event.message || ''}</span>
-                      </div>
-                    ))}
-                  </div>
-                ) : null}
+                <CardIssuanceProgress key={batch.id} id={batch.id} initial={batch}/>
                 <div style={{ marginTop: 12 }}>
                   <button className="btn" onClick={() => { setBatch(null); setHistoryRetry((value) => value + 1); }}>结束 / 看结果</button>
                 </div>

@@ -1,6 +1,6 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const {chromium}=require('playwright-core');
-const origin='http://127.0.0.1:18758';
+const origin='http://127.0.0.1:'+(Number(process.env.CASHIER_SANDBOX_PORT)||18758);
 test('真实收银页四个入口：预览、后台确认、原票和本机默认驱动', {timeout:180000}, async()=>{
   const browser=await chromium.launch({channel:'chrome',headless:true});
   try{
@@ -106,9 +106,83 @@ test('真实收银页四个入口：预览、后台确认、原票和本机默�
         assert.ok(!calls.some(url=>url.includes('/fees/baiwang/')));
       }
       assert.equal(await page.getByRole('dialog').count(),0);
+      assert.match(await page.locator('.issue-receipt').innerText(),/26\/102/);
       if(outcome==='cancelPreview')assert.ok(calls.every(url=>!url.endsWith('/confirm')&&!url.includes(':18759/')));
       else assert.ok(calls.every(url=>(!url.includes('/fees/baiwang/')||url.endsWith('/availability'))&&!url.includes(':18759/')));
       await page.close();
     }
   }finally{await browser.close()}
+});
+
+test('零元发卡在原单换卡重试，写卡成功后持续显示后台登记与下发结果', {timeout:90000},async()=>{
+  const browser=await chromium.launch({channel:'chrome',headless:true});
+  try {
+    for(const [width,height,paid] of [[1440,800,false],[390,590,false],[1280,600,true]]){
+      const page=await browser.newPage({viewport:{width,height}});
+      page.setDefaultTimeout(10000);
+      let payments=0,retries=0,stage=0;
+      const batch=()=>({id:3,addressSnapshot:'228/26/102',quantity:1,projectPhase:'phase2',
+        status:['needs_operator','waiting_for_card','processing','processing','completed'][stage],deliverable:stage===4,
+        items:[{id:7,sequence:1,replacementAttempt:stage===0?6+retries:null,cardStatus:stage>=2?'card_completed':'waiting_for_card',
+          icCardNo:stage>=2?'ABCD1234':null,cardCompletedAt:stage>=2?'2026-12-22T01:10:30Z':null,
+          lastErrorMessage:stage===0?'非枫桦景苑卡或卡片损坏，已停止写入':null,
+          legacySyncStatus:stage>=3?'synced':'pending',legacyHouseSequence:stage>=3?10:null,
+          accessStatus:stage===4?'controller_uploaded':'pending',controllerResults:stage===4?[{buildingNo:'26',status:'controller_uploaded',accessDatabaseWritten:true}]:[]}],
+        events:[{itemId:7,step:['card_write','card_retry','card_write','legacy_sync','access_grant'][stage],
+          status:stage===0?'failed':stage===1?'started':'succeeded',createdAt:new Date(Date.UTC(2026,11,22,1,10,22+retries*3+stage)).toISOString()}]});
+      await page.route('**/address-tree',route=>route.fulfill({json:[{id:1,name:'联调小区',buildings:[{id:1,lane:'228',buildingNo:'26',houses:[{id:1,roomNo:'102'}]}]}]}));
+      await page.route('**/fees/baiwang/availability',route=>route.fulfill({json:{enabled:true}}));
+      await page.route('**/business/complete',route=>{
+        payments++;
+        return route.fulfill({json:{id:81,txnNo:'TEST-81',amountCents:paid?3760:0,status:'paid',snapshot:{cardIssue:{batchId:3}}}});
+      });
+      await page.route('**/access-card-issuance/batches/3',route=>route.fulfill({json:batch()}));
+      await page.route('**/batches/3/items/7/retry-write/*',route=>{
+        assert.equal(route.request().method(),'POST');
+        assert.equal(route.request().url().split('/').pop(),String(6+retries));
+        retries++;stage=1;return route.fulfill({json:batch()});
+      });
+      await page.goto(origin);
+      await page.locator('.projTab').filter({hasText:'门禁卡'}).click();
+      await page.getByLabel('发卡电脑',{exact:true}).selectOption({label:'隔离测试发卡电脑'});
+      if(paid)await page.locator('input[inputmode="decimal"]:visible').fill('37.60');
+      else await page.getByRole('button',{name:'零元发卡',exact:true}).click();
+      await page.getByRole('button',{name:paid?/^确认实收/:/^确认发卡/}).click();
+      const progress=page.getByLabel('发卡进度');
+      await progress.getByText(/非枫桦景苑卡或卡片损坏/).waitFor();
+      const retry=progress.getByRole('button',{name:'已换卡，重新验卡'});
+      await retry.waitFor();
+      if(process.env.CARD_UI_EVIDENCE)await page.screenshot({path:require('node:path').join(process.env.CARD_UI_EVIDENCE,'retry-'+width+'.png')});
+      const box=await retry.boundingBox();
+      assert.ok(box.y>=0&&box.y+box.height<=height);
+      assert.equal(await page.getByRole('dialog').count(),0);
+      assert.equal(await page.getByRole('button',{name:'继续给本户办理'}).count(),0);
+      await retry.click();
+      await progress.getByText(/已提交换卡重试/).waitFor();
+      stage=0;
+      await retry.waitFor();
+      assert.equal(await progress.getByText(/非枫桦景苑卡或卡片损坏/).count(),1);
+      await retry.click();
+      await progress.getByText(/已提交换卡重试/).waitFor();
+      stage=2;
+      if(paid){
+        await page.getByRole('dialog').getByText(/写卡成功.*ABCD1234/).waitFor();
+        await page.getByRole('button',{name:'否',exact:true}).click();
+      }
+      await progress.getByText(/ABCD1234/).first().waitFor();
+      assert.match(await progress.innerText(),/228\/26\/102/);
+      assert.equal(await retry.count(),0);
+      await page.getByRole('button',{name:'继续给本户办理'}).waitFor();
+      stage=3;
+      await progress.getByText(/228\/26\/102\/10/).first().waitFor();
+      assert.doesNotMatch(await progress.innerText(),/发卡已完成/);
+      stage=4;
+      await progress.getByText(/发卡已完成/).waitFor();
+      assert.match(await progress.innerText(),/楼栋 26 · 下发成功/);
+      if(process.env.CARD_UI_EVIDENCE)await page.screenshot({path:require('node:path').join(process.env.CARD_UI_EVIDENCE,'done-'+width+'.png')});
+      assert.equal(payments,1);assert.equal(retries,2);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+      await page.close();
+    }
+  }finally{await browser.close();}
 });

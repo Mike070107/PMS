@@ -73,7 +73,7 @@ async function main(){
       if(p==='/fees/mis/postings/readiness')return json(200,{enabled:true,methods:['cash'],reason:'隔离测试收费'});
       if(p==='/fees/mis/postings/lookup'){const posting=byKey.get(u.searchParams.get('key'));return json(200,{found:!!posting,posting})}
       if(/^\/fees\/mis\/postings\/\d+$/.test(p))return json(200,postings.get(Number(p.split('/').pop()))??{});
-      if(/^\/access-card-issuance\/batches\/\d+$/.test(p))return json(200,{status:'completed',items:[{id:1,sequence:1,cardCompletedAt:'2026-12-21',legacySyncStatus:'synced',controllerResults:[{buildingNo:'6',status:'controller_uploaded'}]}]});
+      if(/^\/access-card-issuance\/batches\/\d+$/.test(p))return json(200,{id:Number(p.split('/').pop()),status:'completed',deliverable:true,quantity:1,projectPhase:'phase2',addressSnapshot:'88/6/301',items:[{id:1,sequence:1,cardStatus:'card_completed',icCardNo:'ABCD1234',cardCompletedAt:'2026-12-21',legacySyncStatus:'synced',controllerResults:[{buildingNo:'6',status:'controller_uploaded'}]}]});
       if(p==='/access-card-issuance/readiness')return json(200,{agents:[{id:'fixture',name:'隔离测试发卡电脑',kind:'issuer',status:'online',capabilities:{cardWrite:true}}]});
       if(p==='/business/rules')return json(200,[3760,0].map((unitPriceCents,i)=>({id:i+1,name:'测试卡费',unitPriceCents,serviceType:'access_card',billingUnit:'card',enabled:true})));
       return json(200,[]);

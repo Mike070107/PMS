@@ -610,6 +610,17 @@ export class AccessCardIssuanceController {
     return this.service.getBatch(id, user, undefined, access);
   }
 
+  @Post('batches/:batchId/items/:itemId/retry-write/:attempt')
+  @RequirePermission('business', 'edit')
+  retryCardWrite(
+    @Param('batchId', ParseIntPipe) batchId: number,
+    @Param('itemId', ParseIntPipe) itemId: number,
+    @Param('attempt', ParseIntPipe) attempt: number,
+    @CurrentUser() user: AuthUser, @CurrentAccess() access: ResolvedAccess,
+  ) {
+    return this.service.retryCardWrite(batchId, itemId, attempt, user, access);
+  }
+
   @Post('batches/:batchId/items/:itemId/retry-access')
   @RequirePermission('business', 'edit')
   retryAccessUpload(

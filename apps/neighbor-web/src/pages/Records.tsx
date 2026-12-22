@@ -41,7 +41,7 @@ interface ParkingEvent {
 const actions:Record<string,string>={delete_vehicle:'注销车辆',add_vehicle:'新增车辆',renew_vehicle:'车辆续期',change_plate:'变更车牌',rebind_owner:'变更绑定用户',update_garages:'调整车库授权',update_vehicle_type:'修改车辆类型',download_vehicle:'下发设备',sync_vehicle_info:'同步车辆资料',owner_info_update:'更新住户资料'};
 const taskStates:Record<string,string>={review:'待审核',approved:'已审核',observed:'旧库变更记录',completed:'已完成',failed:'失败',cancelled:'已取消',pending:'待执行',running:'执行中'};
 const garages:Record<string,string>={main:'二期大车库',civil:'人防车库',phase1:'一期地面车库',phase2:'二期地面车库'};
-const CARD_STEP_CN:Record<string,string>={created:'建立发卡任务',card_inspect:'识别卡片',card_write:'写入实卡',legacy_sync:'捷顺门禁系统写入',access_db:'二期门禁系统写入',access_grant:'楼栋门禁权限下发',access_retry:'手动重试下发',access_retry_auto:'离线自动重试'};
+const CARD_STEP_CN:Record<string,string>={created:'建立发卡任务',card_inspect:'识别卡片',card_write:'写入实卡',card_retry:'换卡验卡',legacy_sync:'捷顺门禁系统写入',access_db:'二期门禁系统写入',access_grant:'楼栋门禁权限下发',access_retry:'手动重试下发',access_retry_auto:'离线自动重试'};
 const CARD_STEP_STATUS_CN:Record<string,string>={succeeded:'成功',failed:'失败',waiting:'等待重试',started:'执行中',unknown:'结果待核对'};
 interface Txn{standaloneCard?:boolean;invoicePreviewAt?:string;invoicePreviewFailedAt?:string;invoiceSubmitAt?:string;invoiceResultAt?:string;invoiceOutcome?:string;invoiceVerifiedAt?:string;invoiceState?:string|null;invoiceNumber?:string|null;operation?:ParkingEvent;id:number;txnNo:string;serviceType:string;status:string;amountCents:number;paymentMethod:string|null;createdAt:string;collectionDate?:string;externalSyncStatus:string;address?:string;plateNo?:string;cashier?:string;detail?:TxnDetail|null;canReverse?:boolean;reversedByTxnNo?:string|null;reversal?:{originalTxnNo:string;reason:string;reviewValidity?:boolean}|null;}
 function backdatedCollection(t: Pick<Txn,'collectionDate'|'createdAt'>) {
@@ -227,8 +227,10 @@ function recordEvents(t:Txn){
    result:mixed?'部分失败':partial?'下发失败':CARD_STEP_STATUS_CN[e.status]||'待核对',
    tone:partial?'bad':stateTone(e.status),
    note:<>{e.sequence?'第 '+e.sequence+' 张 · ':''}{e.message}
+    {e.step==='legacy_sync'&&e.status==='failed'&&<span> · 请核对捷顺卡号和房号，再从原单继续登记。</span>}
+    {partial&&<span> · {e.message?.includes('离线')?'请现场检查主板，系统每小时自动重试。':'请核对失败楼栋的控制板，在原单重试下发。'}</span>}
     {e.step==='card_write'&&<span className="desk-station"><Icon name="laptop" size={15}/>执行电脑（工作站登记名） {e.station||'当时未记录'}</span>}
-    {!!e.buildings?.length&&<span className="desk-doors">{e.buildings.map((b,i)=><span key={i} className={b.status==='controller_failed'?'bad':b.status==='controller_uploaded'?'good':''}>楼栋 {b.name} · {b.status==='controller_uploaded'?'权限下发成功':b.status==='controller_failed'?'权限下发失败':b.status==='access_db_written'?'二期门禁库写入成功':'回执结果待核对'}{b.databaseWritten&&b.status!=='access_db_written'?' · 已确认写入二期门禁库':''}</span>)}</span>}
+    {!!e.buildings?.length&&<span className="desk-doors">{e.buildings.map((b,i)=><span key={i} className={b.status==='controller_failed'||b.status==='access_db_failed'?'bad':b.status==='controller_uploaded'?'good':''}>楼栋 {b.name} · {b.status==='controller_uploaded'?'权限下发成功':b.status==='controller_failed'?'权限下发失败':b.status==='access_db_failed'?'二期门禁库写入未确认':b.status==='access_db_written'?'二期门禁库写入成功':'回执结果待核对'}{b.databaseWritten&&b.status!=='access_db_written'?' · 已确认写入二期门禁库':''}</span>)}</span>}
     {e.step==='access_grant'&&!e.buildings?.length&&<span> · 无逐楼下发回执</span>}
    </>});
  }
@@ -336,8 +338,7 @@ export default function Records(){
        {t.detail?.cardIssue?<>{t.detail.cardIssue.batchId&&<span>任务 #{t.detail.cardIssue.batchId}{t.detail.cardIssue.quantity?' · '+t.detail.cardIssue.quantity+' 张':''}</span>}
         {t.detail.cardIssue.phase==='phase1'&&<span>一期发卡，二期门禁写入及权限下发不适用。</span>}
         {!!t.detail.cardIssue.targets?.length&&<span>本批目标楼栋 · {t.detail.cardIssue.targets.join('、')}</span>}
-        {t.detail.cardIssue.phase==='phase2'&&!t.detail.cardIssue.events.some(e=>e.step==='access_db'||e.buildings?.some(b=>b.databaseWritten||b.status==='access_db_written'))&&<small>二期门禁系统写入 · 暂无写入回执</small>}
-        {t.detail.cardIssue.phase==='phase2'&&!t.detail.cardIssue.events.some(e=>e.step==='access_grant')&&<small>楼栋门禁权限下发 · 暂无下发回执</small>}
+        {t.detail.cardIssue.batchId&&<button className="btn sm" onClick={()=>nav('/access-cards?batchId='+t.detail!.cardIssue!.batchId)}>查看原单进度与重试</button>}
         {t.detail.cardIssue.error?<span className="desk-error" role="alert">未建立发卡任务：{t.detail.cardIssue.error}</span>:!t.detail.cardIssue.events.length&&<span>发卡任务已建立，等待节点回执。</span>}
        </>:<span>本笔收费未记录关联发卡批次，无法核对写卡电脑、时间或逐楼下发结果。</span>}
      </section>}

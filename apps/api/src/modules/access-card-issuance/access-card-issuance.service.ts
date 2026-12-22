@@ -1,3 +1,4 @@
+import { pausedCardWrites, rejectedBeforeWrite, uncertainCardWrite } from './card-write-rejection';
 import { pendingGarageSql, pendingStandaloneRenewalsSql } from './pending-garage';
 import { Cron, Interval } from '@nestjs/schedule';
 import { retireConfirmedPlate } from '../../common/vehicle-registration-claim';
@@ -198,6 +199,13 @@ const RECENT_LEGACY_ERROR_RETRY_MS = 30_000;
 const RECENT_LEGACY_WAIT_TIMEOUT_MS = 8_000;
 /** 等待期间轮询快照的间隔。 */
 const RECENT_LEGACY_POLL_MS = 300;
+
+function replacementAttempt(batch: AccessCardIssueBatch, item: AccessCardIssueItem) {
+  if (!batch.workstationId || batch.workstationId.startsWith('local-') || ['completed','cancelled'].includes(batch.status)
+    || item.cardStatus !== 'waiting_for_card' || item.cardCompletedAt || item.icCardNo || item.legacySyncStatus !== 'pending'
+    || item.lastErrorRef === 'STD_CARD' || item.leaseAgentKey || !rejectedBeforeWrite.includes(item.lastErrorMessage ?? '')) return null;
+  return item.attempts;
+}
 
 @Injectable()
 export class AccessCardIssuanceService {
@@ -4267,7 +4275,11 @@ export class AccessCardIssuanceService {
       if (agent.kind === 'issuer') {
         qb.andWhere('item.card_status = :cardStatus', { cardStatus: 'waiting_for_card' })
           .andWhere('batch.status IN (:...issuable)', { issuable: ['waiting_for_card','processing'] })
-          .andWhere('batch.workstation_id = :agentKey', { agentKey });
+          .andWhere('batch.workstation_id = :agentKey', { agentKey })
+          .andWhere(`NOT EXISTS (SELECT 1 FROM access_card_issue_items paused
+            WHERE paused.batch_id=item.batch_id AND paused.tenant_id=item.tenant_id
+            AND paused.card_status='waiting_for_card' AND paused.last_error_message IN (:...pausedCardWrites))`,
+            { pausedCardWrites });
       } else if (agent.kind === 'access_gateway') {
         qb.andWhere('batch.project_phase = :phase', { phase: 'phase2' })
           .andWhere('item.card_status = :cardStatus', { cardStatus: 'card_completed' })
@@ -4800,6 +4812,33 @@ export class AccessCardIssuanceService {
       throw new BadRequestException('仅已完成写卡及捷顺登记的二期发卡任务可下发楼栋权限');
     }
 
+    if (agent.kind === 'issuer' && ['retry','failed'].includes(dto.result)
+      && pausedCardWrites.includes(dto.errorMessage ?? '')) {
+      const rejected=rejectedBeforeWrite.includes(dto.errorMessage ?? '');
+      return this.itemRepo.manager.transaction(async manager => {
+        const batches = manager.getRepository(AccessCardIssueBatch);
+        const batch = await batches.findOneOrFail({where:{id:item.batchId,tenantId:agent.tenantId},lock:{mode:'pessimistic_write'}});
+        const repo = manager.getRepository(AccessCardIssueItem);
+        const current = await repo.findOneOrFail({where:{id:item.id,tenantId:agent.tenantId},lock:{mode:'pessimistic_write'}});
+        if (current.leaseAgentKey !== agent.agentKey || current.attempts !== item.attempts ||
+          current.cardStatus !== 'waiting_for_card' || ['completed','cancelled'].includes(batch.status)) {
+          throw new ConflictException('该次验卡已结束，请回查原单');
+        }
+        current.lastErrorMessage = dto.errorMessage!;
+        current.lastErrorRef = rejected ? 'CARD_REPLACE' : 'CARD_REVIEW';
+        current.leaseAgentKey = null;
+        current.leaseExpiresAt = null;
+        current.updatedBy = null;
+        batch.status = 'needs_operator';
+        await repo.save(current);
+        await batches.save(batch);
+        await this.recordIssueEvent(manager,{tenantId:agent.tenantId,batchId:batch.id,itemId:item.id,
+          step:'card_write',status:'failed',message:current.lastErrorMessage,
+          detail:{sequence:current.sequence,stationName:agent.name,attempts:current.attempts,reason:rejected?'rejected_before_write':'readback_mismatch'}});
+        return {ok:true,itemId:item.id};
+      });
+    }
+
     if (dto.result === 'access_db_written') {
       if (agent.kind !== 'access_gateway') {
         throw new BadRequestException('只有楼栋门禁助手可以上报门禁数据库写入');
@@ -4878,12 +4917,12 @@ export class AccessCardIssuanceService {
     const succeeded = dto.result === 'success' || dto.result === 'access_db_written';
     const eventMessage = succeeded
       ? step === 'card_write'
-        ? `实卡写入并逐块回读通过：IC ${item.icCardNo ?? ''}${item.wgCardNo ? ` / WG ${item.wgCardNo}` : ''}`
+        ? `实卡写入并逐块回读通过 · 用户 ${item.batch.addressSnapshot} · IC ${item.icCardNo ?? ''}${item.wgCardNo ? ` / WG ${item.wgCardNo}` : ''}`
         : step === 'access_db'
           ? '门禁库已写入，等待控制器下发'
           : step === 'access_grant'
             ? '楼栋门禁权限已下发并确认'
-            : `捷顺库已登记：房号序号 ${item.legacyHouseSequence ?? ''} / 捷顺编号 ${item.legacyPersonNo ?? ''}`
+            : `捷顺库已登记 · 用户 ${accessCardUserDisplayName(item.batch.addressSnapshot, item.legacyHouseSequence)} · 捷顺编号 ${item.legacyPersonNo ?? ''}`
       : item.lastErrorMessage;
     await this.recordIssueEvent(this.itemRepo.manager, {
       tenantId: agent.tenantId, batchId: item.batchId, itemId: item.id, step,
@@ -5032,7 +5071,38 @@ export class AccessCardIssuanceService {
       itemRepo.find({ where: { batchId: id, tenantId }, order: { sequence: 'ASC' } }),
       this.issueEvents(id, tenantId, transaction),
     ]);
-    return { ...batch, items, events, deliverable: this.isDeliverable(batch, items) };
+    return { ...batch, events, deliverable: this.isDeliverable(batch, items),
+      items: items.map(item => ({ ...item, replacementAttempt: replacementAttempt(batch,item),
+        writeInProgress:item.cardStatus==='waiting_for_card' && !!item.leaseAgentKey && !!item.leaseExpiresAt && item.leaseExpiresAt.getTime()>Date.now(),
+        requiresCardCheck:item.cardStatus==='waiting_for_card' && item.lastErrorMessage===uncertainCardWrite })) };
+  }
+
+  async retryCardWrite(batchId:number,itemId:number,attempt:number,user:AuthUser,access:ResolvedAccess) {
+    const tenantId=this.requireTenant(user);
+    return this.itemRepo.manager.transaction(async manager=>{
+      const batches=manager.getRepository(AccessCardIssueBatch);
+      const batch=await batches.findOne({where:{id:batchId,tenantId},lock:{mode:'pessimistic_write'}});
+      if (!batch) throw new NotFoundException('发卡任务不存在');
+      const allowed=scopeCommunityIds(access);
+      if (allowed && !allowed.includes(batch.communityId)) throw new ForbiddenException('无权操作此小区的发卡记录');
+      const repo=manager.getRepository(AccessCardIssueItem);
+      const item=await repo.findOne({where:{id:itemId,batchId,tenantId},lock:{mode:'pessimistic_write'}});
+      if (!item) throw new NotFoundException('发卡记录不存在');
+      // 重复点击、旧页面或网络重放只能读回当前结果，不能再次启动。
+      if (replacementAttempt(batch,item) === attempt) {
+        item.lastErrorMessage=null;
+        item.lastErrorRef=null;
+        item.updatedBy=user.id;
+        await repo.save(item);
+        batch.status='waiting_for_card';
+        batch.currentSequence=item.sequence;
+        batch.updatedBy=user.id;
+        await batches.save(batch);
+        await this.recordIssueEvent(manager,{tenantId,batchId,itemId,step:'card_retry',status:'started',
+          message:'已提交换卡重试，等待工作站验卡',detail:{sequence:item.sequence,attempt,operatorId:user.id}});
+      }
+      return this.getBatch(batchId,user,manager,access);
+    });
   }
 
   /** 批次节点时间线（旧→新）；办理记录与发卡详情共用同一份证据。 */
@@ -5041,9 +5111,9 @@ export class AccessCardIssuanceService {
     if (!repo) return [];
     return repo.find({
       where: { batchId, tenantId },
-      order: { createdAt: 'ASC', id: 'ASC' },
+      order: { createdAt: 'DESC', id: 'DESC' },
       take: 500,
-    });
+    }).then(rows => rows.reverse());
   }
 
   /** 追加一条发卡节点记录：每步成功/失败都留时间，重试只追加不覆盖。 */
@@ -5726,7 +5796,7 @@ export class AccessCardIssuanceService {
 
   private async refreshBatchStatus(batch: AccessCardIssueBatch, tenantId: number) {
     const items = await this.itemRepo.find({ where: { batchId: batch.id, tenantId } });
-    if (items.some((item) => item.cardStatus === 'duplicate_card' || item.accessStatus === 'needs_operator' || (item.lastErrorRef === 'STD_CARD' && !!item.lastErrorMessage))) {
+    if (items.some((item) => (item.cardStatus==='waiting_for_card' && pausedCardWrites.includes(item.lastErrorMessage??'')) || item.cardStatus === 'duplicate_card' || item.accessStatus === 'needs_operator' || (item.lastErrorRef === 'STD_CARD' && !!item.lastErrorMessage))) {
       batch.status = 'needs_operator';
     } else if (this.isDeliverable(batch, items)) {
       batch.status = 'completed';

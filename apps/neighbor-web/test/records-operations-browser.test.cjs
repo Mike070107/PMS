@@ -36,7 +36,7 @@ test('办理记录中文系统操作：真实React与ledger SQL，桌面/窄屏�
  const repo={manager:{connection:{query:async(sql,params)=>(await db.query(sql,params)).rows}},createQueryBuilder:alias=>wrap(real.createQueryBuilder(alias))};
  await db.exec(`ALTER TABLE business_transactions ADD COLUMN target_type text, ADD COLUMN target_id int;
  CREATE TABLE access_card_issue_batches(id int,tenant_id int,project_phase text,workstation_id text,target_building_ids jsonb,created_at timestamptz,created_by int,house_id int,community_id int,address_snapshot text,legacy_room_key text,quantity int,status text);
- CREATE TABLE access_card_issue_items(id int,tenant_id int,batch_id int,sequence int,card_completed_at timestamptz,legacy_synced_at timestamptz,access_completed_at timestamptz,controller_results jsonb,ic_card_no text);
+ CREATE TABLE access_card_issue_items(id int,tenant_id int,batch_id int,sequence int,card_completed_at timestamptz,legacy_synced_at timestamptz,access_completed_at timestamptz,controller_results jsonb,ic_card_no text,legacy_house_sequence int);
  CREATE TABLE access_card_agents(tenant_id int,kind text,agent_key text,name text);
  CREATE TABLE local_integrations(tenant_id int,key text,name text);
  CREATE TABLE local_integration_tasks(tenant_id int,issuance_item_id int,integration_key text,status text,completed_at timestamptz,operation text);
@@ -44,8 +44,11 @@ test('办理记录中文系统操作：真实React与ledger SQL，桌面/窄屏�
  INSERT INTO access_card_issue_batches VALUES(502,1,'phase2',NULL,'[1]','2026-11-16T10:00Z',7,1,10,'合成路1号101','1/101',1,'completed');
  INSERT INTO access_card_issue_batches VALUES(503,1,'phase2',NULL,'[1]','2026-11-16T10:05Z',7,1,10,'合成路1号101','1/101',1,'waiting_for_card');
  INSERT INTO business_transactions VALUES(306,'SYNTHETIC-CARD-FREE',1,10,1,7,'access_card','paid',0,NULL,'mocked','2026-11-16T10:05Z','{"cardIssue":{"batchId":503,"quantity":1}}',1,NULL,NULL);
- INSERT INTO access_card_issue_items VALUES(11,1,502,1,'2026-11-16T10:01:12Z','2026-11-16T10:02:13Z','2026-11-16T11:03:15Z','[]','A1234567');
+ INSERT INTO access_card_issue_items VALUES(11,1,502,1,'2026-11-16T10:01:12Z','2026-11-16T10:02:13Z','2026-11-16T11:03:15Z','[]','A1234567',10);
+ INSERT INTO access_card_issue_items VALUES(12,1,503,1,NULL,NULL,NULL,'[]',NULL);
  INSERT INTO access_card_issue_events VALUES
+ (5,1,503,12,'card_write','waiting','非枫桦景苑卡或卡片损坏，已停止写入','{}','2026-11-16T10:05:01Z'),
+ (6,1,503,12,'card_write','waiting','非枫桦景苑卡或卡片损坏，已停止写入','{}','2026-11-16T10:05:07Z'),
  (1,1,502,NULL,'created','succeeded','建立任务','{}','2026-11-16T10:00Z'),
  (2,1,502,11,'access_grant','failed','设备离线','{"controllerResults":[{"buildingId":1,"status":"controller_failed","accessDatabaseWritten":true}]}','2026-11-16T10:03:14Z'),
  (3,1,502,11,'access_retry_auto','waiting','离线重试已排队','{}','2026-11-16T11:03:14Z'),
@@ -96,6 +99,11 @@ test('办理记录中文系统操作：真实React与ledger SQL，桌面/窄屏�
    assert.doesNotMatch(freeText,/未接自动同步|已登记收款|暂无关联发票/);
    await freeCard.getByRole('button',{name:'详情'}).click();
    assert.match(await page.getByRole('region',{name:'门禁发卡进度'}).innerText(),/任务 #503/);
+   const rejection=page.getByTestId('record-card-timeline').locator('[data-step="card_write"]');
+   assert.equal(await rejection.count(),1);
+   assert.match(await rejection.innerText(),/18:05:07/);
+   assert.match(await rejection.innerText(),/换卡/);
+   await page.getByRole('button',{name:'查看原单进度与重试'}).waitFor({timeout:3000});
    await freeCard.getByRole('button',{name:'收起'}).click();
    const card=page.getByRole('row').filter({hasText:'独立发卡'});
    await card.getByRole('button',{name:'详情'}).click();
@@ -103,8 +111,10 @@ test('办理记录中文系统操作：真实React与ledger SQL，桌面/窄屏�
    assert.match(await timeline.locator('[data-step="card_write"]').innerText(),/18:01:12/);
    assert.match(await timeline.locator('[data-step="legacy_sync"]').innerText(),/18:02:13/);
    assert.match(await timeline.locator('[data-step="access_db"]').innerText(),/18:03:14/);
-   assert.match(await timeline.locator('[data-step="access_grant"][data-status="failed"]').innerText(),/楼栋 1 · 权限下发失败/);
-   assert.match(await timeline.locator('[data-step="access_retry_auto"]').innerText(),/19:03:14/);
+   assert.equal(await timeline.locator('[data-step="access_grant"]').count(),1);
+   assert.doesNotMatch(await timeline.innerText(),/离线重试已排队|设备离线/);
+   assert.match(await timeline.innerText(),/A1234567/);
+   assert.match(await timeline.innerText(),/合成路1号101\/10/);
    assert.match(await timeline.locator('[data-step="access_grant"][data-status="succeeded"]').innerText(),/19:03:15/);
    await card.getByRole('button',{name:'收起'}).click();
    const cancelled=page.getByRole('row').filter({hasText:'注销车辆 沪TEST05'});

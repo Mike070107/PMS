@@ -96,3 +96,19 @@
  .issue-step {width:145px}
 }
 @media(prefers-reduced-motion:reduce){.issue-step button,.issue-switch button{transition:none}}
+
+.issue-progress {padding-top:14px;scroll-margin-top:76px}
+.issue-progress-head {flex-wrap:wrap}
+.issue-progress-head .btn {margin-left:auto}
+.issue-progress [role=status] {font-weight:650;color:var(--ink)}
+.issue-progress time {font-size:13px}
+.issue-rejected {display:grid;justify-items:start;gap:6px}
+.issue-rejected div:last-of-type {color:var(--ink2)}
+.issue-rejected .btn {margin-top:4px;min-height:44px;white-space:normal}
+.issue-receipt {padding:16px 20px;border-top:1px solid var(--line);color:var(--ink2)}
+.issue-receipt h2,.issue-receipt .amt {display:inline-block;font-size:16px;margin:0 12px 0 0}
+.issue-receipt .counter-result-actions {flex-wrap:wrap;justify-content:flex-start}
+@media(max-width:560px){
+  .issue-progress-row {grid-template-columns:minmax(0,1fr);gap:4px}
+  .issue-progress {margin-inline:14px}
+}

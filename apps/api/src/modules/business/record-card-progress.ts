@@ -1,12 +1,66 @@
+import {rejectedBeforeWrite,uncertainCardWrite} from '../access-card-issuance/card-write-rejection';
+import {accessCardUserDisplayName} from '../access-card-issuance/access-card-routing';
 import {DataSource} from 'typeorm';
 import {AccessCardIssueEvent} from '../../entities/access-card-issue-event.entity';
 
 export type CardNode = {at:string|Date;step:string;status:string;message:string|null;station:string|null;sequence:number|null;
   buildings:{name:string;status:string;databaseWritten:boolean}[]};
 
+// 保留原始审计记录，办理详情只取每张卡、每栋楼各步骤的最新回执。
+export function cardMilestones(nodes:CardNode[]) {
+  const seen=new Set<string>();
+  const retrying=new Set<string>();
+  const latest:CardNode[]=[];
+  for(const source of [...nodes].sort((a,b)=>new Date(b.at).getTime()-new Date(a.at).getTime())){
+    const node={...source};
+    const step=node.step==='card_retry'?'card_write':['access_retry','access_retry_auto'].includes(node.step)?'access_grant':node.step;
+    const key=String(node.sequence)+':'+step;
+    const childKey=key+':building:';
+    if(seen.has(key))continue;
+    if(step==='access_grant' && node.step!==step){
+      if(!seen.has(childKey)&&!retrying.has(key)){
+        retrying.add(key);
+        latest.push(node);
+      }
+      continue;
+    }
+    if(retrying.has(key)){
+      node.buildings=node.buildings.filter(row=>row.status==='controller_uploaded');
+      if(!node.buildings.length)continue;
+    }
+    if(!node.buildings.length){
+      if(seen.has(childKey))continue;
+      seen.add(key);
+    }else{
+      node.buildings=node.buildings.filter(row=>!seen.has(childKey+row.name));
+      if(!node.buildings.length)continue;
+      seen.add(childKey);
+      for(const row of node.buildings)seen.add(childKey+row.name);
+      if(step==='access_db'&&node.buildings.every(row=>row.status==='access_db_written')){
+        node.status='succeeded';
+        node.message='楼栋门禁库写入成功';
+      }
+      if(step==='access_grant'&&node.buildings.every(row=>row.status==='controller_uploaded')){
+        node.status='succeeded';
+        node.message='楼栋门禁权限已下发并确认';
+      }
+    }
+    if(step==='card_write'&&rejectedBeforeWrite.includes(node.message??'')){
+      node.status='failed';
+      node.message+='。请换卡后在原单重新验卡。';
+    }
+    if(step==='card_write'&&node.message===uncertainCardWrite){
+      node.status='failed';
+      node.message+='。请核对原卡，禁止重新写卡。';
+    }
+    latest.push(node);
+  }
+  return latest;
+}
+
 export async function recordCardProgress(db:DataSource,tenant:number,batches:number[],events:AccessCardIssueEvent[]){
   const items=await db.query(`SELECT i.id,i.batch_id,i.sequence,i.card_completed_at,i.legacy_synced_at,i.access_completed_at,
-    i.controller_results,b.project_phase,b.workstation_id,
+    i.controller_results,i.ic_card_no,i.legacy_house_sequence,b.address_snapshot,b.project_phase,b.workstation_id,
     COALESCE((SELECT jsonb_object_agg(g.id::text,g.building_no) FROM buildings g
       WHERE g.tenant_id=b.tenant_id AND b.target_building_ids @> jsonb_build_array(g.id)),'{}'::jsonb) AS targets,
     a.name AS bound_station FROM access_card_issue_items i JOIN access_card_issue_batches b ON b.tenant_id=i.tenant_id AND b.id=i.batch_id
@@ -24,21 +78,27 @@ export async function recordCardProgress(db:DataSource,tenant:number,batches:num
       name:String(r.buildingNo||targets[String(r.buildingId)]||(r.buildingId?'档案 #'+r.buildingId:'楼栋未记录')),
       status:String(r.status||''),databaseWritten:r.accessDatabaseWritten===true})):[];
     const batchEvents=events.filter(e=>e.batchId===batch);
-    const nodes:CardNode[]=batchEvents.map(e=>{
+    const nodes:CardNode[]=[];
+    // 原始事件按时间、ID 正序读取。相同时间优先使用最后收到的回执。
+    for(const e of [...batchEvents].reverse()){
       const detail=e.detail||{}, item=cards.find((i:any)=>i.id===e.itemId);
-      return {at:e.createdAt,step:e.step,status:e.status,message:e.message,sequence:item?.sequence??(Number(detail.sequence)||null),
+      const sequence=item?.sequence??(Number(detail.sequence)||null);
+      const rows=Array.isArray(detail.controllerResults)?detail.controllerResults:[];
+      const node:CardNode={at:e.createdAt,step:e.step,status:e.status,message:e.message,sequence,
         station:typeof detail.stationName==='string'?detail.stationName:e.step==='card_write'?item?.bound_station||null:null,
-        buildings:e.step==='access_grant'||e.step==='access_db'?buildings(detail.controllerResults):[]};
-    });
-    // Some gateways return the database and controller outcomes in one receipt.
-    for(const e of batchEvents.filter(event=>event.step==='access_grant')){
-      const rows=e.detail?.controllerResults;
-      if(!Array.isArray(rows))continue;
-      const confirmed=rows.filter(r=>r?.accessDatabaseWritten===true);
-      if(confirmed.length)nodes.push({at:e.createdAt,step:'access_db',status:'succeeded',
-        message:'助手在本次下发回执中确认门禁库已写入',station:null,
-        sequence:cards.find((i:any)=>i.id===e.itemId)?.sequence??null,
-        buildings:buildings(confirmed.map(r=>({...r,status:'access_db_written'})))});
+        buildings:e.step==='access_db'?buildings(rows):[]};
+      if(e.step!=='access_grant'||!rows.length){nodes.push(node);continue;}
+      // 网关可能合并上报门禁库和控制板结果，区分明确未写库与缺少独立回执。
+      const failed=(r:any)=>r?.accessDatabaseWritten===false&&r.status==='controller_failed';
+      const grants=rows.filter(r=>!failed(r));
+      if(grants.length)nodes.push({...node,buildings:buildings(grants)});
+      const dbRows=rows.filter(r=>r?.accessDatabaseWritten===true||failed(r));
+      if(dbRows.length){
+        const hasFailure=dbRows.some(failed);
+        nodes.push({...node,step:'access_db',status:hasFailure?'failed':'succeeded',station:null,
+          message:hasFailure?(e.message||'楼栋门禁库写入未确认')+'。请检查门禁库连接后重试。':'助手在本次下发回执中确认门禁库已写入',
+          buildings:buildings(dbRows.map(r=>({...r,status:failed(r)?'access_db_failed':'access_db_written'})))});
+      }
     }
     for(const i of cards){
       const tasks=standard.filter((r:any)=>r.issuance_item_id===i.id);
@@ -49,7 +109,12 @@ export async function recordCardProgress(db:DataSource,tenant:number,batches:num
       if(i.legacy_synced_at&&!has('legacy_sync'))nodes.push({at:i.legacy_synced_at,step:'legacy_sync',status:'succeeded',station:null,sequence:i.sequence,message:'捷顺同步完成记录',buildings:[]});
       if(i.access_completed_at&&!has('access_grant'))nodes.push({at:i.access_completed_at,step:'access_grant',status:'succeeded',station:null,sequence:i.sequence,message:'门禁下发完成记录',buildings:buildings(i.controller_results)});
     }
-    result.set(batch,{phase:cards[0]?.project_phase??null,targets:Object.values(targets).map(String),events:nodes.sort((a,b)=>new Date(b.at).getTime()-new Date(a.at).getTime())});
+    for(const node of nodes){
+      if(node.step!=='card_write'||node.status!=='succeeded')continue;
+      const item=cards.find((i:any)=>i.sequence===node.sequence);
+      if(item?.ic_card_no&&item.address_snapshot)node.message=`写卡成功 · IC ${item.ic_card_no} · 用户 ${accessCardUserDisplayName(item.address_snapshot,item.legacy_house_sequence)}`;
+    }
+    result.set(batch,{phase:cards[0]?.project_phase??null,targets:Object.values(targets).map(String),events:cardMilestones(nodes)});
   }
   return result;
 }

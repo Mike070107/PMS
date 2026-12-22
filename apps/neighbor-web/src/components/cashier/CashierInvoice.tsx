@@ -40,7 +40,7 @@ function validate(b:Buyer){
 }
 
 
-export default function CashierInvoice({id,scope,onClose}:{id:number;scope:string;onClose:()=>void}){
+export default function CashierInvoice({id,scope,onClose,writeReceipt}:{id:number;scope:string;onClose:()=>void;writeReceipt?:string}){
   const base='/fees/baiwang/cashier/'+id,dialog=useRef<HTMLDialogElement>(null);
   const initial=useRef(pendingRows(scope).find(v=>v.id===id)).current;
   const [stage,setStage]=useState<'ask'|'edit'|'result'>(initial?'result':'ask');
@@ -174,6 +174,7 @@ export default function CashierInvoice({id,scope,onClose}:{id:number;scope:strin
   const input=(key:Exclude<keyof Buyer,'kind'|'name'>,label:string,max:number)=><label htmlFor={'ci-'+key}>{label}<input id={'ci-'+key} value={buyer[key]} maxLength={max} aria-invalid={!!errors[key]} aria-describedby={'ci-err-'+key} onChange={e=>edit(key,e.target.value)}/><small id={'ci-err-'+key}>{errors[key]}</small></label>;
   return <dialog ref={dialog} className={'cashier-invoice '+(stage==='edit'?'':stage==='ask'?' ci-ask':' ci-result')} aria-labelledby="ci-title" onCancel={e=>{e.preventDefault();if(!busy)onClose()}}>
     <div className="ci-head"><h2 id="ci-title"><Icon name={stage==='ask'?'ok-fill':'receipt'} size={22}/>{stage==='ask'?'收款成功，是否开发票？':stage==='edit'?'电子发票（普通发票）':'开票结果'}</h2></div>
+    {stage==='ask'&&writeReceipt&&<p role="status" style={{padding:'0 20px',overflowWrap:'anywhere'}}>{writeReceipt}</p>}
     {stage==='ask'?<footer><button className="btn" onClick={onClose}>否</button><button className="btn p" onClick={()=>setStage('edit')}>是，开发票</button></footer>:
     stage==='edit'?<><main>
       {info?<><div className="ci-overview"><span>收款单号　{info.txnNo}</span><b>实收 ¥{(info.amountCents/100).toFixed(2)}</b></div>

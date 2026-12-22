@@ -1,3 +1,4 @@
+import {cardMilestones,CardNode} from './record-card-progress';
 import 'reflect-metadata';import assert from 'node:assert/strict';import test from 'node:test';import {PGlite} from '@electric-sql/pglite';import {DataSource} from 'typeorm';import {BusinessTransaction} from '../../entities/business-transaction.entity';import {BusinessLedgerService} from './business-ledger.service';
 test('ledger uses SQL scope, whole-filter aggregates, stable 20/50/100 paging and Beijing collection dates',async()=>{
  const db=new PGlite(),ds=new DataSource({type:'postgres',entities:[BusinessTransaction]});await(ds as any).buildMetadatas();const real=ds.getRepository(BusinessTransaction),sqls:string[]=[];
@@ -73,8 +74,8 @@ test('ledger uses SQL scope, whole-filter aggregates, stable 20/50/100 paging an
  assert.equal(partial.detail.parkingOperations.length,1);
  assert.equal(partial.detail.parkingOperations[0].status,'unrecorded');
  // 门禁卡收费单：办理记录详情带出真实发卡批次时间线（节点时间与成败）。
- await db.exec(`CREATE TABLE access_card_issue_batches(id int,tenant_id int,project_phase text,workstation_id text,target_building_ids jsonb);
-  CREATE TABLE access_card_issue_items(id int,tenant_id int,batch_id int,sequence int,card_completed_at timestamptz,legacy_synced_at timestamptz,access_completed_at timestamptz,controller_results jsonb);
+ await db.exec(`CREATE TABLE access_card_issue_batches(id int,tenant_id int,project_phase text,workstation_id text,target_building_ids jsonb,address_snapshot text);
+  CREATE TABLE access_card_issue_items(id int,tenant_id int,batch_id int,sequence int,card_completed_at timestamptz,legacy_synced_at timestamptz,access_completed_at timestamptz,controller_results jsonb,ic_card_no text,legacy_house_sequence int);
   CREATE TABLE access_card_agents(tenant_id int,kind text,agent_key text,name text);
   CREATE TABLE local_integrations(tenant_id int,key text,name text);
   CREATE TABLE local_integration_tasks(tenant_id int,issuance_item_id int,integration_key text,status text,completed_at timestamptz,operation text);
@@ -102,9 +103,9 @@ test('ledger uses SQL scope, whole-filter aggregates, stable 20/50/100 paging an
  assert.match(String(cardRow.detail.cardIssue.events[0].message),/每小时自动重试/);
  assert.equal(cardRow.detail.cardIssue.events[3].station,'一号收银电脑');assert.equal(cardRow.detail.cardIssue.events[4].station,'二号收银电脑');
  assert.deepEqual(cardRow.detail.cardIssue.events[0].buildings.map((b:any)=>[b.name,b.status,b.databaseWritten]),[['18','controller_uploaded',false],['19','controller_failed',true]]);
- await db.exec(`ALTER TABLE access_card_issue_batches ADD COLUMN created_at timestamptz, ADD COLUMN created_by int, ADD COLUMN house_id int, ADD COLUMN community_id int, ADD COLUMN address_snapshot text, ADD COLUMN legacy_room_key text, ADD COLUMN quantity int, ADD COLUMN status text;
+ await db.exec(`ALTER TABLE access_card_issue_batches ADD COLUMN created_at timestamptz, ADD COLUMN created_by int, ADD COLUMN house_id int, ADD COLUMN community_id int, ADD COLUMN legacy_room_key text, ADD COLUMN quantity int, ADD COLUMN status text;
 
- ALTER TABLE access_card_issue_items ADD COLUMN ic_card_no text;
+
  UPDATE access_card_issue_batches SET created_at='2026-11-06T08:00:00+08',quantity=1,community_id=10,status='processing';
  INSERT INTO access_card_issue_batches(id,tenant_id,community_id,house_id,created_by,created_at,address_snapshot,legacy_room_key,quantity,status,target_building_ids) VALUES
  (502,1,10,9,7,'2026-11-06T10:00:00+08','228/26/1103','228/26/1103',1,'processing','[]'),
@@ -230,4 +231,18 @@ test('ledger uses SQL scope, whole-filter aggregates, stable 20/50/100 paging an
  assert.equal(parkingTasks[0].completedAt,null);
  assert.equal(new Date(parkingTasks[1].completedAt).toISOString(),'2026-11-07T05:01:00.000Z');
  }finally{await db.close()}
+});
+
+test('多栋下发重试时保留已成功楼栋，恢复后清除旧失败和重试提示',()=>{
+ const success={name:'18',status:'controller_uploaded',databaseWritten:true};
+ const failed={name:'19',status:'controller_failed',databaseWritten:true};
+ const grant:CardNode={at:new Date(100),sequence:1,step:'access_grant',status:'failed',message:'主板离线',station:null,buildings:[success,failed]};
+ const retry:CardNode={...grant,at:new Date(200),step:'access_retry_auto',status:'waiting',buildings:[]};
+ const pending=cardMilestones([retry,grant]);
+ assert.deepEqual(pending.map(n=>n.step),['access_retry_auto','access_grant']);
+ assert.deepEqual(pending[1].buildings,[success]);
+ const done={...grant,at:new Date(300),status:'succeeded',message:'已完成',buildings:[{...success,name:'19'}]};
+ const final=cardMilestones([grant,retry,done]);
+ assert.deepEqual(final.flatMap(n=>n.buildings.map(b=>b.name)),['19','18']);
+ assert.ok(final.every(n=>n.status==='succeeded'&&!n.message?.includes('离线')));
 });

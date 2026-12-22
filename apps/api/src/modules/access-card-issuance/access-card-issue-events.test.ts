@@ -244,3 +244,51 @@ test('原批次捷顺冲突仅恢复归档，重复继续保留写卡和门禁�
   assert.equal(item.legacySyncStatus,'waiting_retry');assert.equal(item.cardStatus,'card_completed');
   assert.equal(item.accessStatus,'uploaded');assert.equal(saves,1);assert.equal(events,1);
 });
+
+test('验卡拒绝只反馈一次，原单按失败轮次换卡，写卡成功后禁止重写',async()=>{
+  const {ds,pg,service}=await fixture();
+  try {
+    const qr:any={query:(sql:string)=>pg.query(sql)};
+    await new AccessCardLegacyDuplicateCheck1789347600000().up(qr);
+    await new AccessCardIcNoReservation1792018800000().up(qr);
+    const {batch,item}=await seed(ds,{cardStatus:'waiting_for_card',icCardNo:null,wgCardNo:null,cardCompletedAt:null,
+      accessStatus:'not_required',legacySyncStatus:'pending',controllerResults:[],lastErrorMessage:null});
+    await ds.getRepository(AccessCardIssueBatch).update(batch.id,{workstationId:'issuer-a',projectPhase:'phase1',targetBuildingIds:[]});
+    service.config={get:()=> 'test-profile'};
+    service.authenticateAgent=async(key:string)=>({tenantId:1,agentKey:key,kind:'issuer',capabilities:{cardWrite:true}});
+    const claim=async()=> (await service.claimAgentTask('issuer-a','isolated')).task;
+    const reason='非枫桦景苑卡或卡片损坏，已停止写入';
+    const rejectCard=()=>service.reportAgentTask('issuer-a','isolated',{itemId:item.id,result:'retry',errorMessage:reason});
+    assert.equal((await claim()).itemId,item.id);
+    await rejectCard();
+    assert.equal(await claim(),null,'助手不可重复领取被拒绝的卡');
+    const paused=await service.getBatch(batch.id,user);
+    assert.equal(paused.items[0].replacementAttempt,1);
+    assert.equal(paused.events.at(-1).status,'failed');
+    await assert.rejects(service.retryCardWrite(batch.id,item.id,1,user,{scopeAll:false,communityIds:[99]}),/无权/);
+    const retry=()=>service.retryCardWrite(batch.id,item.id,1,user,{scopeAll:true});
+    await Promise.all([retry(),retry()]);
+    assert.equal((await service.issueEvents(batch.id,1)).filter((e:any)=>e.step==='card_retry').length,1);
+    assert.equal((await claim()).itemId,item.id);
+    await rejectCard();
+    await retry();
+    assert.equal(await claim(),null,'上一轮按钮不能重试新一轮失败');
+    await service.retryCardWrite(batch.id,item.id,2,user,{scopeAll:true});
+    assert.equal((await claim()).itemId,item.id);
+    await service.reportAgentTask('issuer-a','isolated',{itemId:item.id,result:'success',icCardNo:'ABCD1234'});
+    const written=await service.retryCardWrite(batch.id,item.id,3,user,{scopeAll:true});
+    assert.equal(written.items[0].icCardNo,'ABCD1234');
+    assert.equal(written.items[0].replacementAttempt,null);
+    assert.equal(written.deliverable,false);
+    assert.equal(await claim(),null);
+    const repo=ds.getRepository(AccessCardIssueItem);
+    await repo.update(item.id,{cardStatus:'waiting_for_card',cardCompletedAt:null,icCardNo:null,lastErrorMessage:reason,lastErrorRef:'OLD'});
+    assert.equal(await claim(),null,'旧版本遗留同类失败也等待换卡');
+    assert.equal((await service.getBatch(batch.id,user)).items[0].replacementAttempt,3);
+    await repo.update(item.id,{lastErrorRef:'OLD',lastErrorMessage:'写卡后状态或 ICNO 回读不一致'});
+    assert.equal(await claim(),null,'写后回读不一致不能自动再次写卡');
+    assert.equal((await service.getBatch(batch.id,user)).items[0].replacementAttempt,null);
+    await repo.update(item.id,{lastErrorRef:'STD_CARD',lastErrorMessage:'写卡后状态或 ICNO 回读不一致'});
+    assert.equal((await service.getBatch(batch.id,user)).items[0].replacementAttempt,null);
+  } finally {await pg.close();}
+});

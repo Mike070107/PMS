@@ -63,6 +63,12 @@ export interface AccessCardHouseContext {
 }
 
 export interface AccessCardIssueItem {
+  replacementAttempt?: number | null;
+  requiresCardCheck?: boolean;
+  writeInProgress?: boolean;
+  legacyHouseSequence?: number | null;
+  legacySyncedAt?: string | null;
+  accessCompletedAt?: string | null;
   id: number;
   sequence: number;
   cardStatus: string;
@@ -673,6 +679,11 @@ export const batch = (id: number) =>
 
 export const pendingIssues = () =>
   request<{ rows: AccessCardPendingIssue[]; count: number }>({ url: '/access-card-issuance/batches/pending' });
+
+export const retryCardWrite = (batchId: number, itemId: number, attempt: number) =>
+  request<AccessCardIssueBatch>({
+    method: 'POST', url: `/access-card-issuance/batches/${batchId}/items/${itemId}/retry-write/${attempt}`,
+  });
 
 export const retryAccessUpload = (batchId: number, itemId: number) =>
   request<AccessCardIssueBatch>({

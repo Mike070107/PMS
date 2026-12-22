@@ -1,8 +1,10 @@
 import {WorkstationField,readerHint} from '@/components/access/IssuanceFields';
 import Icon from '@/components/Icon';
-import { useEffect, useState } from 'react';
-import { accessCardIssuance } from '@pms/api-client';
-import type { AccessCardIssueBatch } from '@pms/api-client/src/endpoints/access-card-issuance';
+import { useEffect, useRef, useState } from 'react';
+import { formatBeijingDateTime } from '@pms/shared-types';
+import { can } from '@/lib/perm';
+import { accessCardIssuance, request } from '@pms/api-client';
+import type { AccessCardIssueBatch, AccessCardIssueItem } from '@pms/api-client/src/endpoints/access-card-issuance';
 import { cardWorkstations, workstationKey, type CardWorkstation } from '@/components/access/card-workstations';
 
 export function ReaderPicker({selected, onSelect, disabled}: {
@@ -37,40 +39,131 @@ export function ReaderPicker({selected, onSelect, disabled}: {
     disabled={disabled} pending={pending} hint={pending?'':message} onRefresh={()=>{setPending(true);setReload(v=>v+1)}}/>;
 }
 
-export function CardIssuanceProgress({id,station}: {id:number;station:string}) {
-  const [detail,setDetail] = useState<AccessCardIssueBatch | null>(null);
-  const [failure,setFailure] = useState('');
-  useEffect(() => {
-    let active = true;
-    let timer: ReturnType<typeof setTimeout>;
-    const refresh = async () => {
-      let finished = false;
-      try {
-        const data = await accessCardIssuance.batch(id);
-        if (!active) return;
-        setDetail(data); setFailure('');
-        finished = ['completed','cancelled'].includes(data.status);
-      } catch (e) { if (active) setFailure(e instanceof Error ? e.message : '读取发卡进度失败'); }
-      if (active && !finished) timer=setTimeout(refresh,4000);
-    };
-    void refresh();
-    return () => {active=false;clearTimeout(timer);};
-  },[id]);
-  return <section className="issue-progress" aria-label="发卡进度">
-    <div className="issue-progress-head"><Icon name="cpu" size={18}/><b>发卡电脑 · {station}</b></div>
-    {failure && <p role="alert">{failure} · 正在重新查询</p>}
-    {!detail && !failure && <p role="status">正在回查发卡进度…</p>}
-    {detail && <>
-      <p role="status" className={detail.status==='needs_operator'?'issue-hint':''}>{({waiting_for_card:'等待放卡，请将初始化后的卡放在所选电脑的读卡器上',processing:'正在办理',needs_operator:'需要核对现场结果',completed:'发卡办理完成',cancelled:'已取消'} as Record<string,string>)[detail.status] ?? '正在核对状态'}</p>
-      {detail.items.map(card=><div key={card.id} className="issue-progress-row">
-        <b>第 {card.sequence} 张</b>
-        <div>
-          <div className={card.cardCompletedAt?'is-done':''}>{card.cardCompletedAt?'写卡回读成功':'等待写卡回执'}{card.legacySyncStatus==='synced'?' · 捷顺已登记':''}</div>
-          {card.controllerResults.map((r,i)=><div key={i} className={r.status==='controller_uploaded'?'is-done':r.status==='controller_failed'?'is-failed':''}>
-            楼栋 {String(r.buildingNo ?? '未记录')} · {r.status==='controller_uploaded'?'下发成功':r.status==='controller_failed'?'下发失败':'等待下发回执'}</div>)}
-          {card.lastErrorMessage&&<div className="is-failed">{card.lastErrorMessage}</div>}
-        </div>
-      </div>)}
-    </>}
+
+type ProgressProps = {
+  id: number;
+  station?: string;
+  initial?: AccessCardIssueBatch;
+  onWritten?: (batch:AccessCardIssueBatch) => void;
+};
+
+function CardResult({batch,card,busy,run}:{
+  batch:AccessCardIssueBatch;card:AccessCardIssueItem;busy:boolean;
+  run:(action:()=>Promise<AccessCardIssueBatch>)=>void;
+}) {
+  const events=(batch.events ?? []).filter(event=>event.itemId===card.id).reverse();
+  const latest=events[0];
+  const written=!!card.cardCompletedAt || card.cardStatus==='card_completed';
+  const registered=card.legacySyncStatus==='synced';
+  const cancelled=batch.status==='cancelled';
+  const replace=card.replacementAttempt;
+  const edit=can('business','edit') && !cancelled && !batch.deliverable;
+  const retrying=latest?.step==='card_retry' && !written && replace==null;
+  const retryingAccess=['access_retry','access_retry_auto'].includes(latest?.step??'') && card.accessStatus==='pending';
+  const name=(batch.addressSnapshot||'') + (registered && card.legacyHouseSequence ? '/'+card.legacyHouseSequence : '');
+  const results=card.controllerResults ?? [];
+  const offline=results.some(r=>r.status==='controller_failed' && r.deviceOffline && r.accessDatabaseWritten);
+  const time=latest?.createdAt || card.accessCompletedAt || card.legacySyncedAt || card.cardCompletedAt;
+  return <div className="issue-progress-row">
+    <b>第 {card.sequence} 张</b>
+    <div>
+      {time && <time className="muted">{formatBeijingDateTime(time,'YYYY-MM-DD HH:mm:ss')}</time>}
+      {written ? <>
+        <div className="is-done">写卡回读成功{registered?' · 捷顺已登记':''}</div>
+        <div>IC 卡号 <b>{card.icCardNo || '待核对'}</b> · 用户 <b>{name || '待核对'}</b></div>
+        {!registered && !cancelled && <div>{card.legacySyncStatus==='conflict'?'捷顺登记失败，请核对捷顺中的 IC 卡号和房号。':
+          card.legacySyncStatus==='waiting_retry'?'捷顺登记失败，后台等待重试':'正在后台登记捷顺门禁系统'}</div>}
+        {registered && batch.projectPhase==='phase2' && !cancelled && <>
+          {!results.length && <div>{card.accessStatus==='access_db_written'?'楼栋门禁库已写入，等待控制板回执':'等待楼栋门禁库写入回执'}</div>}
+          {results.map((row,i)=>{
+            const dbFailed=row.accessDatabaseWritten===false && row.status==='controller_failed';
+            const uploaded=row.status==='controller_uploaded';
+            return <div key={String(row.buildingId??i)}>
+              <span className={dbFailed?'is-failed':row.accessDatabaseWritten?'is-done':''}>
+                楼栋 {String(row.buildingNo??row.buildingId??'待核对')} · {dbFailed?'门禁库写入未确认，请核对门禁库':row.accessDatabaseWritten||row.status==='access_db_written'?'门禁库写入成功':'暂无独立门禁库回执'}
+              </span>
+              {!dbFailed && <div className={uploaded?'is-done':row.status==='controller_failed'?'is-failed':''}>
+                楼栋 {String(row.buildingNo??row.buildingId??'待核对')} · {uploaded?'下发成功':retryingAccess?'已重新排队，等待控制板回执':row.deviceOffline?'控制板离线，请现场检查主板，系统每小时重试':row.status==='controller_failed'?'控制板下发失败，请核对设备后重试':'等待控制板回执'}
+              </div>}
+            </div>;
+          })}
+        </>}
+        {card.lastErrorMessage && !offline && !retryingAccess && card.accessStatus!=='access_db_written' && <div className="is-failed">{card.lastErrorMessage}</div>}
+        {edit && card.legacySyncStatus==='conflict' && <button className="btn sm" disabled={busy}
+          onClick={()=>run(()=>request<AccessCardIssueBatch>({method:'POST',url:`/access-card-issuance/batches/${batch.id}/items/${card.id}/retry-legacy`}))}>仅继续捷顺归档</button>}
+        {edit && registered && ['needs_operator','waiting_retry'].includes(card.accessStatus) && <button className="btn sm" disabled={busy}
+          onClick={()=>run(()=>accessCardIssuance.retryAccessUpload(batch.id,card.id))}>重试下发</button>}
+      </> : cancelled ? '已取消' : replace!=null ? <div className="issue-rejected" role="alert">
+        <strong>验卡失败 · 本张未写入</strong>
+        <div>{card.lastErrorMessage}</div>
+        <div>请换一张已初始化的枫桦景苑卡，放稳后重试。</div>
+        {edit && <button type="button" className="btn p" disabled={busy}
+          onClick={()=>run(()=>accessCardIssuance.retryCardWrite(batch.id,card.id,replace))}>{busy?'正在提交…':'已换卡，重新验卡'}</button>}
+      </div> : <>
+        <div>{card.requiresCardCheck||card.lastErrorRef==='STD_CARD'||card.cardStatus==='duplicate_card'?'任务已暂停，请核对原任务与实卡，禁止重新写卡':
+          card.writeInProgress?'工作站正在验卡或写卡，请勿移开卡片':retrying?'已提交换卡重试，等待写卡回执':card.cardStatus==='writing'?'正在写卡，请勿移开卡片':'等待写卡回执，请将卡放在读卡器上'}</div>
+        {card.lastErrorMessage && <div className="is-failed">{card.lastErrorMessage}</div>}
+      </>}
+    </div>
+  </div>;
+}
+
+export function CardIssuanceProgress({id,station,initial,onWritten}:ProgressProps) {
+  const [detail,setDetail]=useState<AccessCardIssueBatch|null>(initial??null);
+  const [failure,setFailure]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [refresh,setRefresh]=useState(0);
+  const revision=useRef(0);
+  const panel=useRef<HTMLElement>(null);
+  useEffect(()=>{panel.current?.focus({preventScroll:true});panel.current?.scrollIntoView({block:'start'});},[id]);
+  const written=!!detail?.items.length && detail.items.length===detail.quantity && detail.items.every(item=>item.cardStatus==='card_completed'||!!item.cardCompletedAt);
+  const finished=detail?.deliverable || detail?.status==='cancelled';
+  const notified=useRef(false);
+  useEffect(()=>{
+    if(written && detail && !notified.current){notified.current=true;onWritten?.(detail);}
+  },[written,detail,onWritten]);
+  useEffect(()=>{
+    if(finished || busy)return;
+    const token=++revision.current;
+    let timer:ReturnType<typeof setTimeout>;
+    async function poll(){
+      try{
+        const next=await accessCardIssuance.batch(id);
+        if(token!==revision.current)return;
+        setDetail(next);
+        setFailure('');
+        if(next.deliverable || next.status==='cancelled')return;
+      }catch(error){
+        if(token!==revision.current)return;
+        setFailure(error instanceof Error?error.message:'进度查询失败');
+      }
+      timer=setTimeout(poll,written?3000:1200);
+    }
+    void poll();
+    return ()=>{revision.current++;clearTimeout(timer);};
+  },[id,busy,written,finished,refresh]);
+  const run=async(action:()=>Promise<AccessCardIssueBatch>)=>{
+    if(busy)return;
+    revision.current++;
+    setBusy(true);
+    setFailure('');
+    try{setDetail(await action());}
+    catch(error){setFailure(error instanceof Error?error.message:'提交结果待核对');}
+    finally{setBusy(false);}
+  };
+  const rejected=detail?.items.some(item=>item.replacementAttempt!=null);
+  const review=detail?.items.some(item=>item.requiresCardCheck);
+  const activeCard=detail?.items.find(item=>item.replacementAttempt!=null || item.requiresCardCheck || item.writeInProgress)
+    ?? detail?.items.find(item=>item.cardStatus!=='card_completed'&&!item.cardCompletedAt);
+  return <section ref={panel} tabIndex={-1} className="issue-progress" aria-label="发卡进度" aria-live="polite">
+    <div className="issue-progress-head"><Icon name="cpu" size={18}/><b>任务 #{id}{station?' · '+station:''}</b>
+      {!finished && <button className="btn sm" type="button" disabled={busy} onClick={()=>setRefresh(n=>n+1)}>刷新进度</button>}</div>
+    <p role="status">{detail?.status==='cancelled'?'已取消':detail?.deliverable?'发卡已完成':!detail?'正在回查发卡进度…':
+      written?'写卡成功，可继续办理。后台进度可在办理记录查看。':rejected?'写卡已暂停，等待换卡':review?'回读结果不一致，请核对原卡':detail.status==='needs_operator'?'任务已暂停，请核对现场结果':'正在办理写卡，请等待回读结果'}</p>
+    {failure && <p role="alert">{failure} · 正在重新查询原单</p>}
+    {detail && activeCard && <CardResult key={activeCard.id} batch={detail} card={activeCard} busy={busy} run={run}/>}
+    {detail?.items.filter(card=>card!==activeCard).map(card=>card.cardCompletedAt || card.cardStatus==='card_completed'
+      ? <CardResult key={card.id} batch={detail} card={card} busy={busy} run={run}/>
+      : <div key={card.id} className="muted">第 {card.sequence} 张 · 等待前一张写完</div>)}
   </section>;
 }
