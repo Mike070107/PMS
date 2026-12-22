@@ -203,3 +203,30 @@ test('两页原生三选项、加载禁用、报修/完结不露排序，等待�
     if (name === 'pool') assert.match(source, /wx:if="\{\{mainTab === 'pool'\}\}" class="work-hero__right"/);
   }
 });
+
+test('在手统计可筛选和还原，待料与紧急可重叠，不增加请求或改变排序', async () => {
+  const f = pageFixture('my-orders');
+  f.respond(async () => rows.map((r,i) => ({ ...r, assigneeId:7, urgent:i<2, status:i===1?'waiting_material':'in_progress' })));
+  await f.page.load();
+  const ids = () => Array.from(f.page.data.active, r => r.id);
+  const all = ids();
+  assert.equal(all.length, 4);
+  const tap = metric => f.page.onTapMetric({currentTarget:{dataset:{metric}}});
+  tap('urgent'); assert.deepEqual(ids(), all.filter(id => id < 3));
+  tap('waiting'); assert.deepEqual(ids(), [2]);
+  tap('waiting'); assert.deepEqual(ids(), all);
+  assert.equal(f.calls.length, 1);
+});
+
+test('从工单池切去派单台时清除原统计筛选和搜索', async () => {
+  const f = pageFixture('pool');
+  f.respond(async () => rows.map(r => ({ ...r, status:'created' })));
+  await f.page.load();
+  f.page.onTapMetric({currentTarget:{dataset:{metric:'urgent'}}});
+  f.page.data.keyword = '旧条件';
+  f.setMode('dispatch');
+  await f.page.load();
+  assert.equal(f.page.data.metricFilter, '');
+  assert.equal(f.calls.at(-1).q || '', '');
+  assert.equal(f.page.data.list.length, 4);
+});

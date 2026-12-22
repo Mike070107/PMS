@@ -2,14 +2,14 @@
 .profile {
   display: flex;
   align-items: center;
-  gap: 24rpx;
+  gap: 20rpx; padding: 28rpx; border-radius: 28rpx; overflow-wrap: anywhere;
   background: linear-gradient(135deg, #31558a 0%, #243f69 100%);
   border: none;
   box-shadow: 0 14rpx 32rpx rgba(23,59,99,.20);
 }
 .profile__avatar {
-  width: 112rpx;
-  height: 112rpx;
+  width: 90rpx;
+  height: 90rpx;
   flex-shrink: 0;
   border-radius: 50%;
   background: rgba(255,255,255,.16);
@@ -26,25 +26,34 @@
 .profile__meta {
   margin-top: 8rpx;
   font-size: var(--font-md);
-  color: rgba(255,255,255,.72);
+  color: #e2efff;
   line-height: 1.6;
 }
 
 /* 功能入口：整行可点，右侧箭头是 SVG（不用 › 字符，各机型字体里粗细不一） */
-.entries { padding: 8rpx 28rpx; }
+.profile__help { min-width: 96rpx; text-align: center; line-height: 88rpx; font-size: 26rpx; color: white; }
+.account-note, .scope-note { margin: 14rpx 8rpx 0; color: #526880; font-size: 25rpx; line-height: 1.55; overflow-wrap: anywhere; }
+.shortcuts { display: flex; gap: 16rpx; margin-top: 20rpx; }
+.shortcut, .entries, .logout { background: white; border: 1rpx solid #dde7f0; border-radius: 24rpx; }
+.shortcut { display: flex; align-items: center; gap: 16rpx; padding: 26rpx 20rpx; flex: 1; min-width: 0; }
+.group-title { margin: 30rpx 8rpx 14rpx; color: #475f79; font-size: 26rpx; font-weight: 600; }
+.entries { padding: 0 26rpx; }
+.fault-icon { border: 3rpx solid #31558a; border-radius: 50%; width: 36rpx; height: 36rpx; box-sizing: border-box; text-align: center; line-height: 30rpx; font-size: 26rpx; font-weight: 700; color: #31558a; }
+.logout { margin: 28rpx 0 0; width: 100% !important; max-width: none; line-height: 94rpx; color: #526880; font-size: 29rpx; font-weight: 500; }
+.logout::after { border: none; }
 .entry {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16rpx;
-  min-height: 128rpx;
-  padding: 28rpx 0;
+  min-height: 116rpx; box-sizing: border-box;
+  padding: 20rpx 0;
   border-bottom: 2rpx solid #e5ecf2;
 }
 .entry:last-child { border-bottom: none; }
 .entry--hover { background: #f5f8fa; }
 .entry__body { flex: 1; min-width: 0; }
-.entry__title { font-size: var(--font-xl); font-weight: 600; line-height: 1.4; }
+.entry__title { display: flex; align-items: center; flex-wrap: wrap; row-gap: 6rpx; font-size: 30rpx; color: #183450; font-weight: 600; line-height: 1.4; }
 /* 「已开启 / 未开启」是状态不是动作：已开好的人再看到「开启提醒」会以为没生效，又点一遍 */
 .entry__state {
   margin-left: 12rpx;
@@ -55,9 +64,9 @@
   font-size: var(--font-xs);
   font-weight: 400;
 }
-.entry__state--on { background: rgba(82, 196, 26, 0.12); color: #389e0d; }
+.entry__state--on { background: rgba(82, 196, 26, 0.12); color: #176749; }
 /* 还有额度但没勾「总是保持」：能收到，但会用完，用琥珀色提醒他再勾一次 */
-.entry__state--partial { background: rgba(250, 173, 20, 0.14); color: #d48806; }
+.entry__state--partial { background: rgba(250, 173, 20, 0.14); color: #865108; }
 
 /* 未读数跟在「消息」后面：红底白字，和 tabBar 上那枚角标是一个意思 */
 .entry__badge {
@@ -75,9 +84,9 @@
   font-variant-numeric: tabular-nums;
 }
 .entry__desc {
-  margin-top: 8rpx;
-  font-size: var(--font-md);
-  color: var(--color-text-tertiary);
+  margin-top: 4rpx;
+  font-size: 25rpx;
+  color: #576c83;
   line-height: 1.6;
 }
 .entry__arrow {

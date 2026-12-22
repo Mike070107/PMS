@@ -56,7 +56,11 @@ const ACTION_TEXT: Record<string, string> = {
 Page({
   ...guideHandlers(),
   ...notifyPromptHandlers(),
+  allActive: [] as OrderRow[],
   data: {
+    metricFilter: '',
+    totalActive: 0,
+    canClaim: false,
     /** 指导层：说明文字默认收起，点右上角「?」展开，见 utils/guide.ts */
     guide: false,
     /** 微信提醒额度快用完的提示条（见 utils/notify-prompt.ts） */
@@ -101,7 +105,10 @@ Page({
       const session = await getSession(this);
       if (version !== this.loadVersion) return;
       const identity = session.me ? `${session.me.tenantId}.${session.me.id}` : '';
-      if (this.listIdentity !== null && this.listIdentity !== identity) this.setData({ active: [], loaded: false });
+      if (this.listIdentity !== null && this.listIdentity !== identity) {
+        this.allActive = [];
+        this.setData({ active: [], totalActive: 0, loaded: false, metricFilter: '', urgentCount: 0, normalCount: 0, waitingMaterialCount: 0 });
+      }
       this.listIdentity = identity;
       const sortMode = sortOverride?.identity === identity ? sortOverride.value : readWorkOrderSort(session.me, 'my-orders');
       const list = await repairs.list({ scope: 'mine', activeOnly: '1', sort: sortMode });
@@ -121,8 +128,11 @@ Page({
         }));
       // 全清单按显式选择排序；紧急与待料保留徽标/统计，不插队、不拆小区。
       active = sortWorkOrders(active, sortMode);
+      this.allActive = active;
       this.setData({
-        active,
+        active: this.filterActive(this.data.metricFilter),
+        totalActive: active.length,
+        canClaim: session.canSeePool && session.canAccept,
         sortMode,
         sortIndex: workOrderSortIndex(sortMode),
         overdueCount: active.filter((item) => item.stayTone === 'danger').length,
@@ -139,6 +149,19 @@ Page({
     } finally {
       if (version === this.loadVersion) this.setData({ loading: false });
     }
+  },
+
+  filterActive(metric: string) {
+    if (metric === 'urgent') return this.allActive.filter(row => row.urgent);
+    if (metric === 'waiting') return this.allActive.filter(row => row.status === WorkOrderStatus.WAITING_MATERIAL);
+    if (metric === 'normal') return this.allActive.filter(row => !row.urgent);
+    return this.allActive;
+  },
+
+  onTapMetric(e: WechatMiniprogram.BaseEvent) {
+    const metric = String(e.currentTarget.dataset.metric || '');
+    const metricFilter = metric === this.data.metricFilter ? '' : metric;
+    this.setData({ metricFilter, active: this.filterActive(metricFilter) });
   },
 
   async onPickSort(e: WechatMiniprogram.PickerChange) {

@@ -93,3 +93,20 @@ test('抄表普通页不再同步抄表底栏，进入时仍先校验权限', as
   assert.equal(f.calls.some(x => x.method === 'meterList' || x.method === 'syncTabBar'), false);
   assert.doesNotMatch(read('pages/meters/meters.wxml'), /container--tabbar/);
 });
+
+test('我的按权限展示报修和通知，账号说明独立展开，不改变其他页面指导设置', () => {
+  const xml = read('pages/me/me.wxml');
+  for (const [permission, action] of Object.entries({
+    canReport:'onGoRepair', canSeeMyRepairs:'onOpenReported',
+    canUseMessages:'onOpenMessages', canSubscribe:'onEnableNotify',
+  })) assert.ok(xml.split('\n').some(line => line.includes('wx:if="{{' + permission + '}}"') && line.includes('bindtap="' + action + '"')));
+  assert.ok(xml.includes('wx:if="{{canUseMessages || canSubscribe}}"'));
+  for (const action of ['onFeedback','onOpenFeedback','onLogout']) assert.equal(xml.split('bindtap="' + action + '"').length, 2);
+  const {page} = fixture('pages/me/me', {}, 'me');
+  page.data.guide = true;
+  page.onToggleAccountHelp();
+  assert.equal(page.data.accountHelp, true);
+  page.onToggleAccountHelp();
+  assert.equal(page.data.accountHelp, false);
+  assert.equal(page.data.guide, true);
+});

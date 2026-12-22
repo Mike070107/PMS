@@ -3,31 +3,28 @@
 
 <view class="work-hero">
   <view class="work-hero__top">
-    <view>
-      <view class="work-hero__eyebrow">我的现场任务</view>
+    <view class="mine-title">
       <view class="work-hero__title">在手工单</view>
+      <view class="mine-total">共 {{totalActive}} 单</view>
     </view>
-    <view class="work-hero__right">
-      <view class="work-hero__count">{{active.length}} 单在手</view>
-      <view class="head-help {{guide ? 'head-help--on' : ''}}" bindtap="onToggleGuide">?</view>
+    <view class="mine-tools">
+      <picker mode="selector" range="{{sortLabels}}" value="{{sortIndex}}" bindchange="onPickSort" disabled="{{loading}}">
+        <view class="order-sort-control {{loading ? 'order-sort-control--disabled' : ''}}">排序：{{sortLabels[sortIndex]}} ▾</view>
+      </picker>
+      <view class="mine-help" aria-role="button" aria-label="排序与筛选说明" bindtap="onToggleGuide">?</view>
     </view>
   </view>
-  <view class="order-sort-row">
-    <picker mode="selector" range="{{sortLabels}}" value="{{sortIndex}}" bindchange="onPickSort" disabled="{{loading}}">
-      <view class="order-sort-control {{loading ? 'order-sort-control--disabled' : ''}}">排序：{{sortLabels[sortIndex]}} ▾</view>
-    </picker>
-  </view>
-  <view wx:if="{{guide}}" class="work-hero__hint">按所选顺序排列全部在手工单；小区楼栋按名称、楼栋数字聚拢，紧急和待料保留标记、不插队</view>
+  <view wx:if="{{guide}}" class="work-hero__hint">点数字筛选，再点一次取消。待料工单也可能是紧急单。</view>
   <view class="work-metrics">
-    <view class="work-metric work-metric--danger">
+    <view class="work-metric work-metric--danger {{metricFilter === 'urgent' ? 'work-metric--on' : ''}}" data-metric="urgent" aria-role="button" bindtap="onTapMetric">
       <view class="work-metric__value">{{urgentCount}}</view>
       <view class="work-metric__label">紧急</view>
     </view>
-    <view class="work-metric work-metric--warning">
+    <view class="work-metric work-metric--warning {{metricFilter === 'waiting' ? 'work-metric--on' : ''}}" data-metric="waiting" aria-role="button" bindtap="onTapMetric">
       <view class="work-metric__value">{{waitingMaterialCount}}</view>
       <view class="work-metric__label">等待材料</view>
     </view>
-    <view class="work-metric">
+    <view class="work-metric {{metricFilter === 'normal' ? 'work-metric--on' : ''}}" data-metric="normal" aria-role="button" bindtap="onTapMetric">
       <view class="work-metric__value">{{normalCount}}</view>
       <view class="work-metric__label">普通</view>
     </view>
@@ -42,8 +39,13 @@
        （见 utils/notify-prompt.ts）-->
   <template is="notify-banner" data="{{notifyPrompt: notifyPrompt, notifyRemaining: notifyRemaining, notifyRenewing: notifyRenewing}}"/>
 
-  <view wx:if="{{!active.length && loaded}}">
-    <pms-empty text="手上没有工单，去「工单池」接一单"/>
+  <view wx:if="{{metricFilter}}" class="metric-summary" aria-role="button" bindtap="onTapMetric">
+    <text>只看{{metricFilter === 'urgent' ? '紧急' : metricFilter === 'waiting' ? '等待材料' : '普通'}} · {{active.length}} 单</text>
+    <text class="metric-clear">清除筛选 ×</text>
+  </view>
+  <view wx:if="{{loading && !loaded}}" class="center muted">加载中…</view>
+  <view wx:elif="{{!active.length && loaded}}">
+    <pms-empty text="{{metricFilter ? '没有符合当前筛选的工单' : canClaim ? '手上没有工单，去「工单池」接一单' : '暂无在手工单'}}"/>
   </view>
 
   <block

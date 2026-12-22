@@ -301,6 +301,7 @@ Page({
 
   /** 当前这一屏的全量行；页头数字筛选在本地做，别每点一下就重新请求 */
   allRows: [] as OrderRow[],
+  openingOrder: false,
   loadVersion: 0,
   listIdentity: null as string | null,
 
@@ -322,12 +323,14 @@ Page({
     // 带不了参数，所以用一次性标记传话，见 me.ts 的 onOpenReported）
     const openOrder = takeOpenOrder();
     if (openOrder) {
+      this.openingOrder = true;
       this.setData({
         mainTab: openOrder.mainTab === 'done' ? 'done' : 'pool',
         keyword: openOrder.orderNo || '',
+        metricFilter: '',
         filterIndex: 0,
       });
-    } else if (takeOpenReported()) this.setData({ mainTab: 'reported' });
+    } else if (takeOpenReported()) this.setData({ mainTab: 'reported', metricFilter: '', keyword: '', filterIndex: 0 });
     this.load();
     // 底部几格的角标一起对准（不只是「我的」的未读数）：在别的页接了单回来，数才是新的
     refreshTabBadges(this);
@@ -406,7 +409,11 @@ Page({
       // 显示了点进去也是 403，不如不给
       ).filter((item) => item.needs !== 'myOrders' || session.canSeeMyOrders);
       const modeChanged = this.data.dispatcher !== dispatcher || this.data.loaded === false;
-      const filterIndex = modeChanged ? 0 : Math.min(this.data.filterIndex, filters.length - 1);
+      if (!this.openingOrder && ((this.data.loaded && this.data.dispatcher !== dispatcher) || mainTab !== this.data.mainTab)) {
+        this.setData({ metricFilter: '', keyword: '', expandedWaiting: {} });
+      }
+      this.openingOrder = false;
+      const filterIndex = modeChanged || mainTab !== this.data.mainTab ? 0 : Math.min(this.data.filterIndex, filters.length - 1);
       const filter = filters[filterIndex] || filters[0];
       const keyword = this.data.keyword.trim();
       const raw = await repairs.list(
@@ -592,7 +599,7 @@ Page({
       (tab === 'done' && !this.data.canSeeDone)
     ) return;
     if (tab === this.data.mainTab) return;
-    this.setData({ mainTab: tab, filterIndex: 0, keyword: '' }, () => this.load());
+    this.setData({ mainTab: tab, filterIndex: 0, metricFilter: '', keyword: '' }, () => this.load());
   },
 
   // ---------------- 筛选与搜索（工单池 / 派单台共用，档位不同）----------------
@@ -667,7 +674,8 @@ Page({
     await new Promise<void>((resolve) => setTimeout(resolve, 580));
     this.setData({ closingId: id, settling: true });
     await new Promise<void>((resolve) => setTimeout(resolve, 300));
-    const next = this.data.list.filter((item) => item.id !== id);
+    const remaining = this.allRows.filter(item => item.id !== id);
+    const next = this.applyMetric(remaining);
     this.setData({
       list: next,
       collectingId: 0,
@@ -675,11 +683,13 @@ Page({
       collectingHeight: 0,
       closingId: 0,
       settling: false,
-      overdueCount: next.filter((row) => row.stayTone === 'danger').length,
-      emptyText: next.length ? this.data.emptyText : '工单池是空的，暂时没有待接的活',
+      urgentCount: remaining.filter(row => row.urgent).length,
+      normalCount: remaining.filter(row => !row.urgent).length,
+      overdueCount: remaining.filter((row) => row.stayTone === 'danger').length,
+      emptyText: remaining.length ? this.data.emptyText : '工单池是空的，暂时没有待接的活',
     });
     if (this.data.mainTab === 'pool' && !this.data.keyword) {
-      setTabBadge(this, this.data.dispatcher ? 'dispatch' : 'pool', next.length);
+      setTabBadge(this, this.data.dispatcher ? 'dispatch' : 'pool', remaining.length);
     }
     // 收纳落点的角标立即同步，不用等用户真的点进「在手工单」才刷新（统一入口，各格一起对准）
     refreshTabBadges(this);
@@ -907,6 +917,10 @@ Page({
    *
    * 不重新请求：这三个数就是从当前这一屏算出来的，本地筛既快又不会和数字对不上。
    */
+  onClearMetric() {
+    this.setData({ metricFilter: '', list: this.allRows });
+  },
+
   onTapMetric(e: WechatMiniprogram.BaseEvent) {
     const metric = String(e.currentTarget.dataset.metric || '');
     const next = this.data.metricFilter === metric ? '' : metric;

@@ -321,3 +321,9 @@
 @media screen and (max-width: 374px) {
   .order-sort-control, .work-metric { min-height: 44px; }
 }
+
+.work-metrics--pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.search-row { padding: 4rpx 10rpx; gap: 8rpx; border-radius: 20rpx; }
+.search-row .input { padding: 0 12rpx; font-size: 27rpx; }
+.search-row .btn { min-height: 44px; padding: 0 18rpx; }
+.search-row .btn__icon { display: none; }

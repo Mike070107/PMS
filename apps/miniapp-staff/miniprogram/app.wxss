@@ -587,6 +587,21 @@ textarea {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.metric-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  margin-bottom: 18rpx;
+  padding: 0 24rpx;
+  border-radius: 18rpx;
+  background: #e3eefb;
+  color: #244878;
+  font-size: 27rpx;
+}
+.metric-clear { font-weight: 600; }
+
 .work-metric--danger { border-color: #efc6c8; background: #fff8f8; }
 .work-metric--danger .work-metric__value { color: #b93d43; }
 .work-metric--warning { border-color: #eed6ae; background: #fffaf1; }

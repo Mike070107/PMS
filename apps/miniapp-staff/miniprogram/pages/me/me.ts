@@ -21,6 +21,7 @@ Page({
   data: {
     /** 指导层：说明文字默认收起，点右上角「?」展开，见 utils/guide.ts */
     guide: false,
+    accountHelp: false,
     mode: 'me' as 'me' | 'more',
     buildText: '',
     user: null as MeResp | null,
@@ -45,9 +46,9 @@ Page({
     notifyRemaining: 0,
     notifyTone: '' as '' | 'on' | 'partial',
     notifyStateText: '未开启',
-    notifyDesc: '点这里开启；弹窗里记得勾上「总是保持以上选择」',
+    notifyDesc: '点击开启，勾选「总是保持以上选择」可自动补充',
     /** 代报角色：报修范围是授权小区，不是全公司，文案得说准 */
-    repairDesc: '巡查发现的问题直接提单，地址可选全公司任意楼栋房号',
+    repairDesc: '可选公司管理范围内的楼栋和房号',
     experienceAccess: { canView: false, canEdit: false, notebookCount: 0 },
     /** 公寓收费工作台：没有这一格权限的人，「更多」里连这块都不出现 */
     canSeeCashier: false,
@@ -117,7 +118,7 @@ Page({
         canSubscribe: session.canAccept,
         repairDesc: reporterOnly
           ? (scope ? `可报 ${scope} 内任意楼栋房号` : '还没有可代报的小区，请联系物业管理员开通')
-          : '巡查发现的问题直接提单，地址可选全公司任意楼栋房号',
+          : '可选公司管理范围内的楼栋和房号',
         experienceAccess,
         canSeeCashier: session.canSeeCashier,
         canCharge: session.canCharge,
@@ -138,6 +139,10 @@ Page({
     this.setData({ mode });
     syncTabBar(this, mode);
     wx.setNavigationBarTitle({ title: mode === 'more' ? '更多' : '我的' });
+  },
+
+  onToggleAccountHelp() {
+    this.setData({ accountHelp: !this.data.accountHelp });
   },
 
   onOpenExperience() {
@@ -236,11 +241,11 @@ Page({
       notifyDesc:
         notifyState === 'always'
           ? state.remaining > 0
-            ? '每次派单微信都会提醒你。你在小程序里切底部页签、点开工单时会自动补额度，不用再点允许'
-            : '额度刚好用完了，点这里补一次；平时切页签、点开工单也会自动补'
+            ? '切换底栏或打开工单时自动补充提醒次数'
+            : '次数已用完，点击补充或打开工单自动补充'
           : notifyState === 'banked'
-            ? '每收一条提醒少一条，用完就收不到了。点这里再开一次，并勾上「总是保持以上选择」，以后就会自动补'
-            : '点这里开启；弹窗里记得勾上「总是保持以上选择」',
+            ? '点击续订，勾选「总是保持以上选择」可自动补充'
+            : '点击开启，勾选「总是保持以上选择」可自动补充',
     });
   },
 
