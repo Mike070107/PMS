@@ -18,7 +18,7 @@ test('销账只生成固定参数化语句，锁内读回，限制授权管理�
  assert.match(q.select,/CONVERT\(varchar\(30\),w\.ZJ_ID\)/);
  assert.match(q.select,/l\.管理处 IN \(@office0\)/);
  assert.match(q.update,/ZJ_SKRQ IS NULL/);
- assert.match(q.update,/收款方式ID=@methodId/);
+ assert.match(q.update,/w.收款方式ID=@methodId/);
  assert.match(q.update,/收款人ID=@collectorId/);
  assert.match(q.update,/收款人=@collectorName/);
  assert.match(q.update,/凭证号码=@receiptNo/);
@@ -28,13 +28,36 @@ test('销账只生成固定参数化语句，锁内读回，限制授权管理�
  assert.ok(!q.update.includes('测试收费员'));
 });
 
-test('未付款也不能覆盖一通已填字段，空串和零值均不自动视为空白',()=>{
- for(const existing of [{paymentMethodId:0},{paymentMethod:'现金'},{collectorId:'OP01'},{collectorName:''},{paidAt:''},{receiptNo:''}]) {
-   assert.throws(()=>posting.planMisPosting(command(),[{...row(),...existing}]),/覆盖/);
+test('仅校正未销账行的收款人，既有方式只允许匹配，订单锁、空凭证与异常日期不覆盖',()=>{
+ for(const existing of [{paymentMethodId:0},{paymentMethod:'银行'},{paidAt:''},{receiptNo:''},{merchantOrder:''},{tradeOrder:''},{locked:true}]) {
+   assert.throws(()=>posting.planMisPosting(command(),[{...row(),...existing}]));
  }
  const {update}=posting.buildMisPostingSql(command());
- for(const field of ['ZJ_SKRQ','收款方式ID','收款方式','收款人ID','收款人','凭证号码']) {
-   assert.ok(update.includes('w.'+field+' IS NULL'),field);
+ for(const field of ['ZJ_SKRQ','凭证号码','商户订单号','交易订单号'])assert.ok(update.includes('w.'+field+' IS NULL'),field);
+ assert.match(update,/收款人ID=CASE WHEN w.收款人ID=@collectorId THEN w.收款人ID/);
+ assert.match(update,/收款方式ID=COALESCE\(w.收款方式ID,@methodId\)/);
+ assert.match(update,/收款方式=COALESCE\(w.收款方式,@methodName\)/);
+});
+
+test('预填同一收款人、不同收款人、同方式部分预填均可预检，未销账更正留存前后值',async()=>{
+ for(const patch of [{collectorId:'OP01'},{collectorId:'OP02',collectorName:'原收款员'},{collectorName:'原收款员',paymentMethod:'现金',paymentMethodId:1}]){
+  const before={...row(),...patch};
+  const h=transactionHarness({before});
+  assert.equal((await posting.inspectMisPosting(command(),h.driver)).state,'unpaid');
+  assert.deepEqual(h.events,['read','guard','commit']);
+  const result=await posting.executeMisPosting(command(),h.driver,true);
+  assert.equal(result.fills[0].before.收款人ID,before.collectorId);
+  assert.equal(result.fills[0].after.收款人ID,'OP01');
+  assert.equal(result.fills[0].after.收款人,'测试收费员');
+ }
+});
+
+test('已在MIS销账或退款、封账、在途支付必须在预检明确提示，不可写入',async()=>{
+ for(const [opt,reason] of [[{before:{...settled(),receiptNo:null}},/销账|已收/],[{before:{...row(),refundedAt:'20261222'}},/退款/],[{guard:{closedDate:'20261130'}},/封帐/],[{before:{...row(),locked:true}},/支付|锁定/],[{before:{...row(),paymentMethod:'微信'}},/收款方式/]] as const){
+  const h=transactionHarness(opt);
+  await assert.rejects(posting.inspectMisPosting(command(),h.driver),reason);
+  await assert.rejects(posting.executeMisPosting(command(),h.driver,true),reason);
+  assert.ok(!h.events.includes('write'));
  }
 });
 
@@ -97,7 +120,7 @@ function transactionHarness(options:Record<string,any>={}) {
  const driver={begin:async()=>({
   query:async(text:string)=>{
    if(text.startsWith('SELECT g.')){events.push('guard');return {recordset:[{officeCode:'01',department:'0-07-003',closedDate:'20260930',methodMatches:true,collectorMatches:true,...options.guard}]};}
-   if(text.startsWith('SELECT CONVERT')){events.push('read');return {recordset:[options.already?settled():written?(options.after||settled()):row()]};}
+   if(text.startsWith('SELECT CONVERT')){events.push('read');return {recordset:[options.already?settled():written?(options.after||settled()):(options.before||row())]};}
    events.push('write');written=true;if(options.writeError)throw Error('synthetic-secret-connection');return {rowsAffected:[options.affected??1]};
   },
   commit:async()=>{events.push('commit');if(options.commitError)throw Error('synthetic-secret-connection');},

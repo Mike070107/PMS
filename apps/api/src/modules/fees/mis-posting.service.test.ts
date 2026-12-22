@@ -32,3 +32,51 @@ test('MIS collection saves the payment fact separately from queued external post
  await assert.rejects(()=>f.service.create({...dto,amountCents:999},user,access),/同一|幂等|金额/);
  }finally{for(const [i,k]of ['MIS_POSTING_MODE','MIS_POSTING_MAPPING'].entries())old[i]===undefined?delete process.env[k]:process.env[k]=old[i];}
 });
+
+test('收款前校验不分配单号、不保存、不写MIS，提交时再次检查并拒绝重复收款',async()=>{
+ const old=[process.env.MIS_POSTING_MODE,process.env.MIS_POSTING_MAPPING];process.env.MIS_POSTING_MODE='on';process.env.MIS_POSTING_MAPPING=mapping;
+ try {
+  const f=fixture(),{idempotencyKey,confirmed,...check}=dto;
+  const reserve=f.repo.query;f.repo.query=async()=>{throw Error('预检不能分配单号')};
+  f.connector.inspect=async()=>({state:'unpaid',collectorPrefilled:true,collectorChanged:true});
+  const checked=await f.service.preflight(check,user,access);
+  assert.equal(checked.ok,true);assert.ok(checked.collectorName);assert.equal(checked.collectorChanged,true);
+  assert.equal('collectorId' in checked,false);
+  assert.equal(f.stored.length,0);
+  await assert.rejects(()=>f.service.preflight({...check,amountCents:1},user,access),/金额/);
+  f.repo.query=reserve;await f.service.create(dto,user,access);
+  await assert.rejects(()=>f.service.preflight(check,user,access),/已登记|已经登记/);
+  assert.equal(f.stored.length,1);
+ }finally{for(const [i,k]of ['MIS_POSTING_MODE','MIS_POSTING_MAPPING'].entries())old[i]===undefined?delete process.env[k]:process.env[k]=old[i];}
+});
+
+test('停车应收预检只查询，逐项拦截月份不全、车牌变化，正式登记仍在事务中加锁',async()=>{
+ const vars=['MIS_POSTING_MODE','MIS_POSTING_MAPPING','MIS_PARKING_GENERATION_MODE'];
+ const old=vars.map(k=>process.env[k]);
+ process.env.MIS_POSTING_MODE='on';process.env.MIS_POSTING_MAPPING=mapping;process.env.MIS_PARKING_GENERATION_MODE='on';
+ try{
+  for(const code of ['04','14']){
+   const f=fixture(),{idempotencyKey,confirmed,...check}=dto;
+   const context=await (f.service as any).reader.postingContext();context.bills[0].feeCode=code;
+   (f.service as any).reader.postingContext=async()=>context;
+   let plate='changed';
+   const request={id:1,plate:'fixture',fee_code:code,bills:[{action:'reuse',billId:check.billIds[0],collectCents:12345},{action:'reuse',billId:'222',collectCents:12345}]};
+   f.repo.manager.query=async(sql:string)=>{
+    assert.match(sql,/^SELECT /);assert.doesNotMatch(sql,/FOR UPDATE|INSERT|DELETE/);
+    return sql.includes('mis_parking_requests')?[request]:[{plate}];
+   };
+   await assert.rejects(()=>f.service.preflight(check,user,access),/收齐/);
+   request.bills.pop();
+   await assert.rejects(()=>f.service.preflight(check,user,access),/车牌绑定/);
+   plate=request.plate;assert.equal((await f.service.preflight(check,user,access)).ok,true);
+   assert.equal(f.stored.length,0);
+   const calls:string[]=[];
+   f.repo.manager.transaction=async(fn:any)=>fn({getRepository:()=>f.repo,query:async(sql:string)=>{
+    calls.push(sql);return sql.includes('SELECT * FROM mis_parking_requests')?[request]:[{plate}];
+   }});
+   await f.service.create(dto,user,access);
+   assert.equal(calls.filter(s=>s.includes('FOR UPDATE')).length,2);
+   assert.equal(calls.filter(s=>s.startsWith('UPDATE mis_parking_requests')).length,1);
+  }
+ }finally{vars.forEach((key,i)=>{if(old[i]===undefined)delete process.env[key];else process.env[key]=old[i]})}
+});

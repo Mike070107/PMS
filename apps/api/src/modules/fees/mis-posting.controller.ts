@@ -1,11 +1,15 @@
 import {Body,Controller,Get,Param,ParseIntPipe,Post,Query,UseGuards} from '@nestjs/common';
 import {AuthUser,CurrentUser} from '../../common/current-user.decorator';import {CurrentAccess} from '../access/current-access.decorator';import {ResolvedAccess} from '../access/access.service';import {RequirePermission} from '../../common/require-permission.decorator';import {JwtAuthGuard} from '../auth/jwt-auth.guard';import {PermissionsGuard} from '../access/permissions.guard';
 import {BaiwangInvoiceService} from './baiwang-invoice.service';
-import {MisPostingService} from './mis-posting.service';import {CreateMisPostingDto} from './mis-posting.dto';
+import {MisPostingService} from './mis-posting.service';import {CreateMisPostingDto,CheckMisPostingDto} from './mis-posting.dto';
 @UseGuards(JwtAuthGuard,PermissionsGuard)
 @Controller('fees/mis/postings')
 export class MisPostingController{
  constructor(private readonly posting:MisPostingService,private readonly invoices:BaiwangInvoiceService){}
+ @Post('preflight') @RequirePermission('fees','edit')
+ preflight(@Body() dto:CheckMisPostingDto,@CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess){
+  return this.posting.preflight(dto,user,access);
+ }
  @Post() @RequirePermission('fees','edit')
  async create(@Body() dto:CreateMisPostingDto,@CurrentUser() user:AuthUser,@CurrentAccess() access:ResolvedAccess){
   const row=await this.posting.create(dto,user,access);

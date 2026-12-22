@@ -734,10 +734,13 @@ export class MisFeesService implements OnModuleDestroy {
   const communities=await this.scope(user,access);if(!communities.length)throw new ForbiddenException('当前范围没有MIS收款授权');
   if(!Number.isSafeInteger(houseId)||houseId<1||!Array.isArray(billIds)||!billIds.length||billIds.length>120||new Set(billIds).size!==billIds.length||billIds.some(id=>typeof id!=='string'||!/^[1-9]\d{0,17}$/.test(id)))throw new BadRequestException('MIS房号或账单标识非法');
   const {community,house}=await this.resolveParkingHouse(houseId,user,communities);
-  const built=buildMisFeeFilter({status:'unpaid'},community.offices,house);
+  const built=buildMisFeeFilter({},community.offices,house);
   const ids=billIds.map((id,i)=>{built.params['postingBill'+i]=id;return '@postingBill'+i}).join(',');
-  const result=await this.read(`SELECT CONVERT(varchar(30),w.ZJ_ID) AS id,CONVERT(varchar(30),w.ZH_ID) AS ownerId,z.姓名 AS ownerName,l.管理处 AS officeCode,w.ZJ_LX AS feeCode,w.ZJ_CNY AS period,CONVERT(varchar(50),w.ZJ_JE,2) AS amount ${built.from} AND w.ZJ_ID IN (${ids}) AND s.房屋性质 IN (N'01',N'04') AND w.ZL_ID IS NULL ORDER BY w.ZJ_ID`,built.params);
-  const rows=result.recordset||[];if(rows.length!==billIds.length||new Set(rows.map((r:any)=>r.id)).size!==billIds.length||new Set(rows.map((r:any)=>r.ownerId)).size!==1)throw new ConflictException('账单已收、已变更或不属于同一MIS住户，请重新核对，未登记收款');
+  const result=await this.read(`SELECT CONVERT(varchar(30),w.ZJ_ID) AS id,CONVERT(varchar(30),w.ZH_ID) AS ownerId,z.姓名 AS ownerName,l.管理处 AS officeCode,CASE WHEN w.ZJ_SKRQ IS NULL THEN 0 ELSE 1 END AS paid,CASE WHEN w.ZJ_TKRQ IS NULL THEN 0 ELSE 1 END AS refunded,w.ZJ_LX AS feeCode,w.ZJ_CNY AS period,CONVERT(varchar(50),w.ZJ_JE,2) AS amount ${built.from} AND w.ZJ_ID IN (${ids}) AND s.房屋性质 IN (N'01',N'04') AND w.ZL_ID IS NULL ORDER BY w.ZJ_ID`,built.params);
+  const rows=result.recordset||[];if(rows.length!==billIds.length||new Set(rows.map((r:any)=>r.id)).size!==billIds.length||new Set(rows.map((r:any)=>r.ownerId)).size!==1)throw new ConflictException('账单已变更或不属于同一 MIS 住户，请刷新应收列表，未登记收款');
+  const refunded=rows.find((r:any)=>r.refunded),paid=rows.find((r:any)=>r.paid);
+  if(refunded)throw new ConflictException(refunded.period+' 账单已退款，请核实原退款记录，不能收款');
+  if(paid)throw new ConflictException(paid.period+' 账单已在一通 MIS 销账，请刷新应收列表，不要重复收款');
   const bills=rows.map((r:any)=>{if(!/^\d+\.\d{2}00$/.test(r.amount))throw new BadRequestException('源库金额不是可收整分金额，请先在MIS核实');return{id:String(r.id),feeCode:r.feeCode,period:r.period,amountCents:misMoneyToCents(r.amount)}});
   return {houseId,communityId:community.id,address:`${community.name}/${house.lane?house.lane+'弄':''}${house.buildingNo}号${house.roomNo}`,ownerId:String(rows[0].ownerId),ownerName:String(rows[0].ownerName??'').trim(),officeCodes:community.offices,bills};
  }

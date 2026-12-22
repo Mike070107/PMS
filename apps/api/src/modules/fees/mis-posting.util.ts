@@ -71,14 +71,18 @@ export function planMisPosting(command: MisPostingCommand, rows: MisPostingRow[]
     if (!r || r.ownerId !== command.ownerId || !command.officeCodes.includes(r.officeCode) || !['01','04'].includes(r.propertyType)) throw new Error('账单不属于本次住户或授权管理处/房屋性质');
     if (r.feeCode !== expected.feeCode || r.period !== expected.period) throw new Error('账单项目或年月已变化');
     if (cents(r.amount) !== BigInt(expected.amountCents)) throw new Error('MIS账单金额已变化，请重新核对');
-    if (r.refundedAt) throw new Error('账单已有退款记录，不能重复销账');
+    if (r.refundedAt !== null) throw new Error('账单已有退款记录，不能重复销账');
     if (r.paidAt) {
-      if (r.receiptNo !== command.receiptNo || r.paidAt !== command.paidDate || r.paymentMethodId !== command.paymentMethodId || r.collectorId !== command.collectorId || r.paymentMethod !== command.paymentMethod || r.collectorName !== command.collectorName) throw new Error('账单已由其他收款或不同信息销账，需人工核实');
+      if (r.receiptNo !== command.receiptNo || r.paidAt !== command.paidDate || r.paymentMethodId !== command.paymentMethodId || r.collectorId !== command.collectorId || r.paymentMethod !== command.paymentMethod || r.collectorName !== command.collectorName) throw new Error(r.period+' 已由其他收款或不同信息销账，请核对原凭证，不要重复收款');
       paid++;
-    } else if (r.merchantOrder || r.tradeOrder || r.locked || r.receiptNo) {
-      throw new Error('账单已被其他支付渠道占用，不能覆盖');
-    } else if (Object.values(postingFields(r)).some(value => value !== null)) {
-      throw new Error('一通 MIS 已有收款字段，禁止覆盖，请核对原账单');
+    } else {
+      if (r.paidAt !== null || r.receiptNo !== null) throw new Error(r.period+' 已有收款日期或凭证，请核对原收款，禁止覆盖');
+      if (r.merchantOrder !== null || r.tradeOrder !== null || r.locked) throw new Error(r.period+' 已被其他支付渠道占用或锁定，请先核对支付结果');
+      if ((r.paymentMethodId !== null && r.paymentMethodId !== command.paymentMethodId) ||
+          (r.paymentMethod !== null && r.paymentMethod !== command.paymentMethod)) {
+        throw new Error(r.period+' 已有不同的收款方式，请核对原支付记录，禁止覆盖');
+      }
+      // 收款人可由 MIS 预填。仅未销账行允许按服务端本人映射更正，前后值随办理单留存。
     }
   }
   if (paid && paid !== rows.length) throw new Error('仅部分账单已销账，需人工核对，不自动补写');
@@ -106,7 +110,7 @@ export function buildMisPostingSql(command: MisPostingCommand) {
   const select = `SELECT CONVERT(varchar(30),w.ZJ_ID) AS id,CONVERT(varchar(30),w.ZH_ID) AS ownerId,l.管理处 AS officeCode,s.房屋性质 AS propertyType,w.ZJ_LX AS feeCode,w.ZJ_CNY AS period,CONVERT(varchar(50),w.ZJ_JE,2) AS amount,CONVERT(varchar(8),w.ZJ_SKRQ,112) AS paidAt,CONVERT(varchar(8),w.ZJ_TKRQ,112) AS refundedAt,w.凭证号码 AS receiptNo,w.收款方式ID AS paymentMethodId,w.收款人ID AS collectorId,w.收款方式 AS paymentMethod,w.收款人 AS collectorName,w.商户订单号 AS merchantOrder,w.交易订单号 AS tradeOrder,CAST(CASE WHEN w.锁定截止时间>GETDATE() THEN 1 ELSE 0 END AS bit) AS locked ${scope.replace('dbo.WYZJ w','dbo.WYZJ w WITH (UPDLOCK,HOLDLOCK)')} WHERE ${where} ORDER BY w.ZJ_ID;`;
   const guard = `SELECT g.GYD_DH AS officeCode,g.对应部门代号 AS department,CONVERT(varchar(8),MAX(c.封帐日期),112) AS closedDate,CAST(CASE WHEN EXISTS(SELECT 1 FROM dbo.[收款方式列表] m WHERE m.id=@methodId AND m.收款方式=@methodName) THEN 1 ELSE 0 END AS bit) AS methodMatches,CAST(CASE WHEN EXISTS(SELECT 1 FROM dbo.[员工档案] e WHERE e.工号=@collectorId AND e.姓名=@collectorName AND (e.离职日期 IS NULL OR e.离职日期>CONVERT(datetime,@paidDate,112))) THEN 1 ELSE 0 END AS bit) AS collectorMatches FROM dbo.[设置管理处] g WITH(HOLDLOCK) LEFT JOIN dbo.[封帐] c WITH(HOLDLOCK) ON g.对应部门代号=c.职能部门代号 OR LEFT(g.对应部门代号,LEN(c.职能部门代号)+1)=c.职能部门代号+N'-' WHERE g.GYD_DH IN (${offices}) AND ISNULL(g.取消,0)=0 AND (g.终止日期 IS NULL OR g.终止日期>CONVERT(datetime,@paidDate,112)) GROUP BY g.GYD_DH,g.对应部门代号;`;
   const unchanged = command.bills.map((_,i)=>`(w.ZJ_ID=@bill${i} AND w.ZJ_JE=CONVERT(money,@amount${i})/100)`).join(' OR ');
-  const update = `UPDATE w SET ZJ_SKRQ=CONVERT(datetime,@paidDate,112),收款方式ID=@methodId,收款方式=@methodName,收款人ID=@collectorId,收款人=@collectorName,凭证号码=@receiptNo,updatedate=GETDATE() ${scope} WHERE ${where} AND w.ZJ_SKRQ IS NULL AND w.收款方式ID IS NULL AND w.收款方式 IS NULL AND w.收款人ID IS NULL AND w.收款人 IS NULL AND w.ZJ_TKRQ IS NULL AND w.凭证号码 IS NULL AND w.商户订单号 IS NULL AND w.交易订单号 IS NULL AND (w.锁定截止时间 IS NULL OR w.锁定截止时间<=GETDATE()) AND (${unchanged});`;
+  const update = `UPDATE w SET ZJ_SKRQ=CONVERT(datetime,@paidDate,112),收款方式ID=COALESCE(w.收款方式ID,@methodId),收款方式=COALESCE(w.收款方式,@methodName),收款人ID=CASE WHEN w.收款人ID=@collectorId THEN w.收款人ID ELSE @collectorId END,收款人=@collectorName,凭证号码=@receiptNo,updatedate=GETDATE() ${scope} WHERE ${where} AND w.ZJ_SKRQ IS NULL AND (w.收款方式ID IS NULL OR w.收款方式ID=@methodId) AND (w.收款方式 IS NULL OR w.收款方式=@methodName) AND w.ZJ_TKRQ IS NULL AND w.凭证号码 IS NULL AND w.商户订单号 IS NULL AND w.交易订单号 IS NULL AND (w.锁定截止时间 IS NULL OR w.锁定截止时间<=GETDATE()) AND (${unchanged});`;
   return {select,guard,update,params};
 }
 
@@ -134,15 +138,30 @@ export function createMssqlPostingDriver(pool:unknown,sql:any=require('mssql')):
     };
   }};
 }
-export async function inspectMisPosting(command:MisPostingCommand,driver:MisPostingDriver):Promise<{state:'synced'|'unpaid'}>{
+function checkGuards(command:MisPostingCommand,rows:MisPostingRow[],guards:any[]) {
+ for(const office of new Set(rows.map(r=>r.officeCode))){
+  const matches=guards.filter(g=>g.officeCode===office);
+  if(matches.length!==1||!matches[0].department)throw new MisPostingError('管理处或财务部门映射缺失或重复，请核对管理处','refused');
+  const g=matches[0];
+  if(g.methodMatches!==true)throw new MisPostingError('一通 MIS 收款方式映射失效，请核对收款方式','refused');
+  if(g.collectorMatches!==true)throw new MisPostingError('一通 MIS 收款人工号、姓名或在职状态不符，请核对本人映射','refused');
+  if(g.closedDate&&(!/^\d{8}$/.test(g.closedDate)||command.paidDate<=g.closedDate))throw new MisPostingError('收款日期已封帐或封帐日期异常，请联系财务核实','refused');
+ }
+}
+export async function inspectMisPosting(command:MisPostingCommand,driver:MisPostingDriver):Promise<{state:'synced'|'unpaid';collectorPrefilled:boolean;collectorChanged:boolean}>{
  const built=buildMisPostingSql(command);let tx:MisPostingTransaction|undefined;
  try{
-  tx=await driver.begin('SERIALIZABLE');const rows=(await tx.query(built.select,built.params)).recordset||[];const plan=planMisPosting(command,rows);
+  tx=await driver.begin('SERIALIZABLE');const rows=(await tx.query(built.select,built.params)).recordset||[];let plan:ReturnType<typeof planMisPosting>;
+  try{plan=planMisPosting(command,rows);}catch(e){throw new MisPostingError((e as Error).message,'refused');}
   if(plan.action==='post'){
    const guards=(await tx.query(built.guard,built.params)).recordset||[];
-   for(const office of new Set(rows.map(r=>r.officeCode))){const matches=guards.filter(g=>g.officeCode===office);if(matches.length!==1||!matches[0].department||matches[0].methodMatches!==true||matches[0].collectorMatches!==true)throw new MisPostingError('MIS收款人、方式或财务部门映射未核实，未写入','refused');const g=matches[0];if(g.closedDate&&(!/^\d{8}$/.test(g.closedDate)||command.paidDate<=g.closedDate))throw new MisPostingError('收款日期已封帐，不能销账','refused');}
+   checkGuards(command,rows,guards);
   }
-  await tx.commit();return{state:plan.action==='already_posted'?'synced':'unpaid'};
+  await tx.commit();return {
+    state:plan.action==='already_posted'?'synced':'unpaid',
+    collectorPrefilled:rows.some(r=>r.collectorId!=null||r.collectorName!=null),
+    collectorChanged:rows.some(r=>(r.collectorId!=null&&r.collectorId!==command.collectorId)||(r.collectorName!=null&&r.collectorName!==command.collectorName)),
+  };
  }catch(e){if(tx)try{await tx.rollback()}catch{}if(e instanceof MisPostingError)throw e;throw new MisPostingError('原凭证只读核验未完成，请稍后在原单核查；未重复销账','unknown');}
 }
 export class MisPostingError extends Error {
@@ -164,13 +183,7 @@ export async function executeMisPosting(command:MisPostingCommand,driver:MisPost
     const fills: Array<{billId:string; before:ReturnType<typeof postingFields>; after:ReturnType<typeof postingFields>}> = [];
     if (plan!.action==='post') {
       const guards=(await tx.query(sql.guard,sql.params)).recordset||[];
-      for (const office of new Set(rows.map(r=>r.officeCode))) {
-        const matches=guards.filter(g=>g.officeCode===office);
-        if (matches.length!==1 || !matches[0].department) refuse('管理处/财务部门映射缺失或重复，未销账');
-        const g=matches[0];
-        if (g.methodMatches!==true || g.collectorMatches!==true) refuse('MIS收款方式或实际收款人映射已变化，未销账');
-        if (g.closedDate && (!/^\d{8}$/.test(g.closedDate) || command.paidDate<=g.closedDate)) refuse('收款日期已封帐，不能销账');
-      }
+      checkGuards(command,rows,guards);
       attemptedWrite=true;
       const affected=await tx.query(sql.update,sql.params);
       if ((affected.rowsAffected||[]).reduce((a,b)=>a+b,0)!==command.bills.length) refuse('账单写入行数不符，整笔回滚，不保留部分销账');

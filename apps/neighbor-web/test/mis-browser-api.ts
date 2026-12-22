@@ -4,6 +4,8 @@ export const repairs={list:async()=>[]};
 export async function request<T>(o:any):Promise<T>{w.__calls.push(JSON.parse(JSON.stringify(o)));await new Promise(r=>setTimeout(r,35));if(w.__fail){w.__fail=false;throw Error('synthetic failure')}
  if(o.url==='/fees/mis/postings/readiness')return{enabled:w.__mode!=='off',methods:w.__mode==='off'?[]:['cash','wechat','alipay'],reason:w.__mode==='off'?'本人MIS映射未核实，仅核对应收':'当前员工配置已匹配，提交时仍核验源账与封帐'} as T;
  const row=()=>({id:19,status:'paid',txnNo:'MIS-SYNTHETIC',receiptNo:'PMS:SYNTHETIC',amountCents:12345,paymentMethod:'现金',externalSyncStatus:w.__state||'mis_queued',execution:{lastError:null},address:'合成小区1号101室'});
+ if(o.url==='/fees/mis/parking/requests')return [] as T;
+ if(o.url==='/fees/mis/postings/preflight')return {ok:true,collectorName:'合成收款员',collectorPrefilled:true} as T;
  if(o.url==='/fees/mis/postings/lookup')return{found:!!original,posting:original?row():undefined} as T;
  if(o.url==='/fees/mis/postings'&&o.method==='POST'){original=o.data;return row() as T}
  if(o.url==='/fees/mis/postings/19'||o.url==='/fees/mis/postings/19/retry')return row() as T;

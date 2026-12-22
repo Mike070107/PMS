@@ -70,6 +70,7 @@ async function main(){
       if(p==='/address-tree')return json(200,[{id:1,name:'联调小区',buildings:[{id:1,lane:'88',buildingNo:'6',houses:[{id:1,roomNo:'301'}]}]}]);
       if(p==='/fees/mis/parking/requests')return json(200,[{id:'1',house_id:1,plate:'联调',state:'ready',fee_code:'14',bills:bills.map(b=>({billId:b.id,action:'reuse'}))}]);
       if(p==='/fees/mis/bills')return json(200,{rows:u.searchParams.get('status')==='unpaid'?bills:[],total:0});
+      if(p==='/fees/mis/postings/preflight')return json(200,{ok:true,collectorName:'隔离测试收款员',collectorPrefilled:true});
       if(p==='/fees/mis/postings/readiness')return json(200,{enabled:true,methods:['cash'],reason:'隔离测试收费'});
       if(p==='/fees/mis/postings/lookup'){const posting=byKey.get(u.searchParams.get('key'));return json(200,{found:!!posting,posting})}
       if(/^\/fees\/mis\/postings\/\d+$/.test(p))return json(200,postings.get(Number(p.split('/').pop()))??{});
