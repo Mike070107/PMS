@@ -107,7 +107,7 @@
                       <Border CornerRadius="10" Background="{Binding StatusBackground}" Padding="8,4"><TextBlock Text="{Binding Status}" Foreground="{Binding StatusForeground}" FontSize="10" FontWeight="SemiBold" /></Border>
                       <Button Style="{StaticResource SecondaryButton}" Content="导入发卡模板" MinHeight="32" Padding="10,0" Margin="0,16,0,0"
                               Visibility="{Binding IsIssuer, Converter={StaticResource BoolVisibility}}" Click="ImportCardProfile_Click" Tag="{Binding Id}"
-                              ToolTip="枫桦景苑固定模板，只在本机加密保存，无需输入卡密。" />
+                              ToolTip="新版初始化卡和 20240319 大铁门模板可一起选或分开导入，支持 MCT、BIN、DUMP、TXT。" />
                       <Button Style="{StaticResource SecondaryButton}" Content="设置" MinHeight="32" Padding="10,0" Margin="0,8,0,0" Click="EditConnection_Click" Tag="{Binding Id}" />
                     </StackPanel>
                   </Grid>

@@ -181,6 +181,92 @@ namespace Pms.DataSyncAssistant
             }
         }
 
+        private static void VerifySingleInitialization(string dir, CardProfileSet basic, string approved)
+        {
+            var path = Path.Combine(dir, CardProfiles.ProtectedFileName);
+            var original = File.ReadAllBytes(path);
+            var mct = Path.Combine(dir, "2026-12-22_13-30-31");
+            var bin = Path.Combine(dir, "sample.bin");
+            var extra = new CardProfile { Blocks = basic.Initialized.Blocks.ToArray() };
+            extra.Blocks[48] = "2222" + new string('4', 28);
+            var expected = OfficeCardTemplate.InitializationFingerprint(extra);
+            var lines = new List<string>();
+            for (int sector = 0; sector < 16; sector++)
+            {
+                lines.Add("+Sector: " + sector);
+                lines.AddRange(extra.Blocks.Skip(sector * 4).Take(4));
+            }
+            File.WriteAllText(mct, String.Join("\n", lines).ToLowerInvariant(), Encoding.UTF8);
+            var bytes = Enumerable.Range(0,64).SelectMany(extra.Block).ToArray();
+            File.WriteAllBytes(bin, bytes);
+            var gateFile=Path.Combine(dir,"gate.dump");
+            var gate=new CardProfile { Blocks=extra.Blocks.ToArray() };
+            gate.Blocks[12]=new string('5',32);
+            var gateFingerprint=OfficeCardTemplate.InitializationFingerprint(gate);
+            File.WriteAllBytes(gateFile,Enumerable.Range(0,64).SelectMany(gate.Block).ToArray());
+            var target = Path.Combine(dir, OfficeCardTemplate.ExtraFile);
+            Func<string,string[],bool> install=(folder,files)=>OfficeCardTemplate.InstallSupplement(folder,files,approved,expected,gateFingerprint);
+            Action<CardProfileSet,string> attach=(set,folder)=>OfficeCardTemplate.AttachSingle(set,folder,approved,expected,gateFingerprint);
+            Action<string> reject = file => {
+                bool denied = false;
+                try { OfficeCardTemplate.InstallSupplement(dir, new[]{file}, approved, expected, gateFingerprint); }
+                catch (InvalidOperationException) { denied = true; }
+                if (!denied) throw new Exception("错误的单份模板被接受");
+            };
+            if (!install(dir,new[]{mct}) || install(dir,new[]{bin}))
+                throw new Exception("MCT 与 BIN 应识别为同一份新增模板");
+            bool incomplete=false;
+            try { attach(basic,dir); } catch (InvalidOperationException) { incomplete=true; }
+            if (!incomplete || !install(dir,new[]{gateFile}) || install(dir,new[]{gateFile,mct}))
+                throw new Exception("单独导入初始化卡后需要 20240319 授权模板，不能误用旧权限");
+            if (!OfficeCardTemplate.ImportSummary(dir,true).Contains("新旧初始化卡")) throw new Exception("模板状态不完整");
+            var saved = File.ReadAllBytes(target);
+            if (Encoding.UTF8.GetString(saved).Contains(new string('4', 28))) throw new Exception("额外模板未加密");
+            var second = Path.Combine(dir,"bin-first");
+            Directory.CreateDirectory(second);
+            File.Copy(path, Path.Combine(second,CardProfiles.ProtectedFileName));
+            if (!install(second,new[]{gateFile,bin})) throw new Exception("DUMP 与 BIN 一次导入失败");
+            var loaded = new JavaScriptSerializer().Deserialize<CardProfileSet>(SecretStore.Load(Path.Combine(second,CardProfiles.ProtectedFileName)));
+            attach(loaded,second);
+            if(!loaded.Authorized.Blocks.SequenceEqual(gate.Blocks) || !loaded.PreviousAuthorized.Blocks.SequenceEqual(basic.Authorized.Blocks))
+                throw new Exception("新授权模板必须生效，旧权限只能用于识别已发卡");
+            var layout = Enumerable.Repeat(new string('2',12),16).ToArray();
+            var oldData = Enumerable.Range(0,64).Select(basic.Initialized.Block).ToArray();
+            var newData = Enumerable.Range(0,64).Select(extra.Block).ToArray();
+            Func<byte[][],CardInspection> check = blocks => CardReader.ClassifyPropertyCard("sample",loaded,layout,blocks);
+            if (check(oldData).State!=PropertyCardState.Initialized || check(newData).State!=PropertyCardState.Initialized)
+                throw new Exception("新旧初始化卡必须同时有效");
+            var wrong = Enumerable.Repeat(new string('1',12),16).ToArray();
+            if (CardReader.ClassifyPropertyCard("sample",loaded,wrong,newData).State!=PropertyCardState.ForeignOrDamaged)
+                throw new Exception("新模板不得绕过认证");
+            int reads=0, writes=0;
+            bool stopped=false;
+            try { CardReader.IssueVerified("sample",42,()=>{reads++;return check(newData);},x=>writes++,new IssueTiming()); }
+            catch(InvalidOperationException e) { stopped=e.Message=="大铁门授权回读校验失败"; }
+            if(!stopped || reads!=2 || writes!=1) throw new Exception("新初始化卡不得当作写后授权回执");
+            var accepted = check(Enumerable.Range(0,64).Select(gate.Block).ToArray());
+            if (accepted.State!=PropertyCardState.Authorized || accepted.PreviousAuthorization) throw new Exception("新授权回读失败");
+            var previous = CardReader.ClassifyPropertyCard("sample",loaded,Enumerable.Repeat(new string('3',12),16).ToArray(),
+                Enumerable.Range(0,64).Select(basic.Authorized.Block).ToArray());
+            if (previous.State!=PropertyCardState.Authorized || !previous.PreviousAuthorization) throw new Exception("旧授权卡不能当作初始化卡");
+            reads=writes=0; stopped=false;
+            try { CardReader.IssueVerified("sample",previous.IcNo.Value,()=>++reads==1?check(oldData):previous,x=>writes++,new IssueTiming()); }
+            catch(InvalidOperationException e) { stopped=e.Message=="大铁门授权回读校验失败"; }
+            if(!stopped || writes!=1 || reads!=2) throw new Exception("旧授权回读不得确认新版写入成功");
+            reads=writes=0;
+            var final=CardReader.IssueVerified("sample",accepted.IcNo.Value,()=>++reads==1?check(newData):accepted,x=>writes++,new IssueTiming());
+            if(final!=accepted || reads!=2 || writes!=1) throw new Exception("新版初始化卡须取得授权回读后才通过");
+            newData[48][7] ^= 1;
+            if(check(newData).State!=PropertyCardState.ForeignOrDamaged) throw new Exception("不允许跳过固定数据校验");
+            foreach(var n in new[]{0, 1023, 1025, 4096}) { File.WriteAllBytes(bin,new byte[n]); reject(bin); }
+            bytes[96]^=1; File.WriteAllBytes(bin,bytes); reject(bin);
+            File.WriteAllLines(mct,lines.Take(79)); reject(mct);
+            lines[5]="+Sector: 0"; File.WriteAllLines(mct,lines); reject(mct);
+            lines[5]="+Sector: 1"; lines[7]=new string('-',32); File.WriteAllLines(mct,lines); reject(mct);
+            if (!original.SequenceEqual(File.ReadAllBytes(path)) || !saved.SequenceEqual(File.ReadAllBytes(target)))
+                throw new Exception("导入失败不得影响已有模板");
+        }
+
         private static void VerifyOfficeTemplate(string root)
         {
             var dir = Path.Combine(root, "isolated-profiles");
@@ -223,6 +309,7 @@ namespace Pms.DataSyncAssistant
             if (!AgentLoop.BuildCapabilities(config, true)["cardWrite"] ||
                 AgentLoop.BuildCapabilities(config, false)["cardWrite"])
                 throw new Exception("写卡状态须同时检查本机模板和读卡器");
+            VerifySingleInitialization(dir, result, fingerprint);
         }
 
         public static void Run()

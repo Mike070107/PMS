@@ -26,6 +26,10 @@ namespace Pms.AccessCardAgent
     {
         public CardProfile Blank { get; set; }
         public CardProfile Initialized { get; set; }
+#if PMS_SITE_ASSISTANT
+        internal CardProfile AdditionalInitialized { get; set; }
+        internal CardProfile PreviousAuthorized { get; set; }
+#endif
         public CardProfile Authorized { get; set; }
         /** 模板版本：旧版 DPAPI 文件没有该字段，Load 会自动用内置种子重建，避免继续用错模板初始化。 */
         public string SeedVersion { get; set; }
@@ -72,6 +76,10 @@ namespace Pms.AccessCardAgent
             if (!String.Equals(profiles == null ? null : profiles.SeedVersion, CurrentSeedVersion, StringComparison.Ordinal))
                 profiles = new JavaScriptSerializer().Deserialize<CardProfileSet>(SecretStore.Load(protectedPath));
             Validate(profiles);
+#if PMS_SITE_ASSISTANT
+            if (String.Equals(Path.GetFileName(protectedPath),ProtectedFileName,StringComparison.OrdinalIgnoreCase))
+                Pms.DataSyncAssistant.OfficeCardTemplate.AttachSingle(profiles,Path.GetDirectoryName(Path.GetFullPath(protectedPath)));
+#endif
             return profiles;
         }
 

@@ -98,16 +98,18 @@ namespace Pms.DataSyncAssistant
             var button = sender as Button;
             if (button == null || !_configuration.Connections.Any(c => c.Id == button.Tag as string && c.Type == ConnectionTypes.CardReader)) return;
             var dialog = new Microsoft.Win32.OpenFileDialog {
-                Title = "枫桦景苑固定模板 · 同目录任选一份原文件，改名后请同时选择三份",
-                Filter = "卡片模板 (*.txt)|*.txt", Multiselect = true, CheckFileExists = true, RestoreDirectory = true
+                Title = "导入发卡模板 · 可单选或一起选初始化卡和大铁门授权文件",
+                Filter = "全部文件（含无扩展名 MCT）|*.*|原始卡镜像 (*.bin;*.dump)|*.bin;*.dump|卡片文本 (*.mct;*.txt)|*.mct;*.txt", AddExtension = false, Multiselect = true, CheckFileExists = true, RestoreDirectory = true
             };
             if (dialog.ShowDialog(this) != true) return;
             button.IsEnabled = false;
             try
             {
                 var saved = OfficeCardTemplate.Import(_store.RootPath, dialog.FileNames);
-                var text = saved ? "三份固定模板已校验，并已在本机加密保存。" : "本机已安装相同的枫桦景苑模板，无需重复导入。";
-                MessageBox.Show(this, text + "\n\n接好 ACR122U，稍后在收银台点击“刷新”，选择本机发卡器即可。", "发卡模板已就绪", MessageBoxButton.OK, MessageBoxImage.Information);
+                var text = OfficeCardTemplate.ImportSummary(_store.RootPath,saved);
+                var pending = text.Contains("完成前不写卡");
+                MessageBox.Show(this, text + (pending ? "" : "\n\n稍后在收银台刷新发卡器状态即可。"),
+                    pending ? "还需大铁门授权模板" : "发卡模板已就绪", MessageBoxButton.OK, MessageBoxImage.Information);
             }
             catch (InvalidOperationException error)
             {

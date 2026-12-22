@@ -14,6 +14,9 @@ namespace Pms.AccessCardAgent
         public PropertyCardState State { get; set; }
         public string Message { get; set; }
         internal byte[][] Blocks { get; set; }
+#if PMS_SITE_ASSISTANT
+        internal bool PreviousAuthorization { get; set; }
+#endif
     }
 
     internal sealed class IssueTiming
@@ -172,6 +175,9 @@ namespace Pms.AccessCardAgent
             }
             if (after == null || after.Uid != expectedUid || after.State != PropertyCardState.Authorized || after.IcNo != icNo)
                 throw new InvalidOperationException("大铁门授权回读校验失败");
+#if PMS_SITE_ASSISTANT
+            if (after.PreviousAuthorization) throw new InvalidOperationException("大铁门授权回读校验失败");
+#endif
             return after;
         }
 
@@ -201,14 +207,29 @@ namespace Pms.AccessCardAgent
             // 每个阶段必须同时匹配本阶段的认证结果和数据。写后不能先套用初始化卡的规则。
             var authorized = MatchesPropertyKeyLayout(selected, profiles.Authorized);
             var initialized = MatchesPropertyKeyLayout(selected, profiles.Initialized);
-            if (authorized && Matches(blocks, profiles.Authorized, true))
+            var gateMatches = authorized && Matches(blocks, profiles.Authorized, true);
+#if PMS_SITE_ASSISTANT
+            var previous = !gateMatches && profiles.PreviousAuthorized != null &&
+                MatchesPropertyKeyLayout(selected, profiles.PreviousAuthorized) && Matches(blocks, profiles.PreviousAuthorized, true);
+            gateMatches = gateMatches || previous;
+#endif
+            if (gateMatches)
             {
                 if (!icNo.HasValue || icNo.Value == 0 || !new[] { 52, 56, 60 }.All(i =>
                     blocks[i][0] == blocks[48][0] && blocks[i][1] == blocks[48][1]))
                     return Result(uid, icNo, PropertyCardState.ForeignOrDamaged, "授权卡编号回读不一致", blocks);
-                return Result(uid, icNo, PropertyCardState.Authorized, "枫桦景苑大铁门有效卡", blocks);
+                var card = Result(uid, icNo, PropertyCardState.Authorized, "枫桦景苑大铁门有效卡", blocks);
+#if PMS_SITE_ASSISTANT
+                card.PreviousAuthorization=previous;
+#endif
+                return card;
             }
-            if (initialized && Matches(blocks, profiles.Initialized, true))
+            var initialData = initialized && Matches(blocks, profiles.Initialized, true);
+#if PMS_SITE_ASSISTANT
+            if (initialized && !initialData && profiles.AdditionalInitialized != null)
+                initialData = Matches(blocks, profiles.AdditionalInitialized, true);
+#endif
+            if (initialData)
                 return Result(uid, icNo, PropertyCardState.Initialized, "枫桦景苑已加密初始卡（未授权）", blocks);
             if (!initialized && !authorized)
                 return Result(uid, icNo, PropertyCardState.ForeignOrDamaged, "非本小区卡或卡片密钥不匹配", blocks);
@@ -269,7 +290,11 @@ namespace Pms.AccessCardAgent
         {
             // 空白卡和普通扇区都用 FF，先试 FF 再试其它模板密钥，避免每个扇区先做多次无用认证。
             var keys = new List<string> { DefaultKey };
-            foreach (var profile in new[] { profiles.Blank, profiles.Initialized, profiles.Authorized })
+            var known = new List<CardProfile> { profiles.Blank, profiles.Initialized, profiles.Authorized };
+#if PMS_SITE_ASSISTANT
+            if (profiles.PreviousAuthorized != null) known.Add(profiles.PreviousAuthorized);
+#endif
+            foreach (var profile in known)
                 for (var sector = 0; sector < 16; sector++)
                 {
                     var t = profile.Block(sector * 4 + 3);
