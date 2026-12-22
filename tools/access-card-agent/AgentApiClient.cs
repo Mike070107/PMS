@@ -263,6 +263,7 @@ namespace Pms.AccessCardAgent
 
     internal sealed class AgentReport
     {
+        public Dictionary<string, long> cardTimingMs { get; set; }
         public int? reviewAttempt { get; set; }
         public int? reviewedIcNo { get; set; }
         public int itemId { get; set; }

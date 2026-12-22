@@ -286,7 +286,11 @@ test('验卡拒绝只反馈一次，原单按失败轮次换卡，写卡成功�
     assert.equal(await claim(),null,'上一轮按钮不能重试新一轮失败');
     await service.retryCardWrite(batch.id,item.id,2,user,{scopeAll:true});
     assert.equal((await claim()).itemId,item.id);
-    await service.reportAgentTask('issuer-a','isolated',{itemId:item.id,result:'success',icCardNo:'ABCD1234'});
+    await service.reportAgentTask('issuer-a','isolated',{itemId:item.id,result:'success',icCardNo:'ABCD1234',
+      cardTimingMs:{'查重及分号':340,'验卡':4120,'写入及逐块校验':1110,'整卡回读':3620,'合计':9300,'上报':-5,unknown:123}});
+    const receipt=(await service.issueEvents(batch.id,1)).at(-1);
+    assert.deepEqual(receipt.detail.cardTimingMs,{'查重及分号':340,'验卡':4120,'写入及逐块校验':1110,'整卡回读':3620,'合计':9300});
+    assert.match(receipt.message,/查重及分号 0.34 秒.*验卡 4.12 秒.*写入及逐块校验 1.11 秒.*整卡回读 3.62 秒.*合计 9.30 秒/);
     const written=await service.retryCardWrite(batch.id,item.id,3,user,{scopeAll:true});
     assert.equal(written.items[0].icCardNo,'ABCD1234');
     assert.equal(written.items[0].replacementAttempt,null);
@@ -481,6 +485,9 @@ test('已发卡提示支持在同一单换卡，重复扫码仍拦截，写后�
   await retry(1);assert.equal(await claim(),null);
   await retry(2);assert.equal((await claim()).itemId,item.id);
   assert.equal((await scan('ABCD5678')).status,'pending');
+  assert.equal((await view()).preflightStatus,'pending','原租约内查重应立即显示进度，不需要释放任务');
+  assert.equal((await scan('ABCD5678')).status,'pending');
+  assert.equal((await view()).writeInProgress,true);
   assert.equal((await service.legacyCardCheckRepo.findOneBy({itemId:item.id})).icCardNo,'ABCD5678');
   await service.itemRepo.update(item.id,{cardStatus:'duplicate_card',leaseAgentKey:null,leaseExpiresAt:null,
     lastErrorRef:'BEEFDEAD',lastErrorMessage:'这张卡已在 PMS 登记：IC 卡号 ABCD5678，本次已停止，不会重复写卡。'});

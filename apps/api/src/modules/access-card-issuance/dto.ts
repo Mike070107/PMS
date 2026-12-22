@@ -78,6 +78,10 @@ export class AgentHeartbeatDto {
 }
 
 export class AgentReportDto {
+  // 计时只用于展示。缺失或异常时仍接收业务回执，白名单过滤在服务层完成。
+  @IsOptional()
+  cardTimingMs?: unknown;
+
   @IsOptional() @IsInt() @Min(1)
   reviewAttempt?:number;
 

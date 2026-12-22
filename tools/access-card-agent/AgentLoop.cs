@@ -144,8 +144,25 @@ namespace Pms.AccessCardAgent
                             continue;
                         }
                     }
-                    var task = _api.Claim();
-                    if (task != null) Handle(task, hasReader);
+                    if (_config.Kind == "issuer" && hasReader)
+                    {
+                        IssueTiming timing = null;
+                        var next = ClaimIssuer(delegate {
+                            timing = new IssueTiming();
+                            return timing.Measure("领取请求", _api.Claim);
+                        }, ms => Wait(stopSignal, ms), _config.PollIntervalMs);
+                        if (next == null) continue;
+                        if (next.action == "write_card")
+                        {
+                            if (IssueCard(next, stopSignal, timing)) continue;
+                        }
+                        else Handle(next, true);
+                    }
+                    else
+                    {
+                        var task = _api.Claim();
+                        if (task != null) Handle(task, hasReader);
+                    }
                 }
                 catch (Exception exception)
                 {
@@ -657,6 +674,95 @@ namespace Pms.AccessCardAgent
                 errorMessage=ok?null:"原卡只读核对未通过，未写卡" };
         }
 
+        // Only issuer claims run between heartbeats. Idle readers never open a card session.
+        internal static AgentTask ClaimIssuer(Func<AgentTask> claim, Func<int, bool> wait, int interval)
+        {
+            for (int i = 0; i < 4; i++)
+            {
+                var task = claim();
+                if (task != null) return task;
+                if (wait(interval / 4 + (i < interval % 4 ? 1 : 0))) break;
+            }
+            return null;
+        }
+
+        internal static Dictionary<string, object> PollPreflight(Func<Dictionary<string, object>> query, Func<int, bool> wait)
+        {
+            // Keep the original lease while .80 checks the card. No new claim or background write.
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            var result = query();
+            foreach (int delay in new[] { 300, 350, 400, 450, 500, 550, 600 })
+            {
+                object status;
+                if (!result.TryGetValue("status", out status) || !Object.Equals(status, "pending") ||
+                    elapsed.ElapsedMilliseconds + delay > 4000 || wait(delay)) break;
+                result = query();
+            }
+            return result;
+        }
+
+        // True when the next claim can start immediately. Transient failures retain the normal backoff.
+        private bool IssueCard(AgentTask task, WaitHandle stop, IssueTiming timing)
+        {
+            string uid = null;
+            string message = null;
+            bool verified = false, reported = false, terminal = false;
+            try
+            {
+                try
+                {
+                    uid = timing.Measure("读卡号", CardReader.ReadUid);
+                    var check = timing.Measure("查重及分号", () => PollPreflight(
+                        () => _api.CardPreflight(task.itemId, uid), ms => Wait(stop, ms)));
+                    var status = check.ContainsKey("status") ? Convert.ToString(check["status"]) : "error";
+                    message = check.ContainsKey("message") ? Convert.ToString(check["message"]) : "卡片查重未返回结果";
+                    if (status == "duplicate") { message = "已停止本次写卡，请查看原单"; terminal = true; return true; } // 服务端已处理，不能再回报或写入。
+                    if (status == "clear" && check.ContainsKey("allocatedIcNo") && check["allocatedIcNo"] != null)
+                    {
+                        if (stop != null && stop.WaitOne(0)) throw new InvalidOperationException("发卡助手正在停止，尚未写入");
+                        int number = Convert.ToInt32(check["allocatedIcNo"]);
+                        var profiles = timing.Measure("载入模板", () => CardProfiles.Load(_config.CardProfileFile()));
+                        CardReader.AuthorizeMainGate(profiles, number, uid, timing);
+                        verified = true;
+                        message = "写卡并回读成功";
+                    }
+                    else if (status == "clear") message = ".80 尚未返回唯一 ICNO";
+                }
+                catch (Exception error)
+                {
+                    message = error.Message;
+                    terminal = error is InvalidOperationException && uid != null &&
+                        (message == "非本小区卡" || message == "非枫桦景苑卡或卡片损坏，已停止写入" ||
+                         message == "卡片已更换，请核对原卡" || message == "此卡已授权，请核对原发卡记录" ||
+                         message == "大铁门授权回读校验失败");
+                }
+                // A failed result upload or activity write must never send a second, contradictory result.
+                var receipt = new AgentReport { itemId = task.itemId, result = verified ? "success" : "retry",
+                    icCardNo = verified ? uid : null, errorMessage = verified ? null : message,
+                    cardTimingMs = uid == null ? null : timing.Snapshot() };
+                timing.MeasureAction("上报", () => _api.Report(receipt));
+                reported = true;
+                if (uid == null && message == "请将门禁卡放到 ACR122U 上")
+                {
+                    // 等卡时只在本地检查有无卡，避免增加无卡回执和网络请求。
+                    for (int left = _config.PollIntervalMs; left > 0; left -= 200)
+                        if (Wait(stop, Math.Min(200, left)) || CardReader.HasCardPresent()) break;
+                    return true;
+                }
+                return verified || terminal;
+            }
+            finally
+            {
+                if (uid != null)
+                {
+                    var detail = verified && !reported ? "写卡回读成功，上报未确认，勿重写" :
+                        verified || terminal ? message : "查重或发卡未完成";
+                    try { RecordActivity("枫桦景苑大铁门授权", uid, verified && reported, detail + " · " + timing); }
+                    catch (Exception logError) { Console.Error.WriteLine("发卡计时保存失败：" + logError.GetType().Name); }
+                }
+            }
+        }
+
         private void Handle(AgentTask task, bool hasReader)
         {
             if (_config.Kind=="issuer" && task.action=="review_card")
@@ -679,50 +785,6 @@ namespace Pms.AccessCardAgent
                     errorMessage = "未检测到 ACR122U，请检查 USB 和 PC/SC 驱动"
                 });
                 return;
-            }
-            if (_config.Kind == "issuer")
-            {
-                try
-                {
-                    var icCardNo = CardReader.ReadUid();
-                    var preflight = _api.CardPreflight(task.itemId, icCardNo);
-                    var status = preflight.ContainsKey("status") ? Convert.ToString(preflight["status"]) : "error";
-                    var detail = preflight.ContainsKey("message") ? Convert.ToString(preflight["message"]) : "卡片查重未返回结果";
-                    if (status == "duplicate") return; // API 已将任务标记为重复卡并释放租约。
-                    if (status != "clear")
-                    {
-                        _api.Report(new AgentReport { itemId = task.itemId, result = "retry", errorMessage = detail });
-                        return;
-                    }
-                    if (!preflight.ContainsKey("allocatedIcNo"))
-                    {
-                        _api.Report(new AgentReport { itemId = task.itemId, result = "retry", errorMessage = ".80 尚未返回唯一 ICNO" });
-                        return;
-                    }
-                    var allocatedIcNo = Convert.ToInt32(preflight["allocatedIcNo"]);
-                    var profiles = CardProfiles.Load(_config.CardProfileFile());
-                    var inspection = CardReader.Inspect(profiles);
-                    if (inspection.Uid != icCardNo)
-                        throw new InvalidOperationException("卡片已更换，请核对原卡");
-                    if (inspection.State == PropertyCardState.ForeignOrDamaged)
-                        throw new InvalidOperationException("非枫桦景苑卡或卡片损坏，已停止写入");
-                    if (inspection.State == PropertyCardState.UnencryptedBlank)
-                        throw new InvalidOperationException("非本小区卡");
-                    if (inspection.State == PropertyCardState.Authorized)
-                        throw new InvalidOperationException("此卡已授权，请核对原发卡记录");
-                    if (inspection.State == PropertyCardState.Initialized)
-                        inspection = CardReader.AuthorizeMainGate(profiles, allocatedIcNo);
-                    if (inspection.State != PropertyCardState.Authorized || inspection.IcNo != allocatedIcNo)
-                        throw new InvalidOperationException("写卡后状态或 ICNO 回读不一致");
-                    _api.Report(new AgentReport { itemId = task.itemId, result = "success", icCardNo = inspection.Uid });
-                    RecordActivity("枫桦景苑大铁门授权", inspection.Uid, true, "加密、授权和逐块回读完成");
-                    return;
-                }
-                catch (Exception exception)
-                {
-                    _api.Report(new AgentReport { itemId = task.itemId, result = "retry", errorMessage = exception.Message });
-                    return;
-                }
             }
             if (_config.Kind == "access_gateway" && task.action == "activate_access")
             {

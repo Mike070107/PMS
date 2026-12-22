@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace Pms.AccessCardAgent
@@ -13,6 +14,39 @@ namespace Pms.AccessCardAgent
         public PropertyCardState State { get; set; }
         public string Message { get; set; }
         internal byte[][] Blocks { get; set; }
+    }
+
+    internal sealed class IssueTiming
+    {
+        private readonly Stopwatch _clock = Stopwatch.StartNew();
+        private readonly List<string> _stages = new List<string>();
+        private readonly Dictionary<string, long> _times = new Dictionary<string, long>();
+
+        public Dictionary<string, long> Snapshot()
+        {
+            return new Dictionary<string, long>(_times) { { "合计", _clock.ElapsedMilliseconds } };
+        }
+
+        public T Measure<T>(string name, Func<T> work)
+        {
+            long start = _clock.ElapsedMilliseconds;
+            try { return work(); }
+            finally
+            {
+                _times[name] = _clock.ElapsedMilliseconds - start;
+                _stages.Add(name + " " + _times[name]);
+            }
+        }
+
+        public void MeasureAction(string name, Action work)
+        {
+            Measure(name, delegate { work(); return true; });
+        }
+
+        public override string ToString()
+        {
+            return "耗时（毫秒）" + String.Join("，", _stages) + "，合计 " + _clock.ElapsedMilliseconds;
+        }
     }
 
     /** ACR122U PC/SC 适配器：枚举、认证、读块、写块和逐块回读均在这一处实现。 */
@@ -103,18 +137,42 @@ namespace Pms.AccessCardAgent
             }
         }
 
-        public static CardInspection AuthorizeMainGate(CardProfileSet profiles, int icNo)
+        public static CardInspection AuthorizeMainGate(CardProfileSet profiles, int icNo, string expectedUid, IssueTiming timing)
         {
-            if (icNo < 1 || icNo > 65535) throw new InvalidOperationException("ICNO 必须在 1–65535 之间");
             using (var s = Open())
             {
-                var before = Inspect(s, profiles);
-                if (before.State != PropertyCardState.Initialized || !before.IcNo.HasValue) throw new InvalidOperationException("只允许对枫桦景苑已加密初始卡授权，当前：" + before.Message);
-                WriteAndVerify(s, before.Blocks, Materialize(profiles.Authorized, icNo), profiles);
-                var after = Inspect(s, profiles);
-                if (after.State != PropertyCardState.Authorized || after.IcNo != icNo) throw new InvalidOperationException("大铁门授权回读校验失败");
-                return after;
+                // 验卡、写入、逐块校验与最终回读共用一次连接。不能复用上一次连接的卡片快照。
+                return IssueVerified(expectedUid, icNo, () => Inspect(s, profiles),
+                    before => WriteAndVerify(s, before.Blocks, Materialize(profiles.Authorized, icNo), profiles), timing);
             }
+        }
+
+        internal static CardInspection IssueVerified(string expectedUid, int icNo, Func<CardInspection> inspect,
+            Action<CardInspection> writeAndVerify, IssueTiming timing)
+        {
+            if (icNo < 1 || icNo > 65535) throw new InvalidOperationException("ICNO 必须在 1–65535 之间");
+            var before = timing.Measure("验卡", inspect);
+            if (before == null || String.IsNullOrEmpty(expectedUid) || before.Uid != expectedUid)
+                throw new InvalidOperationException("卡片已更换，请核对原卡");
+            if (before.State == PropertyCardState.UnencryptedBlank) throw new InvalidOperationException("非本小区卡");
+            if (before.State == PropertyCardState.Authorized) throw new InvalidOperationException("此卡已授权，请核对原发卡记录");
+            if (before.State != PropertyCardState.Initialized || !before.IcNo.HasValue)
+                throw new InvalidOperationException("非枫桦景苑卡或卡片损坏，已停止写入");
+
+            CardInspection after;
+            try
+            {
+                timing.MeasureAction("写入及逐块校验", () => writeAndVerify(before));
+                after = timing.Measure("整卡回读", inspect);
+            }
+            catch (Exception error)
+            {
+                // 写入开始后结果不确定，沿用服务端只读复核路径，禁止自动重写。
+                throw new InvalidOperationException("大铁门授权回读校验失败", error);
+            }
+            if (after == null || after.Uid != expectedUid || after.State != PropertyCardState.Authorized || after.IcNo != icNo)
+                throw new InvalidOperationException("大铁门授权回读校验失败");
+            return after;
         }
 
         private static CardInspection Inspect(Session s, CardProfileSet profiles) { return Inspect(s, profiles, DefaultKey); }

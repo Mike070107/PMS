@@ -4457,6 +4457,13 @@ export class AccessCardIssuanceService {
       if(resume!==continuation)await this.blockDuplicateCard(item,resume,agent.name,'CARD_HOLD');
       return {status:'duplicate',message:resume};
     }
+    // 新助手持有原租约等待编号，不会先上报 retry。首次实际读到卡才切换界面状态。
+    if (item.lastErrorMessage !== checkingLegacyCard) {
+      const current = await this.itemRepo.update({
+        id:item.id, tenantId:agent.tenantId, leaseAgentKey:agent.agentKey, attempts:item.attempts, cardStatus:'waiting_for_card',
+      }, { lastErrorMessage:checkingLegacyCard, lastErrorRef:null });
+      if (!current.affected) throw new ConflictException('本轮验卡已结束，请回查原单');
+    }
     let check = await this.legacyCardCheckRepo.findOne({ where: { itemId: item.id } });
     if (!check) {
       check = await this.legacyCardCheckRepo.save(this.legacyCardCheckRepo.create({
@@ -4859,6 +4866,16 @@ export class AccessCardIssuanceService {
     if (!item) throw new NotFoundException('代理任务不存在');
     if (item.leaseAgentKey !== agent.agentKey) throw new ForbiddenException('任务租约不属于当前代理');
     const reviewing=agent.kind==='issuer' && item.lastErrorRef===scanRef;
+    const timing:Record<string,number>={};
+    if (agent.kind==='issuer' && !reviewing && dto.cardTimingMs && typeof dto.cardTimingMs==='object') {
+      for (const stage of ['领取请求','读卡号','查重及分号','载入模板','验卡','写入及逐块校验','整卡回读','合计']) {
+        const ms=(dto.cardTimingMs as Record<string,unknown>)[stage];
+        if (typeof ms==='number' && Number.isInteger(ms) && ms>=0 && ms<=300000) timing[stage]=ms;
+      }
+    }
+    const timingDetail=Object.keys(timing).length ? {cardTimingMs:timing} : {};
+    const timingText=Object.entries(timing).filter(([key])=>!['领取请求','载入模板'].includes(key))
+      .map(([key,ms])=>key+' '+(ms/1000).toFixed(2)+' 秒').join('，');
     if(reviewing || dto.reviewAttempt!=null){
       if(!reviewing || item.batch.workstationId!==agentKey || item.attempts!==dto.reviewAttempt ||
          item.batch.status!=='needs_operator' || item.cardStatus!=='waiting_for_card' || item.icCardNo ||
@@ -4910,7 +4927,7 @@ export class AccessCardIssuanceService {
         await batches.save(batch);
         await this.recordIssueEvent(manager,{tenantId:agent.tenantId,batchId:batch.id,itemId:item.id,
           step:'card_write',status:'failed',message:current.lastErrorMessage,
-          detail:{sequence:current.sequence,stationName:agent.name,attempts:current.attempts,reason:rejected?'rejected_before_write':'readback_mismatch'}});
+          detail:{...timingDetail,sequence:current.sequence,stationName:agent.name,attempts:current.attempts,reason:rejected?'rejected_before_write':'readback_mismatch'}});
         return {ok:true,itemId:item.id};
       });
     }
@@ -5006,8 +5023,8 @@ export class AccessCardIssuanceService {
     await this.recordIssueEvent(this.itemRepo.manager, {
       tenantId: agent.tenantId, batchId: item.batchId, itemId: item.id, step,
       status: succeeded ? 'succeeded' : dto.result === 'retry' ? 'waiting' : 'failed',
-      message: eventMessage,
-      detail: { result: dto.result, agent: agent.kind, stationName: agent.name, stationId: agent.id, sequence: item.sequence,
+      message: succeeded && step==='card_write' && timingText ? eventMessage+' · '+timingText : eventMessage,
+      detail: { ...timingDetail, result: dto.result, agent: agent.kind, stationName: agent.name, stationId: agent.id, sequence: item.sequence,
         attempts: item.attempts, errorRef: item.lastErrorRef, controllerResults: dto.controllerResults ?? [] },
     });
     await this.refreshBatchStatus(item.batch, agent.tenantId);

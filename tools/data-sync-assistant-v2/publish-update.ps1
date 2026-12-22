@@ -78,8 +78,8 @@ $Manifest = [ordered]@{
     url = "https://prsznh.cn/downloads/pms-data-sync-assistant/$ShortVersion/Pms.DataSyncAssistant.V2.exe"
     installerUrl = "https://prsznh.cn/downloads/pms-data-sync-assistant/$ShortVersion/Pms.DataSyncAssistant.Setup.exe"
     sha256 = $Hash
-    releaseNotes = "PMS 数据同步助手 ${ShortVersion}：支持二期停车库逐台查询下载回执，超时后只补发复核仍失败的设备。"
-    notes = "PMS 数据同步助手 ${ShortVersion}：支持二期停车库逐台查询下载回执，超时后只补发复核仍失败的设备。"
+    releaseNotes = "PMS 数据同步助手 ${ShortVersion}：缩短发卡领单和查重等待，合并重复验卡，保留写后回读并记录各阶段耗时。"
+    notes = "PMS 数据同步助手 ${ShortVersion}：缩短发卡领单和查重等待，合并重复验卡，保留写后回读并记录各阶段耗时。"
     publishedAt = (Get-Date).ToUniversalTime().ToString("o")
     sourceCommit = $SourceCommit
 } | ConvertTo-Json

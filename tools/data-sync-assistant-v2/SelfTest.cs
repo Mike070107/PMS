@@ -109,9 +109,82 @@ namespace Pms.DataSyncAssistant
                 throw new InvalidOperationException("数据不完整不能视为写卡成功");
         }
 
+        private static void VerifyIssuerLatency()
+        {
+            int calls = 0, waits = 0;
+            var task = new AgentTask { action = "write_card", itemId = 71 };
+            var claimed = AgentLoop.ClaimIssuer(() => ++calls == 2 ? task : null,
+                ms => { waits += ms; return false; }, 2500);
+            if (claimed != task || waits > 650 || calls != 2)
+                throw new InvalidOperationException("发卡器领单不得等待整轮心跳");
+            calls = waits = 0;
+            AgentLoop.ClaimIssuer(() => { calls++; return null; }, ms => { waits += ms; return false; }, 2500);
+            if (calls != 4 || waits != 2500) throw new InvalidOperationException("空闲领单必须限频并保持心跳间隔");
+            calls = 0;
+            AgentLoop.ClaimIssuer(() => { calls++; return null; }, ms => true, 2500);
+            if (calls != 1) throw new InvalidOperationException("服务停止时不得再领单");
+
+            var pending = new Dictionary<string, object> { { "status", "pending" } };
+            var clear = new Dictionary<string, object> { { "status", "clear" }, { "allocatedIcNo", 42 } };
+            var duplicate = new Dictionary<string, object> { { "status", "duplicate" } };
+            calls = waits = 0;
+            var check = AgentLoop.PollPreflight(() => ++calls == 1 ? pending : clear,
+                ms => { waits += ms; return false; });
+            if (check != clear || calls != 2 || waits > 400) throw new InvalidOperationException("查重应在原租约内快速取得结果");
+            calls = 0;
+            if (AgentLoop.PollPreflight(() => { calls++; return duplicate; }, ms => false) != duplicate || calls != 1)
+                throw new InvalidOperationException("重复卡立即停止");
+            calls = 0;
+            if (AgentLoop.PollPreflight(() => { calls++; return pending; }, ms => true) != pending || calls != 1)
+                throw new InvalidOperationException("取消时不得继续查重");
+            calls = 0;
+            if (AgentLoop.PollPreflight(() => { calls++; return pending; }, ms => false) != pending || calls > 9)
+                throw new InvalidOperationException("未返回编号必须限次并停止写入");
+
+            var before = new CardInspection { Uid = "sample", State = PropertyCardState.Initialized, IcNo = 0 };
+            var after = new CardInspection { Uid = "sample", State = PropertyCardState.Authorized, IcNo = 42 };
+            var timing = new IssueTiming();
+            int reads = 0, writes = 0;
+            var verified = CardReader.IssueVerified("sample", 42, () => ++reads == 1 ? before : after,
+                original => { if (original != before) throw new Exception("必须使用当前会话验卡结果"); writes++; }, timing);
+            if (verified != after || reads != 2 || writes != 1 || !timing.ToString().Contains("回读") ||
+                !timing.ToString().Contains("验卡") || !timing.ToString().Contains("写入"))
+                throw new InvalidOperationException("仅一次写前验卡，保留写后回读和阶段耗时");
+            var snapshot = timing.Snapshot();
+            timing.MeasureAction("上报", delegate { });
+            if (!snapshot.ContainsKey("合计") || snapshot.ContainsKey("上报") || !timing.Snapshot().ContainsKey("上报"))
+                throw new InvalidOperationException("回执计时和本地上报计时必须分开");
+            bool interrupted = false;
+            try { CardReader.IssueVerified("sample", 42, () => before,
+                x => { throw new IOException("断开"); }, new IssueTiming()); }
+            catch (InvalidOperationException e) { interrupted = e.Message == "大铁门授权回读校验失败"; }
+            if (!interrupted) throw new InvalidOperationException("写入中断只能进入原卡复核");
+            foreach (var state in new[] { PropertyCardState.Authorized, PropertyCardState.ForeignOrDamaged,
+                PropertyCardState.UnencryptedBlank, PropertyCardState.Initialized })
+            {
+                bool rejected = false;
+                try { CardReader.IssueVerified("sample", 42, () => new CardInspection {
+                    Uid = state == PropertyCardState.Initialized ? "other" : "sample", State = state, IcNo = 0 },
+                    x => writes++, new IssueTiming()); }
+                catch (InvalidOperationException) { rejected = true; }
+                if (!rejected || writes != 1) throw new InvalidOperationException("错误卡片不得写入");
+            }
+            foreach (var invalid in new[] { before, new CardInspection { Uid = "other", State = PropertyCardState.Authorized, IcNo = 42 },
+                new CardInspection { Uid = "sample", State = PropertyCardState.Authorized, IcNo = 43 }, null })
+            {
+                reads = writes = 0;
+                bool stopped = false;
+                try { CardReader.IssueVerified("sample", 42, () => ++reads == 1 ? before : invalid,
+                    x => writes++, new IssueTiming()); }
+                catch (InvalidOperationException e) { stopped = e.Message == "大铁门授权回读校验失败"; }
+                if (!stopped || writes != 1 || reads != 2) throw new InvalidOperationException("回读异常禁止重写或上报成功");
+            }
+        }
+
         public static void Run()
         {
             VerifyCardReadback();
+            VerifyIssuerLatency();
             var root = Path.Combine(Path.GetTempPath(), "PmsDataSyncAssistantV2Test-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(root);
             try
