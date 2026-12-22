@@ -1,3 +1,4 @@
+import {cardPool, prepareCardCheck} from './local-card-pool';
 import {acceptIndexPage,claimIndexPage,indexedCard} from './legacy-card-index';
 import {requestCardReview,scanRef,continuation,continueAtCounter,settleCardSale} from './original-card-review';
 import { withObservedCards } from './observed-card';
@@ -4458,45 +4459,27 @@ export class AccessCardIssuanceService {
       if(resume!==continuation)await this.blockDuplicateCard(item,resume,agent.name,'CARD_HOLD',icCardNo);
       return {status:'duplicate',message:resume};
     }
-    // 新助手持有原租约等待编号，不会先上报 retry。首次实际读到卡才切换界面状态。
-    if (item.lastErrorMessage !== checkingLegacyCard) {
-      const current = await this.itemRepo.update({
-        id:item.id, tenantId:agent.tenantId, leaseAgentKey:agent.agentKey, attempts:item.attempts, cardStatus:'waiting_for_card',
-      }, { lastErrorMessage:checkingLegacyCard, lastErrorRef:null });
-      if (!current.affected) throw new ConflictException('本轮验卡已结束，请回查原单');
+    const result = await this.itemRepo.manager.transaction(async manager => {
+      const items = manager.getRepository(AccessCardIssueItem);
+      const current = await items.findOne({
+        where: { id: item.id, tenantId: agent.tenantId }, lock: { mode: 'pessimistic_write' },
+      });
+      if (!current || current.leaseAgentKey !== agent.agentKey || current.attempts !== item.attempts ||
+          current.cardStatus !== 'waiting_for_card' || current.lastErrorRef === scanRef ||
+          !current.leaseExpiresAt || current.leaseExpiresAt <= new Date()) {
+        throw new ConflictException('本轮验卡已结束，请回查原单');
+      }
+      const decision = await prepareCardCheck(manager, current, icCardNo);
+      if ('check' in decision && current.lastErrorMessage !== checkingLegacyCard) {
+        await items.update(current.id, {lastErrorMessage: checkingLegacyCard, lastErrorRef: null});
+      }
+      return decision;
+    });
+    if ('blocked' in result) {
+      await this.blockDuplicateCard(item, result.blocked, agent.name, preflightDuplicate, icCardNo);
+      return {status: 'duplicate', message: result.blocked};
     }
-    let check = await this.legacyCardCheckRepo.findOne({ where: { itemId: item.id } });
-    if (!check) {
-      check = await this.legacyCardCheckRepo.save(this.legacyCardCheckRepo.create({
-        tenantId: agent.tenantId,
-        itemId: item.id,
-        icCardNo,
-        status: 'pending',
-        matches: [],
-        allocatedIcNo: null,
-        requestedAt: new Date(),
-        checkedAt: null,
-        leaseAgentKey: null,
-        leaseExpiresAt: null,
-        lastError: null,
-        createdBy: null,
-        updatedBy: null,
-      }));
-      return { status: 'pending', message: checkingLegacyCard };
-    }
-    if (check.icCardNo !== icCardNo) {
-      check.icCardNo = icCardNo;
-      check.status = 'pending';
-      check.matches = [];
-      check.allocatedIcNo = null;
-      check.requestedAt = new Date();
-      check.checkedAt = null;
-      check.leaseAgentKey = null;
-      check.leaseExpiresAt = null;
-      check.lastError = null;
-      await this.legacyCardCheckRepo.save(check);
-      return { status: 'pending', message: checkingLegacyCard };
-    }
+    const {check} = result;
     if (check.status === 'pending') {
       return { status: 'pending', message: checkingLegacyCard };
     }
@@ -4538,11 +4521,15 @@ export class AccessCardIssuanceService {
         .getRawMany<{ allocatedIcNo: number | string }>())
         .map((row) => Number(row.allocatedIcNo))
         .filter((value) => Number.isInteger(value) && value > 0);
+      const pool = await cardPool(manager, agent.tenantId);
+      if (pool) {
+        for (let n = pool.pool_first; n <= pool.pool_last; n++) reservedLegacyIcNos.push(n);
+      }
       return {
         task: {
           checkId: check.id,
           icCardNo: check.icCardNo,
-          reservedLegacyIcNos,
+          reservedLegacyIcNos: [...new Set(reservedLegacyIcNos)],
           leaseExpiresAt: leaseExpiresAt.toISOString(),
         },
       };
@@ -4554,6 +4541,7 @@ export class AccessCardIssuanceService {
     if (agent.kind !== 'legacy_sync') throw new ForbiddenException('只有 .80 旧库同步代理可以上报捷顺卡号查询');
     return this.legacyCardCheckRepo.manager.transaction(async manager => {
       const repo = manager.getRepository(AccessCardLegacyCardCheck);
+      const pool = await cardPool(manager, agent.tenantId, true);
       const check = await repo.findOne({ where: { id: dto.checkId, tenantId: agent.tenantId }, lock: { mode: 'pessimistic_write' } });
       if (!check) throw new NotFoundException('捷顺卡号查询任务不存在');
       if (check.leaseAgentKey !== agent.agentKey) throw new ForbiddenException('查询任务租约不属于当前代理');
@@ -4568,6 +4556,15 @@ export class AccessCardIssuanceService {
         check.status = check.matches.length ? 'duplicate' : 'clear';
         check.allocatedIcNo = check.matches.length ? null : (dto.allocatedIcNo ?? null);
         check.lastError = null;
+        const number = check.allocatedIcNo;
+        if (!check.matches.length && (!number ||
+            (pool && number >= pool.pool_first && number <= pool.pool_last) ||
+            await repo.existsBy({tenantId: agent.tenantId, allocatedIcNo: number}))) {
+          // The live agent may have read its candidate before another reply committed.
+          check.status = 'pending';
+          check.allocatedIcNo = null;
+          check.lastError = '捷顺返回的编号缺失或已预留，等待重新分配';
+        }
       } else {
         check.status = dto.result === 'retry' ? 'pending' : 'error';
         check.lastError = dto.errorMessage || '捷顺系统卡号查询失败';

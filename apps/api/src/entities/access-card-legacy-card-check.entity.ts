@@ -11,9 +11,10 @@ export interface AccessCardLegacyCardMatch {
   issuedAt: string | null;
 }
 
-/** A one-card, global JSOCTNet lookup completed by the .80 agent before any write. */
+/** One reservation per item, shared by the local allocator and live JSOCTNet checks. */
 @Entity('access_card_legacy_card_checks')
 @Index(['itemId'], { unique: true })
+@Index('uq_access_card_allocated_ic_no', ['tenantId','allocatedIcNo'], {unique:true, where:'"allocated_ic_no" IS NOT NULL'})
 export class AccessCardLegacyCardCheck extends TenantEntity {
   @Column({ name: 'item_id', type: 'int' })
   itemId: number;

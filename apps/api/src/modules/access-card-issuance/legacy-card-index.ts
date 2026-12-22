@@ -52,7 +52,7 @@ export async function acceptIndexPage(db:EntityManager,tenantId:number,body:any)
 }
 
 export async function indexedCard(db:EntityManager,tenantId:number,uid:string){
-  // 最近一轮完整同步后才允许按本地命中拦截，漏查与过期均交给捷顺实时确认。
+  // 最近一轮完整同步后才允许按本地命中拦截，未命中时由分号事务复核同步状态和预留余量。
   return db.query(`SELECT person_no AS "personNo",person_name AS "personName",issued_at AS "issuedAt"
     FROM access_card_legacy_index i JOIN access_card_index_sync s USING(tenant_id)
     WHERE i.tenant_id=$1 AND i.uid=$2 AND s.last_full_at IS NOT NULL

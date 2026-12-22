@@ -131,3 +131,25 @@ test('duplicate UID, changed reservation and expired lease never create another 
     assert.equal((await ds.getRepository(AccessCardIssueBatch).findOneByOrFail({id:first.b.id})).status,'needs_operator');
   } finally {await pg.close();}
 });
+
+test('标准发卡在同步有效时使用同一预留号段，一次验卡只创建一条绑定的写卡任务',async()=>{
+  const {pg,ds,cards,service}=await fixture();
+  try {
+    const {AccessCardLocalPool1797960000000}=require('../../migrations/1797960000000-AccessCardLocalPool');
+    await new AccessCardLocalPool1797960000000().up({query:(sql:string)=>pg.query(sql)});
+    await pg.exec('INSERT INTO access_card_index_sync(tenant_id,last_full_at,last_completed_at,full_scan,pool_first,pool_last) VALUES(1,now(),now(),false,60000,60009)');
+    const station=await service.enroll({name:'合成工作站',kind:'workstation',resources},user);
+    await service.heartbeat(station.key,station.token,{protocolVersion:'1.0',version:'1.0',ready:resources});
+    const route=await cards.resolveRoute(1,station.key,'fenghua.main');
+    const {b,items}=await batch(ds,station.key,1);
+    await ds.manager.transaction(m=>cards.startBatch(m,b,items,route));
+    const inspect=(await service.claim(station.key,station.token)).task;
+    await service.report(station.key,station.token,inspect.id,{leaseToken:inspect.leaseToken,result:{outcome:'succeeded',evidence:'observed',records:[{cardUid:'01AB23CD'}]}});
+    const write=(await service.claim(station.key,station.token)).task;
+    assert.equal(write?.operation,'card.write');
+    assert.equal(write.command.card.number,'60000');
+    assert.equal(write.command.card.uid,'01AB23CD');
+    await cards.advanceAllocation(1,items[0].id);
+    assert.equal(await ds.getRepository(LocalIntegrationTask).count(),2);
+  }finally{await pg.close()}
+});

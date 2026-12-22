@@ -1,3 +1,4 @@
+import {prepareCardCheck} from '../access-card-issuance/local-card-pool';
 import {indexedCard} from '../access-card-issuance/legacy-card-index';
 import {legacyDuplicateCardMessage} from '../access-card-issuance/access-card-routing';
 import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
@@ -76,10 +77,19 @@ export class StandardCardIssuanceService {
       if(matches.length){item.cardStatus='duplicate_card';await this.stop(manager,item,batch,legacyDuplicateCardMessage(matches));return;}
       const occupied=await manager.getRepository(AccessCardIssueItem).findOneBy({tenantId:item.tenantId,icCardNo:uid,id:Not(item.id)});
       if (occupied) {item.cardStatus='duplicate_card';await this.stop(manager,item,batch,'该实卡 UID 已属于另一发卡明细，禁止重复写卡');return;}
+      const decision=await prepareCardCheck(manager,item,uid);
+      if ('blocked' in decision) {
+        item.cardStatus='duplicate_card';await this.stop(manager,item,batch,decision.blocked);return;
+      }
       item.icCardNo=uid;item.cardStatus='uid_read';item.lastErrorMessage=null;item.lastErrorRef=null;
       await manager.save(item);
-      await manager.getRepository(AccessCardLegacyCardCheck).save({tenantId:item.tenantId,itemId:item.id,icCardNo:uid,status:'pending',matches:[],allocatedIcNo:null,requestedAt:new Date(),checkedAt:null,leaseAgentKey:null,leaseExpiresAt:null,lastError:null});
-      batch.status='processing';await manager.save(batch);return;
+      batch.status='processing';await manager.save(batch);
+      if (decision.check.status==='clear') {
+        // advanceAllocation verifies a persisted successful inspection in this transaction.
+        await manager.save(task);
+        await this.advanceAllocation(item.tenantId,item.id,manager);
+      }
+      return;
     }
     if(task.operation!=='card.write')throw new ConflictException('非写卡操作不能更改发卡明细');
     const check=await manager.getRepository(AccessCardLegacyCardCheck).findOneBy({tenantId:item.tenantId,itemId:item.id,id:task.allocationId!});

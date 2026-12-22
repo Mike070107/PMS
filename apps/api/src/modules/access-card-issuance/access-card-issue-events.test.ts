@@ -1,3 +1,4 @@
+import {AccessCardLocalPool1797960000000} from '../../migrations/1797960000000-AccessCardLocalPool';
 import 'reflect-metadata';
 import {LegacyCardIndex1797950000000} from '../../migrations/1797950000000-LegacyCardIndex';
 import {AccessCardLegacyCardCheck} from '../../entities';
@@ -511,4 +512,62 @@ test('已发卡提示支持在同一单换卡，重复扫码仍拦截，写后�
   await retry(3);assert.equal(await claim(),null);
   assert.equal(await batches.count(),1);
  }finally{await pg.close()}
+});
+
+test('本地分号：同步有效时立即返回，跳过已占用编号，同号重试幂等，余量不足或同步过期回源',async()=>{
+  const {pg,ds,service}=await fixture();
+  try {
+    const qr:any={query:(sql:string)=>pg.query(sql)};
+    for(const migration of [new LegacyCardIndex1797950000000(),new AccessCardLegacyDuplicateCheck1789347600000(),new AccessCardIcNoReservation1792018800000()])await migration.up(qr);
+    service.legacyCardCheckRepo=ds.getRepository(AccessCardLegacyCardCheck);
+    service.authenticateAgent=async(key:string)=>({tenantId:1,agentKey:key,kind:key==='db'?'legacy_sync':'issuer'});
+    const create=async(key:string)=>{
+      const {item}=await seed(ds,{cardStatus:'waiting_for_card',legacySyncStatus:'pending',icCardNo:null,wgCardNo:null,
+        cardCompletedAt:null,leaseAgentKey:key,leaseExpiresAt:new Date(Date.now()+60000)});
+      return (icCardNo:string)=>service.cardPreflight(key,'isolated',{itemId:item.id,icCardNo});
+    };
+    const page=(await claimIndexPage(ds.manager,1)).task;
+    await acceptIndexPage(ds.manager,1,{leaseId:page.leaseId,rows:[
+      {sourceId:'1',uid:'00000001',personName:'228/26/202/8',personNo:'123',icNo:'060000',status:'1',issuedAt:''}
+    ]});
+    await pg.exec('DROP INDEX uq_access_card_allocated_ic_no');
+    await new AccessCardLocalPool1797960000000().up(qr);
+    await new AccessCardLocalPool1797960000000().up(qr);
+    assert.equal((await pg.query("SELECT 1 FROM pg_indexes WHERE indexname='uq_access_card_allocated_ic_no'")).rows.length,1);
+    await pg.exec('UPDATE access_card_index_sync SET pool_first=60000,pool_last=60002');
+    const a=await create('a'),b=await create('b');
+    const [first,second]=await Promise.all([a('00000002'),b('00000003')]);
+    assert.deepEqual([first.status,second.status],['clear','clear']);
+    assert.deepEqual([first.allocatedIcNo,second.allocatedIcNo].sort(),[60001,60002]);
+    assert.equal((await a('00000002')).allocatedIcNo,first.allocatedIcNo);
+    assert.equal((await service.claimLegacyCardCheck('db','isolated')).task,null);
+    assert.equal((await (await create('c'))('00000002')).status,'duplicate');
+    const replace=await create('d');
+    assert.equal((await replace('00000004')).status,'pending');
+    const live=(await service.claimLegacyCardCheck('db','isolated')).task;
+    assert.equal(live.icCardNo,'00000004');
+    assert.ok(live.reservedLegacyIcNos.includes(60001));
+    assert.ok(live.reservedLegacyIcNos.includes(60000));
+    assert.equal((await replace('00000009')).status,'pending');
+    await assert.rejects(service.reportLegacyCardCheck('db','isolated',{checkId:live.checkId,result:'success',allocatedIcNo:30511}),/不存在/);
+    const replacement=(await service.claimLegacyCardCheck('db','isolated')).task;
+    assert.equal(replacement.icCardNo,'00000009');
+    await service.reportLegacyCardCheck('db','isolated',{checkId:replacement.checkId,result:'success',allocatedIcNo:30511});
+    assert.equal((await replace('00000009')).allocatedIcNo,30511);
+    await pg.exec("UPDATE access_card_index_sync SET pool_last=60010,last_completed_at=now()-interval '6 minutes'");
+    const stale=await create('e');
+    assert.equal((await stale('00000005')).status,'pending');
+    for (const candidate of [30511,60009,30512]) {
+      const task=(await service.claimLegacyCardCheck('db','isolated')).task;
+      const report=await service.reportLegacyCardCheck('db','isolated',{checkId:task.checkId,result:'success',allocatedIcNo:candidate});
+      assert.equal(report.status,candidate===30512?'clear':'pending');
+    }
+    assert.equal((await stale('00000005')).allocatedIcNo,30512);
+    await pg.exec("UPDATE access_card_index_sync SET last_completed_at=now(),last_full_at=NULL");
+    assert.equal((await (await create('f'))('00000006')).status,'pending');
+    await pg.exec("UPDATE access_card_index_sync SET last_full_at=now()");
+    const g=await create('g'),h=await create('h');
+    const pair=await Promise.all([g('00000010'),h('00000010')]);
+    assert.deepEqual(pair.map(result=>result.status).sort(),['clear','duplicate']);
+  } finally {await pg.close()}
 });
