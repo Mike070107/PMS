@@ -78,8 +78,8 @@ $Manifest = [ordered]@{
     url = "https://prsznh.cn/downloads/pms-data-sync-assistant/$ShortVersion/Pms.DataSyncAssistant.V2.exe"
     installerUrl = "https://prsznh.cn/downloads/pms-data-sync-assistant/$ShortVersion/Pms.DataSyncAssistant.Setup.exe"
     sha256 = $Hash
-    releaseNotes = "PMS 数据同步助手 ${ShortVersion}：「导入发卡模板」支持无扩展名 MCT、BIN、DUMP 和 TXT。可一起或分别导入新版初始化卡和 20240319 大铁门模板，兼容旧初始化卡，保留写后回读。"
-    notes = "PMS 数据同步助手 ${ShortVersion}：「导入发卡模板」支持无扩展名 MCT、BIN、DUMP 和 TXT。可一起或分别导入新版初始化卡和 20240319 大铁门模板，兼容旧初始化卡，保留写后回读。"
+    releaseNotes = "PMS 数据同步助手 ${ShortVersion}：修复按房号查车漏查。兼容旧停车库姓名栏和地址栏中的简写、不同分隔符和中文尾注，省略弄号时按一期 198 弄、二期 228 弄识别。"
+    notes = "PMS 数据同步助手 ${ShortVersion}：修复按房号查车漏查。兼容旧停车库姓名栏和地址栏中的简写、不同分隔符和中文尾注，省略弄号时按一期 198 弄、二期 228 弄识别。"
     publishedAt = (Get-Date).ToUniversalTime().ToString("o")
     sourceCommit = $SourceCommit
 } | ConvertTo-Json
