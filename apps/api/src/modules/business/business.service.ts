@@ -58,7 +58,7 @@ import { mainSpaceFromQuery, type PropertySpaceRef } from './property-space-ledg
 import { UpdateParkingSpaceDto } from './parking-space.dto';
 import { collectionDaySql, collectionTimeTextSql } from './collection-date';
 import { parkingExactFieldValue } from '../access-card-issuance/parking-query-history';
-import { parkingPlateFromFields } from '../access-card-issuance/parking-query.util';
+import { assertFreshParkingPlateCheck, parkingPlateFromFields } from '../access-card-issuance/parking-query.util';
 import { supersededParkingPlates } from '../access-card-issuance/parking-plate-billing';
 
 @Injectable()
@@ -979,6 +979,15 @@ export class BusinessService {
     // 新办车牌：车牌由业主扫码或办公室填写，登记期限以登记单为准，服务端重新报价。
     const intake = dto.intakeId && dto.serviceType === BusinessServiceType.PARKING_MONTHLY
       ? await this.intakes.claimForPayment(dto.intakeId, dto.houseId, user, manager, access, dto.shopBuildingId) : null;
+    if (intake?.plate && (intake.row.garages?.some(g => g.startsWith('local:')) ||
+        dto.parkingSystems?.some(s => s.kind === 'local'))) {
+      const query = dto.duplicateCheckQueryId && await manager?.getRepository(ParkingQuery).findOneBy({
+        id: dto.duplicateCheckQueryId, tenantId, createdBy: user.id, queryKind: 'vehicle',
+      });
+      if (!query || query.database) throw new BadRequestException('收款前请重新完成一期、二期车牌查重');
+      try { assertFreshParkingPlateCheck(query, intake.plate); }
+      catch (error) { throw new BadRequestException(error instanceof Error ? error.message : '车牌查重失败，尚未收款'); }
+    }
     const term = intake?.verifyGarages && dto.expectedAmountCents !== undefined ? null : intake?.row.registrationTerm ?? null;
     if (intake) {
       dto.plateNo = intake.plate || undefined;

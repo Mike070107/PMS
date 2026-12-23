@@ -1,4 +1,3 @@
-import { useContext } from 'react';
 import { ChargeAttempted } from './charge-validation';
 import { IntakeAttachment } from '../attachments/IntakeAttachment';
 import { formatBeijingDateTime, sortTimelineNewestFirst } from '@pms/shared-types';
@@ -17,6 +16,8 @@ import Icon from '@/components/Icon';
 import { dayjs, money } from '@/lib/format';
 import type { RegistrationTerm } from '@/components/VehicleRegistrationTerm';
 import { RegistrationTermEditor, RegistrationTermSummary } from '@/components/VehicleRegistrationTerm';
+import { useContext } from 'react';
+import { RegistrationRenewal, checkRegistration } from './registrationCheck';
 import OfficeIntakeEditor from './OfficeIntakeEditor';
 import ExistingPlateNotice, { isExistingPlateMessage, ReleaseReversedRegistration } from './ExistingPlateNotice';
 import { formBase, type Car, type Lot, type ParkHouse, type ParkingCart, type ParkRule, type ParkTarget } from './ParkingTab';
@@ -210,6 +211,21 @@ export default function NewPlateCard({ intake: it, house, rules, targets: target
       : { kind: 'deliyun' as const, park: t.deliyunPark || '', label: t.label },
   })), [targets, picked, nums]);
   const car: Car = { plate: key, identity: null, lots };
+  const renewExisting = useContext(RegistrationRenewal);
+  const checkPlate = renewExisting && it.kind === 'paid' && !it.transaction && it.status !== 'void'
+    && !showExistingPlate && targets.some(t => t.system === 'local') ? it.plate : '';
+  const [checking, setChecking] = useState(false);
+  useEffect(() => {
+    if (!checkPlate || !renewExisting) { setChecking(false); return; }
+    let cancelled = false;
+    setChecking(true);
+    void checkRegistration(checkPlate, () => cancelled).then(result => {
+      if (!cancelled && result?.exists) renewExisting(checkPlate);
+    }).catch(() => {
+      if (!cancelled) setErr('旧库查重未完成，收款前会重新查重。');
+    }).finally(() => { if (!cancelled) setChecking(false); });
+    return () => { cancelled = true; };
+  }, [checkPlate, renewExisting, it.id]);
 
   const call = async (label: string, fn: () => Promise<Intake>, rethrow = false) => {
     if (operation.current || savingGarage.current) return;
@@ -381,7 +397,8 @@ export default function NewPlateCard({ intake: it, house, rules, targets: target
         </li>)}
       </ol>);
   const categoryPanel = !manage && it.kind === 'paid' && !it.transaction && it.status !== 'void' ? <div style={{ marginBottom: 12 }}>
-        {renewal(car, it.plate ? `${it.plate}（新办）` : `新办车牌 #${it.id}`, it.vehicleClass, selectVehicleClass, (it.status === 'approved' || !!it.homeUpload && (!!it.submittedAt || !expired)) && picked.length > 0 && !garageError && !missingSpace && !converting && !busy && !savingGarages, canEditGarages ? garageFields : null)}
+        {checking && <p role="status">正在核对一期、二期是否已有该车牌…</p>}
+        {renewal(car, it.plate ? `${it.plate}（新办）` : `新办车牌 #${it.id}`, it.vehicleClass, selectVehicleClass, (it.status === 'approved' || !!it.homeUpload && (!!it.submittedAt || !expired)) && picked.length > 0 && !garageError && !missingSpace && !checking && !converting && !busy && !savingGarages, canEditGarages ? garageFields : null)}
       </div> : <div className="note2" style={{ marginBottom: 10 }}>
         <VehicleClassChoices spaces={propertySpaces} options={it.shopBuildingId ? classOptions : ['亲情车', ...classOptions]} value={it.kind === 'family' ? '亲情车' : it.vehicleClass || classOptions.find(c => c.replace(/[-－\s]/g, '') === '住户车1') || ''} readOnly={!canConvert} disabled={!!busy || savingGarages} onChange={value => { void selectVehicleClass(value).catch(e => setErr(e instanceof Error ? e.message : '类别保存失败')); }} />
       </div>;

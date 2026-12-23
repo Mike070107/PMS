@@ -298,3 +298,21 @@ test('按户续期同一确认键重试只登记一次，金额变化不复用�
   await assert.rejects(()=>api.complete({...dto,expectedAmountCents:105},user),/收款资料/);
   assert.equal(writes,1);
 });
+
+test('付费新办先查旧库，重复、缺失或失效的查重凭证不能入账', async () => {
+  const svc: any = Object.create(BusinessService.prototype);
+  svc.intakes = { claimForPayment: async () => ({ row: { garages: ['local:phase2_parking'] }, plate: '沪FQF186' }) };
+  svc.estimate = async () => { throw new Error('已进入报价'); };
+  const query = { term:'沪FQF186', status:'completed', completedAt:new Date(), rows:[{database:'parking2',fields:{P_plate:'沪FQF186'}}] };
+  const manager = { getRepository: () => ({findOneBy: async (where:any) => {
+    assert.equal(where.tenantId,91); assert.equal(where.createdBy,7); assert.equal(where.queryKind,'vehicle');
+    return query;
+  }}) };
+  const submit = (duplicateCheckQueryId?:number) => svc.completePayment({intakeId:5,serviceType:'parking_monthly', duplicateCheckQueryId}, {tenantId:91,id:7}, undefined, manager);
+  await assert.rejects(submit(), /查重/);
+  await assert.rejects(submit(3), /已存在/);
+  query.rows = [];
+  await assert.rejects(submit(3), /已进入报价/);
+  query.completedAt = new Date(0);
+  await assert.rejects(submit(3), /超过 5 分钟/);
+});

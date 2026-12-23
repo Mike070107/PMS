@@ -10,7 +10,7 @@ import { Building, BusinessLog, BusinessRule, BusinessTransaction, House, Parkin
 import { findParkingTarget } from './parking-targets';
 import { updatePropertySpaces, type PropertySpaceRef } from './property-space-ledger';
 import { legacyRegistrationProfile } from './parking-registration-profile';
-import { assertFreshParkingPlateCheck } from '../access-card-issuance/parking-query.util';
+import { assertFreshParkingPlateCheck, exactParkingPlateMatches } from '../access-card-issuance/parking-query.util';
 import { BusinessServiceType } from '../../common/enums';
 import { AuthUser } from '../../common/current-user.decorator';
 import { DeliyunParkingService, shanghaiDateOnly } from '../access-card-issuance/deliyun-parking.service';
@@ -739,6 +739,10 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
         prev = { ...prev, registrationQueryId: query.id };
         if (query.status === 'pending' || query.status === 'running') { steps.push({ key: 'registration:check', kind: 'local', label: '一期、二期车牌查重', status: 'waiting', operationId: null, note: '等待现场助手查重，尚未新增' }); return wait(); }
         if (query.status !== 'completed') throw new BadRequestException('现场车牌查重失败，未执行新增，请核对后重试');
+        if (exactParkingPlateMatches(query.rows, plate).length) {
+          return this.finish(txn, 'manual', { ...prev, mode, attempts, steps, nextAt: null,
+            lastError: `车牌 ${plate} 已存在，已收款，未重复新增。请核对原流水和车辆有效期，勿再次收款。` });
+        }
         assertFreshParkingPlateCheck(query as never, plate);
       }
       let registrationPhone = intake.ownerPhone || intake.contactPhone;

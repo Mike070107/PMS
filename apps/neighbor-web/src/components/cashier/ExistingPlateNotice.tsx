@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { RegistrationRenewal, checkRegistration } from './registrationCheck';
+import { useContext, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import Icon from '@/components/Icon';
 import { can } from '@/lib/perm';
@@ -32,6 +33,7 @@ export function ReleaseReversedRegistration({ intakeId, onReleased }: { intakeId
 }
 
 export default function ExistingPlateNotice({ plate, intake, message, onVoided }: { plate: string; intake: Intake; message: string; onVoided: (row: Intake) => void }) {
+  const renew = useContext(RegistrationRenewal);
   const [original, setOriginal] = useState<Intake | null>(null);
   const [released, setReleased] = useState(false);
   const navigate = useNavigate();
@@ -39,14 +41,25 @@ export default function ExistingPlateNotice({ plate, intake, message, onVoided }
   const [error, setError] = useState('');
   const pendingVoid = intake.duplicatePlate === plate || message.includes('本次重复登记将在1小时后自动作废');
   const voidOnLookup = async () => {
-    if (!pendingVoid || busy) return;
+    if (!pendingVoid) return true;
+    if (busy) return false;
     setBusy(true); setError('');
     try {
       const row = await request<Intake>({ method: 'POST', url: `/vehicle-intakes/${intake.id}/void-duplicate`, data: { plate } });
       onVoided(row);
+      return true;
     } catch (e) { setError(e instanceof Error ? e.message : '作废失败，请重新查询以重试'); }
     finally { setBusy(false); }
   };
+  // 有现场档案才自动续费。仅有未完成登记时保留继续原登记和红冲处理入口。
+  useEffect(() => {
+    if (!renew || intake.kind !== 'paid' || intake.transaction || !plate) return;
+    let cancelled = false;
+    void checkRegistration(plate, () => cancelled).then(async result => {
+      if (!cancelled && result?.exists && await voidOnLookup()) renew(plate);
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [renew, intake.id, intake.kind, intake.transaction, plate, pendingVoid]);
   const resume = async () => {
     if (!original || busy) return;
     setBusy(true); setError('');
@@ -82,7 +95,9 @@ export default function ExistingPlateNotice({ plate, intake, message, onVoided }
           (original.status !== 'approved' || (original.kind === 'paid' && !original.transaction)) &&
           <button type="button" className="btn p" disabled={busy} onClick={() => void resume()}>继续原登记并撤销本张空单</button>}
         {original && <Link className="btn" to={`/plates?intakeId=${original.id}`}>查看原登记</Link>}
-        {!original?.canReleaseReversed && <Link className="btn" to={`/cashier?renewPlate=${key}`}>按原车续费</Link>}
+        {renew && intake.kind === 'paid' && !intake.transaction && !original?.canReleaseReversed
+          ? <button type="button" className="btn p" disabled={busy} onClick={async () => { if (await voidOnLookup()) renew(plate); }}>转到 {plate} 续期收费</button>
+          : !original?.canReleaseReversed && <Link className="btn" to={`/cashier?renewPlate=${key}`}>按原车续费</Link>}
         <Link className="btn" to={`/records?q=${key}`}>查看收款流水</Link>
       </div>
       {error && <p role="alert">{error}</p>}

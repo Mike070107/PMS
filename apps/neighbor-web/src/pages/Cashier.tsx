@@ -5,11 +5,13 @@ import type { CardWorkstation } from '@/components/access/card-workstations';
 import CashierInvoice, {pendingInvoice} from '@/components/cashier/CashierInvoice';
 import ReceivedAmount from '@/components/cashier/ReceivedAmount';
 import ParkingMonthInventory from '@/components/cashier/ParkingMonthInventory';
+import { RegistrationRenewal, checkRegistration } from '@/components/cashier/registrationCheck';
+import { normPlate } from '@/lib/parking-fields';
 import { flushSync } from 'react-dom';
 import { ChargeAttempted, focusChargeIssue } from '@/components/cashier/charge-validation';
 import RegistrationPermit from '@/components/cashier/RegistrationPermit';
 import { HouseholdCardHistory } from './AccessCards';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useContext, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import OwnerBusinessContact from '@/components/OwnerBusinessContact';
 import ParkingTab, { payCode, type ParkHouse, type ParkingCart } from '@/components/cashier/ParkingTab';
 import PaidHistory from '@/components/cashier/PaidHistory';
@@ -96,7 +98,24 @@ const PAYMENTS: Array<{ k: string; icon: IconName }> = [
  * 物业费、停车、门禁按 Tab 独立收款，不合并；只汇总当前 Tab 所选。
  * 金额一律服务端试算；收款只登记，后续 MIS/停车/写卡在「待处理」跟踪，不在这里谎称已核验。
  */
-export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: { embeddedIntakeId?: number; embeddedRenewalPlate?: string; onBusyChange?: (busy: boolean) => void } = {}) {
+type CashierProps = { onExistingPlate?: (plate: string) => void; embeddedIntakeId?: number; embeddedRenewalPlate?: string; onBusyChange?: (busy: boolean) => void };
+
+export default function Cashier(props: CashierProps = {}) {
+  const [renew, setRenew] = useState('');
+  const switchToRenewal = useCallback((plate: string) => {
+    if (props.onExistingPlate) props.onExistingPlate(normPlate(plate));
+    else setRenew(normPlate(plate));
+  }, [props.onExistingPlate]);
+  if (renew) return <>
+    <div className="note2" role="status">车牌 {renew} 已存在，已转到停车续期收费。请核对原有效期、车库和金额后再收款。
+      <a className="btn" href="/cashier">返回收银台</a>
+    </div>
+    <CashierForm key={renew} embeddedRenewalPlate={renew} onBusyChange={props.onBusyChange} />
+  </>;
+  return <RegistrationRenewal.Provider value={switchToRenewal}><CashierForm {...props} /></RegistrationRenewal.Provider>;
+}
+
+function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: CashierProps) {
   const navigate = useNavigate();
   const session = useSession();
   const invoiceScope=JSON.stringify([session.actingTenant?.id??session.user?.tenantId,session.user?.id,session.actingOffice?.id]);
@@ -309,8 +328,8 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
     if (fullPlate || plateFragment) {
       merged.vehicles = merged.vehicles.filter(v => matches(v.plateNo));
     }
-    const registrations = park.registrationMatches ?? [];
-    const queryOnsite = plateFragment || (fullPlate && !merged.vehicles.some(v => merged.houses.some(h => h.id === v.houseId)));
+    const registrations = embeddedRenewalPlate ? [] : park.registrationMatches ?? [];
+    const queryOnsite = !!embeddedRenewalPlate || plateFragment || (fullPlate && !merged.vehicles.some(v => merged.houses.some(h => h.id === v.houseId)));
     const directory: HouseHit[] = [];
     if (queryOnsite || registrations.length) {
       for (const c of communities) for (const b of c.buildings) for (const h of b.houses) {
@@ -636,6 +655,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
   const canCharge = deepReady && !(tab === 'pk' && linkedBlocked) && (isBillTab ? false : tab === 'pk'
     ? parkReady && parkCarts.every(item => item.collectionDate === collectionDate) : (!!station && !!cardRule && (cardFree || !!cardEst)));
 
+  const switchToRenewal = useContext(RegistrationRenewal);
   const charge = async () => {
     if ((!house && !plateOnly && !businessShop) || !canCharge || charging.current || !paymentReady) return;
     charging.current = true;
@@ -646,6 +666,21 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
         // 一辆车一笔流水（各自续期、各自重试）；中途失败时已登记的照常保留，没登记的提示重办
         const okList: Array<{ c: ParkingCart; txn: { id: number; txnNo: string; externalSyncStatus: string } }> = [];
         let failMsg = '';
+        // 所有新办先查重，避免同一购物车中先收了其他车辆的款才发现重牌。
+        const checks = new Map<number, number>();
+        for (const c of parkCarts) {
+          if (!c.intakeId || !c.systems.some(s => s.kind === 'local')) continue;
+          const current = await request<Intake>({ url: `/vehicle-intakes/${c.intakeId}` });
+          if (revision !== navigationRevision.current) return;
+          if (!current.plate || current.transaction || current.status === 'void') continue;
+          const result = await checkRegistration(current.plate, () => revision !== navigationRevision.current);
+          if (!result || revision !== navigationRevision.current) return;
+          if (result.exists) {
+            switchToRenewal?.(current.plate);
+            return;
+          }
+          checks.set(c.intakeId, result.id);
+        }
         for (const c of parkCarts) {
           try {
             if (revision !== navigationRevision.current) return;
@@ -668,7 +703,7 @@ export default function Cashier({ embeddedIntakeId, embeddedRenewalPlate, onBusy
               ...(c.custom
                 ? { startDate: c.custom.startDate, endDate: c.custom.endDate, manualAmountCents: c.custom.manualAmountCents, customReason: c.custom.reason }
                 : { months: c.months, currentEndDate: c.currentEndDate || undefined }),
-              parkingSystems: c.systems, mainSpaceNo: c.mainSpaceNo, civilSpaceNo: c.civilSpaceNo, confirmedVehicleClass: c.rule.config?.vehicleClass || undefined, ...(c.legacyStartDate ? { legacyStartDate: c.legacyStartDate } : {}), ...(c.intakeId ? { intakeId: c.intakeId } : {}), expectedAmountCents: c.estimate.amountCents, parkingPaymentKey, paymentMethod: payCode(pay), remark: payCode(pay) === 'other' ? `收款方式：${pay}` : undefined,
+              parkingSystems: c.systems, mainSpaceNo: c.mainSpaceNo, civilSpaceNo: c.civilSpaceNo, confirmedVehicleClass: c.rule.config?.vehicleClass || undefined, ...(c.legacyStartDate ? { legacyStartDate: c.legacyStartDate } : {}), ...(c.intakeId ? { intakeId: c.intakeId, duplicateCheckQueryId: checks.get(c.intakeId) } : {}), expectedAmountCents: c.estimate.amountCents, parkingPaymentKey, paymentMethod: payCode(pay), remark: payCode(pay) === 'other' ? `收款方式：${pay}` : undefined,
               collectionDate: c.collectionDate,
             } }).catch(error => {
               if (error?.httpStatus === 400 && storageKey) sessionStorage.removeItem(storageKey);

@@ -56,6 +56,7 @@ export default function Vehicles() {
   const [newQr, setNewQr] = useState<Intake | null>(null);
   const creating = useRef(false);
 
+  const [existingRenewal, setExistingRenewal] = useState('');
   const [newBusy, setNewBusy] = useState(false);
   const [newErr, setNewErr] = useState('');
   const createIntakeNow = async (anotherVehicle = false) => {
@@ -252,9 +253,12 @@ export default function Vehicles() {
             <Card style={{ padding: 36 }}><div className="empty">停车库里没有查到「{query.term}」的记录</div></Card>
           ) : null}
       {newOpen ? (
-        <Sheet open onClose={() => { if (!creating.current && !newBusy) { setNewOpen(false); setNewQr(null); setNewErr(''); } }} width={newQr ? 960 : 640} title="新车登记">
+        <Sheet open onClose={() => { if (!creating.current && !newBusy) { setNewOpen(false); setExistingRenewal(''); setNewQr(null); setNewErr(''); } }} width={newQr ? 960 : 640} title={existingRenewal ? `续期收费 · ${existingRenewal}` : "新车登记"}>
           <div className="registration-sheet">
-            {!newQr ? (
+            {existingRenewal ? <>
+              <div className="note2" role="status">车牌 {existingRenewal} 已存在，已转到停车续期收费。请核对原有效期、车库和金额后再收款。</div>
+              <Cashier key={existingRenewal} embeddedRenewalPlate={existingRenewal} onBusyChange={setNewBusy} />
+            </> : !newQr ? (
               <>
                 <header className="registration-start"><span className="permit-sign" aria-hidden="true">P</span><h3>选择住户或商铺</h3></header>
                 <HousePicker communities={communities} value={newHouse} shopValue={newShop} disabled={newBusy}
@@ -279,7 +283,7 @@ export default function Vehicles() {
               </>
             ) : (
               <>
-                <Cashier key={newQr.id} embeddedIntakeId={newQr.id} onBusyChange={setNewBusy} />
+                <Cashier key={newQr.id} embeddedIntakeId={newQr.id} onExistingPlate={setExistingRenewal} onBusyChange={setNewBusy} />
                 {newErr && <p role="alert">{newErr}</p>}
                 <button className="btn" style={{marginTop:16}} disabled={newBusy} onClick={()=>void createIntakeNow(true)}>为同户另办一辆车</button>
                 <button className="btn" style={{ marginTop: 16 }} disabled={newBusy} onClick={() => { setNewQr(null); setNewHouse(null); setNewShop(null); setNewErr(''); }}>重新选房号</button>

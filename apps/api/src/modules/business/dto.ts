@@ -204,6 +204,12 @@ export class HouseholdParkingQueryDto {
 
 export class CompleteBusinessDto extends EstimateBusinessDto {
   @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  duplicateCheckQueryId?: number;
+
+  @IsOptional()
   @IsString()
   @MaxLength(80)
   workstationId?: string;
