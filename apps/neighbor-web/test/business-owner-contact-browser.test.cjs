@@ -120,6 +120,8 @@ for (const duplicateOnly of [true, false]) test(duplicateOnly ? '已有旧库车
      await button.click();
      assert.equal(await button.getAttribute('aria-pressed'),'true');
    }
+   await tabs.getByRole('button',{name:/物业费/}).click();
+   await page.waitForFunction(()=>window.__entryCalls.some(c=>c.method==='POST'&&c.url==='/fees/mis/postings/preflight'));
    for(const name of ['物业费','泊位费','停车管理费','物业费','停车管理费','泊位费','物业费']){
      await tabs.getByRole('button',{name:new RegExp(name)}).click();
      const form=page.locator('.parking-ledger');

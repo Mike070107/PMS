@@ -329,7 +329,7 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
       merged.vehicles = merged.vehicles.filter(v => matches(v.plateNo));
     }
     const registrations = embeddedRenewalPlate ? [] : park.registrationMatches ?? [];
-    const queryOnsite = !!embeddedRenewalPlate || plateFragment || (fullPlate && !merged.vehicles.some(v => merged.houses.some(h => h.id === v.houseId)));
+    const queryOnsite = (!!embeddedRenewalPlate && !!park.registrationMatches?.length) || plateFragment || (fullPlate && !merged.vehicles.some(v => merged.houses.some(h => h.id === v.houseId)));
     const directory: HouseHit[] = [];
     if (queryOnsite || registrations.length) {
       for (const c of communities) for (const b of c.buildings) for (const h of b.houses) {
