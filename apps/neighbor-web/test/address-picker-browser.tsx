@@ -7,6 +7,7 @@ import UniSearch from '../src/components/cashier/UniSearch';
 import '../src/styles/app.css';
 import '../src/styles/guards.css';
 const communities: any[] = [{id:1,name:'测试一期',mainLane:'198',buildings:[{id:11,lane:'198',buildingNo:'2',houses:[{id:111,roomNo:'201',ownerName:'甲'}]}]},{id:2,name:'测试二期',mainLane:'228',buildings:[{id:22,lane:'228',buildingNo:'6',houses:[{id:222,roomNo:'502',ownerName:'乙'}]}]}];
+for (const c of communities) c.buildings.push({id:50+c.id,lane:c.mainLane,buildingNo:'5',houses:[{id:500+c.id,roomNo:'902'},{id:510+c.id,roomNo:'903'}]});
 communities.push({
  id:3, name:'吴泾一村', mainLane:null,
  buildings:[{id:33, lane:null, roadName:'吴泾一村', buildingNo:'18',
@@ -25,6 +26,7 @@ function Fixture(){
   (window as any).terms=[...((window as any).terms||[]),term];
   if(term==='NO_MATCH') await new Promise<void>(ok=>{(window as any).finishEmpty=ok});
   const houses=communities.flatMap(c=>c.buildings.flatMap((b:any)=>b.houses.map((h:any)=>({id:h.id,communityId:c.id,communityName:c.name,lane:b.lane,buildingNo:b.buildingNo,roomNo:h.roomNo,owner:null}))));
+  if (term === '5/902') return {houses:houses.filter(h=>h.roomNo==='902'),addressMatches:[501,502],vehicles:[],accessCards:[]};
   return {houses:term.includes('228')?houses.filter(h=>h.communityId===2):term.includes('198')?houses.filter(h=>h.communityId===1):[],vehicles:term==='沪TEST'? [{id:5,houseId:111,plateNo:'沪TEST'}]:[],accessCards:[]};
  }}/></section>
  <button id="outside">其他输入焦点</button>

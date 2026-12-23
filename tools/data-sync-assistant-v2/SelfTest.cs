@@ -1211,16 +1211,15 @@ namespace Pms.DataSyncAssistant
             catch (InvalidOperationException exception) { if (!exception.Message.Contains("超长")) throw; }
             if (ParkingDatabase.SearchKindForTest("6/502") != "House")
                 throw new InvalidOperationException("停车房号查询类型识别失败");
-            var housePatterns = ParkingDatabase.SearchPatternsForTest("6/502");
-            var rentalRoomPatterns = ParkingDatabase.SearchPatternsForTest("228/41/901");
-            if (!rentalRoomPatterns.Any(pattern => pattern.EndsWith("41-901租", StringComparison.Ordinal)))
-                throw new InvalidOperationException("停车房号查询未包含旧库尾缀“租”");
-            if (!housePatterns.Contains("%/6/502") || !housePatterns.Contains("%/6/502/%") ||
-                !housePatterns.Contains("6/502") || !housePatterns.Contains("6/502/%") ||
-                housePatterns.Contains("%/6/502%") || housePatterns.Any(delegate(string value) { return value.Contains("36/502"); }))
-                throw new InvalidOperationException("停车房号查询边界错误");
-            var fullHousePatterns = ParkingDatabase.SearchPatternsForTest("198/12/101");
-            if (!fullHousePatterns.Contains("12/101") || !fullHousePatterns.Contains("%198/12/101") ||
+            foreach (var raw in new[] { "228-5-902业主", "。228/5/902", "5/902", "5号902室", "228弄 5 号 902 室家属", "已隐藏05/0902/2换车牌" })
+                if (!ParkingDatabase.MatchesHouseForTest("228/5/902", raw)) throw new InvalidOperationException("漏查房号 " + raw);
+            foreach (var raw in new[] { "198/5/902", "15/902", "5/9021", "5/902转5/903", "5/902业主2" })
+                if (ParkingDatabase.MatchesHouseForTest("228/5/902", raw)) throw new InvalidOperationException("房号串户 " + raw);
+            if (!ParkingDatabase.MatchesHouseForTest("228/41/901", "228-41-901租") ||
+                !ParkingDatabase.MatchesHouseForTest("6/502", "198/6/502/1") ||
+                ParkingDatabase.MatchesHouseForTest("6/502", "36/502") ||
+                ParkingDatabase.MatchesHouseForTest("6/502", "6/5021") ||
+                !ParkingDatabase.MatchesHouseForTest("198/12/101", "12/101") ||
                 !ParkingDatabase.SearchAppliesToDatabaseForTest("198/12/101", "parking1", "parking1", "parking2") ||
                 ParkingDatabase.SearchAppliesToDatabaseForTest("198/12/101", "parking2", "parking1", "parking2") ||
                 !ParkingDatabase.SearchAppliesToDatabaseForTest("12/101", "parking1", "parking1", "parking2") ||

@@ -62,3 +62,20 @@ test('下拉选到哪一层就写成哪一层的短写', () => {
   assert.equal(addressSearchKey(c), '枫桦景苑一期');
   assert.equal(addressSearchKey({ name: '物业总公司' }, { lane: null, buildingNo: '858', roadName: '宝秀路' }), '物业总公司/宝秀路/858');
 });
+
+const nearby: AddressTreeLite[] = ['198', '228'].map((lane, i) => ({
+  id: i + 1, name: i ? '枫桦景苑二期' : '枫桦景苑一期', mainLane: lane,
+  buildings: ['5', '15', '50'].map((buildingNo, j) => ({
+    id: 10 * i + j + 1, lane, buildingNo, roadName: null,
+    houses: ['902', '9021', '1902', '903'].map((roomNo, n) => h(100 * i + 10 * j + n + 1, roomNo)),
+  })),
+}));
+test('搜索建议与列表兼容旧库地址、全角、分期、前导零和尾注', () => {
+  for (const q of ['。228/5/902', '２２８／０５／０９０２', '228-5-902业主', '二期5号楼902室', '2期 05 902', '228.5.902', '228弄5号902室家属']) {
+    assert.deepEqual(resolveAddressQuery(q, nearby)?.houseIds, [101], q);
+  }
+  assert.deepEqual(resolveAddressQuery('5号902室', nearby)?.houseIds, [1, 101]);
+  assert.deepEqual(resolveAddressQuery('228/5/90', nearby)?.houseIds, [101, 102, 104]);
+  assert.equal(resolveAddressQuery('228/5/904', nearby), null);
+  assert.equal(resolveAddressQuery('228/5/902转5/903', nearby), null);
+});

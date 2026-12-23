@@ -127,6 +127,32 @@ test('共享地址控件真实鼠标三级、跨期公区回填、收银回车DO
     await click(menu, '2号楼'); assert.equal(await columns(), 3); await click(menu, '201 · 甲');
     await pause(200); assert.equal(await js('window.picked.hit.id'), 111);
     await js("document.querySelector('#uni input').focus();document.querySelector('#uni input').select()");
+    await call('Input.insertText', { text: '5号902室' }); await pause(120);
+    const lanes = await js("[...document.querySelectorAll('.ant-cascader-dropdown:not(.ant-select-dropdown-hidden) .room-suggestion-lane')].map(e=>e.textContent)");
+    assert.deepEqual(lanes.sort(), ['198弄', '228弄']);
+    for (const [width, height] of [[375, 560], [1280, 720]]) {
+      await call('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor:1, mobile:false});
+      await pause(250);
+      assert.equal(await js("[...document.querySelectorAll('.ant-cascader-dropdown:not(.ant-select-dropdown-hidden) .room-suggestion')].filter(e=>{const r=e.getBoundingClientRect();return r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight && e.scrollWidth<=e.clientWidth+1}).length"), 2);
+      if (process.env.PMS_ROOM_PREVIEW) fs.writeFileSync(path.join(process.env.PMS_ROOM_PREVIEW, 'room-'+width+'.png'), Buffer.from((await call('Page.captureScreenshot')).data,'base64'));
+    }
+    await enter();
+    assert.equal(await js('window.picked.hit.id'), 111, '两期同号不得默认选择第一户');
+    assert.equal(await js("document.querySelector('#uni input').getAttribute('aria-expanded')"), 'true');
+    await js("document.querySelector('#uni input').select()");
+    for (const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent', {type,key:'ArrowDown',code:'ArrowDown',windowsVirtualKeyCode:40});
+    await pause(120);
+    await enter();
+    const chosen = await js('window.picked.hit.id');
+    assert.equal(chosen, 501, '按方向键后回车应选中显示的候选');
+    await js("document.querySelector('#uni input').focus();document.querySelector('#uni input').select()");
+    await call('Input.insertText', {text:'5/90'}); await pause(150);
+    await click('#uni .address-query-clear');
+    assert.equal(await js("document.querySelector('#uni input').value"), '');
+    assert.ok(await js("document.activeElement === document.querySelector('#uni input')"));
+    await call('Input.insertText', { text: '２期０５号楼９０２室家属' }); await enter();
+    assert.equal(await js('window.picked.hit.id'), 502);
+    await js("document.querySelector('#uni input').focus();document.querySelector('#uni input').select()");
     await call('Input.insertText', { text: '228/6/502' }); await enter();
     const state = await js("(()=>{const e=document.querySelector('#uni input');return {value:e.value,start:e.selectionStart,end:e.selectionEnd}})()");
     assert.equal(state.value, '测试二期 / 228弄6号楼 / 502室'); assert.equal(state.start, 0); assert.equal(state.end, state.value.length);

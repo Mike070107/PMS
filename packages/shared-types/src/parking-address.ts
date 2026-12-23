@@ -20,11 +20,10 @@ export function parkingShopDoor(value: string | null | undefined) {
 export function parkingRoomAddress(value: string | null | undefined, database?: string | null): ParkingRoomAddress | null {
   if (!value) return null;
   const normalized = value.trim()
-    .replace(/^已隐藏\s*/, '')
+    .replace(/^[。.]*(?:已隐藏)?[。.]*/, '')
     .replace(/\s+/g, '')
-    .replace(/(?:换车牌|新车|租客|租)$/, '')
+    .replace(/[\u3400-\u9fff]+$/, '')
     .replace(/[弄幢栋号]/g, '/')
-    .replace(/室$/g, '')
     .replace(/[\\\-]/g, '/');
   const full = /^(198|228)\/(\d{1,2})\/(\d{2,4})(?:\/\d+)?$/.exec(normalized);
   const databaseName = database?.trim().toLowerCase();

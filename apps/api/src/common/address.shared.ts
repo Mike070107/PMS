@@ -58,6 +58,18 @@ export interface AddressCommunitySpot {
   enabled: boolean;
 }
 
+/** 仅转换带明确分隔符的住宅地址，连续数字留给电话、卡号和车牌。 */
+export function normalizeRoomSearch(input: string): string {
+  const text = input.normalize('NFKC').trim().replace(/^[。.]+/, '').replace(/^已隐藏\s*/, '');
+  const parts = text.replace(/号楼|[弄幢栋号座]|[/\\.,，。_—\s-]+/g, '/')
+    .replace(/\/+/g, '/').replace(/\/$/, '');
+  const match = /^(?:(198|228)\/|([一二12])期\/?)?(\d{1,2})\/(\d{1,4})(?:室)?(?:\/(\d{1,2}))?[\u3400-\u9fff]*$/.exec(parts);
+  if (!match) return input.trim();
+  const lane = match[1] || (match[2] ? ('一1'.includes(match[2]) ? '198' : '228') : '');
+  return [lane, match[3], match[4], match[5]].filter(Boolean).join('/');
+}
+
+
 /** 中文单位字与各种分隔符统一按 / 切开 */
 const SEPARATOR = /[/\\\-—－_·,，、。:：;；#＃\s]+/;
 const UNIT_CHARS = /[弄号室栋幢座楼单元]/g;
@@ -70,7 +82,10 @@ const PHASE_CN = ['零', '一', '二', '三', '四', '五', '六', '七', '八',
  * 阿拉伯数字的「1期」先写成「一期」，和小区名对得上。
  */
 export function tokenizeAddress(input: string): string[] {
-  return input
+  const normalized = normalizeRoomSearch(input);
+  const room = /^(?:(198|228)\/)?(\d{1,2})\/(\d{1,4})(?:\/\d{1,2})?$/.exec(normalized);
+  if (room) return [room[1], String(Number(room[2])), String(Number(room[3]))].filter(Boolean);
+  return input.normalize('NFKC')
     .trim()
     .replace(/(\d{1,2})\s*期/g, (m, n: string) => (Number(n) <= 10 ? `${PHASE_CN[Number(n)]}期` : m))
     .replace(UNIT_CHARS, '/')
@@ -213,6 +228,8 @@ export function formatReporterRoomLabel(
 
 /** 每一层参与匹配的候选串，越靠前权重越高 */
 export interface MatchKeys {
+  residence?: { lane: string | null; building: string };
+  room?: string;
   /** 完全相等即最高分，如楼号 "4"、房号 "201"、弄号 "228" */
   exact: string[];
   /** 前缀命中，如输入 "20" 命中 "201" */
@@ -291,6 +308,20 @@ const PREFIX_ALIGNED_BONUS = 1000;
  * 各种房号里含 228 的结果前面。
  */
 export function scoreAddressPath(tokens: string[], levels: MatchKeys[]): number {
+  // 楼号和室号分开比较。不能把 5/902 对齐到 15 号、50 号或业主手机号。
+  const building = levels[1]?.residence;
+  if (building && (tokens.length === 2 || tokens.length === 3) &&
+      /^\d{1,2}$/.test(tokens[tokens.length - 2]) && /^\d{1,4}$/.test(tokens[tokens.length - 1]) &&
+      (tokens.length === 2 || /^(198|228)$/.test(tokens[0]))) {
+    const room = levels[2]?.room;
+    if (!room || !/^\d{1,4}$/.test(room) || Number(building.building) !== Number(tokens[tokens.length - 2])) return 0;
+    if (tokens.length === 3 && building.lane !== tokens[0]) return 0;
+    const query = tokens[tokens.length - 1];
+    const actual = String(Number(room));
+    if (actual === query) return 1020;
+    return query.length < 3 && actual.startsWith(query) ? 1010 : 0;
+  }
+
   // 单栋无楼号是内部关联层，搜索允许直接「办公楼 / 楼层部门」。
   levels = levels.filter((keys) => [...keys.exact, ...keys.prefix, ...keys.loose].some(Boolean));
   let best = 0;
@@ -334,7 +365,7 @@ export function buildingMatchKeys(building: AddressBuilding): MatchKeys {
   if (building.roadName) {
     loose.push(building.roadName);
   }
-  return { exact, prefix, loose };
+  return { exact, prefix, loose, residence: { lane: building.lane, building: building.buildingNo } };
 }
 
 export function houseMatchKeys(house: AddressHouse, building?: AddressBuilding): MatchKeys {
@@ -370,7 +401,7 @@ export function houseMatchKeys(house: AddressHouse, building?: AddressBuilding):
     prefix.push(house.shopName);
     loose.push(house.shopName);
   }
-  return { exact, prefix, loose };
+  return { exact, prefix, loose, room: house.roomNo };
 }
 
 // ---------------- 列表搜索：地址 → 命中哪些小区 / 楼栋 / 房 ----------------

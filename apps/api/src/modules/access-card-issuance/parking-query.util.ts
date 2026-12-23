@@ -1,3 +1,4 @@
+import { normalizeRoomSearch } from '../../common/address.shared';
 import type { AccessCardAgent } from '../../entities/access-card-agent.entity';
 import { effectiveAgentStatus, orderAgentsByAvailability } from './agent-status';
 
@@ -46,11 +47,10 @@ export function parkingRoomAddress(
   if (!value) return null;
   const normalized = value
     .trim()
-    .replace(/^已隐藏\s*/, '')
+    .replace(/^[。.]*(?:已隐藏)?[。.]*/, '')
     .replace(/\s+/g, '')
-    .replace(/(?:换车牌|新车|租客|租)$/, '')
+    .replace(/[\u3400-\u9fff]+$/, '')
     .replace(/[弄幢栋号]/g, '/')
-    .replace(/室$/g, '')
     .replace(/\\/g, '/')
     .replace(/-/g, '/');
   const fullMatch = /^(198|228)\/(\d{1,2})\/(\d{2,4})(?:\/\d+)?$/.exec(normalized);
@@ -244,7 +244,7 @@ export function parseParkingSearch(input: string): ParsedParkingSearch {
   const term = input.trim().replace(/\s+/g, ' ');
   if (!term) throw new Error('请输入房号、住户姓名、电话或车牌');
 
-  const address = term
+  const address = normalizeRoomSearch(term)
     .replace(/\s+/g, '')
     .replace(/[弄幢栋号]/g, '/')
     .replace(/室$/g, '')

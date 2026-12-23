@@ -573,7 +573,12 @@ ORDER BY COALESCE([out_Time], [Int_Time]) DESC;";
                         var parameterName = "@term" + valueIndex;
                         command.Parameters.Add(parameterName, SqlDbType.NVarChar, 200).Value = plan.Patterns[valueIndex];
                         foreach (var target in targetColumns)
-                            predicates.Add("CONVERT(NVARCHAR(4000), " + target.Alias + "." + QuoteColumn(target.Column.Name) + ") LIKE " + parameterName + " ESCAPE N'~'");
+                        {
+                            var expr = "CONVERT(NVARCHAR(4000), " + target.Alias + "." + QuoteColumn(target.Column.Name) + ")";
+                            if (plan.Kind == ParkingSearchKind.House)
+                                expr = "REPLACE(REPLACE(" + expr + ", N' ', N''), N'　', N'')";
+                            predicates.Add(expr + " LIKE " + parameterName + " ESCAPE N'~'");
+                        }
                     }
                     // 只返回停车页面真正需要的字段。旧版使用 `c.*` 后再追加住户字段，
                     // 读结果时的字段上限会把 Owner__owner_Name / Owner__owner_Tel 截掉，
@@ -585,7 +590,7 @@ ORDER BY COALESCE([out_Time], [Int_Time]) DESC;";
                         join = " LEFT JOIN " + QuoteName(ownerSource.Schema, ownerSource.Table) + " o WITH (NOLOCK) ON " +
                             "CONVERT(NVARCHAR(200), c.[Owner_ID]) = CONVERT(NVARCHAR(200), o." + QuoteColumn(ownerSource.KeyColumn) + ")";
                     }
-                    command.CommandText = "SELECT TOP 50 " + select + " FROM [dbo].[Car_Issue] c WITH (NOLOCK)" + join +
+                    command.CommandText = (plan.Kind == ParkingSearchKind.House ? "SELECT " : "SELECT TOP 50 ") + select + " FROM [dbo].[Car_Issue] c WITH (NOLOCK)" + join +
                         " WHERE " + String.Join(" OR ", predicates.ToArray()) + ";";
                     command.CommandTimeout = 15;
                     var rows = new List<ParkingSearchRow>();
@@ -600,7 +605,10 @@ ORDER BY COALESCE([out_Time], [Int_Time]) DESC;";
                                 var value = SafeValue(reader.GetValue(index));
                                 if (value != null) fields[reader.GetName(index)] = value;
                             }
+                            if (plan.Kind == ParkingSearchKind.House && !targetColumns.Any(target =>
+                                MatchesHouse(plan, Value(fields, "Owner__" + target.Column.Name)))) continue;
                             rows.Add(new ParkingSearchRow { database = database, fields = fields });
+                            if (rows.Count == 50) break;
                         }
                     }
                     // 住户表偶尔存在同一 UserID 的历史重复行，LEFT JOIN 会把同一辆车展开成多张完全相同的卡片。
@@ -3417,6 +3425,7 @@ ORDER BY c.column_id;";
             public ParkingSearchKind Kind { get; set; }
             public List<string> Patterns { get; set; }
             public string HouseLane { get; set; }
+            public int Building, Room;
             public string ExactPlate { get; set; }
         }
 
@@ -3451,29 +3460,10 @@ ORDER BY c.column_id;";
                 var lane = fullHouse.Success ? fullHouse.Groups[1].Value : null;
                 var buildingValue = fullHouse.Success ? fullHouse.Groups[2].Value : shortHouse.Groups[1].Value;
                 var roomValue = fullHouse.Success ? fullHouse.Groups[3].Value : shortHouse.Groups[2].Value;
-                var buildings = NumericForms(buildingValue, 2);
-                var rooms = NumericForms(roomValue, roomValue.Length);
-                var patterns = new List<string>();
-                foreach (var building in buildings)
-                foreach (var room in rooms)
-                foreach (var firstSeparator in new[] { "/", "-" })
-                foreach (var secondSeparator in new[] { "/", "-" })
-                {
-                    var body = building + secondSeparator + room;
-                    var escapedBody = EscapeLike(body);
-
-                    // 裸房号必须从字段开头匹配，不能用前置通配符，否则 12/101 会误中 112/101。
-                    // “已隐藏”是旧库已经确认存在的固定前缀，因此单独列出，不放宽成任意文字。
-                    AddBoundedHousePatterns(patterns, escapedBody);
-                    AddBoundedHousePatterns(patterns, EscapeLike("已隐藏") + escapedBody);
-
-                    // 完整弄号允许前面存在“已隐藏”等旧系统标记，但楼栋前必须有分隔符边界。
-                    var prefixedPattern = lane == null
-                        ? "%" + firstSeparator + escapedBody
-                        : "%" + EscapeLike(lane + firstSeparator + body);
-                    AddBoundedHousePatterns(patterns, prefixedPattern);
-                }
-                return new ParkingSearchPlan { Kind = ParkingSearchKind.House, Patterns = patterns, HouseLane = lane };
+                // SQL 只按室号数字筛选候选。先核对完整地址，再限制返回条数，避免同尾号挤掉目标车辆。
+                var room = Int32.Parse(roomValue);
+                var patterns = new List<string> { "%" + room.ToString(CultureInfo.InvariantCulture) + "%" };
+                return new ParkingSearchPlan { Kind = ParkingSearchKind.House, Patterns = patterns, HouseLane = lane, Building = Int32.Parse(buildingValue), Room = room };
             }
 
             var compact = Regex.Replace(term, @"\s+", "").ToUpperInvariant();
@@ -3499,16 +3489,19 @@ ORDER BY c.column_id;";
             return new ParkingSearchPlan { Kind = kind, Patterns = new List<string> { pattern } };
         }
 
-        private static void AddBoundedHousePatterns(List<string> patterns, string basePattern)
+        private static bool MatchesHouse(ParkingSearchPlan plan, string raw)
         {
-            // 保留房号边界，只追加已确认存在的旧库标记。
-            // 禁止直接追加 `%`，否则 6/502 会再次命中 6/5021。
-            AddVariant(patterns, basePattern);
-            AddVariant(patterns, basePattern + "/%");
-            AddVariant(patterns, basePattern + "-%");
-            AddVariant(patterns, basePattern + EscapeLike("换车牌"));
-            AddVariant(patterns, basePattern + EscapeLike("租"));
-            AddVariant(patterns, basePattern + EscapeLike("租客"));
+            var text = Regex.Replace(raw ?? "", @"\s+", "");
+            text = Regex.Replace(text, @"^[。.]*(?:已隐藏)?[。.]*|[\u3400-\u9fff]+$", "");
+            text = Regex.Replace(text, @"[弄幢栋号\\-]", "/");
+            var m = Regex.Match(text, @"^(?:(198|228)/)?(\d{1,2})/(\d{2,4})(?:/(?(1)\d+|\d{1,2}))?$");
+            return m.Success && (!m.Groups[1].Success || plan.HouseLane == null || m.Groups[1].Value == plan.HouseLane)
+                && Int32.Parse(m.Groups[2].Value) == plan.Building && Int32.Parse(m.Groups[3].Value) == plan.Room;
+        }
+
+        internal static bool MatchesHouseForTest(string term, string raw)
+        {
+            return MatchesHouse(BuildSearchPlan(term), raw);
         }
 
         private static bool SearchAppliesToDatabase(
@@ -3523,19 +3516,6 @@ ORDER BY c.column_id;";
             if (plan.HouseLane == "228")
                 return String.Equals(database, phase2Database, StringComparison.OrdinalIgnoreCase);
             return false;
-        }
-
-        private static List<string> NumericForms(string value, int paddedLength)
-        {
-            var result = new List<string>();
-            AddVariant(result, value);
-            int number;
-            if (Int32.TryParse(value, out number))
-            {
-                AddVariant(result, number.ToString(CultureInfo.InvariantCulture));
-                if (paddedLength > 1) AddVariant(result, number.ToString(new string('0', paddedLength), CultureInfo.InvariantCulture));
-            }
-            return result;
         }
 
         private static List<ParkingSearchColumn> SearchColumns(ParkingSearchKind kind, List<ParkingColumn> vehicle, List<ParkingColumn> owner)

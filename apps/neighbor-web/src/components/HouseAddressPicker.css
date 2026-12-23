@@ -37,3 +37,66 @@
     padding: 10px 6px;
   }
 }
+
+.house-address-picker-popup .room-suggestion {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px 10px;
+  padding: 5px 2px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+.room-suggestion-lane {
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: #e6f5f1;
+  color: #105e55;
+  font-weight: 600;
+}
+.room-suggestion-door { color: #172e31; font-size: 16px; white-space: nowrap; }
+.room-suggestion-door strong { color: #0f766e; }
+.room-suggestion-community { color: #53656a; font-size: 13px; margin-left: auto; }
+@media (max-width: 350px) {
+  .room-suggestion-community { flex-basis: 100%; margin-left: 0; }
+}
+
+.room-choice-note {
+  padding: 8px 12px;
+  border-top: 1px solid #dce7e5;
+  color: #48605d;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* 搜索结果按条数收起，逐级浏览仍保留原来的长列表。 */
+.house-address-picker-popup.ant-cascader-dropdown:has(.room-suggestion) {
+  max-width: min(580px, calc(100vw - 56px)) !important;
+}
+.house-address-picker-popup.ant-cascader-dropdown .ant-cascader-menu:has(.room-suggestion) {
+  height: auto;
+  min-height: 0;
+  max-height: min(360px, 44vh);
+}
+.house-address-picker-popup .ant-cascader-menu-item:has(.room-suggestion) {
+  min-height: 44px;
+}
+
+.house-address-picker:has(.address-query-clear) { position: relative; }
+.house-address-picker:has(.address-query-clear) .ant-select-arrow,
+.house-address-picker:has(.address-query-clear) .ant-select-clear { visibility: hidden; }
+.house-address-picker .address-query-clear {
+  position: absolute;
+  inset: 0 2px 0 auto;
+  width: 34px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #53656a;
+  cursor: pointer;
+}
+.house-address-picker .address-query-clear:hover,
+.house-address-picker .address-query-clear:focus-visible { background: #e6f5f1; color: #105e55; }
+.house-address-picker:has(.address-query-clear) .ant-select-selection-search { margin-right: 10px; }

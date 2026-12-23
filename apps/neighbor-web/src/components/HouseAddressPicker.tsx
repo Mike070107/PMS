@@ -226,8 +226,8 @@ export default function HouseAddressPicker(props: {
   // （左右键只是在输入框里移光标，不算）
   const arrowUsedRef = useRef(false);
   // filter 会对每条路径调用一次，把分数缓存下来给 sort 复用
-  const scoreCache = useRef<{ input: string; scores: Map<AddrOption, number> }>({
-    input: '',
+  const scoreCache = useRef<{ input: string; tokens: string[]; scores: Map<AddrOption, number> }>({
+    input: '', tokens: [],
     scores: new Map(),
   });
 
@@ -235,13 +235,14 @@ export default function HouseAddressPicker(props: {
     const cache = scoreCache.current;
     if (cache.input !== input) {
       cache.input = input;
+      cache.tokens = tokenizeAddress(input);
       cache.scores = new Map();
     }
     const leaf = path[path.length - 1];
     const cached = cache.scores.get(leaf);
     if (cached !== undefined) return cached;
     const score = scoreAddressPath(
-      tokenizeAddress(input),
+      cache.tokens,
       path.map((item) => item.keys),
     );
     cache.scores.set(leaf, score);
@@ -278,7 +279,7 @@ export default function HouseAddressPicker(props: {
     if (!tokens.length) return;
     let best: AddrOption[] | null = null;
     let bestScore = 0;
-    let ambiguousShop = false;
+    let ambiguous = false;
     for (const path of allPaths) {
       const kind = path[path.length - 1]?.kind;
       if (kind !== 'house' && kind !== 'public' && kind !== 'shop') continue;
@@ -286,15 +287,15 @@ export default function HouseAddressPicker(props: {
       if (score > bestScore) {
         bestScore = score;
         best = path;
-        ambiguousShop = false;
-      } else if (score > 0 && score === bestScore && (kind === 'shop' || best?.at(-1)?.kind === 'shop')) {
-        ambiguousShop = true;
+        ambiguous = false;
+      } else if (score > 0 && score === bestScore) {
+        ambiguous = true;
       }
     }
     if (!best) return;
     event.preventDefault();
     event.stopPropagation();
-    if (!ambiguousShop) commitPath(best);
+    if (!ambiguous) commitPath(best);
   };
 
   const currentText = useMemo(() => {
@@ -310,7 +311,7 @@ export default function HouseAddressPicker(props: {
   return (
     <div ref={boxRef} className="house-address-picker" onKeyDownCapture={(event) => {
       // Capture before rc-select's own Enter handler can commit a different path.
-      if (event.key === 'Enter' && props.onSubmitText && !arrowUsedRef.current) onKeyDown(event);
+      if (event.target instanceof HTMLInputElement && event.key === 'Enter' && props.onSubmitText && !arrowUsedRef.current) onKeyDown(event);
     }} onFocus={(event) => {
       if (selectedValue?.length && props.displayText && event.target instanceof HTMLInputElement) event.target.select();
     }}>
@@ -347,7 +348,11 @@ export default function HouseAddressPicker(props: {
           props.onSearchText?.(next);
           arrowUsedRef.current = false;
         }}
-        onKeyDown={onKeyDown}
+        onKeyDown={event => {
+          // 搜索框的回车已在捕获阶段分流。方向键选项提交后，关闭下拉会重置标记，
+          // 冒泡阶段不能再次提交原始查询词。
+          if (event.key !== 'Enter' || !props.onSubmitText) onKeyDown(event);
+        }}
         showSearch={{
           limit: 50,
           // 空输入时返回 false：下拉回到「小区 → 楼栋 → 室号」逐级点选列（和旧后台一致）；
@@ -364,6 +369,21 @@ export default function HouseAddressPicker(props: {
             const leaf = options[options.length - 1];
             const address = (pathText(options) || '—') + (leaf.kind === 'shop' && leaf.building ? shopNumber(leaf.building) : '');
             const house = leaf.house;
+            // 分期和弄号始终可见，省略弄号时也能直接区分同门牌住户。
+            const building = options[1]?.building;
+            const tokens = scoreCache.current.input === input ? scoreCache.current.tokens : tokenizeAddress(input);
+            if (props.onSubmitText && house && building?.lane && tokens.length >= 2 &&
+                tokens.every(t => /^\d+$/.test(t)) && /^\d+$/.test(house.roomNo)) {
+              const room = house.roomNo;
+              const prefix = tokens[tokens.length - 1];
+              const hit = room.startsWith(prefix) ? prefix : room;
+              return <span className="room-suggestion">
+                <span className="room-suggestion-lane">{building.lane}弄</span>
+                <span className="room-suggestion-door">{building.buildingNo}号 <strong>{hit}</strong>{room.slice(hit.length)}室</span>
+                <span className="room-suggestion-community">{leaf.community.name}</span>
+              </span>;
+            }
+
             return props.showMatchDetails
               ? <AddressSearchMatch address={address} query={input} phone={house?.ownerPhone} owner={house?.ownerName} />
               : address;
@@ -389,6 +409,23 @@ export default function HouseAddressPicker(props: {
           if (leaf?.kind === 'house' || leaf?.kind === 'public' || leaf?.kind === 'shop') setOpen(false);
         }}
       />
+      {props.onSubmitText && searchValue && !selectedValue?.length && !props.disabled && (
+        <button type="button" className="address-query-clear" aria-label="清空搜索" title="清空搜索"
+          onMouseDown={event => event.preventDefault()}
+          onClick={() => {
+            arrowUsedRef.current = false;
+            setSearchValue('');
+            props.onSearchText?.('');
+            onChange?.([]);
+            onPicked?.(null);
+            boxRef.current?.querySelector('input')?.focus();
+            setOpen(true);
+          }}>
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+          </svg>
+        </button>
+      )}
       {props.showCopy !== false && currentText && (
         // 选中的地址在 Cascader 里选不中也复制不了，这里给一份可选中 / 一键复制的纯文本
         <Text

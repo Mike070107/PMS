@@ -1,7 +1,7 @@
 import AddressSearchMatch from '../AddressSearchMatch';
 import SearchLoading from '../search/SearchLoading';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { dedupeAddressText, formatFullAddress, formatShopLabel, type AddressCommunity } from '@pms/shared-types';
+import { normalizeRoomSearch, tokenizeAddress, dedupeAddressText, formatFullAddress, formatShopLabel, type AddressCommunity } from '@pms/shared-types';
 import HouseAddressPicker, { type PickedAddress } from '@/components/HouseAddressPicker';
 import './UniSearch.css';
 
@@ -35,17 +35,6 @@ export type UniPick =
   | { kind: 'vehicle'; vehicle: UniVehicle; all: UniResult }
   | { kind: 'card'; card: UniCard; all: UniResult };
 
-const num = (s: string) => { const m = /\d+/.exec(s); return m ? Number(m[0]) : Number.MAX_SAFE_INTEGER; };
-const natural = (a: string, b: string) => num(a) - num(b) || a.localeCompare(b, 'zh');
-
-/** 输入切成检索词：228/5/201、5-201、228弄5号201室 都归一 */
-function tokensOf(text: string): string[] {
-  return text.toLowerCase()
-    .replace(/[弄幢栋号室]/g, '/')
-    .split(/[\/\s,，、\-]+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-}
 
 export default function UniSearch({ communities, onPick, onShopPick, onShopClear, search, placeholder, initialSearch = '', autoSelectInitialPlate = false, width = '100%' }: {
   communities: AddressCommunity[];
@@ -64,8 +53,6 @@ export default function UniSearch({ communities, onPick, onShopPick, onShopClear
   const [selectionText, setSelectionText] = useState<string | null>(null);
   const [selectionRevision, setSelectionRevision] = useState(0);
   const [open, setOpen] = useState(!!initialSearch);
-  const [cid, setCid] = useState<number | null>(null);
-  const [bid, setBid] = useState<number | null>(null);
   const [res, setRes] = useState<UniResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -79,7 +66,8 @@ export default function UniSearch({ communities, onPick, onShopPick, onShopClear
     preview?: UniResult;
   }>(), [search, communities]);
   function lookup(term: string, show?: (result: UniResult) => void) {
-    const key = term.trim().toUpperCase();
+    term = normalizeRoomSearch(term);
+    const key = term.toUpperCase();
     const existing = pending.get(key);
     if (existing) {
       if (show) {
@@ -146,7 +134,8 @@ export default function UniSearch({ communities, onPick, onShopPick, onShopClear
    * 这样过滤不会把 6 号楼输成「房号含 6」（601 不该被 6 号楼带出来）。
    */
   const parsed = useMemo(() => {
-    const t = tokensOf(kw);
+    const t = tokenizeAddress(kw.toLowerCase());
+    if (t.length > 3 || (t.length === 3 && !['198', '228'].includes(t[0]))) return { loose: kw.toLowerCase(), lane: null, building: null, room: null };
     const isLane = (x: string) => x === '198' || x === '228';
     if (!t.length) return null;
     if (t.length === 1) return { loose: t[0], lane: null, building: null, room: null };
@@ -156,14 +145,10 @@ export default function UniSearch({ communities, onPick, onShopPick, onShopClear
   }, [kw]);
 
   const matchLane = (lane: string | null) => !parsed?.lane || (lane || '') === parsed.lane;
-  const matchBuilding = (bNo: string) => !parsed?.building || (bNo || '').startsWith(parsed.building);
-  const matchRoom = (roomNo: string) => !parsed?.room || (roomNo || '').startsWith(parsed.room);
+  const matchBuilding = (bNo: string) => !parsed?.building || (parsed.room ? Number(bNo) === Number(parsed.building) : bNo.startsWith(parsed.building));
+  const matchRoom = (roomNo: string) => !parsed?.room || (parsed.room.length < 3 ? roomNo.startsWith(parsed.room) : Number(roomNo) === Number(parsed.room));
   /** 单段输入（姓名/房号/楼栋）用宽松匹配 */
   const looseHit = (s?: string | null) => !parsed?.loose || (s || '').toLowerCase().includes(parsed.loose);
-
-  const houseMatches = (lane: string | null, bNo: string, roomNo: string, ownerName?: string | null) =>
-    parsed?.loose ? (looseHit(roomNo) || looseHit(ownerName) || looseHit(bNo) || looseHit(lane))
-      : (matchLane(lane) && matchBuilding(bNo) && matchRoom(roomNo));
 
   const filteredComms = useMemo(() => {
     if (!typed) return comms;
@@ -171,17 +156,6 @@ export default function UniSearch({ communities, onPick, onShopPick, onShopClear
       ? (looseHit(c.name) || c.buildings.some((b) => looseHit(b.buildingNo) || looseHit(b.lane) || b.houses.some((h) => looseHit(h.roomNo) || looseHit(h.ownerName))))
       : c.buildings.some((b) => matchLane(b.lane) && matchBuilding(b.buildingNo) && b.houses.some((h) => matchRoom(h.roomNo))));
   }, [comms, typed, kw]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const curC = comms.find((c) => c.id === cid) ?? (typed ? filteredComms[0] ?? null : null);
-  const buildings = useMemo(() => (curC ? [...curC.buildings].sort((a, b) => natural(a.lane || '', b.lane || '') || natural(a.buildingNo, b.buildingNo)) : []), [curC]);
-  const shownBuildings = useMemo(() => (typed ? buildings.filter((b) => matchLane(b.lane) && matchBuilding(b.buildingNo)) : buildings), [buildings, typed, kw]); // eslint-disable-line react-hooks/exhaustive-deps
-  const curB = buildings.find((b) => b.id === bid) ?? (typed ? shownBuildings[0] ?? null : null);
-  const houses = useMemo(() => (curB ? [...curB.houses].sort((a, b) => natural(a.roomNo, b.roomNo)) : []), [curB]);
-  const shownHouses = useMemo(() => {
-    if (!typed || !parsed) return houses;
-    if (parsed.loose) return houses.filter((h) => looseHit(h.roomNo) || looseHit(h.ownerName));
-    return houses.filter((h) => matchRoom(h.roomNo));
-  }, [houses, typed, kw]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** 点选 → 拼成 228/5/201 这种带弄号的短写去查；唯一命中直接选中 */
   const pickFromColumns = (c: AddressCommunity, b: AddressCommunity['buildings'][number] | null, roomNo: string | null) => {
@@ -256,10 +230,19 @@ export default function UniSearch({ communities, onPick, onShopPick, onShopClear
       }
       if (shopHits.length > 0) { setOpen(true); return; }
     }
-    if (parsed && !parsed.loose && curC && curB) {
-      const h = shownHouses.find((x) => (parsed.room ? x.roomNo.startsWith(parsed.room) : false)) ?? shownHouses[0];
-      if (h) { pickFromColumns(curC, curB, h.roomNo); return; }
+    // 省略弄号时跨期找全；楼栋、部分室号或多个同号住户均留给用户选择。
+    if (parsed?.room && /^\d{2,4}$/.test(parsed.room) && /^\d{1,2}$/.test(parsed.building ?? '')) {
+      const exact = filteredComms.flatMap(c => c.buildings.flatMap(b =>
+        matchLane(b.lane) && matchBuilding(b.buildingNo)
+          ? b.houses.filter(h => Number(h.roomNo) === Number(parsed.room)).map(h => ({ c, b, h }))
+          : []));
+      if (exact.length === 1) {
+        const { c, b, h } = exact[0];
+        pickFromColumns(c, b, h.roomNo);
+        return;
+      }
     }
+
     // Enter 查询属于本次输入意图；不能复用上一查询词的结果。
     const my = invalidate();
     setBusy(true);
@@ -287,6 +270,7 @@ export default function UniSearch({ communities, onPick, onShopPick, onShopClear
       setOpen(true);
       return;
     }
+    if (parsed && !parsed.loose && /^\d+$/.test(parsed.building ?? '')) { setOpen(true); return; }
     const total = r.houses.length + r.vehicles.length + r.accessCards.length;
     if (total === 1) {
       if (r.houses.length === 1) return choose({ kind: 'house', hit: r.houses[0], all: r });
@@ -298,13 +282,14 @@ export default function UniSearch({ communities, onPick, onShopPick, onShopClear
   };
 
   const houseLabel = (h: UniHouse) => formatFullAddress(h.communityName, {lane:h.lane, buildingNo:h.buildingNo, roadName:null}, h.roomNo);
+  const localRooms = typed && !browsing && !!parsed?.room && /^\d{1,4}$/.test(parsed.room) && /^\d{1,2}$/.test(parsed.building ?? '') && filteredComms.length > 0;
   const noCols = !comms.length || (typed && !filteredComms.length);
   const resultVehicles = res?.vehicles.filter(v => v.contactPhone?.endsWith(kw) || plateMatchScore(v.plateNo, kw) > 0).sort((a,b) => plateMatchScore(b.plateNo, kw) - plateMatchScore(a.plateNo, kw)) ?? [];
   const resultCards = res?.accessCards.filter(c => c.cardNo.includes(kw)) ?? [];
   const onsiteHouses = res?.houses.filter(h => res.onsitePhones?.[h.id]) ?? [];
   const hasPhoneMatches = !!Object.keys(res?.matchedPhones ?? {}).length || onsiteHouses.length > 0;
   const phoneHouses = res?.houses.filter(h => res.matchedPhones?.[h.id]) ?? [];
-  const addressHouses = res?.houses.filter(h => res.addressMatches?.includes(h.id) ||
+  const addressHouses = localRooms ? [] : res?.houses.filter(h => res.addressMatches?.includes(h.id) ||
     (!res.plateMatches && noCols && !res.matchedPhones?.[h.id] && !res.onsitePhones?.[h.id])) ?? [];
   // 三列能选房时，底部只放车牌/门禁卡；没有这些就不占高度（旧页级联就是这么干净）
   const empty = typed && !busy && !err && res && !res.houses.length && !res.vehicles.length && !res.accessCards.length && noCols;
@@ -312,15 +297,15 @@ export default function UniSearch({ communities, onPick, onShopPick, onShopClear
 
   const pickAddress = (p: PickedAddress | null) => {
     setBrowsing(true);
-    if (!p) { invalidate(); setSelectionText(null); setText(''); setSelectedPath([]); setCid(null); setBid(null); onShopClear?.(); return; }
+    if (!p) { invalidate(); setSelectionText(null); setText(''); setSelectedPath([]); onShopClear?.(); return; }
     const c = communities.find(c => c.id === p.communityId);
     if (!c) return;
     if (!p.buildingId) {
-      invalidate(); setSelectionText(null); setText(''); setCid(c.id); setBid(null); return;
+      invalidate(); setSelectionText(null); setText(''); return;
     }
     const b = c.buildings.find(b => b.id === p.buildingId);
     if (!b) return;
-    setCid(c.id); setBid(b.id);
+
     if (p.locationKind === 'shop' && onShopPick) {
       invalidate();
       setBusy(false);
@@ -332,7 +317,9 @@ export default function UniSearch({ communities, onPick, onShopPick, onShopClear
     }
     pickFromColumns(c, b, p.roomNo ?? null);
   };
-  const extraResults = showBottom ? (
+  const extraResults = localRooms && !err && !res?.searchWarning
+    ? filteredComms.length > 1 ? <div role="status" className="room-choice-note">多个小区有匹配房号，请选择对应弄号</div> : null
+    : showBottom ? (
           <div className="as-sugg">
             {err ? <div className="muted as-empty" style={{ color: 'var(--dang)' }}>{err}</div> : null}
             {busy && res?.onsitePending ? <div role="status" className="muted">现场停车库查询中…</div> : busy ? <SearchLoading /> : null}
@@ -381,12 +368,12 @@ export default function UniSearch({ communities, onPick, onShopPick, onShopClear
     <div ref={box} className="addr-search uni-box" style={{ width, maxWidth: '100%', position: 'relative' }}>
       <HouseAddressPicker communities={communities} value={selectedPath} onChange={setSelectedPath}
         allowShops={!!onShopPick}
-        placeholder={placeholder ?? '房号 / 姓名 / 手机尾号 / 车牌连续四位及以上，回车查询'}
+        placeholder={placeholder ?? '输入房号、姓名、手机尾号或车牌，如 5/902'}
         searchText={browsing ? '' : selectionText ?? text} displayText={selectionText ?? text}
         selectionRevision={selectionRevision} inputRef={input} showCopy={false}
-        open={open} onOpenChange={setOpen} extraResults={extraResults} showMatchDetails onlyExtraResults={(busy || !!res?.plateMatches || hasPhoneMatches || addressHouses.length > 0) && typed && !browsing} remoteSearchFeedback={!!extraResults}
+        open={open} onOpenChange={setOpen} extraResults={extraResults} showMatchDetails onlyExtraResults={!localRooms && (busy || !!res?.plateMatches || hasPhoneMatches || addressHouses.length > 0) && typed && !browsing} remoteSearchFeedback={!!extraResults}
         onPicked={pickAddress} onSubmitText={() => { void submit(); }}
-        onSearchText={next => { setBrowsing(false); if (next.trim() !== kw || selectionText !== null) { invalidate(); setBusy(!!next.trim()); } setSelectionText(null); setSelectedPath([]); setText(next); setCid(null); setBid(null); setOpen(true); }} />
+        onSearchText={next => { setBrowsing(false); if (next.trim() !== kw || selectionText !== null) { invalidate(); setBusy(!!next.trim()); } setSelectionText(null); setSelectedPath([]); setText(next); setOpen(true); }} />
     </div>
   );
 }

@@ -311,3 +311,21 @@ test('二期大车库原始 P_Spaces 车位号随查询回包完整保留', () =
   const [row] = sanitizeParkingRows([{ database: 'parking2', fields: { P_plate: '沪ECN325', P_Spaces: '示例-003' } }]);
   assert.equal(row.fields.P_Spaces, '示例-003');
 });
+test('沪C713M9 示例按车库补弄号，保留楼栋和室号边界', () => {
+  for (const raw of ['228-5-902业主', '。228/5/902', '5/902', '5号902室', '228弄 5 号 902 室家属']) {
+    assert.equal(parkingLegacyRoomFromName(raw, 'parking2'), '228/5/902', raw);
+  }
+  assert.equal(parkingLegacyRoomFromName('5号902室', 'parking1'), '198/5/902');
+  for (const raw of ['15/902', '5/9021', '198/5/902', '5/902转5/903', '5/902业主2']) {
+    assert.notEqual(parkingLegacyRoomFromName(raw, 'parking2'), '228/5/902', raw);
+  }
+});
+
+test('车辆搜索框粘贴旧房号或者输入分期简称后向现场提交规范查询词', () => {
+  for (const raw of ['。228/5/902', '228-5-902业主', '二期5号楼902室', '２期 ５ ９０２', '228.5.902']) {
+    assert.deepEqual(parseParkingSearch(raw), { kind: 'house', term: '228/5/902' }, raw);
+  }
+  assert.deepEqual(parseParkingSearch('5号902室'), { kind: 'house', term: '5/902' });
+  assert.deepEqual(parseParkingSearch('沪C713M9'), { kind: 'plate', term: '沪C713M9' });
+  assert.throws(() => parseParkingSearch('228/5/902转5/903'));
+});
