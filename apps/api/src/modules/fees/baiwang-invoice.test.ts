@@ -99,3 +99,53 @@ test('同一租户保存账号时保留百旺档案原名，允许单独校正�
   await service.save(1,1,{...draft,catalog:{'01':{...visible,spmc:'新档案名'}},revision:(await service.read(1)).revision});
   assert.equal(value.catalog['01'].spmc,'新档案名');
 });
+
+test('百旺认证加密保存，重启核验、轮换、暂时不可用及旧会话失效互不影响',async t=>{
+  const {PGlite}=await import('@electric-sql/pglite');
+  const db=new PGlite();
+  t.after(()=>db.close());
+  await db.exec('CREATE TABLE tenant_configs(tenant_id int,key text,value jsonb,updated_at timestamp, PRIMARY KEY(tenant_id,key))');
+  const repo={query:async(sql:string,args:unknown[])=>(await db.query(sql,args)).rows};
+  const account={loginPhone:'13000000000',sellerTaxId:'TESTSELLER',catalog};
+  const accounts={read:async()=>({account})};
+  let sms=0,status=200,cookie='',checks=0;
+  t.mock.method(globalThis,'fetch',async(url:string,options:RequestInit)=>{
+    if(url.endsWith('loginYp.html'))return new Response('');
+    if(url.endsWith('sendSmsCode.do')){sms++;return Response.json({code:1})}
+    if(url.endsWith('/login.do'))return Response.json({code:1,data:{USERID:42}});
+    assert.ok(url.endsWith('queryElecQyxx.do'));
+    checks++;cookie=new Headers(options.headers).get('cookie')!;
+    if(status!==200)return new Response('',{status});
+    return Response.json({code:0,data:seller},{headers:{'Set-Cookie':checks===1?'sid=initial-private; HttpOnly':'sid=rotated-private; HttpOnly'}});
+  });
+  const {BaiwangSessionStore}=await import('./baiwang-session.store');
+  const previous=process.env.SETTINGS_ENCRYPTION_KEY;
+  process.env.SETTINGS_ENCRYPTION_KEY='isolated-session-test';
+  t.after(()=>{if(previous===undefined)delete process.env.SETTINGS_ENCRYPTION_KEY;else process.env.SETTINGS_ENCRYPTION_KEY=previous});
+  const restart=()=>new BaiwangClient(accounts as any,new BaiwangSessionStore(repo as any));
+  const first=restart();
+  await first.sendCode(1,7);await first.login(1,7,'654321');
+
+  assert.ok(await restart().connected(1),'重启后应复用已核验的登录');
+  assert.equal(checks,2);
+  assert.match(cookie,/sid=initial-private/);
+  assert.ok(await restart().connected(1));
+  assert.match(cookie,/sid=rotated-private/);
+  const rows=await repo.query('SELECT value FROM tenant_configs',[]);
+  assert.equal(rows.length,1);
+  assert.doesNotMatch(JSON.stringify(rows),/rotated-private|QX_USER|13000000000|TESTSELLER|654321/);
+  assert.equal(await restart().connected(2),false);
+  account.loginPhone='13000000001';
+  assert.equal(await restart().connected(1),false);
+  account.loginPhone='13000000000';
+  status=503;
+  assert.equal((await restart().connectionState(1)).connectionUnknown,true);
+  status=200;
+  const stale=restart();assert.ok(await stale.connected(1));
+  assert.equal(sms,1);
+  const fresh=restart();await fresh.sendCode(1,7);await fresh.login(1,7,'654321');
+  status=401;assert.equal(await stale.connected(1),false);
+  status=200;assert.ok(await restart().connected(1));
+  status=401;assert.equal(await restart().connected(1),false);
+  assert.equal((await repo.query('SELECT value FROM tenant_configs',[])).length,0);
+});

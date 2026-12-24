@@ -1,15 +1,22 @@
-import { BadRequestException, BadGatewayException, Injectable, Optional, ServiceUnavailableException } from '@nestjs/common';
+import { BaiwangSessionStore, Binding } from './baiwang-session.store';
+import { Logger, BadRequestException, BadGatewayException, Injectable, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { BaiwangAccounts, BaiwangSettings, environmentAccount } from './baiwang-accounts';
 import { buildOrdinaryInvoice, ExpectedInvoice, Seller, TaxItem, verifyInvoiceRecord } from './baiwang-invoice';
 
 import { catalogRows, productTerm } from './baiwang-products';
 
+class LoginRequired extends ServiceUnavailableException {}
 type Session = Map<string,string>;
 const origin = 'https://yun.baiwangjs.com';
 const unavailable = () => new BadGatewayException('百旺未返回可核验的回执，请核对后台连接');
 @Injectable()
 export class BaiwangClient {
-  constructor(@Optional() private readonly accounts?:BaiwangAccounts){}
+  constructor(@Optional() private readonly accounts?:BaiwangAccounts,
+    @Optional() private readonly sessions?:BaiwangSessionStore){}
+  private readonly bindings=new WeakMap<Session,Binding>();
+  private readonly restoring=new Map<number,Promise<{jar:Session;verified:Seller}|undefined>>();
+  private readonly logger=new Logger(BaiwangClient.name);
+  private storageWarning() { this.logger.warn('百旺会话存储暂不可用，请检查数据库及设置加密密钥'); }
   private readonly active = new Map<number,{identity:string;jar:Session}>();
   private readonly pending = new Map<number,{phone:string; userId:number; jar:Session; since:number; ready:boolean}>();
 
@@ -20,7 +27,7 @@ export class BaiwangClient {
   async settings(tenant:number):Promise<BaiwangSettings> {
     const config=this.accounts?(await this.accounts.read(tenant)).account:environmentAccount(tenant);
     if (!config?.sellerTaxId || !/^1\d{10}$/.test(config.loginPhone) || !config.catalog)
-      throw new ServiceUnavailableException('本租户尚未配置百旺销方、登录手机与收费项目');
+      throw new LoginRequired('本租户尚未配置百旺销方、登录手机与收费项目');
     return config;
   }
   private async request(jar: Session, path: string, options: RequestInit = {}) {
@@ -33,13 +40,22 @@ export class BaiwangClient {
     if (path.startsWith('/ykp/') && (response.status===401 ||
         (response.status>=300 && response.status<400 && location && /(?:^|\/)loginYp\.html(?:[?#]|$)/i.test(location)))) {
       for(const [tenant,session] of this.active) if(session.jar===jar)this.active.delete(tenant);
-      throw new ServiceUnavailableException('百旺登录已失效，请在开票账号配置中重新进行短信认证');
+      const binding=this.bindings.get(jar);
+      if(binding)await this.sessions?.expire(binding).catch(()=>this.storageWarning());
+      throw new LoginRequired('百旺登录已失效，请在开票账号配置中重新进行短信认证');
     }
     if (!response.ok) throw unavailable();
+    let changed=false;
     for (const cookie of response.headers.getSetCookie()) {
       const pair = cookie.split(';',1)[0], index = pair.indexOf('=');
-      if (index > 0) jar.set(pair.slice(0,index),pair.slice(index+1));
+      if(index<=0)continue;
+      const name=pair.slice(0,index),value=pair.slice(index+1);
+      if(/;\s*max-age\s*=\s*-?0+(?:;|$)/i.test(cookie)||!value)changed=jar.delete(name)||changed;
+      else if(jar.get(name)!==value){jar.set(name,value);changed=true}
     }
+    const binding=this.bindings.get(jar);
+    // 外部业务已受理时，缓存刷新失败不能导致重新提交。
+    if(changed&&binding)await this.sessions?.rotate(binding,jar).catch(()=>this.storageWarning());
     return response;
   }
   private async json(jar: Session, path: string, body?: unknown) {
@@ -47,13 +63,41 @@ export class BaiwangClient {
     const response = await this.request(jar,path,options);
     try { return await response.json() as Record<string,any>; } catch { throw unavailable(); }
   }
-  async connected(tenant:number) {
-    try { await this.seller(tenant);return true } catch { return false }
+  async connectionState(tenant:number) {
+    try { await this.seller(tenant);return {connected:true,connectionUnknown:false} }
+    catch(error) { return {connected:false,connectionUnknown:!(error instanceof LoginRequired)} }
+  }
+  async connected(tenant:number) { return (await this.connectionState(tenant)).connected; }
+
+  private async restore(tenant:number,identity:string) {
+    const saved=await this.sessions?.load(tenant,identity);
+    if(!saved)return;
+    const {binding,jar}=saved;
+    this.bindings.set(jar,binding);
+    const verified=await this.seller(tenant,jar);
+    const current=await this.settings(tenant);
+    if(!this.active.has(tenant)&&identity===current.loginPhone+'|'+current.sellerTaxId)
+      this.active.set(tenant,{identity,jar});
+    return {jar,verified};
   }
   private async session(tenant:number) {
-    const settings=await this.settings(tenant),session=this.active.get(tenant);
-    if(!session||session.identity!==settings.loginPhone+'|'+settings.sellerTaxId)throw new ServiceUnavailableException('百旺后台需要短信登录');
-    return session.jar;
+    return (await this.resolveSession(tenant)).jar;
+  }
+  private async resolveSession(tenant:number):Promise<{jar:Session;verified?:Seller}> {
+    const settings=await this.settings(tenant);
+    const identity=settings.loginPhone+'|'+settings.sellerTaxId;
+    const current=this.active.get(tenant);
+    if(current?.identity===identity)return {jar:current.jar};
+    if(current)this.active.delete(tenant);
+    let task=this.restoring.get(tenant);
+    if(!task){
+      task=this.restore(tenant,identity).finally(()=>this.restoring.delete(tenant));
+      this.restoring.set(tenant,task);
+    }
+    const checked=await task;
+    const restored=this.active.get(tenant);
+    if(restored?.identity!==identity)throw new LoginRequired('百旺后台需要短信登录');
+    return checked?.jar===restored.jar ? checked : {jar:restored.jar};
   }
   async sendCode(tenant: number, userId: number) {
     const phone = (await this.settings(tenant)).loginPhone;
@@ -80,12 +124,21 @@ export class BaiwangClient {
     }
     const seller=await this.seller(tenant,attempt.jar);
     if (this.pending.get(tenant) !== attempt) throw new BadRequestException('短信登录请求已更新');
-    this.active.set(tenant,{identity:attempt.phone+'|'+seller.xsfNsrsbh,jar:attempt.jar});
+    const identity=attempt.phone+'|'+seller.xsfNsrsbh;
+    this.active.set(tenant,{identity,jar:attempt.jar});
     this.pending.delete(tenant);
-    return {connected:true};
+    if(this.sessions){
+      try { this.bindings.set(attempt.jar,await this.sessions.save(tenant,identity,attempt.jar)); }
+      catch { this.storageWarning();return {connected:true,sessionSaved:false}; }
+    }
+    return {connected:true,sessionSaved:this.sessions ? true : undefined};
   }
   async seller(tenant:number,jar?:Session):Promise<Seller> {
-    jar??=await this.session(tenant);
+    if(!jar){
+      const session=await this.resolveSession(tenant);
+      if(session.verified)return session.verified;
+      jar=session.jar;
+    }
     const {code,data} = await this.json(jar,'/ykp/elec/queryElecQyxx.do');
     if (code !== 0 || !data?.xsfMc || data.xsfNsrsbh !== (await this.settings(tenant)).sellerTaxId ||
         !data.qyId || !data.sksbh) throw new BadGatewayException('百旺当前销方与本租户配置不匹配');
@@ -94,9 +147,7 @@ export class BaiwangClient {
   }
   async orderId(tenant: number) {
     // 调用方已核对销方。仅申请业务标识，提交开票时再次核对当前租户账号。
-    const session=this.active.get(tenant);
-    if(!session)throw new ServiceUnavailableException('百旺后台需要短信登录');
-    const r = await this.json(session.jar,'/ykp/elec/getFpkjid.do');
+    const r = await this.json(await this.session(tenant),'/ykp/elec/getFpkjid.do');
     if (r.code !== 0 || !['number','string'].includes(typeof r.data) || !/^[\w-]{1,80}$/.test(String(r.data)) ||
         (typeof r.data === 'number' && !Number.isSafeInteger(r.data))) throw unavailable();
     return String(r.data);

@@ -184,3 +184,26 @@ test('员工与权限按收费办理分组，角色与模板分别保存并回�
     }
   }finally{await browser.close()}
 });
+
+test('百旺连接待核实时重新检测，不发短信且保留编辑中的手机号',async()=>{
+  const browser=await chromium.launch({channel:'chrome',headless:true});
+  try{
+    const page=await browser.newPage({viewport:{width:390,height:650}});
+    page.setDefaultTimeout(10000);
+    let unknown=true,sms=0;
+    await page.route('**/fees/baiwang/account',route=>route.fulfill({json:{
+      tenantName:'隔离测试物业公司',revision:'demo',stored:true,connected:!unknown,connectionUnknown:unknown,
+      account:{loginPhone:'13000000000',sellerTaxId:'913100000000000001',catalog:{},issuingEnabled:false}
+    }}));
+    await page.route('**/fees/baiwang/connection/sms',route=>{sms++;return route.abort()});
+    await page.goto(origin+'/invoice-account');
+    await page.getByText(/暂时无法核实百旺连接/).waitFor();
+    const phone=page.getByLabel('百旺登录手机号');
+    await phone.fill('13000000002');
+    unknown=false;
+    await page.getByRole('button',{name:'重新检测'}).click();
+    await page.getByText('PMS 后台已连接百旺').waitFor();
+    assert.equal(await phone.inputValue(),'13000000002');
+    assert.equal(sms,0);
+  }finally{await browser.close()}
+});

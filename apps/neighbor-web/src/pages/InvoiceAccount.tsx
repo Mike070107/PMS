@@ -24,7 +24,7 @@ async function lookupProduct(key:string,previous?:TaxRow){
   return row;
 }
 type Account={loginPhone:string;sellerTaxId:string;issuingEnabled?:boolean;catalog:Record<string,TaxRow>};
-type RecordView={account:Account;revision:string;stored:boolean;tenantName:string;connected:boolean};
+type RecordView={account:Account;revision:string;stored:boolean;tenantName:string;connected:boolean;connectionUnknown?:boolean};
 type Fields=Record<string,string>;
 const errorText=(e:unknown)=>e instanceof Error?e.message:'请求失败，请重试';
 function hydrate(account:Account):Fields {
@@ -47,7 +47,18 @@ function AccountForm({editable}:{editable:boolean}){
   const [errors,setErrors]=useState<Fields>({}),[note,setNote]=useState(''),[failed,setFailed]=useState(false);
   const [reload,setReload]=useState(0);
   const [matching,setMatching]=useState(false),[summary,setSummary]=useState('');
-  const busy=saving||matching;
+  const [checking,setChecking]=useState(false);
+  const busy=saving||matching||checking;
+  async function recheck(){
+    setChecking(true);
+    try{
+      const next=await request<RecordView>({url,timeout:30000});
+      if(!alive.current)return;
+      if(next.revision!==record?.revision)throw new Error('配置已变更，请核对后重新读取');
+      setRecord(next);setFailed(false);setNote('');
+    }catch(e){if(alive.current){setFailed(true);setNote(errorText(e))}}
+    finally{if(alive.current)setChecking(false)}
+  }
   const alive=useRef(true),form=useRef<HTMLFormElement>(null),submitting=useRef(false);
   function accept(v:RecordView){
     setChoices({});setSummary('');setRecord(v);setFields(hydrate(v.account));setEnabled(!!v.account.issuingEnabled);setDirty(false);setErrors({});
@@ -119,10 +130,11 @@ function AccountForm({editable}:{editable:boolean}){
         <div className="ia-identity">{field('phone','百旺登录手机号',11,'tel')}{field('tax','销售方纳税人识别号',20)}</div>
       </fieldset>
       <fieldset className="card ia-block ia-auth"><legend>百旺短信登录</legend>
-        <p className="ia-connect">{record.connected?'PMS 后台已连接百旺':'百旺尚未连接'}</p>
+        <p className="ia-connect">{record.connected?'PMS 后台已连接百旺':record.connectionUnknown?'暂时无法核实百旺连接，请先重新检测，无需重复获取验证码。':'百旺尚未连接'}
+          {record.connectionUnknown&&<button type="button" className="btn" disabled={busy} onClick={()=>void recheck()}>{checking?'检测中…':'重新检测'}</button>}</p>
         <BaiwangSmsLogin key={JSON.stringify([record.account.loginPhone,record.account.sellerTaxId,identityChanged])}
           connected={record.connected} disabledReason={loginHint} disabled={busy}
-          onConnected={()=>setRecord(v=>v?{...v,connected:true}:v)}/>
+          onConnected={()=>setRecord(v=>v?{...v,connected:true,connectionUnknown:false}:v)}/>
       </fieldset>
       <fieldset className="card ia-block" disabled={!editable||busy}><legend>收费项目对应的百旺商品</legend>
         {editable&&<div className="ia-match">

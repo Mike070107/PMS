@@ -15,7 +15,7 @@ export class BaiwangAccountController {
   @Get() @RequirePermission('invoice-account','view')
   async read(@CurrentUser() user:AuthUser){
     const tenant=invoiceTenant(user);
-    return {...await this.accounts.read(tenant),tenantName:await this.accounts.tenantName(tenant),connected:await this.client.connected(tenant)};
+    return {...await this.accounts.read(tenant),tenantName:await this.accounts.tenantName(tenant),...await this.client.connectionState(tenant)};
   }
   @Get('products') @RequirePermission('invoice-account','edit')
   async products(@Query('term') term:string,@CurrentUser() user:AuthUser){

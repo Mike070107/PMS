@@ -21,10 +21,12 @@ export default function BaiwangSmsLogin({connected,disabledReason,disabled,onCon
     if(blocked||pending.current||(login&&(!sent||!valid)))return;
     pending.current=true;setBusy(true);setMessage('');setError(false);
     try{
-      await request({method:'POST',url:'/fees/baiwang/connection/'+(login?'login':'sms'),data:login?{code}:{}});
+      const result=await request<{sessionSaved?:boolean}>({method:'POST',url:'/fees/baiwang/connection/'+(login?'login':'sms'),data:login?{code}:{}});
       if(!mounted.current)return;
       setCode('');setSent(!login);
-      setMessage(login?'百旺已连接':'验证码已发往已保存的百旺登录手机号');
+      if(login&&result?.sessionSaved===false){
+        setError(true);setMessage('百旺已连接，但认证未能保存。请联系管理员检查服务端存储，当前仍可开票。');
+      }else setMessage(login?'百旺已连接':'验证码已发往已保存的百旺登录手机号');
       if(login)onConnected();
     }catch(e){
       if(mounted.current){setError(true);setMessage(e instanceof Error?e.message:'请求失败，请重试')}
