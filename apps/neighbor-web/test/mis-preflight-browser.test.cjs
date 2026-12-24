@@ -59,3 +59,40 @@ test('收银台预检、拒绝提示、核对手工销账和开票入口',{timeo
   }
  }finally{await browser.close()}
 });
+test('物业费登记后等待原单回读，再刷新应收和历史，不重收或重复询问开票',{timeout:60000},async()=>{
+ const browser=await chromium.launch({channel:'chrome',headless:true});
+ const page=await browser.newPage({viewport:{width:1440,height:900}});
+ page.setDefaultTimeout(9000);
+ let saves=0,reads=0,offers=0,paidReads=0;
+ const posting={id:91,status:'paid',txnNo:'TEST-91',receiptNo:'TEST-91',amountCents:3760,paymentMethod:'cash',externalSyncStatus:'mis_queued'};
+ try{
+  await page.route('**/*',async route=>{
+   const u=new URL(route.request().url());
+   if(u.origin!==origin)return route.abort();
+   if(u.pathname.endsWith('/mis/bills')){
+    if(u.searchParams.get('status')==='paid'){paidReads++;return route.fulfill({json:{rows:[]}})}
+    if(reads>=2)return route.fulfill({json:{rows:[]}});
+   }
+   if(u.pathname.endsWith('/mis/postings/preflight'))return route.fulfill({json:{ok:true,collectorName:'隔离收款员'}});
+   if(u.pathname.endsWith('/mis/postings')){saves++;return route.fulfill({json:posting})}
+   if(u.pathname.endsWith('/mis/postings/91'))return route.fulfill({json:{...posting,externalSyncStatus:++reads===1?'mis_running':'synced'}});
+   if(u.pathname.endsWith('/baiwang/availability')){offers++;return route.fulfill({json:{enabled:false}})}
+   return route.continue();
+  });
+  await page.goto(origin);
+  await page.locator('.projTab').filter({hasText:'物业费'}).click();
+  const panel=page.locator('.mis-collection-panel:visible');
+  await page.locator('.hist-hd:visible').first().click();
+  await page.waitForFunction(()=>document.querySelector('.hist-hd[aria-expanded="true"]'));
+  await panel.locator('input[inputmode="decimal"]').fill('37.60');
+  await panel.getByRole('button',{name:/^确认实收/}).click();
+  await panel.getByText('正在写入 MIS',{exact:true}).waitFor();
+  assert.equal(await page.locator('.cashier-bill.sel').count(),0);
+  await page.getByText('本户暂无待缴物业费',{exact:true}).waitFor();
+  await panel.getByText(/物业费收款完成/).waitFor();
+  assert.equal(await page.evaluate(()=>Object.keys(sessionStorage).some(k=>k.startsWith('pms.mis.pending:'))),false);
+  if(await page.locator('.hist-hd[aria-expanded="false"]').count())await page.locator('.hist-hd:visible').first().click();
+  await page.waitForLoadState('networkidle');
+  assert.equal(paidReads,2);assert.equal(saves,1);assert.equal(offers,1);
+ }finally{await browser.close()}
+});

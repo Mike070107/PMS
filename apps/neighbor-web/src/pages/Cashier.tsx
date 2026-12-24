@@ -14,7 +14,7 @@ import { HouseholdCardHistory } from './AccessCards';
 import { useContext, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import OwnerBusinessContact from '@/components/OwnerBusinessContact';
 import ParkingTab, { payCode, type ParkHouse, type ParkingCart } from '@/components/cashier/ParkingTab';
-import PaidHistory from '@/components/cashier/PaidHistory';
+import PaidHistory, { invalidatePaid } from '@/components/cashier/PaidHistory';
 import { accessCardIssuance, address, request } from '@pms/api-client';
 import { formatShopLabel, legacyParkingRoomField, parkingRoomAddress, type AddressCommunity } from '@pms/shared-types';
 import HousePicker, { type PickedHouse } from '@/components/HousePicker';
@@ -469,20 +469,24 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
     return merged;
   }, [communities, embeddedRenewalPlate]);
 
+  const billRequest = useRef(0);
+  const [paidRevision,setPaidRevision] = useState(0);
   const loadBills = (h: HouseHit, selectedIds?:string[]) => {
     const revision = navigationRevision.current;
+    const requestId = ++billRequest.current;
     setBills(null); setBillErr('');
     // 按具体房屋 id 实时查 MIS 未收账单（不再按房号模糊查本地导入表：那张表是一次性导入的历史数据，
     // 且同号房会把别的小区也带出来）
     request<{ rows: MisRow[] }>({ url: '/fees/mis/bills', query: { houseId: h.id, status: 'unpaid', page: 1, pageSize: 300 }, timeout: 25000 })
       .then((r) => {
         if (revision !== navigationRevision.current) return;
+        if (requestId !== billRequest.current) return;
         const own: Bill[] = r.rows
           .map((m) => ({ id: m.id, feeCode: m.feeCode, feeName: m.feeName || m.feeCode, period: m.period, amountCents: m.amountCents, status: m.status, remark: m.remark }))
           .sort((a, b) => a.period.localeCompare(b.period));
         setBills(own); setSelBills(own.filter(b=>!selectedIds||selectedIds.includes(b.id)).map((b) => b.id));
       })
-      .catch((e) => { if (revision === navigationRevision.current) { setBills([]); setBillErr(e instanceof Error ? e.message : 'MIS 查询失败'); } });
+      .catch((e) => { if (revision === navigationRevision.current && requestId === billRequest.current) { setBills([]); setBillErr(e instanceof Error ? e.message : 'MIS 查询失败'); } });
   };
 
   const applyHouse = (h: HouseHit | null, from: SearchResult | null) => {
@@ -972,7 +976,7 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
                       );
                     })}
                 </section>
-                <PaidHistory key={`${house.id}-${tab}`} houseId={house.id} label={billLabel} match={(name, code) => billTab(name, code) === tab} />
+                <PaidHistory key={`${house.id}-${tab}-${paidRevision}`} houseId={house.id} label={billLabel} match={(name, code) => billTab(name, code) === tab} />
               </div>
             ) : null}
 
@@ -1017,7 +1021,16 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
           {embedded && linkedBlocked ? null : embedded && !parkCarts.length ? <div className="card cart2" style={{padding:16}}>
             <button type="button" className="btn p" onClick={showChargeErrors}>收费并办理</button>
             <small className="muted">{chargeAttempted ? '请补齐标红项；资料确认并试算完成后可收款' : '请核对本次登记'}</small>
-          </div> : isBillTab && house?<MisCollectionPanel key={`${house.id}-${tab}`} houseId={house.id} label={billLabel} bills={selBillRows} loading={bills===null||!!billErr} onSaved={posting=>{setSelBills([]);void loadBills(house);if(posting?.status==='paid'&&posting.amountCents>0)offerInvoice(posting.id);}}/>:<div className="card cart2">
+          </div> : isBillTab && house?<MisCollectionPanel key={`${house.id}-${tab}`} houseId={house.id} label={billLabel} bills={selBillRows} loading={bills===null||!!billErr} onSaved={posting=>{
+            setSelBills([]);
+            if(!posting)loadBills(house);
+            else if(posting.status==='paid'&&posting.amountCents>0)offerInvoice(posting.id);
+          }} onSynced={()=>{
+            invalidatePaid(house.id);
+            setPaidRevision(v=>v+1);
+            setSelBills([]);
+            loadBills(house,[]);
+          }}/>:<div className="card cart2">
             <div className="cartHd"><Icon name="receipt" /><b>本次办理</b><span className="cnt">{isBillTab ? billLabel : tab === 'pk' ? '停车缴费' : '门禁卡'}</span></div>
             <div className="cartBody">
               {isBillTab ? (

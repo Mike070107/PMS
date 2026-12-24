@@ -1,12 +1,16 @@
 import {useEffect,useRef,useState} from 'react';import {request} from '@pms/api-client';import {useSession} from '@/lib/auth';import {can} from '@/lib/perm';import {money,payLabel} from '@/lib/format';
 interface Posting{id:number;txnNo:string;status:string;amountCents:number;paymentMethod:string;receiptNo?:string;address?:string;externalSyncStatus:string;execution?:{lastError?:string|null};}
 const LABEL:Record<string,string>={mis_queued:'已收款，等待核销',mis_running:'正在写入 MIS',mis_checking:'正在核验原凭证',mis_unknown:'结果未知 · 只核对原凭证',mis_manual:'需人工核对原单',mis_failed:'MIS销账未完成',synced:'核销成功，已回读'};
-export default function MisPostingStatus({id}:{id:number}){
+export default function MisPostingStatus({id,onSynced}:{id:number;onSynced?:(row:Posting)=>void}){
+ const synced=useRef(onSynced);
+ synced.current=onSynced;
  const session=useSession(),key=JSON.stringify([id,session.generation,session.user?.id,session.actingTenant?.id,session.access?.scopeAll,session.access?.communityIds]),gen=useRef({key,n:0});if(gen.current.key!==key)gen.current={key,n:gen.current.n+1};
  const [data,setData]=useState<{key:string;row:Posting}|null>(null),[error,setError]=useState(''),[elapsed,setElapsed]=useState(0),[version,setVersion]=useState(0),[busy,setBusy]=useState(false),running=useRef(false);
  useEffect(()=>{let alive=true,stopped=false,timer:ReturnType<typeof setTimeout>|undefined,clockTimer:ReturnType<typeof setTimeout>|undefined;const n=++gen.current.n,started=Date.now(),valid=()=>alive&&gen.current.key===key&&gen.current.n===n;setError('');setElapsed(0);
   const clock=()=>{if(!valid()||stopped)return;setElapsed(Math.floor((Date.now()-started)/1000));clockTimer=setTimeout(clock,1000)};
-  const tick=async()=>{try{const row=await request<Posting>({url:`/fees/mis/postings/${id}`,timeout:25000});if(!valid())return;if(row.id!==id)throw Error('wrong original receipt');setData({key,row});setError('');if(['synced','mis_failed','mis_manual'].includes(row.externalSyncStatus)){stopped=true;clearTimeout(clockTimer);return}}catch{if(!valid())return;setError('原办理状态读取失败，收款事实不回退，请核对原单后重试')}
+  const tick=async()=>{try{const row=await request<Posting>({url:`/fees/mis/postings/${id}`,timeout:25000});if(!valid())return;if(row.id!==id)throw Error('wrong original receipt');setData({key,row});setError('');
+    if(row.status==='paid'&&row.externalSyncStatus==='synced')synced.current?.(row);
+    if(['synced','mis_failed','mis_manual'].includes(row.externalSyncStatus)){stopped=true;clearTimeout(clockTimer);return}}catch{if(!valid())return;setError('原办理状态读取失败，收款事实不回退，请核对原单后重试')}
    if(!valid())return;if(Date.now()-started>=180000){stopped=true;clearTimeout(clockTimer);setError('3分钟内未取得完整回执，原办理单已保留；不要重复收款，可刷新核对原单')}else timer=setTimeout(()=>void tick(),3000);
   };void tick();clockTimer=setTimeout(clock,1000);return()=>{alive=false;gen.current.n++;clearTimeout(timer);clearTimeout(clockTimer)};
  },[key,version]);

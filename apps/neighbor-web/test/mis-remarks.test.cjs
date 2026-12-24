@@ -11,7 +11,7 @@ const nodes = n => !n || typeof n !== 'object' ? [] : Array.isArray(n) ? n.flatM
 function harness(file, props = {}) {
   let cursor = 0, dirty = false, ui;
   const slots = [], effects = [], requests = [];
-  const react = {
+  const react = { useContext: () => null,
     useState(initial) { const i = cursor++; if (!(i in slots)) slots[i] = typeof initial === 'function' ? initial() : initial; return [slots[i], value => { const next = typeof value === 'function' ? value(slots[i]) : value; if (!Object.is(next, slots[i])) { slots[i] = next; dirty = true; } }]; },
     useId() { const i=cursor++; return slots[i] ??= 'test-id-'+i; },
     useRef(value) { const i=cursor++; return slots[i] ??= {current:value}; },
@@ -28,6 +28,7 @@ function harness(file, props = {}) {
       if (id === 'react') return react;
       if (id === 'react/jsx-runtime') return require(id);
       if (id === '@pms/api-client') return { address: { tree: () => Promise.resolve([]) }, request: o => { assert.ok(!o.method || o.method === 'GET', 'remarks must not write'); return new Promise((resolve, reject) => requests.push({ o, resolve, reject })); } };
+      if (id.endsWith('/registrationCheck')) return { RegistrationRenewal: { Provider: 'RegistrationRenewal.Provider' } };
       if (id.endsWith('/ParkingTab')) return { ...stub('ParkingTab'), payCode: v => v === '现金' ? 'cash' : v };
       if (id.endsWith('/CashierInvoice')) return { ...stub('CashierInvoice'), pendingInvoice: () => undefined };
       if (id === '@/components/cashier/charge-validation') return { ChargeAttempted: { Provider: 'ChargeAttempted.Provider' } };
@@ -38,7 +39,7 @@ function harness(file, props = {}) {
       return stub(id.split('/').at(-1));
     },
   });
-  function render() { let count = 0; do { cursor = 0; dirty = false; ui = module.exports.default(props); while (effects.length) effects.shift()(); assert.ok(++count < 30); } while (dirty); return ui; }
+  function render() { let count = 0; do { cursor = 0; dirty = false; ui = module.exports.default(props); if (ui.type === 'RegistrationRenewal.Provider') ui = ui.props.children.type(ui.props.children.props); while (effects.length) effects.shift()(); assert.ok(++count < 30); } while (dirty); return ui; }
   const find = (type, match = () => true) => { const n = nodes(ui).find(n => n.type === type && match(n)); assert.ok(n, 'missing ' + type); return n; };
   render();
   return { render, find, nodes: () => nodes(ui), requests, async settle() { await new Promise(r => setImmediate(r)); return render(); } };

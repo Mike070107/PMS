@@ -11,13 +11,14 @@ export interface PaidRow {
 
 /** 一户的 MIS 已缴记录：物业费、泊位费两个页签共用一次查询（按房屋缓存） */
 const cache = new Map<number, Promise<PaidRow[]>>();
+export function invalidatePaid(houseId: number) { cache.delete(houseId); }
 export function loadPaid(houseId: number, force = false): Promise<PaidRow[]> {
   if (force) cache.delete(houseId);
   let p = cache.get(houseId);
   if (!p) {
     p = request<{ rows: PaidRow[] }>({ url: '/fees/mis/bills', query: { houseId, status: 'paid', page: 1, pageSize: 500 }, timeout: 25000 })
       .then((r) => r.rows ?? []);
-    p.catch(() => cache.delete(houseId));
+    p.catch(() => { if (cache.get(houseId) === p) cache.delete(houseId); });
     cache.set(houseId, p);
   }
   return p;
