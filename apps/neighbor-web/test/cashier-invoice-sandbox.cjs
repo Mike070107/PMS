@@ -39,7 +39,7 @@ async function main(){
       const u=new URL(req.url,origin), p=u.pathname.replace(/^\/api\/v1/,'');
       if(req.headers.host!=='127.0.0.1:'+port || (p!=='/fees/baiwang/pickup/pdf' && ['POST','PUT'].includes(req.method) && req.headers.origin!==origin))return json(403,{});
       if(req.method==='GET'&&assets[p]){res.setHeader('Content-Type',p.endsWith('js')?'text/javascript':'text/css');return res.end(assets[p])}
-      if(req.method==='GET'&&['/','/invoice-account','/cashier'].includes(p)){res.setHeader('Content-Type','text/html;charset=utf-8');return res.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/cashier.css"><div id="root"></div><script type="module" src="/cashier.js"></script></html>')}
+      if(req.method==='GET'&&['/','/invoice-account','/cashier','/staff'].includes(p)){res.setHeader('Content-Type','text/html;charset=utf-8');return res.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/cashier.css"><div id="root"></div><script type="module" src="/cashier.js"></script></html>')}
       let body='';for await(const buf of req){body+=buf;if(body.length>16384)return json(413,{})}
       if(p==='/fees/baiwang/pickup'||p==='/fees/baiwang/pickup/pdf'){
         const r=await fetch(api+p,{method:req.method,headers:{'Content-Type':req.headers['content-type']||'text/plain'},body:body||undefined});

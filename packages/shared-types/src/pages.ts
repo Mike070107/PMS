@@ -81,6 +81,7 @@ export const ADMIN_PAGES: AdminPageDef[] = [
     ],
   },
   { key: 'business', label: '前台收费', group: '收费办理' },
+  { key: 'invoice-account', label: '开票账号配置', group: '收费办理', actions: [{ field: 'canEdit', label: '办理' }] },
   { key: 'fees', label: '物业费', group: '收费办理' },
   {
     key: 'bills',
@@ -164,7 +165,7 @@ export interface PageGroupDef {
 
 export const PAGE_GROUPS: PageGroupDef[] = [
   { title: '总览', pageKeys: ['dashboard'] },
-  { title: '收费办理', pageKeys: ['business', 'meters', 'apartment-cashier', 'bills', 'fees'] },
+  { title: '收费办理', pageKeys: ['business', 'invoice-account', 'meters', 'apartment-cashier', 'bills', 'fees'] },
   { title: '车辆管理', pageKeys: ['family-cars', 'family-cars-approve'] },
   { title: '门禁管理', pageKeys: [] },
   { title: '报修养护', pageKeys: ['work-orders', 'maintenance-orders', 'maintenance-inspect', 'experience-notes'] },
@@ -345,7 +346,7 @@ export const STAFF_APP_PAGES: StaffAppPageDef[] = [
  * 不受 tenants.enabled_pages 裁剪的后台页面：公司自己的配置项（订阅消息模板、
  * 自动验收时限），平台「可用页面」勾不勾都得能进 —— 勾漏了整家公司就配不了通知。
  */
-export const ALWAYS_ENABLED_PAGES: string[] = ['settings', 'logs', 'experience-notes'];
+export const ALWAYS_ENABLED_PAGES: string[] = ['settings', 'invoice-account', 'logs', 'experience-notes'];
 
 export const STAFF_APP_PAGE_KEYS = STAFF_APP_PAGES.map((p) => p.key);
 

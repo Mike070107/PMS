@@ -170,7 +170,7 @@ export default function CashierInvoice({id,scope,onClose,writeReceipt}:{id:numbe
     finally{running.current=false;if(alive.current)setBusy(false)}
   }
   useEffect(()=>{if(stage==='result'&&pending.current&&!running.current)void run(false)},[stage]);
-  const loginPanel=can('settings','edit')?<details><summary>百旺短信认证</summary><BaiwangSmsLogin onConnected={()=>{if(stage==='result')void run(false);else setRetry(v=>v+1)}}/></details>:null;
+  const loginPanel=can('invoice-account','edit')?<details><summary>百旺短信认证</summary><BaiwangSmsLogin onConnected={()=>{if(stage==='result')void run(false);else setRetry(v=>v+1)}}/></details>:null;
   const input=(key:Exclude<keyof Buyer,'kind'|'name'>,label:string,max:number)=><label htmlFor={'ci-'+key}>{label}<input id={'ci-'+key} value={buyer[key]} maxLength={max} aria-invalid={!!errors[key]} aria-describedby={'ci-err-'+key} onChange={e=>edit(key,e.target.value)}/><small id={'ci-err-'+key}>{errors[key]}</small></label>;
   return <dialog ref={dialog} className={'cashier-invoice '+(stage==='edit'?'':stage==='ask'?' ci-ask':' ci-result')} aria-labelledby="ci-title" onCancel={e=>{e.preventDefault();if(!busy)onClose()}}>
     <div className="ci-head"><h2 id="ci-title"><Icon name={stage==='ask'?'ok-fill':'receipt'} size={22}/>{stage==='ask'?'收款成功，是否开发票？':stage==='edit'?'电子发票（普通发票）':'开票结果'}</h2></div>

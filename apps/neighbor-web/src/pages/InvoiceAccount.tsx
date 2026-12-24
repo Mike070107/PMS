@@ -38,7 +38,7 @@ function hydrate(account:Account):Fields {
 }
 export default function InvoiceAccount(){
   const session=useSession();
-  return <AccountForm key={JSON.stringify([session.generation,session.actingTenant?.id,session.user?.tenantId])} editable={can('settings','edit')}/>;
+  return <AccountForm key={JSON.stringify([session.generation,session.actingTenant?.id,session.user?.tenantId])} editable={can('invoice-account','edit')}/>;
 }
 function AccountForm({editable}:{editable:boolean}){
   const [choices,setChoices]=useState<Record<string,ListedProduct>>({});
@@ -109,7 +109,7 @@ function AccountForm({editable}:{editable:boolean}){
     <span>{label}</span><input id={'ia-'+key} value={fields[key]||''} onChange={e=>edit(key,e.target.value)} maxLength={max} inputMode={mode}
     aria-invalid={!!errors[key]} aria-describedby={errors[key]?'ia-error-'+key:undefined}/>{errors[key]&&<small id={'ia-error-'+key}>{errors[key]}</small>}</label>;
   const identityChanged=!!record&&(fields.phone!==record.account.loginPhone||fields.tax!==record.account.sellerTaxId);
-  const loginHint=!editable?'需要开票账号配置编辑权限才能重新登录。':
+  const loginHint=!editable?'需要「开票账号配置」的办理权限才能重新登录。':
     (!record?.account.loginPhone||!record.account.sellerTaxId||identityChanged)?'请先填写百旺登录手机号和销方税号，点击「保存配置」后即可获取验证码。':'';
   return <div className="invoice-account"><header className="ph"><div><h1>开票账号配置</h1>{record&&<span>{record.tenantName}</span>}</div>
     {record&&<strong className={'tag '+(record.account.issuingEnabled?'ok':'mute')}>{record.account.issuingEnabled?'正式开票已启用':'正式开票未启用'}</strong>}</header>

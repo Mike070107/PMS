@@ -12,18 +12,18 @@ import {invoiceTenant} from './baiwang-invoice.service';
 @UseGuards(JwtAuthGuard,PermissionsGuard)
 export class BaiwangAccountController {
   constructor(private readonly accounts:BaiwangAccounts,private readonly client:BaiwangClient){}
-  @Get() @RequirePermission('settings','view')
+  @Get() @RequirePermission('invoice-account','view')
   async read(@CurrentUser() user:AuthUser){
     const tenant=invoiceTenant(user);
     return {...await this.accounts.read(tenant),tenantName:await this.accounts.tenantName(tenant),connected:await this.client.connected(tenant)};
   }
-  @Get('products') @RequirePermission('settings','edit')
+  @Get('products') @RequirePermission('invoice-account','edit')
   async products(@Query('term') term:string,@CurrentUser() user:AuthUser){
     const tenant=invoiceTenant(user);
     await this.client.seller(tenant);
     return this.client.products(tenant,term??'');
   }
-  @Put() @RequirePermission('settings','edit')
+  @Put() @RequirePermission('invoice-account','edit')
   async save(@Body() body:Record<string,unknown>,@CurrentUser() user:AuthUser){
     const tenant=invoiceTenant(user);
     const before=await this.accounts.read(tenant);

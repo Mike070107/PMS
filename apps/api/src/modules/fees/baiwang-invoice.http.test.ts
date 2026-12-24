@@ -11,6 +11,8 @@ import { FeesService } from './fees.service';
 import { BaiwangClient } from './baiwang-client';
 import { readPickup, issuePickup } from './invoice-pickup';
 import { InvoicePickupController } from './invoice-pickup.controller';
+import { BaiwangAccountController } from './baiwang-account.controller';
+import { BaiwangAccounts, environmentAccount } from './baiwang-accounts';
 import { BaiwangInvoiceController } from './baiwang-invoice.controller';
 import { BaiwangInvoiceService } from './baiwang-invoice.service';
 import { CashierInvoiceHistory1797500000001 } from '../../migrations/1797500000001-CashierInvoiceHistory';
@@ -30,7 +32,10 @@ test('PMS HTTP 短信登录、收费预览、并发确认、断线回查、原�
   const fees = Object.assign(Object.create(FeesService.prototype),{billRepo:repo});
   const source = {query,manager:{query,findOne:async (_:unknown,{where}:any)=>where.id===81&&where.tenantId===1?{id:81,tenantId:1,communityId:10,serviceType:'mis_property'}:null},transaction:(fn: Function) => db.transaction(tx => fn({
     query:async (sql: string,p?: any[]) => (await tx.query(sql,p)).rows,getRepository:()=>repo}))};
-  @Module({controllers:[BaiwangInvoiceController,InvoicePickupController],providers:[BaiwangInvoiceService,BaiwangClient,JwtAuthGuard,PermissionsGuard,
+  @Module({controllers:[BaiwangAccountController,BaiwangInvoiceController,InvoicePickupController],providers:[BaiwangInvoiceService,BaiwangClient,JwtAuthGuard,PermissionsGuard,
+    {provide:BaiwangAccounts,useValue:{
+      read:async (id:number)=>({account:environmentAccount(id),revision:'1'}),tenantName:async()=>'隔离测试',
+    }},
     {provide:FeesService,useValue:fees},{provide:DataSource,useValue:source},
     {provide:AccessService,useValue:{hasAnyPermission:AccessService.prototype.hasAnyPermission,hasPermission:AccessService.prototype.hasPermission}}]})
   class Suite {}
@@ -40,7 +45,8 @@ test('PMS HTTP 短信登录、收费预览、并发确认、断线回查、原�
       const r = ctx.switchToHttp().getRequest(), edit = r.headers['x-edit'] !== 'no';
       r.user = {id:7,tenantId:Number(r.headers['x-tenant'] ?? 1)};
       r.access = {scopeAll:false,communityIds:r.headers['x-area'] === 'other' ? [2] : [10],
-        pages:{business:{view:r.headers['x-records']==='yes',edit:false},fees:{view:true,edit},settings:{view:true,edit}}};
+        pages:{business:{view:r.headers['x-records']==='yes',edit:false},fees:{view:true,edit},settings:{view:r.headers['x-settings']==='yes',edit:r.headers['x-settings']==='yes'},
+          'invoice-account':{view:r.headers['x-account']!=='none',edit:edit&&r.headers['x-account']!=='none'}}};
       return true;
     }) as any;
   app.useGlobalPipes(new ValidationPipe({whitelist:true,transform:true}));
@@ -86,6 +92,16 @@ test('PMS HTTP 短信登录、收费预览、并发确认、断线回查、原�
   const oldSecret = process.env.JWT_SECRET;
   process.env.JWT_SECRET = 'isolated-invoice-http-test-signing-secret';
   try {
+    const accountUrl = host+'/fees/baiwang/account';
+    for (const mode of ['none','view']) {
+      const headers = {'x-settings':'yes','x-account':mode,'x-edit':'no'};
+      assert.equal((await fetch(accountUrl,{headers})).status, mode==='none'?403:200);
+      assert.equal((await fetch(accountUrl+'/products',{headers})).status,403);
+      assert.equal((await fetch(accountUrl,{method:'PUT',headers})).status,403);
+      assert.equal((await post('connection/sms',{},headers)).status,403);
+      assert.equal((await post('connection/login',{code:'123456'},headers)).status,403);
+    }
+    assert.equal((await fetch(accountUrl)).status,200);
     const timed = issuePickup(1,81,number);
     assert.equal(readPickup(timed.token,timed.expiresAt),null);
     assert.equal((await post('connection/login',{code:'123456'})).status,400);

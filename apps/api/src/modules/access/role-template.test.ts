@@ -457,3 +457,12 @@ test('内置角色模板只引用已注册的后台页面', () => {
     }
   }
 });
+
+test('开票账号配置可在存量公司独立授权，办理自动带查看', () => {
+  assert.equal(pageGroupOf('invoice-account'), '收费办理');
+  const roles = Object.create(RolesService.prototype);
+  const perms = roles.normalizePermissions([
+    {pageKey:'invoice-account',canEdit:true,canView:false,canDelete:false},
+  ], {enabledPages:['business']});
+  assert.deepEqual([...perms], [['invoice-account',{canView:true,canEdit:true,canDelete:false}]]);
+});

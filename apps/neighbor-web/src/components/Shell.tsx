@@ -40,7 +40,7 @@ export const NAV: NavItem[] = [
   { key: 'berth-purchases', name: '泊位费购卡清单', icon: 'receipt', to: '/berth-purchases', permissionKey: 'fees', group: '总览' },
   { key: 'meters', name: '抄表管理', rail: '抄表', icon: 'flow', to: '/meters', permissionKey: 'meters', group: '收费' },
   { key: 'apartment', name: '公寓收费台', rail: '公寓', icon: 'building', to: '/apartment', permissionKey: 'apartment-cashier', group: '收费' },
-  { key: 'invoice-account', name: '开票账号配置', rail: '开票账号', icon: 'gear', to: '/invoice-account', permissionKey: 'settings', group: '收费' },
+  { key: 'invoice-account', name: '开票账号配置', rail: '开票账号', icon: 'gear', to: '/invoice-account', group: '收费' },
   { key: 'cashier', name: '收银台', rail: '收银台', icon: 'cash', to: '/cashier', group: '收费' },
   { key: 'vehicles', name: '车辆管理', rail: '车辆', icon: 'car', to: '/vehicles', group: '车辆管理' },
   { key: 'access-cards', name: '门禁发卡', rail: '门禁', icon: 'key', to: '/access-cards', group: '门禁管理' },

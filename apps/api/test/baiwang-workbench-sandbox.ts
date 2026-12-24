@@ -168,7 +168,7 @@ async function main() {
     {provide:ConfigService,useValue:new ConfigService({JWT_SECRET:secret})},
     {provide:getRepositoryToken(User),useValue:{findOne:async({where}:any)=>where.id===1?{id:1,tenantId:1,role:'staff',status:'active'}:null}},
     {provide:getRepositoryToken(Tenant),useValue:{findOne:async()=>({enabled:true})}},
-    {provide:AccessService,useValue:{getAccess:async()=>({scopeAll:false,communityIds:[1],pages:{fees:{view:true,edit:true},business:{view:true,edit:true},settings:{view:true,edit:true}}}),
+    {provide:AccessService,useValue:{getAccess:async()=>({scopeAll:false,communityIds:[1],pages:{fees:{view:true,edit:true},business:{view:true,edit:true},'invoice-account':{view:true,edit:true}}}),
       hasPermission:AccessService.prototype.hasPermission,hasAnyPermission:AccessService.prototype.hasAnyPermission}},
     {provide:FeesService,useValue:fees},{provide:DataSource,useValue:source}]})
   class Sandbox {}

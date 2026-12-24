@@ -216,3 +216,13 @@ test('巡检菜单与后端已解析的公司页面权限保持一致',()=>{
  }
  assert.equal(map.canViewPath('/patrol',{isPlatformAdmin:true}),true);
 });
+test('开票账号配置独立于系统设置和收费权限',()=>{
+ const nav=load('components/Shell.tsx',{}), map=load('lib/page-access.ts',{});
+ const item=nav.NAV.find(x=>x.key==='invoice-account');
+ assert.equal(item.permissionKey??item.key,'invoice-account');
+ assert.ok(nav.GROUPS.find(g=>g.title==='收费办理').keys.includes(item.key));
+ const invoice={pages:{'invoice-account':{view:true}}};
+ assert.equal(map.canViewPath(item.to,invoice),true);
+ assert.equal(map.canViewPath('/settings',invoice),false);
+ assert.equal(map.canViewPath(item.to,{pages:{settings:{view:true,edit:true},fees:{view:true},business:{view:true}}}),false);
+});

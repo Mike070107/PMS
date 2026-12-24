@@ -71,9 +71,9 @@ export class BaiwangInvoiceController {
     const pdf=await this.invoices.original(id,u,a);
     return new StreamableFile(pdf.bytes,{type:'application/pdf',disposition:'inline; filename="'+pdf.number+'.pdf"'});
   }
-  @Post('connection/sms') @RequirePermission('settings','edit')
+  @Post('connection/sms') @RequirePermission('invoice-account','edit')
   sms(@CurrentUser() user: AuthUser) { return this.client.sendCode(invoiceTenant(user),user.id); }
-  @Post('connection/login') @RequirePermission('settings','edit')
+  @Post('connection/login') @RequirePermission('invoice-account','edit')
   login(@CurrentUser() user: AuthUser,@Body() body: LoginDto) { return this.client.login(invoiceTenant(user),user.id,body.code); }
 
   @Post('receipts/:receipt/preview') @RequirePermission(['fees','apartment-cashier'],'edit')

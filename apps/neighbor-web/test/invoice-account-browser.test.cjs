@@ -124,3 +124,63 @@ test('旧简称按百旺精确匹配，避开相似商品，保留手选，重�
     assert.ok(await save.isDisabled());
   }finally{await browser.close()}
 });
+test('系统设置不显示开票配置，单独查看不可保存或短信登录',{timeout:90000},async()=>{
+  const browser=await chromium.launch({channel:'chrome',headless:true});
+  try{
+    const page=await browser.newPage({viewport:{width:1440,height:900}});
+    await page.goto(origin+'/?account&grant=settings');
+    await page.getByText('隔离收银台',{exact:true}).waitFor();
+    assert.equal(await page.locator('a[href="/invoice-account"]').count(),0);
+    await page.goto(origin+'/invoice-account?grant=view');
+    await page.getByText('隔离测试物业公司',{exact:true}).waitFor();
+    for(const [width,height] of [[1440,900],[1024,560],[390,844]]){
+      await page.setViewportSize({width,height});
+      assert.ok(await page.getByLabel('百旺登录手机号',{exact:true}).isDisabled());
+      assert.ok(await page.getByRole('checkbox',{name:'启用正式开票'}).isDisabled());
+      assert.equal(await page.getByRole('button',{name:'保存配置'}).count(),0);
+      assert.equal(await page.locator('.ia-auth button:enabled').count(),0);
+    }
+  }finally{await browser.close()}
+});
+test('员工与权限按收费办理分组，角色与模板分别保存并回读开票配置权限',{timeout:90000},async()=>{
+  const browser=await chromium.launch({channel:'chrome',headless:true});
+  try{
+    for(const template of [false,true]){
+      const page=await browser.newPage({viewport:template?{width:390,height:844}:{width:1024,height:560}});
+      page.setDefaultTimeout(8000);
+      const endpoint=template?'/roles/templates':'/roles';
+      const name=template?'隔离开票查看模板':'隔离开票办理岗位';
+      let saved;
+      await page.route('**/api/v1/roles**',route=>{
+        const req=route.request(),target=new URL(req.url()).pathname.endsWith(endpoint);
+        if(target&&req.method()==='POST'){
+          saved={...req.postDataJSON(),id:91,enabled:true,userCount:0};
+          return route.fulfill({json:saved});
+        }
+        return route.fulfill({json:target&&saved?[saved]:[]});
+      });
+      const open=async()=>{
+        await page.goto(origin+'/staff');
+        if(template)await page.getByText(/^权限模板 \d+$/).click();
+      };
+      await open();
+      await page.getByRole('button',{name:template?'新建模板':'新建角色'}).click();
+      await page.getByPlaceholder('例如：维修工').fill(name);
+      const row=page.locator('.pm-mx tr').filter({hasText:'开票账号配置'});
+      assert.equal(await row.locator('xpath=preceding-sibling::tr[@class="g"][1]').innerText(),'收费办理');
+      const boxes=row.getByRole('checkbox');
+      assert.equal(await boxes.count(),2);
+      await boxes.nth(template?0:1).check();
+      assert.ok(await boxes.first().isChecked());
+      await page.getByRole('button',{name:'保存',exact:true}).click();
+      await page.getByText(name,{exact:true}).first().waitFor();
+      assert.deepEqual(saved.permissions,[{pageKey:'invoice-account',canView:true,canEdit:!template,canDelete:false}]);
+      await open();
+      await page.getByText(name,{exact:true}).first().click();
+      await boxes.first().waitFor();
+      assert.ok(await boxes.first().isChecked());
+      assert.equal(await boxes.nth(1).isChecked(),!template);
+      await page.close();
+    }
+  }finally{await browser.close()}
+});
