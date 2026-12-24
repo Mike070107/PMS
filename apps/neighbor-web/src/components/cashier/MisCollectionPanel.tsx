@@ -1,7 +1,8 @@
+import type {PaymentProof} from './ReceiptProgress';
 import Icon from '@/components/Icon';
 import ReceivedAmount from './ReceivedAmount';
 import {useEffect,useRef,useState} from 'react';import {request} from '@pms/api-client';import {useSession} from '@/lib/auth';import {can} from '@/lib/perm';import {money,payLabel} from '@/lib/format';import PayMethods from '@/components/PayMethods';import FeeIcon from '@/components/FeeIcon';import MisPostingStatus from './MisPostingStatus';
-interface Props{houseId:number;label:string;bills:Array<{id:string;amountCents:number;feeName:string;period:string}>;loading?:boolean;onSaved:(posting?:Posting)=>void;onSynced?:()=>void}
+interface Props{houseId:number;label:string;bills:Array<{id:string;amountCents:number;feeName:string;period:string}>;loading?:boolean;onSaved:(posting?:Posting)=>void;onSynced?:()=>void;onProgress?:(row:PaymentProof)=>void}
 interface Readiness{enabled:boolean;methods:string[];reason:string}
 interface Command{houseId:number;billIds:string[];amountCents:number;paymentMethod:string;confirmed:true;idempotencyKey:string}
 interface Posting{status?:string;id:number;txnNo:string;amountCents:number;externalSyncStatus:string;receiptNo?:string;paymentMethod?:string}
@@ -47,6 +48,14 @@ export default function MisCollectionPanel(props:Props){
  },[key,canCheck,blocked]);
  const [completed,setCompleted]=useState<{actor:string;data:Posting}|null>(null);
  const receipt=completed?.actor===actor&&!props.bills.length?completed.data:null;
+ const refreshed=useRef<number|null>(null);
+ const update=(row:PaymentProof)=>{
+  props.onProgress?.(row);
+  if(row.status==='paid'&&row.externalSyncStatus==='synced'&&refreshed.current!==row.id){
+   refreshed.current=row.id;
+   props.onSynced?.();
+  }
+ };
  const finish=(row:Posting)=>{
   if(!record||record.id!==row.id||!props.onSynced)return;
   try{
@@ -55,9 +64,12 @@ export default function MisCollectionPanel(props:Props){
   }catch{setError('收款已完成，本机原单标识未能清理，请核对办理记录，勿重复收款。')}
   setCompleted({actor,data:row});
   setPosting(null);setPending(null);setConfirmedStamp('');setResumeContext('');
-  props.onSynced();
+  if(refreshed.current!==row.id)update(row);
  };
- const accept=(data:Posting)=>{if(!Number.isSafeInteger(data.id)||data.id<1)throw Error('invalid result');setCompleted(null);setPosting({actor,data});setError('');props.onSaved(data)};
+ const accept=(data:Posting)=>{if(!Number.isSafeInteger(data.id)||data.id<1)throw Error('invalid result');if(data.status==='paid'){
+   try{sessionStorage.removeItem(storageKey);setPending(null)}catch{/* 保留原单核对入口 */}
+  }
+  setCompleted(null);setPosting({actor,data});setError('');props.onSaved(data)};
  const submit=async()=>{if(running.current||!verified||!confirmed||currentPending)return;running.current=true;setBusy(true);setError('');const n=generation.current.n;let saved=false;
   try{const command:Command={houseId:props.houseId,billIds:props.bills.map(b=>b.id),amountCents:total,paymentMethod:pay,confirmed:true,idempotencyKey:crypto.randomUUID()};sessionStorage.setItem(storageKey,JSON.stringify(command));saved=true;setPending({actor,command});const data=await request<Posting>({method:'POST',url:'/fees/mis/postings',data:command,timeout:25000});if(generation.current.context===context&&generation.current.n===n)accept(data)}
   catch(err){
@@ -117,7 +129,7 @@ export default function MisCollectionPanel(props:Props){
     <p>收据号 {receipt.receiptNo||receipt.txnNo}</p>
     <p className="tag ok">核销成功，已回读</p>
     <p>{props.loading?'请查看左侧应收账单的刷新状态。':'如需继续办理，请选择其他待缴账单。'}</p>
-  </section>:record?<><MisPostingStatus id={record.id} onSynced={finish}/><button className="btn" onClick={()=>{try{sessionStorage.removeItem(storageKey);setPending(null);setPosting(null);setConfirmedStamp('');props.onSaved()}catch{setError('原单本地标识未能清理，请保留原单核对')}}}>办理其他账单（本笔已登记）</button></>:currentPending?<div>{settledElsewhere?<button className="btn" disabled={busy} onClick={()=>{sessionStorage.removeItem(storageKey);setPending(null);setSettledElsewhere(false);setError('');props.onSaved()}}>关闭本机待核对提示并刷新应收</button>:<p>原收款请求已保留，请先核对原办理单，不要重复收款。</p>}<button className="btn" disabled={busy||!currentPending.command} onClick={()=>void recover()}>核对原办理单</button>{!currentPending.command?<p>本机原单标识损坏，请到办理记录核查，不能新建收款。</p>:null}</div>:<>
+  </section>:record?<><MisPostingStatus id={record.id} onProgress={update} onSynced={finish}/><button className="btn" onClick={()=>{try{sessionStorage.removeItem(storageKey);setPending(null);setPosting(null);setConfirmedStamp('');props.onSaved()}catch{setError('原单本地标识未能清理，请保留原单核对')}}}>办理其他账单（本笔已登记）</button></>:currentPending?<div>{settledElsewhere?<button className="btn" disabled={busy} onClick={()=>{sessionStorage.removeItem(storageKey);setPending(null);setSettledElsewhere(false);setError('');props.onSaved()}}>关闭本机待核对提示并刷新应收</button>:<p>原收款请求已保留，请先核对原办理单，不要重复收款。</p>}<button className="btn" disabled={busy||!currentPending.command} onClick={()=>void recover()}>核对原办理单</button>{!currentPending.command?<p>本机原单标识损坏，请到办理记录核查，不能新建收款。</p>:null}</div>:<>
    {props.bills.length?<div className="mis-collection-bills" role="region" aria-label="本次选中账单" tabIndex={0}>{props.bills.map(b=><div className="cartItem" key={b.id}><FeeIcon name={b.feeName} size={26}/><div className="cx"><b>{b.feeName}</b><small>{b.period?.replace(/^(\d{4})(\d{2})$/,'$1年$2月')}</small></div><span className="money">{money(b.amountCents/100)}</span></div>)}</div>:<div className="counter-no-bills"><Icon name="clipboard" size={22}/>{props.loading?'正在读取账单…':'尚未选择账单'}</div>}
    <div className="cartTot"><span>本次应收</span><b>{money(total/100)}</b></div>
    {readiness?.enabled&&canEdit?<div className="payPick"><div className="counter-pay-title">收款方式</div><PayMethods value={pay} options={readiness.methods.map(value=>({value,label:payLabel(value)}))} onChange={v=>setPay(v)}/></div>:null}

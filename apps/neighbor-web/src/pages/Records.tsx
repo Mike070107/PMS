@@ -2,6 +2,7 @@ import CounterGlyph from '@/components/cashier/CounterGlyph';
 import ToneIcon from '@/components/ToneIcon';
 import '@/styles/fee-desk.css';
 import InvoicePickup from '@/components/cashier/InvoicePickup';
+import {ReceiptSteps,paymentSteps,type PaymentProof,type Step} from '@/components/cashier/ReceiptProgress';
 import RecordInvoice from '@/components/cashier/RecordInvoice';
 import ParkingRequestRows from '@/components/cashier/ParkingRequestRows';
 import { formatBeijingDateTime } from '@pms/shared-types';
@@ -18,6 +19,8 @@ interface ParkingOperationDetail {
   status?:string|null;operationId?:number|null;note?:string|null;plannedPreviousEndDate?:string|null;plannedTargetEndDate?:string|null;
 }
 interface TxnDetail {
+  parking?:PaymentProof['parking'];
+  prints?:Array<{kind:string;state:string;job?:number;requestedAt:string;receivedAt?:string}>;
   mis?:{project?:string;bills:{period:string;amountCents:number}[];action?:string;startedAt?:string;finishedAt?:string;
     writeStartedAt?:string;writeFinishedAt?:string;writeStatus?:string;attempts:number;error?:string;receiptNo?:string}|null;
   manualPricing?:{standard:number|null;approvedAmount:number|null;received:number|null;reason:string|null;decision:string|null;
@@ -184,6 +187,28 @@ function fieldSummary(t:Txn){
  if(tasks.some(task=>task.status==='cancelled'))return '含已取消任务';
  return '';
 }
+function receiptSteps(t:Txn){
+ const d=t.detail,steps:Step[]=[];
+ if(d?.mis)steps.push(...paymentSteps({id:t.id,status:t.status,externalSyncStatus:t.externalSyncStatus,
+  execution:{finishedAt:d.mis.finishedAt||d.mis.writeFinishedAt,lastError:d.mis.error},parking:d.parking}));
+ if(t.serviceType==='parking_monthly'&&!t.reversal&&!t.operation){
+  const ex=d?.execution,ok=t.externalSyncStatus==='synced'&&!ex?.manualDone&&!!ex?.finishedAt;
+  const waiting=['running','queued','retry'].includes(t.externalSyncStatus);
+  steps.push({label:ok?'停车系统续期成功':waiting?'等待停车系统续期回执':txnSyncLabel(t),state:ok?'done':waiting?'waiting':'attention',at:ex?.manualDone?.at||ex?.finishedAt});
+ }
+ if(t.invoiceState||t.invoiceSubmitAt){
+  const issued=t.invoiceState==='issued'&&!!t.invoiceNumber;
+  const waiting=!issued&&t.invoiceOutcome!=='not_accepted'&&t.invoiceState!=='review'&&!!t.invoiceSubmitAt&&Date.now()-Date.parse(t.invoiceSubmitAt)<180000;
+  steps.push({label:issued?'开票成功':waiting?'等待百旺开票回执':'开票结果待核对',state:issued?'done':waiting?'waiting':'attention',at:issued?t.invoiceVerifiedAt:t.invoiceResultAt});
+ }
+ for(const job of d?.prints||[]){
+  const sent=job.state==='sent'&&!!job.receivedAt&&!!job.job;
+  const waiting=job.state==='sending'&&Date.now()-Date.parse(job.requestedAt)<60000;
+  steps.push({label:sent?'发票打印已发送':waiting?'等待打印队列回执':'打印结果待核对',state:sent?'done':waiting?'waiting':'attention',
+   at:job.receivedAt,note:(job.kind==='reprint'?'补打':'首次打印')+(job.job?' · Windows 作业号 '+job.job:'')});
+ }
+ return steps.sort((a,b)=>timeKey(b.at||undefined)-timeKey(a.at||undefined));
+}
 function recordEvents(t:Txn){
  const events:Point[]=[];
  const add=(at:Point['at'],label:string,result:string,tone:Tone,note?:React.ReactNode)=>{
@@ -207,6 +232,11 @@ function recordEvents(t:Txn){
  add(t.invoiceSubmitAt,'发起百旺开票调用','已提交','quiet');
  add(t.invoiceResultAt,'百旺受理结果',t.invoiceOutcome==='accepted'?'已受理':t.invoiceOutcome==='not_accepted'?'未受理':'待核对',t.invoiceOutcome==='accepted'?'quiet':stateTone(t.invoiceOutcome||'unknown'));
  if(t.invoiceState==='issued')add(t.invoiceVerifiedAt,'百旺开票记录',t.invoiceNumber?'已开票':'票号待核对',t.invoiceNumber?'good':'wait','开票记录更新时间');
+ for(const job of t.detail?.prints||[]){
+  add(job.requestedAt,job.kind==='reprint'?'发票补打':'发票打印','请求送印','quiet');
+  if(job.state==='sent'&&job.job)add(job.receivedAt,'打印队列回执','发票打印已发送','good','Windows 作业号 '+job.job);
+ }
+ for(const p of t.detail?.parking||[])add(p.receivedAt,'停车系统 · '+p.plate,p.state==='synced'?'停车系统续期成功':'续期待核对',p.state==='synced'?'good':'bad',p.error);
  const ex=t.detail?.execution;
  if(ex?.manualDone)add(ex.manualDone.at,'人工登记办结','已登记','quiet',ex.manualDone.note);
  if(ex?.finishedAt)add(ex.finishedAt,'停车系统本轮处理',ex.manualDone?'人工登记办结':txnSyncLabel(t),ex.manualDone||ex.status==='synced'?'quiet':stateTone(ex.status),ex.lastError);
@@ -275,6 +305,11 @@ export default function Records(){
   return()=>{alive=false};
  },[key,refresh]);
  const data=result?.key===key?result.data:null,error=failure?.key===key?failure.message:'';
+ useEffect(()=>{
+  if(loading||!data||!data.rows.some(t=>expanded.includes(t.id)&&receiptSteps(t).some(s=>s.state==='waiting')))return;
+  const timer=setTimeout(()=>setRefresh(v=>v+1),5000);
+  return()=>clearTimeout(timer);
+ },[expanded,data,loading]);
  const submit=()=>{setTerm(draft.trim());setPage(1);setRevision(v=>v+1)};
  const toggle=(id:number)=>setExpanded((prev)=>prev.includes(id)?prev.filter((value)=>value!==id):[...prev,id]);
  const filters:Array<[Filter,string]>=[['','全部'],['parking_monthly','停车'],['access_card','门禁卡'],['mis_property','物业费'],['mis_berth','泊位费'],['free','免费'],['refunded','红冲 / 退款']];
@@ -318,6 +353,7 @@ export default function Records(){
      <div className="desk-progress-hd"><Icon name="flow" size={19}/><b>后台执行记录</b><small>北京时间 · 最新在前</small>
       <button className="btn sm" type="button" disabled={loading} onClick={()=>setRefresh(n=>n+1)}><Icon name="refresh" size={15}/>{loading?'读取中…':'刷新进度'}</button>
      </div>
+     <ReceiptSteps steps={receiptSteps(t)}/>
      {t.detail?.mis&&<div className="desk-proof"><Icon name="server"/><b>{projectTitle(t)} MIS 销账</b>
        {resultTag(stateTone(t.externalSyncStatus),syncLabel(t.externalSyncStatus))}
        <span>本次合并收款 {t.detail.mis.bills.length} 笔 · 实收 {money(t.amountCents/100)}</span>
@@ -429,7 +465,7 @@ export default function Records(){
   </tbody></table></div></div>
   <div className="desk-pager"><label>每页 <select className="in" value={pageSize} onChange={e=>{setPageSize(Number(e.target.value));setPage(1)}}>{[10,50,100].map(n=><option key={n} value={n}>{n}条</option>)}</select></label><span>{data?`第${data.page}页 / 共${Math.max(1,Math.ceil(data.total/pageSize))}页`:'页数未获取'}</span><button className="btn" disabled={loading||!data||page<=1} onClick={()=>setPage(p=>p-1)}>上一页</button><button className="btn" disabled={loading||!data||page*pageSize>=data.total} onClick={()=>setPage(p=>p+1)}>下一页</button></div>
   <p className="muted">收款已登记不代表MIS/停车/门禁已完成。结果未知时先核对原办理单，不要重新收款。</p>
-  {invoice?.scope===key&&invoice.row.invoiceNumber&&<RecordInvoice key={invoice.row.id} id={invoice.row.id} txnNo={invoice.row.txnNo} number={invoice.row.invoiceNumber} tenant={session.actingTenant?.id??session.user?.tenantId??0} canPrint={!!(session.access?.pages?.business?.edit||(invoice.row.serviceType!=='access_card'&&canEditFees)||session.access?.isPlatformAdmin||session.access?.isTenantAdmin)} onClose={()=>setInvoice(null)}/>}
+  {invoice?.scope===key&&invoice.row.invoiceNumber&&<RecordInvoice key={invoice.row.id} id={invoice.row.id} txnNo={invoice.row.txnNo} number={invoice.row.invoiceNumber} tenant={session.actingTenant?.id??session.user?.tenantId??0} canPrint={!!(session.access?.pages?.business?.edit||(invoice.row.serviceType!=='access_card'&&canEditFees)||session.access?.isPlatformAdmin||session.access?.isTenantAdmin)} onClose={()=>{setInvoice(null);setRefresh(n=>n+1)}}/>}
   {reverseTarget&&canEditFees&&<ParkingReversalSheet key={reverseTarget.id} payment={reverseTarget} onClose={()=>setReverseTarget(null)} onReversed={result=>{
    setReverseNotice(`已红冲 ${money(result.amountCents/100)} · 红冲单 ${result.reversalTxnNo}`);
    setReverseTarget(null);setRevision(value=>value+1);

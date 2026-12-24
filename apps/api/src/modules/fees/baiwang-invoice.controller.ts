@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Header, Param, ParseIntPipe, Post, Query, StreamableFile, UseGuards } from '@nestjs/common';
-import { IsIn, IsOptional, IsString, Matches, MaxLength } from 'class-validator';
+import { IsInt, Min, Max, IsIn, IsOptional, IsString, Matches, MaxLength } from 'class-validator';
 import { AuthUser, CurrentUser } from '../../common/current-user.decorator';
 import { RequirePermission } from '../../common/require-permission.decorator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -26,6 +26,13 @@ class BuyerDto implements InvoiceBuyer {
   @IsOptional() @IsString() @MaxLength(11) phone?: string;
 }
 class ConfirmDto extends BuyerDto { @Matches(/^[0-9a-f]{64}$/) hash: string; }
+class PrintReceiptDto {
+  @Matches(/^[a-f0-9]{32}$/) attempt:string;
+  @Matches(/^\d{20}$/) number:string;
+  @IsIn(['print','reprint']) kind:string;
+  @IsIn(['sending','sent','unknown']) state:string;
+  @IsOptional() @IsInt() @Min(1) @Max(2147483647) job?:number;
+}
 class LoginDto { @Matches(/^\d{4,8}$/) code: string; }
 
 @Controller('fees/baiwang')
@@ -59,6 +66,10 @@ export class BaiwangInvoiceController {
   @Post('cashier/:id/reconcile') @RequirePermission(['fees','business'],'edit')
   cashierReconcile(@Param('id',ParseIntPipe) id:number,@CurrentUser() u:AuthUser,@CurrentAccess() a:ResolvedAccess){
     return this.invoices.reconcile(id,u,a);
+  }
+  @Post('cashier/:id/print-receipt') @RequirePermission(['fees','business'],'edit')
+  printReceipt(@Param('id',ParseIntPipe) id:number,@Body() body:PrintReceiptDto,@CurrentUser() u:AuthUser,@CurrentAccess() a:ResolvedAccess){
+    return this.invoices.printReceipt(id,body,u,a);
   }
   @Post('cashier/:id/pickup') @RequirePermission(['fees','business'],'view')
   @Header('Cache-Control','private, no-store')

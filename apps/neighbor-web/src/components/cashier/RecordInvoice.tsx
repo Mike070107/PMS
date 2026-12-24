@@ -1,5 +1,6 @@
 import {useEffect, useRef, useState} from 'react';
 import {request} from '@pms/api-client';
+import {printAttempt} from './printReceipt';
 import InvoicePickup from './InvoicePickup';
 import './record-invoice.css';
 
@@ -45,22 +46,26 @@ export default function RecordInvoice({id,txnNo,number,tenant,canPrint,onClose}:
   async function print(){
     if(!pdf||!canPrint||running.current||receipt)return;
     running.current=true;setBusy(true);setError('');setMessage('');
+    let report:ReturnType<typeof printAttempt>|undefined;
     try {
       await navigator.locks.request(key,async()=>{
         let job=lastAttempt(key);
         if(job?.receipt){setReceipt(job.receipt);return}
         job??={id:crypto.randomUUID().replace(/-/g,'')};
         localStorage.setItem(key,JSON.stringify(job));
+        report=printAttempt(id,number,'reprint',job.id);
+        void report('sending');
         const res=await fetch('http://127.0.0.1:18759/reprint',{
           method:'POST',body:pdf.blob,signal:AbortSignal.timeout(45000),
           headers:{'Content-Type':'application/pdf','X-Invoice-Number':number,'X-Reprint-Id':job.id}
         });
         const reply=await res.json();
         if(!res.ok||reply.state!=='spooled'||!Number.isInteger(reply.job)||reply.job<1)throw Error(reply.message||'未收到打印作业回执');
-        const result=(reply.driverTest?'驱动测试作业':'已送至默认打印机')+' · '+reply.device+' · Windows 作业号 '+reply.job;
+        const saved=await report('sent',reply.job);
+        const result=(saved?'发票打印已发送':'发票打印已发送，办理记录未确认收到回执，请勿重复打印')+' · '+(reply.driverTest?'驱动测试作业':'已送至默认打印机')+' · '+reply.device+' · Windows 作业号 '+reply.job;
         setReceipt(result);localStorage.setItem(key,JSON.stringify({...job,receipt:result}));
       });
-    }catch(e){setError(e instanceof TypeError||e instanceof DOMException?'本机打印服务未返回回执，请核对服务和 Windows 队列后重试。':e instanceof Error?e.message:'请核对原打印作业')}
+    }catch(e){void report?.('unknown');setError(e instanceof TypeError||e instanceof DOMException?'本机打印服务未返回回执，请核对服务和 Windows 队列后重试。':e instanceof Error?e.message:'请核对原打印作业')}
     finally{running.current=false;setBusy(false)}
   }
   return <dialog className="rec-invoice" ref={dialog} aria-labelledby="rec-invoice-title"

@@ -15,6 +15,7 @@ import { BaiwangAccountController } from './baiwang-account.controller';
 import { BaiwangAccounts, environmentAccount } from './baiwang-accounts';
 import { BaiwangInvoiceController } from './baiwang-invoice.controller';
 import { BaiwangInvoiceService } from './baiwang-invoice.service';
+import { InvoicePrintReceipts1798100000000 } from '../../migrations/1798100000000-InvoicePrintReceipts';
 import { CashierInvoiceHistory1797500000001 } from '../../migrations/1797500000001-CashierInvoiceHistory';
 import { BaiwangInvoiceOrders1797500000000 } from '../../migrations/1797500000000-BaiwangInvoiceOrders';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -25,6 +26,7 @@ test('PMS HTTP 短信登录、收费预览、并发确认、断线回查、原�
   const db = new PGlite();
   const query = async (sql: string,p?: any[]) => (await db.query(sql,p)).rows;
   await new BaiwangInvoiceOrders1797500000000().up({query} as any);
+  await new InvoicePrintReceipts1798100000000().up({query} as any);
   await new CashierInvoiceHistory1797500000001().up({query} as any);
   const bill = {id:1,houseId:10,communityId:10,feeCode:'repair',amountCents:3000,quantity:'1',unitPriceCents:3000,
     status:'paid',paidAt:new Date(),originalReceiptNo:null,reversalReceiptNo:null,invoiceNo:null,unit:'次'};
@@ -154,6 +156,17 @@ test('PMS HTTP 短信登录、收费预览、并发确认、断线回查、原�
     await query('UPDATE baiwang_invoice_orders SET receipt_no=$1 WHERE receipt_no=$2',['@cashier:81','TEST']);
     const recordPdf=(headers:Record<string,string>)=>fetch(host+'/fees/baiwang/cashier/81/original.pdf',{headers:{'x-edit':'no',...headers}});
     pdfAvailable=false; // 百旺下载离线后仍应返回先前核验的原始字节。
+    const printed={number,attempt:'a'.repeat(32),kind:'print',state:'sent',job:17};
+    const logPrint=(body:object,headers={})=>post('cashier/81/print-receipt',body,headers);
+    assert.equal((await logPrint(printed,{'x-edit':'no'})).status,403);
+    assert.equal((await logPrint(printed,{'x-area':'other'})).status,404);
+    assert.equal((await logPrint({...printed,job:0})).status,400);
+    assert.equal((await logPrint({...printed,state:'sending'})).status,201);
+    const sent=await (await logPrint(printed)).json();
+    assert.ok(sent.receivedAt);assert.equal(sent.job,17);
+    assert.deepEqual(await (await logPrint(printed)).json(),sent);
+    assert.deepEqual(await (await logPrint({...printed,state:'unknown'})).json(),sent);
+    assert.equal((await logPrint({...printed,job:18})).status,409);
     const viewed=await recordPdf({'x-records':'yes'});
     assert.equal(viewed.status,200);assert.deepEqual(Buffer.from(await viewed.arrayBuffer()),sample);
     assert.equal((await recordPdf({'x-records':'yes','x-area':'other'})).status,404);

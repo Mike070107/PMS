@@ -25,6 +25,7 @@ import { BaiwangClient } from '../src/modules/fees/baiwang-client';
 import { BaiwangInvoiceController } from '../src/modules/fees/baiwang-invoice.controller';
 import { InvoicePickupController } from '../src/modules/fees/invoice-pickup.controller';
 import { BaiwangInvoiceService } from '../src/modules/fees/baiwang-invoice.service';
+import { InvoicePrintReceipts1798100000000 } from '../src/migrations/1798100000000-InvoicePrintReceipts';
 import { CashierInvoiceHistory1797500000001 } from '../src/migrations/1797500000001-CashierInvoiceHistory';
 import { BaiwangInvoiceOrders1797500000000 } from '../src/migrations/1797500000000-BaiwangInvoiceOrders';
 
@@ -51,6 +52,7 @@ async function main() {
   const query = async (sql:string, p?:any[]) => (await db.query(sql,p)).rows as any[];
   if (!(await query("SELECT to_regclass('baiwang_invoice_orders') AS t"))[0].t)
     await new BaiwangInvoiceOrders1797500000000().up({query} as any);
+    await new InvoicePrintReceipts1798100000000().up({query} as any);
     await new CashierInvoiceHistory1797500000001().up({query} as any);
   await db.exec('CREATE TABLE IF NOT EXISTS sandbox_vendor (id text PRIMARY KEY, n bigint GENERATED ALWAYS AS IDENTITY UNIQUE, doc jsonb NOT NULL, day date NOT NULL DEFAULT CURRENT_DATE)');
   await db.exec('ALTER TABLE sandbox_vendor ADD COLUMN IF NOT EXISTS original bytea');

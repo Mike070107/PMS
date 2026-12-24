@@ -42,6 +42,7 @@ const TEMPLATES: ReadonlyArray<readonly [string, string, string, string, string]
   ["POST", "/fees/baiwang/cashier/:id/preview", "post_fees_baiwang_cashier_id_preview", "预览收银开票资料", "收费"],
   ["POST", "/fees/baiwang/cashier/:id/confirm", "post_fees_baiwang_cashier_id_confirm", "提交收银开票确认", "收费"],
   ["POST", "/fees/baiwang/cashier/:id/reconcile", "post_fees_baiwang_cashier_id_reconcile", "核对收银开票结果", "收费"],
+  ["POST", "/fees/baiwang/cashier/:id/print-receipt", "cashier_invoice_print_receipt", "记录发票打印回执", "收费"],
   ["POST", "/fees/baiwang/cashier/:id/pickup", "post_fees_baiwang_cashier_id_pickup", "领取收银发票", "收费"],
   ["POST", "/fees/baiwang/connection/sms", "post_fees_baiwang_connection_sms", "请求百旺登录验证码", "收费"],
   ["POST", "/fees/baiwang/connection/login", "post_fees_baiwang_connection_login", "连接百旺开票账户", "收费"],

@@ -24,7 +24,7 @@ test('办理记录按单查看原票；重试保留同一作业，成功回执�
     const user={id:1,tenantId:1,name:'隔离收银员'};
     const access={scopeAll:true,pages:{business:{view:true,edit:true}}};
     const token='isolated.'+Buffer.from(JSON.stringify({exp:Math.floor(Date.now()/1000)+600})).toString('base64url')+'.local';
-    const jobs=[];let writes=0,reads=0,offers=0;
+    const prints=[];const jobs=[];let writes=0,reads=0,offers=0;
     const original=await fs.readFile(path.resolve(__dirname,'../../api/test/fixtures/baiwang-synthetic.pdf'));
     await page.route('**/*',async route=>{
       const request=route.request(),url=new URL(request.url());
@@ -40,7 +40,7 @@ test('办理记录按单查看原票；重试保留同一作业，成功回执�
       if(url.pathname.endsWith('/auth/admin-login'))return route.fulfill({json:{accessToken:token,user}});
       if(url.pathname.endsWith('/auth/me'))return route.fulfill({json:{user,access}});
       if(url.pathname.endsWith('/business/transaction-ledger')){
-        const row={id:81,txnNo:'TEST-81',serviceType:'mis_property',status:'paid',amountCents:3000,createdAt:'2026-12-01',invoiceState:'issued',invoiceNumber:'10000000000000000001',externalSyncStatus:'synced',invoiceSubmitAt:'2026-12-01T00:01:00Z',invoiceResultAt:'2026-12-01T00:01:02Z',invoiceOutcome:'accepted',invoiceVerifiedAt:'2026-12-01T00:01:05Z',detail:{mis:{bills:Array.from({length:12},(_,i)=>({period:'2026'+String(i+1).padStart(2,'0'),amountCents:250})),action:'post',writeStartedAt:'2026-12-01T00:00:01Z',writeFinishedAt:'2026-12-01T00:00:04Z',writeStatus:'synced',attempts:1}}};
+        const row={id:81,txnNo:'TEST-81',serviceType:'mis_property',status:'paid',amountCents:3000,createdAt:'2026-12-01',invoiceState:'issued',invoiceNumber:'10000000000000000001',externalSyncStatus:'synced',invoiceSubmitAt:'2026-12-01T00:01:00Z',invoiceResultAt:'2026-12-01T00:01:02Z',invoiceOutcome:'accepted',invoiceVerifiedAt:'2026-12-01T00:01:05Z',detail:{prints,mis:{bills:Array.from({length:12},(_,i)=>({period:'2026'+String(i+1).padStart(2,'0'),amountCents:250})),action:'post',writeStartedAt:'2026-12-01T00:00:01Z',writeFinishedAt:'2026-12-01T00:00:04Z',writeStatus:'synced',attempts:1}}};
         const card={...row,id:83,txnNo:'TEST-CARD',serviceType:'access_card',invoiceState:null,invoiceNumber:null,detail:{cardIssue:{batchId:9,quantity:1,phase:'phase2',targets:['18','19'],events:[{step:'access_grant',status:'waiting',at:'2026-12-01T00:04:00Z',buildings:[{name:'18',status:'controller_uploaded'},{name:'19',status:'controller_failed',databaseWritten:true}]},{step:'access_db',status:'succeeded',at:'2026-12-01T00:03:00Z'},{step:'legacy_sync',status:'succeeded',at:'2026-12-01T00:02:00Z'},{step:'card_write',status:'succeeded',station:'一号收银电脑',at:'2026-12-01T00:01:00Z'}]}}};
         const berth={...row,id:84,txnNo:'TEST-BERTH',serviceType:'mis_berth',invoiceNumber:null,invoiceState:null,detail:{mis:{...row.detail.mis,project:'泊位费'}}};
         const rows=url.searchParams.get('invoice')==='issued'?[row]:[row,{...row,id:82,txnNo:'TEST-82',invoiceState:null,invoiceNumber:null},card,berth,{...card,id:85,txnNo:'OLD-IC',detail:{}}];
@@ -52,6 +52,11 @@ test('办理记录按单查看原票；重试保留同一作业，成功回执�
       }
       if(url.pathname.endsWith('/cashier/81/pickup') && ++offers===1)return route.fulfill({status:503,json:{message:'隔离原票暂不可用'}});
       if(url.pathname.endsWith('/cashier/81/pickup'))return route.fulfill({json:{number:'10000000000000000001',buyer:'隔离物业客户',amountCents:3000,token:'isolated',expiresAt:Date.now()+3600000}});
+      if(url.pathname.endsWith('/cashier/81/print-receipt')){
+        const body=request.postDataJSON();
+        if(body.state==='sent')prints.unshift({...body,receivedAt:'2026-12-01T00:02:10Z',requestedAt:'2026-12-01T00:02:09Z'});
+        return route.fulfill({json:body});
+      }
       if(url.pathname.includes('/fees/baiwang'))writes++;
       return route.fulfill({json:[]});
     });
@@ -114,5 +119,11 @@ test('办理记录按单查看原票；重试保留同一作业，成功回执�
     await page.getByRole('button',{name:'准备再补打一份'}).click();
     await confirm.click();await page.getByText(/Windows 作业号 31/).waitFor();
     assert.notEqual(jobs[1],jobs[2]);assert.equal(writes,0);
+    await page.keyboard.press('Escape');
+    await page.reload();
+    await row.getByRole('button',{name:'详情',exact:true}).click();
+    await progress.getByText('发票打印已发送',{exact:true}).first().waitFor();
+    assert.equal(await progress.locator('.receipt-steps li.done').count(),4);
+    assert.match(await progress.innerText(),/08:02:10/);
   } finally {await browser.close();await new Promise(ok=>server.close(ok))}
 });

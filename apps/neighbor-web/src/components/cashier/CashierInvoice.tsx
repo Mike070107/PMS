@@ -1,3 +1,6 @@
+import {auth} from '@/lib/auth';
+import {ReceiptSteps,type Step} from './ReceiptProgress';
+import {printAttempt} from './printReceipt';
 import Icon from '@/components/Icon';
 import {useEffect,useRef,useState} from 'react';
 import {request} from '@pms/api-client';
@@ -40,8 +43,9 @@ function validate(b:Buyer){
 }
 
 
-export default function CashierInvoice({id,scope,onClose,writeReceipt}:{id:number;scope:string;onClose:()=>void;writeReceipt?:string}){
+export default function CashierInvoice({id,scope,onClose,writeReceipt,steps=[],onSteps,onContinue}:{steps?:Step[];onSteps?:(steps:Step[])=>void;onContinue?:()=>void;id:number;scope:string;onClose:()=>void;writeReceipt?:string}){
   const base='/fees/baiwang/cashier/'+id,dialog=useRef<HTMLDialogElement>(null);
+  const identity=useRef(auth.captureIdentity()).current;
   const initial=useRef(pendingRows(scope).find(v=>v.id===id)).current;
   const [stage,setStage]=useState<'ask'|'edit'|'result'>(initial?'result':'ask');
   const [info,setInfo]=useState<Defaults|null>(null),[buyer,setBuyer]=useState<Buyer>(blank);
@@ -53,6 +57,9 @@ export default function CashierInvoice({id,scope,onClose,writeReceipt}:{id:numbe
   const [message,setMessage]=useState(''),[busy,setBusy]=useState(false),[retry,setRetry]=useState(0);
   const [issued,setIssued]=useState(''),[pdf,setPdf]=useState<Blob|null>(null);
   const [printState,setPrintState]=useState<'ask'|'sending'|'sent'|'error'>('ask');
+  const invoiceSteps:Step[]=stage!=='result'?[]:[{label:issued?'开票成功':busy?'等待百旺开票回执':'开票结果待核对',state:issued?'done':busy?'waiting':'attention',note:issued||undefined}];
+  if(printState!=='ask')invoiceSteps.push({label:printState==='sent'?'发票打印已发送':printState==='sending'?'等待打印队列回执':'打印结果待核对',state:printState==='sent'?'done':printState==='sending'?'waiting':'attention'});
+  useEffect(()=>{onSteps?.(invoiceSteps)},[stage,issued,busy,printState]);
   const url=useRef(''),alive=useRef(true),running=useRef(false),skipPrint=useRef<HTMLButtonElement>(null);
   useEffect(()=>{if(pdf)skipPrint.current?.focus()},[pdf]);
   const pending=useRef<Pending|undefined>(initial), revision=useRef(0), initialized=useRef(false);
@@ -99,10 +106,10 @@ export default function CashierInvoice({id,scope,onClose,writeReceipt}:{id:numbe
     return ()=>{current=false;clearTimeout(t)};
   },[buyer.kind,buyer.name,base,search]);
   async function follow(job:Pending){
-    setMessage('正在按原开票订单回查…');
+    if(alive.current)setMessage('正在按原开票订单回查…');
     let order:Order|undefined;
     for(const ms of [0,750,1500,2500,4000,6000]){
-      await sleep(ms);if(!alive.current)return;
+      await sleep(ms);if(!auth.isCurrent(identity))return;
       try{order=await request<Order>({method:'POST',url:base+'/reconcile'})}
       catch(e){
         if((e as {httpStatus?:number}).httpStatus===404){
@@ -115,7 +122,8 @@ export default function CashierInvoice({id,scope,onClose,writeReceipt}:{id:numbe
       if(order.state==='issued'&&order.number)break;
     }
     if(!order?.number||order.state!=='issued')throw Error('百旺仍在处理，可继续回查本单');
-    if(!alive.current)return;
+    if(!auth.isCurrent(identity))return;
+    if(!alive.current){remember(scope,id);return}
     setIssued(order.number);setMessage('发票已开具，正在核对原票…');
     const blob=await request<Blob>({url:base+'/original.pdf',responseType:'blob',timeout:45000});
     if(!alive.current)return;
@@ -128,17 +136,21 @@ export default function CashierInvoice({id,scope,onClose,writeReceipt}:{id:numbe
   // 旧版待办中即使保存过打印勾选，也只能恢复查询。每次送印都需由收银员明确选择。
   async function printOriginal(){
     if(!pdf||!issued||running.current||printState==='sent')return;
+    const report=printAttempt(id,issued,'print');void report('sending');
     running.current=true;setBusy(true);setPrintState('sending');setMessage('正在送至本机默认打印机…');
     try{
       const res=await fetch(printer,{method:'POST',headers:{'Content-Type':'application/pdf','X-Invoice-Number':issued},body:pdf,signal:AbortSignal.timeout(45000)});
       const r=await res.json();
-      if(!alive.current)return;
-      if(!res.ok||r.state!=='spooled'){
+      if(!res.ok||r.state!=='spooled'||!Number.isSafeInteger(r.job)||r.job<1){
+        void report('unknown');if(!alive.current)return;
         setPrintState('error');setMessage('发票已开具。'+(r.message||'打印作业需要核对'));return;
       }
+      const saved=await report('sent',r.job);
+      if(!alive.current)return;
       setPrintState('sent');
-      setMessage('已送至 '+r.device+'，Windows 作业号 '+r.job+(r.driverTest?'（驱动联调）':''));
+      setMessage('已送至 '+r.device+'，Windows 作业号 '+r.job+(r.driverTest?'（驱动联调）':'')+(saved?'':'。办理记录未确认收到打印回执，请勿重复打印。'));
     }catch{
+      void report('unknown');
       if(alive.current){setPrintState('error');setMessage('发票已开具，未收到打印回执。请先核对本机打印队列，再重试原票打印。')}
     }finally{running.current=false;if(alive.current)setBusy(false)}
   }
@@ -156,6 +168,7 @@ export default function CashierInvoice({id,scope,onClose,writeReceipt}:{id:numbe
         setStage('result');setMessage('正在提交百旺开票申请…');
         try{await request<Order>({method:'POST',url:base+'/confirm',data:{...buyer,...(product&&{productId:product.id,productTerm:product.spmc}),hash:draft.hash},timeout:45000})}
         catch(e){
+          if(!auth.isCurrent(identity))return;
           const http=(e as {httpStatus?:number}).httpStatus;
           if(http&&[400,403,409,422].includes(http)){
             remember(scope,id);pending.current=undefined;setStage('edit');throw e;
@@ -165,7 +178,7 @@ export default function CashierInvoice({id,scope,onClose,writeReceipt}:{id:numbe
           if(!current.order){remember(scope,id);pending.current=undefined;setStage('edit');throw e;}
         }
       }
-      if(pending.current&&alive.current)await follow(pending.current);
+      if(pending.current&&auth.isCurrent(identity))await follow(pending.current);
     }catch(e){if(alive.current)setMessage(errorText(e))}
     finally{running.current=false;if(alive.current)setBusy(false)}
   }
@@ -174,6 +187,7 @@ export default function CashierInvoice({id,scope,onClose,writeReceipt}:{id:numbe
   const input=(key:Exclude<keyof Buyer,'kind'|'name'>,label:string,max:number)=><label htmlFor={'ci-'+key}>{label}<input id={'ci-'+key} value={buyer[key]} maxLength={max} aria-invalid={!!errors[key]} aria-describedby={'ci-err-'+key} onChange={e=>edit(key,e.target.value)}/><small id={'ci-err-'+key}>{errors[key]}</small></label>;
   return <dialog ref={dialog} className={'cashier-invoice '+(stage==='edit'?'':stage==='ask'?' ci-ask':' ci-result')} aria-labelledby="ci-title" onCancel={e=>{e.preventDefault();if(!busy)onClose()}}>
     <div className="ci-head"><h2 id="ci-title"><Icon name={stage==='ask'?'ok-fill':'receipt'} size={22}/>{stage==='ask'?'收款成功，是否开发票？':stage==='edit'?'电子发票（普通发票）':'开票结果'}</h2></div>
+    {stage==='ask'&&<ReceiptSteps steps={steps}/>}
     {stage==='ask'&&writeReceipt&&<p role="status" style={{padding:'0 20px',overflowWrap:'anywhere'}}>{writeReceipt}</p>}
     {stage==='ask'?<footer><button className="btn" onClick={onClose}>否</button><button className="btn p" onClick={()=>setStage('edit')}>是，开发票</button></footer>:
     stage==='edit'?<><main>
@@ -203,6 +217,8 @@ export default function CashierInvoice({id,scope,onClose,writeReceipt}:{id:numbe
        <button className="btn p" disabled={!info||busy||(!draft&&!Object.keys(validate(buyer)).length)} onClick={()=>void run(true)}>确认开票</button></footer></>:
     <><main>
       <p role="status">{message}</p>
+      <ReceiptSteps steps={[...steps,...invoiceSteps]}/>
+      {busy&&<p>可关闭弹窗，稍后到「办理记录」核对原单，请勿重复提交。</p>}
       {issued&&<><p>发票号码　<b>{issued}</b></p><InvoicePickup id={id} number={issued}/></>}
       {!busy&&!pdf&&loginPanel}
       {pdf&&<><a href={url.current} target="_blank" rel="noreferrer">查看原票 PDF</a>
@@ -210,6 +226,7 @@ export default function CashierInvoice({id,scope,onClose,writeReceipt}:{id:numbe
           <span>本机默认打印机 · A4 竖向 · 黑白 · 上半页</span></div>}</>}
     </main><footer>
       {!busy&&!pdf&&<button className="btn p" onClick={()=>void run(false)}>继续办理原单</button>}
+      {busy&&<button className="btn" onClick={onContinue||onClose}>关闭，继续办理其他业务</button>}
       <button ref={skipPrint} className="btn" disabled={busy} onClick={onClose}>{pdf&&printState==='ask'?'暂不打印':'关闭'}</button>
       {pdf&&printState!=='sent'&&<button className="btn p" disabled={busy} onClick={()=>void printOriginal()}><Icon name="print" size={18}/>
         {printState==='sending'?'正在打印…':printState==='error'?'重试打印':'直接打印'}</button>}

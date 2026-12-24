@@ -1,3 +1,4 @@
+import { parkingReceiptSql } from './parking-receipts';
 import {Cron,CronExpression} from '@nestjs/schedule';
 import {BadRequestException,ConflictException,ForbiddenException,Inject,Injectable,Logger,ServiceUnavailableException} from '@nestjs/common';
 import {InjectRepository} from '@nestjs/typeorm';import {Equal,Repository} from 'typeorm';import {createHash,randomUUID} from 'node:crypto';
@@ -78,7 +79,8 @@ export class MisPostingService{
  async detail(id:number,user:AuthUser,access?:ResolvedAccess){
   const scope=this.scope(user,access);if(!Number.isSafeInteger(id)||id<1||id>2147483647)throw new BadRequestException('办理编号非法');
   const row=await this.repo.findOne({where:{id,tenantId:user.tenantId!}});if(!row||!['mis_property','mis_berth'].includes(row.serviceType)||scope&&(!row.communityId||!scope.includes(row.communityId)))throw new ForbiddenException('办理单不存在或不在当前数据范围');
-  const mis=row.snapshot.mis as any;return{id:row.id,txnNo:row.txnNo,serviceType:row.serviceType,status:row.status,amountCents:row.amountCents,paymentMethod:mis?.command?.paymentMethod||row.paymentMethod,createdAt:row.createdAt,createdBy:row.createdBy,houseId:row.houseId,communityId:row.communityId,address:(row.snapshot.house as any)?.address||'',externalSyncStatus:row.externalSyncStatus,receiptNo:mis?.command?.receiptNo||null,bills:mis?.command?.bills||[],execution:{attempts:Number(mis?.attempts||0),lastError:mis?.lastError||null,startedAt:mis?.startedAt||null,finishedAt:mis?.finishedAt||null},sourceLabel:'一通MIS'};
+  const parking=String(row.serviceType)==='mis_berth'?await this.repo.query(parkingReceiptSql,[row.tenantId,[row.id]]):[];
+  const mis=row.snapshot.mis as any;return{parking,id:row.id,txnNo:row.txnNo,serviceType:row.serviceType,status:row.status,amountCents:row.amountCents,paymentMethod:mis?.command?.paymentMethod||row.paymentMethod,createdAt:row.createdAt,createdBy:row.createdBy,houseId:row.houseId,communityId:row.communityId,address:(row.snapshot.house as any)?.address||'',externalSyncStatus:row.externalSyncStatus,receiptNo:mis?.command?.receiptNo||null,bills:mis?.command?.bills||[],execution:{attempts:Number(mis?.attempts||0),lastError:mis?.lastError||null,startedAt:mis?.startedAt||null,finishedAt:mis?.finishedAt||null},sourceLabel:'一通MIS'};
  }
  async lookup(key:string,user:AuthUser,access?:ResolvedAccess){
   this.scope(user,access);if(typeof key!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(key))throw new BadRequestException('原办理标识非法');

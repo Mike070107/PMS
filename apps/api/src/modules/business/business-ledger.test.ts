@@ -219,12 +219,19 @@ test('ledger uses SQL scope, whole-filter aggregates, stable 20/50/100 paging an
  const dedup=await service.list({includeOperations:1,q:'TEST123'},user,{...access,scopeAll:true});
  assert.equal(dedup.rows.filter((r:any)=>r.operation?.kind==='delete_vehicle').length,1,'注销回执及同一次PMS变更历史只显示一次');
  // 收费记录筛选不应丢失关联的续期与下发任务，也不能按车牌猜测关联。
- await db.exec(`UPDATE business_transactions SET service_type='mis_berth' WHERE id=1;
+ await db.exec(`CREATE TABLE mis_parking_requests(id int,tenant_id int,posting_id int,state text,plate text,last_error text,updated_at timestamptz);
+ INSERT INTO mis_parking_requests VALUES(1,1,1,'synced','TEST123',NULL,now()),(2,2,1,'synced','OTHER',NULL,now());
+ CREATE TABLE invoice_print_receipts(tenant_id int,txn_id int,invoice_no text,kind text,state text,job int,requested_at timestamptz,received_at timestamptz);
+ INSERT INTO invoice_print_receipts VALUES (1,1,'10000000000000000831','print','sent',42,now(),now()),(2,1,'10000000000000000831','print','sent',99,now(),now());
+ UPDATE business_transactions SET service_type='mis_berth' WHERE id=1;
  INSERT INTO parking_operations VALUES
  (901,1,'renew_vehicle','parking2','mis-parking:1:21','88','{"businessTxnNo":"T1"}','{}','completed',7,'2026-11-07T05:00Z','2026-11-07T05:01Z',NULL),
  (902,1,'download_vehicle','parking2','mis-parking:21:download:first','88','{"businessTxnNo":"T1"}','{}','pending',7,'2026-11-07T05:02Z',NULL,NULL),
  (903,2,'renew_vehicle','parking2','mis-parking:2:21','88','{"businessTxnNo":"T1"}','{}','completed',7,now(),now(),null);`);
- const filtered=await service.list({includeOperations:1,serviceType:'mis_berth'},user,access);
+ const filtered=await service.list({includeOperations:1,serviceType:'mis_berth',invoice:'all'},user,access);
+ const proof=(filtered.rows[0] as any).detail;
+ assert.equal(proof.parking.length,1);assert.ok(proof.parking[0].receivedAt);
+ assert.deepEqual(proof.prints.map((p:any)=>p.job),[42]);
  const parkingTasks=filtered.rows.find((r:any)=>r.id===1).detail.tasks;
  assert.deepEqual(parkingTasks?.map((t:any)=>t.taskId),[902,901]);
  assert.equal(new Date(parkingTasks[0].requestedAt).toISOString(),'2026-11-07T05:02:00.000Z');

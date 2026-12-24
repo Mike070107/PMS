@@ -241,6 +241,28 @@ export class BaiwangInvoiceService {
     return row ? {number:claim.number,bytes:Buffer.from(row.original_pdf)} : null;
   }
 
+  async printReceipt(id:number,body:{attempt:string;number:string;kind:string;state:string;job?:number},user:AuthUser,access:ResolvedAccess) {
+    const {tenant,row}=await this.authorized(id,user,access,true);
+    if(!row.archived||row.state!=='issued'||row.invoice_no!==body.number||body.state==='sent'&&!body.job)
+      throw new BadRequestException('请核对原单、发票号码及打印作业号');
+    // 只登记客户端收到的队列回执。断线重传不能覆盖成功回执，也不再次送印。
+    const [receipt]=await this.db.query(`INSERT INTO invoice_print_receipts
+      (tenant_id,txn_id,attempt,invoice_no,operator_id,kind,state,job,received_at)
+      VALUES ($1,$2,$3,$4,$5,$6,$7::varchar,$8,CASE WHEN $7::varchar='sent' THEN clock_timestamp() END)
+      ON CONFLICT (tenant_id,txn_id,attempt) DO UPDATE SET
+        state=CASE WHEN invoice_print_receipts.state='sent' OR excluded.state='sending'
+                   THEN invoice_print_receipts.state ELSE excluded.state END,
+        job=COALESCE(invoice_print_receipts.job,excluded.job),
+        received_at=COALESCE(invoice_print_receipts.received_at,excluded.received_at)
+      WHERE invoice_print_receipts.invoice_no=excluded.invoice_no AND invoice_print_receipts.operator_id=excluded.operator_id
+        AND invoice_print_receipts.kind=excluded.kind
+        AND (invoice_print_receipts.job IS NULL OR excluded.job IS NULL OR invoice_print_receipts.job=excluded.job)
+      RETURNING state,job,received_at AS "receivedAt"`,
+      [tenant,id,body.attempt,body.number,user.id,body.kind,body.state,body.state==='sent'?body.job:null]);
+    if(!receipt)throw new ConflictException('打印回执与原作业不符');
+    return receipt;
+  }
+
   async original(receipt: Source,user: AuthUser,access: ResolvedAccess) {
     const {tenant,row} = await this.authorized(receipt,user,access,true);
     if (row.state !== 'issued' || !row.invoice_no || !row.issue_day) throw new BadRequestException('请先回查已开具的发票号码');

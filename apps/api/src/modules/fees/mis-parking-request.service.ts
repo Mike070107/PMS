@@ -189,7 +189,7 @@ export class ParkingRequestService {
             }
             throw new Error(`到期日已确认，设备任务 #${download.id} 缺少逐机回执。请检查下载服务后继续，已收款项和已确认通道会保留`);
           }
-          await m.query("UPDATE mis_parking_requests SET state='synced',last_error=NULL WHERE id=$1",[id]);
+          await m.query("UPDATE mis_parking_requests SET state='synced',updated_at=clock_timestamp(),last_error=NULL WHERE id=$1",[id]);
           await this.notify(m,row.tenant_id,[row.cashier],id,'停车收款已核对，车牌已续至 '+target+' · '+row.plate,'synced');
           return;
         }
@@ -212,7 +212,7 @@ export class ParkingRequestService {
         await m.query('UPDATE mis_parking_requests SET operation_id=$1 WHERE id=$2',[operation.id,id]);
       }catch(error){
         const message=error instanceof Error?error.message.slice(0,200):'执行结果待核对';
-        await m.query("UPDATE mis_parking_requests SET state='payment_review',last_error=$1 WHERE id=$2",[message,id]);
+        await m.query("UPDATE mis_parking_requests SET state='payment_review',updated_at=clock_timestamp(),last_error=$1 WHERE id=$2",[message,id]);
         await this.notify(m,row.tenant_id,[row.cashier],id,'停车实收已登记，后续执行待核对 · '+row.plate,'payment_review');
       }
     });

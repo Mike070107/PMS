@@ -14,6 +14,7 @@ import { HouseholdCardHistory } from './AccessCards';
 import { useContext, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import OwnerBusinessContact from '@/components/OwnerBusinessContact';
 import ParkingTab, { payCode, type ParkHouse, type ParkingCart } from '@/components/cashier/ParkingTab';
+import {ReceiptDialog,paymentSteps,type Step,type PaymentProof} from '@/components/cashier/ReceiptProgress';
 import PaidHistory, { invalidatePaid } from '@/components/cashier/PaidHistory';
 import { accessCardIssuance, address, request } from '@pms/api-client';
 import { formatShopLabel, legacyParkingRoomField, parkingRoomAddress, type AddressCommunity } from '@pms/shared-types';
@@ -65,7 +66,7 @@ interface Estimate { unitPriceCents: number; quantity: number; startDate: string
 interface Bill { id: string; feeCode: string; feeName: string; period: string; amountCents: number; status: string; remark?: string | null }
 interface MisRow { id: string; feeName: string | null; feeCode: string; period: string; amountCents: number; status: string; remark?: string | null }
 
-interface ResultTask { icon: IconName; title: string; note: string; state: 'done' | 'queued' | 'review' | 'awaiting_docs' | 'running' | 'attention' }
+interface ResultTask { txnId?:number; at?:string; icon: IconName; title: string; note: string; state: 'done' | 'queued' | 'review' | 'awaiting_docs' | 'running' | 'attention' }
 const taskLabels: Record<ResultTask['state'], string> = {
   done: '已完成', queued: '已排队', review: '待经理审核', awaiting_docs: '待补资料', running: '执行中', attention: '待核对',
 };
@@ -119,6 +120,11 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
   const navigate = useNavigate();
   const session = useSession();
   const invoiceScope=JSON.stringify([session.actingTenant?.id??session.user?.tenantId,session.user?.id,session.actingOffice?.id]);
+  const [proof,setProof]=useState<{scope:string;id:number;title:string;summary:string;steps:Step[];invoice:Step[]}|null>(null);
+  const [parkingOpen,setParkingOpen]=useState(false);
+  const cancelOffer=useRef<(()=>void)|undefined>(undefined);
+  useEffect(()=>()=>cancelOffer.current?.(),[invoiceScope]);
+  const activeProof=proof?.scope===invoiceScope?proof:null;
   const [invoiceOrder,setInvoiceOrder]=useState<{id:number;scope:string}|null>(null);
   useEffect(()=>{const id=pendingInvoice(invoiceScope);setInvoiceOrder(id?{id,scope:invoiceScope}:null)},[invoiceScope]);
   const offerInvoice=useCallback((id:number,onChecked?:()=>void)=>{
@@ -202,7 +208,9 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
     if(readyInvoiceId && checkedInvoice!==readyInvoiceId)
       return offerInvoice(readyInvoiceId,()=>setCheckedInvoice(readyInvoiceId));
   },[readyInvoiceId,checkedInvoice,offerInvoice]);
-  const invoiceDialog=invoiceOrder?.scope===invoiceScope?<CashierInvoice key={invoiceScope+invoiceOrder.id} id={invoiceOrder.id} scope={invoiceScope} writeReceipt={done?.card && cardReady ? writtenBatch?.receipt : undefined} onClose={()=>setInvoiceOrder(null)}/>:null;
+  const invoiceDialog=invoiceOrder?.scope===invoiceScope?<CashierInvoice key={invoiceScope+invoiceOrder.id} id={invoiceOrder.id} scope={invoiceScope} writeReceipt={done?.card && cardReady ? writtenBatch?.receipt : undefined} steps={activeProof?.id===invoiceOrder.id?activeProof.steps:[]}
+    onSteps={invoice=>setProof(p=>p?.id===invoiceOrder.id?{...p,invoice}:p)}
+    onClose={()=>setInvoiceOrder(null)} onContinue={()=>{setInvoiceOrder(null);setProof(null)}}/>:null;
 
   useEffect(() => {
     request<BusinessRule[]>({ url: '/business/rules' }).then((r) => setRules(r.filter((x) => x.enabled))).catch(() => undefined);
@@ -725,8 +733,9 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
         }
         if (!okList.length) throw new Error(failMsg || '收款失败');
         const amt = okList.reduce((t, x) => t + x.c.estimate.amountCents, 0);
+        setParkingOpen(true);
         setDone({ title: `停车续期 ${okList.map((x) => x.c.plate).join('、')}`, amountCents: amt, receiptNo: okList.map((x) => x.txn.txnNo).filter(Boolean).join('、') || '—', tasks:
-          okList.map((x) => ({ icon: 'car' as const, title: `续期 ${x.c.systemsLabel} · ${x.c.plate} 至 ${x.c.estimate.endDate}`,
+          okList.map((x) => ({ txnId:x.txn.id, icon: 'car' as const, title: `续期 ${x.c.systemsLabel} · ${x.c.plate} 至 ${x.c.estimate.endDate}`,
             note: x.txn.externalSyncStatus === 'review' ? '审核通过后自动续期'
               : x.txn.externalSyncStatus === 'awaiting_docs' ? '新办车牌：款已收，等业主扫码填车牌、上传资料并审核通过后自动办理，进度在「车牌登记审核」'
               : syncNote(x.txn.externalSyncStatus), state: resultState(x.txn.externalSyncStatus) })) });
@@ -767,21 +776,21 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
   const watchSync = (id: number, title: string) => {
     const started = Date.now();
     type TaskState = ChargeResult['tasks'][number]['state'];
-    const setTaskNote = (patch: { state?: TaskState; note?: string }) => {
-      setDone((d) => (d ? { ...d, tasks: d.tasks.map((k) => (k.title === title ? { ...k, ...patch } : k)) } : d));
+    const setTaskNote = (patch: { state?: TaskState; note?: string; at?:string }) => {
+      setDone((d) => (d ? { ...d, tasks: d.tasks.map((k) => (k.txnId === id && k.title === title ? { ...k, ...patch } : k)) } : d));
     };
     const tick = () => {
       const waited = Math.round((Date.now() - started) / 1000);
-      request<Array<{ id: number; externalSyncStatus: string; snapshot?: { execution?: { lastError?: string | null; steps?: Array<{ label: string; status: string }> } } }>>({ url: '/business/transactions' })
+      request<Array<{ id: number; externalSyncStatus: string; snapshot?: { execution?: { finishedAt?:string; manualDone?:unknown; lastError?: string | null; steps?: Array<{ label: string; status: string }> } } }>>({ url: '/business/transactions' })
         .then((list) => {
           const t = list.find((x) => x.id === id);
-          if (!t) return;
-          const st = t.externalSyncStatus;
+          if (!t) throw Error('未读取到本次停车办理单');
+          const st = t.snapshot?.execution?.manualDone?'manual':t.externalSyncStatus;
           const steps = t.snapshot?.execution?.steps ?? [];
           const doing = steps.find((x) => x.status === 'pending' || x.status === 'waiting');
           const final = ['review', 'awaiting_docs', 'synced', 'manual', 'failed', 'dry_run', 'mocked'].includes(st);
           if (final) {
-            setTaskNote({ state: resultState(st), note: syncNote(st, t.snapshot?.execution?.lastError) });
+            setTaskNote({ state: resultState(st), at:t.snapshot?.execution?.finishedAt, note: syncNote(st, t.snapshot?.execution?.lastError) });
             return;
           }
           setTaskNote({
@@ -792,6 +801,7 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
           else setTaskNote({ state: 'attention', note: '现场助手 3 分钟内没有回执，任务已保留：到「待处理」可查看/重试，钱已收、不要重复收款' });
         })
         .catch(() => {
+          if(waited>=180){setTaskNote({state:'attention',note:'尚未取得停车回执，请到办理记录核对原单。'});return}
           setTaskNote({ state: 'queued', note: `已等待 ${waited} 秒 · 正在取回执…` });
           if (waited < 180) setTimeout(tick, 3000);
         });
@@ -806,6 +816,10 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
     return (
       <div className="resultWrap counter-result">
         {cardReady && !writeOpen && invoiceDialog}
+        {parkingOpen&&!done.card&&<ReceiptDialog title="停车收款已登记" summary={done.receiptNo}
+          steps={done.tasks.map(t=>({label:t.state==='done'?'停车系统续期成功':t.state==='queued'||t.state==='running'?'等待停车系统续期回执':taskLabels[t.state],
+            state:t.state==='done'?'done':t.state==='queued'||t.state==='running'?'waiting':'attention',at:t.at,note:t.title+' · '+t.note}))}
+          onClose={()=>setParkingOpen(false)}/>}
         <div className="card">
             {done.card && <><CardIssuanceProgress key={done.card.id} id={done.card.id} station={done.card.station}
               writeWindow={{open:writeOpen,address:writeAddress,quantity:cardQty,onClose:()=>setWriteOpen(false),onOpen:()=>setWriteOpen(true)}}
@@ -834,7 +848,7 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
           <div style={{ paddingBottom: 10 }}>
             {done.tasks.map((t, i) => (
               <div className="taskRow" key={i}>
-                <div className={`ti ic ${t.state === 'done' ? 'green' : 'amber'}`}>{t.state === 'running' ? <div className="spin" /> : <Icon name={t.state === 'done' ? 'check' : t.state === 'queued' ? 'clock' : 'alert'} />}</div>
+                <div className={`ti ic ${t.state === 'done' ? 'green' : 'amber'}`}>{t.state === 'running' || t.state === 'queued' ? <div className="spin" /> : <Icon name={t.state === 'done' ? 'check' : 'alert'} />}</div>
                 <div className="tt"><b>{t.title}</b><small>{t.note}</small></div>
                 <span className={`tag ${t.state === 'done' ? 'ok' : 'warn'}`}>{taskLabels[t.state]}</span>
               </div>
@@ -850,6 +864,8 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
 
   return (
     <>
+      {activeProof&&!invoiceDialog&&<ReceiptDialog title={activeProof.title} summary={activeProof.summary}
+        steps={[...activeProof.steps,...activeProof.invoice]} onClose={()=>{cancelOffer.current?.();setProof(null)}}/>}
       {writeOpen && busy && station
         ? <CardWriteDialog registering station={station.name} address={writeAddress} quantity={cardQty} onClose={()=>setWriteOpen(false)}/>
         : invoiceDialog}
@@ -1024,8 +1040,13 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
           </div> : isBillTab && house?<MisCollectionPanel key={`${house.id}-${tab}`} houseId={house.id} label={billLabel} bills={selBillRows} loading={bills===null||!!billErr} onSaved={posting=>{
             setSelBills([]);
             if(!posting)loadBills(house);
-            else if(posting.status==='paid'&&posting.amountCents>0)offerInvoice(posting.id);
-          }} onSynced={()=>{
+            else if(posting.status==='paid'){
+              setProof({id:posting.id,scope:invoiceScope,title:billLabel+'收款成功',summary:money(posting.amountCents/100)+' · '+posting.txnNo,
+                steps:paymentSteps(posting),invoice:[]});
+              cancelOffer.current?.();
+              if(posting.amountCents>0)cancelOffer.current=offerInvoice(posting.id);
+            }
+          }} onProgress={row=>setProof(p=>p?.id===row.id&&p.scope===invoiceScope?{...p,steps:paymentSteps(row)}:p)} onSynced={()=>{
             invalidatePaid(house.id);
             setPaidRevision(v=>v+1);
             setSelBills([]);

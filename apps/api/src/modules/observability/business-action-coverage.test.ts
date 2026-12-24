@@ -7,6 +7,13 @@ import { join, resolve } from 'node:path';
 import ts from 'typescript';
 import { LEGACY_ACTION_CODES } from './business-action-compatibility-fixture';
 
+test('收银打印回执与原单关联，单独归入收费动作',()=>{
+  const action=resolveBusinessAction('POST','/fees/baiwang/cashier/81/print-receipt');
+  assert.equal(action.known,true);
+  assert.equal(action.label,'记录发票打印回执');
+  assert.equal(action.area,'收费');
+});
+
 function controllerWrites() {
   const routes: Array<{ method: string; path: string }> = [];
   const visitDir = (dir: string) => {
@@ -84,6 +91,7 @@ test('所有 Controller 写接口均有明确中文业务动作及筛选模块�
     ["POST", "/fees/baiwang/cashier/:id/preview"],
     ["POST", "/fees/baiwang/cashier/:id/confirm"],
     ["POST", "/fees/baiwang/cashier/:id/reconcile"],
+    ["POST", "/fees/baiwang/cashier/:id/print-receipt"],
     ["POST", "/fees/baiwang/cashier/:id/pickup"],
     ["POST", "/fees/baiwang/connection/sms"],
     ["POST", "/fees/baiwang/connection/login"],

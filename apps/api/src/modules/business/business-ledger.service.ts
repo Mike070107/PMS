@@ -1,3 +1,4 @@
+import { parkingReceiptSql } from '../fees/parking-receipts';
 import {resolveAddressForTenant} from '../../common/address-lookup';
 import {BadRequestException,ForbiddenException,Injectable,NotFoundException} from '@nestjs/common';import {InjectRepository} from '@nestjs/typeorm';import {In,Repository} from 'typeorm';import {BusinessTransaction} from '../../entities/business-transaction.entity';
 import {CardNode,recordCardProgress} from './record-card-progress';
@@ -215,6 +216,18 @@ export class BusinessLedgerService{
    reversedByTxnNo:text(r.snapshot?.reversedByTxnNo),
    reversal:object(r.snapshot?.reversal).originalTxnNo ? r.snapshot.reversal : null,
   }));
+  if(q.includeOperations===1){
+   const berthIds=payments.filter(p=>p.serviceType==='mis_berth').map(p=>p.id);
+   const parking=berthIds.length?await this.repo.manager.connection.query(parkingReceiptSql,[user.tenantId,berthIds]):[];
+   const issuedIds=payments.filter(p=>p.invoiceState==='issued'&&p.invoiceNumber).map(p=>p.id);
+   const prints=issuedIds.length?await this.repo.manager.connection.query(`SELECT txn_id AS "txnId",invoice_no AS "number",
+     kind,state,job,requested_at AS "requestedAt",received_at AS "receivedAt"
+     FROM invoice_print_receipts WHERE tenant_id=$1 AND txn_id=ANY($2::int[]) ORDER BY requested_at DESC`,[user.tenantId,issuedIds]):[];
+   for(const p of payments)Object.assign(p.detail,{
+     parking:parking.filter((r:any)=>Number(r.txnId)===Number(p.id)),
+     prints:prints.filter((r:any)=>Number(r.txnId)===Number(p.id)&&r.number===p.invoiceNumber),
+   });
+  }
   // 明细与筛选无关，只查询本页已授权的原单。MIS 续期、设备下发均带原单号。
   const parkingPayments=payments.filter(p=>p.serviceType==='parking_monthly'||p.serviceType==='mis_berth');
   if(q.includeOperations===1 && parkingPayments.length){
