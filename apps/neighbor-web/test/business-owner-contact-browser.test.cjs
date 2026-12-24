@@ -248,7 +248,13 @@ for (const duplicateOnly of [true, false]) test(duplicateOnly ? '已有旧库车
  await renewal.getByRole('button',{name:/^确认实收/}).click();
  await page.getByText(/收款未取得成功回执/).first().waitFor();
  await renewal.getByRole('button',{name:/^确认实收/}).click();
- await renewal.getByRole('heading',{name:'收款已登记'}).waitFor();
+ {
+   const proof=page.getByRole('dialog',{name:'办理回执',exact:true});
+   await proof.getByRole('heading',{name:'停车收款已登记',exact:true}).waitFor();
+   await proof.getByRole('button',{name:'关闭，继续办理其他业务'}).click();
+   await proof.waitFor({state:'detached'});
+ }
+ await renewal.getByRole('heading',{name:'收款已登记',exact:true}).waitFor();
  assert.equal(new URL(page.url()).pathname,'/vehicles');
  const posted=(await page.evaluate(()=>window.__entryCalls)).filter(c=>c.url==='/business/complete');
  assert.equal(posted.length,2);assert.ok(posted[0].data.parkingPaymentKey);assert.equal(posted[0].data.parkingPaymentKey,posted[1].data.parkingPaymentKey);assert.equal(posted[0].data.expectedAmountCents,150000);assert.equal(posted[0].data.plateNo,'沪A00001');
@@ -278,7 +284,13 @@ for (const duplicateOnly of [true, false]) test(duplicateOnly ? '已有旧库车
  await page.locator('.pm-grid').getByRole('button',{name:'支付宝',exact:true}).click();
  assert.equal(await page.getByLabel('收款（元）').count(),0);
  await page.getByRole('button',{name:/^确认收款.*1,?500\.00/}).click();
- await page.getByRole('heading',{name:'收款已登记'}).waitFor();
+ {
+   const proof=page.getByRole('dialog',{name:'办理回执',exact:true});
+   await proof.getByRole('heading',{name:'停车收款已登记',exact:true}).waitFor();
+   await proof.getByRole('button',{name:'关闭，继续办理其他业务'}).click();
+   await proof.waitFor({state:'detached'});
+ }
+ await page.getByRole('heading',{name:'收款已登记',exact:true}).waitFor();
  const plateOnlyCalls=await page.evaluate(()=>window.__entryCalls);
  const receiptCalls=plateOnlyCalls.filter(call=>call.url==='/business/complete');
  assert.equal(plateOnlyCalls.filter(call=>call.url==='/business/household-parking').length,0);
