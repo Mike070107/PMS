@@ -48,6 +48,7 @@ test('办理记录按单查看原票；重试保留同一作业，成功回执�
       }
       if(url.pathname.endsWith('/fees/baiwang/cashier/81/original.pdf')&&request.method()==='GET'){
         if(++reads===1)return route.fulfill({status:503,json:{message:'原票暂不可用'}});
+        if(reads===2)return route.fulfill({contentType:'application/pdf',body:'%PDF-invalid'});
         return route.fulfill({contentType:'application/pdf',body:original});
       }
       if(url.pathname.endsWith('/cashier/81/pickup') && ++offers===1)return route.fulfill({status:503,json:{message:'隔离原票暂不可用'}});
@@ -103,8 +104,37 @@ test('办理记录按单查看原票；重试保留同一作业，成功回执�
     assert.ok(await showCode.evaluate(el=>el===document.activeElement));
     await progress.getByRole('button',{name:'查看原票及补打'}).click();
     await page.getByRole('button',{name:'重新读取原票'}).click();
-    const dialog=page.getByRole('dialog',{name:'发票原件'});
-    await dialog.getByTitle('发票原件 PDF').waitFor();
+    const dialog=page.getByRole('dialog',{name:'发票打印预览'});
+    async function checkSheet(){
+      const sheet=dialog.locator('canvas[aria-label="A4 打印预览"]');
+      await sheet.waitFor({timeout:6000});
+      const box=await sheet.boundingBox();
+      const button=await dialog.locator('footer button').boundingBox();
+      assert.ok(button.y+button.height<=page.viewportSize().height);
+      assert.ok(box.y>=0&&box.y+box.height<=page.viewportSize().height);
+      if(process.env.INVOICE_SCREEN)await page.screenshot({path:process.env.INVOICE_SCREEN+page.viewportSize().width+'-'+jobs.length+'.png'});
+      assert.ok(Math.abs(box.width/box.height-210/297)<.005);
+      assert.ok(await sheet.evaluate(c=>{
+        const w=c.width,h=c.height,d=c.getContext('2d').getImageData(0,0,w,h).data;
+        let ink=0,left=210,top=297,right=0,bottom=0;
+        for(let i=0;i<d.length;i+=4){
+          if(d[i+3]!==255)return false;
+          if(d[i]===255)continue;
+          const x=(i/4%w)*210/w,y=Math.floor(i/4/w)*297/h;
+          if(x<6.8||x>203.2||y<4.8||y>144.7||d[i]!==d[i+2])return false;
+          left=Math.min(left,x);top=Math.min(top,y);right=Math.max(right,x);bottom=Math.max(bottom,y);
+          ink++;
+        }
+        // Synthetic fixture through printer.py a4_sheet at 240 dpi, in mm.
+        return ink>500&&Math.abs(left-18)<1&&Math.abs(top-27)<1&&Math.abs(right-146.8)<1&&Math.abs(bottom-71.6)<1;
+      }));
+    }
+    const reload=dialog.getByRole('button',{name:'重新加载预览'});
+    await reload.waitFor({timeout:8000});
+    assert.ok(await dialog.getByRole('button',{name:'确认补打一份'}).isDisabled());
+    await reload.click();
+    await checkSheet();
+    assert.equal(jobs.length,0);
     const download=page.waitForEvent('download');
     await dialog.getByRole('link',{name:'下载原票 PDF'}).click();
     const file=await download;assert.equal(file.suggestedFilename(),'10000000000000000001.pdf');
@@ -140,11 +170,19 @@ test('办理记录按单查看原票；重试保留同一作业，成功回执�
     await page.getByRole('button',{name:'下一页'}).click();
     await page.getByText(/2 \/ 2/).first().waitFor();
     await page.getByLabel('每页条数').selectOption('50');
-    await page.getByRole('button',{name:'查看原票',exact:true}).click();
+    await page.getByRole('button',{name:'打印预览',exact:true}).click();
     await page.getByRole('link',{name:'下载原票 PDF'}).waitFor();
+    await checkSheet();
+    await dialog.getByRole('button',{name:'放大预览'}).click();
+    await dialog.getByRole('button',{name:'整页预览'}).click();
+    assert.equal(jobs.length,3);
     await page.keyboard.press('Escape');
     await page.getByRole('button',{name:'PMS 开票订单'}).click();
     await page.getByText('隔离物业客户').waitFor();
+    await page.getByRole('button',{name:'打印预览',exact:true}).click();
+    await checkSheet();
+    assert.equal(jobs.length,3);
+    await page.keyboard.press('Escape');
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
     assert.equal(writes,0);
   } finally {await browser.close();await new Promise(ok=>server.close(ok))}

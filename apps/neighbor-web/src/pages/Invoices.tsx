@@ -73,7 +73,7 @@ function InvoiceList({scope,company}:{scope:string;company:boolean}){
       <tbody>{result.rows.map(r=><tr key={r.number||r.id}>
         <td>{r.issuedAt}</td><td>{r.buyer}</td><td>{r.number||'—'}{r.txnNo&&<small>{r.txnNo}</small>}</td>
         <td className="money">{money(r.amountCents/100)}</td><td>{state(r)}{!r.number&&r.reason&&<small>{r.reason}</small>}</td>
-        <td>{r.number?<button className="btn sm" disabled={r.ready===false} onClick={()=>setActive(r)}>查看原票</button>:edit(r)?<button className="btn sm" disabled={checking} onClick={()=>r.challenge?setActive(r):void check(r)}>{r.challenge?'继续确认':'回查原单'}</button>:'—'}</td>
+        <td>{r.number?<button className="btn sm" disabled={r.ready===false} onClick={()=>setActive(r)}>打印预览</button>:edit(r)?<button className="btn sm" disabled={checking} onClick={()=>r.challenge?setActive(r):void check(r)}>{r.challenge?'继续确认':'回查原单'}</button>:'—'}</td>
       </tr>)}</tbody></table></div>
       <footer>共 {result.total} 条<select aria-label="每页条数" value={size} onChange={e=>{setSize(Number(e.target.value));setPage(1)}}>{[10,50,100].map(x=><option key={x} value={x}>{x} 条/页</option>)}</select>
         <button className="btn sm" disabled={page<=1} onClick={()=>setPage(page-1)}>上一页</button>{page} / {pages}<button className="btn sm" disabled={page>=pages} onClick={()=>setPage(page+1)}>下一页</button></footer></>}

@@ -1,6 +1,7 @@
 import {useEffect, useRef, useState} from 'react';
 import {request} from '@pms/api-client';
 import {printAttempt} from './printReceipt';
+import InvoiceSheet from './InvoiceSheet';
 import InvoicePickup from './InvoicePickup';
 import './record-invoice.css';
 
@@ -18,6 +19,7 @@ function lastAttempt(key:string):Attempt|null {
 export default function RecordInvoice({id,txnNo,number,tenant,canPrint,onClose,vendorDay}:Props){
   const dialog=useRef<HTMLDialogElement>(null),running=useRef(false);
   const [pdf,setPdf]=useState<{blob:Blob;url:string}|null>(null);
+  const [preview,setPreview]=useState<Blob|null>(null);
   const [loading,setLoading]=useState(true),[retry,setRetry]=useState(0);
   const [busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState('');
   const [receipt,setReceipt]=useState('');
@@ -27,7 +29,7 @@ export default function RecordInvoice({id,txnNo,number,tenant,canPrint,onClose,v
   },[]);
   useEffect(()=>{
     let current=true,url='';
-    setPdf(null);setLoading(true);setError('');setMessage('');setReceipt('');
+    setPreview(null);setPdf(null);setLoading(true);setError('');setMessage('');setReceipt('');
     async function load(){
       try{
         const blob=await request<Blob>({url:vendorDay?'/fees/baiwang/invoices/'+number+'/original.pdf?day='+vendorDay:'/fees/baiwang/cashier/'+id+'/original.pdf',responseType:'blob',timeout:45000});
@@ -44,7 +46,7 @@ export default function RecordInvoice({id,txnNo,number,tenant,canPrint,onClose,v
     return ()=>{current=false;if(url)URL.revokeObjectURL(url)};
   },[id,key,retry,vendorDay]);
   async function print(){
-    if(!pdf||!canPrint||running.current||receipt)return;
+    if(!pdf||preview!==pdf.blob||!canPrint||running.current||receipt)return;
     running.current=true;setBusy(true);setError('');setMessage('');
     let report:ReturnType<typeof printAttempt>|undefined;
     try {
@@ -70,14 +72,14 @@ export default function RecordInvoice({id,txnNo,number,tenant,canPrint,onClose,v
   }
   return <dialog className="rec-invoice" ref={dialog} aria-labelledby="rec-invoice-title"
     onCancel={e=>{e.preventDefault();if(!running.current)onClose()}}>
-    <header><h2 id="rec-invoice-title">发票原件</h2><button type="button" className="btn" disabled={busy} onClick={onClose}>关闭</button></header>
-    <div className="rec-invoice-meta"><span>{vendorDay?'开票日期 '+vendorDay:'办理单号 '+txnNo}</span><span>发票号码 {number}</span>{!vendorDay&&<InvoicePickup id={id} number={number}/>}</div>
+    <header><h2 id="rec-invoice-title">发票打印预览</h2><button type="button" className="btn" disabled={busy} onClick={onClose}>关闭</button></header>
+    <div className="rec-invoice-meta">{(vendorDay||txnNo)&&<span>{vendorDay?'开票日期 '+vendorDay:'办理单号 '+txnNo}</span>}<span>发票号码 {number}</span>{!vendorDay&&<InvoicePickup id={id} number={number}/>}</div>
     {loading&&<p role="status">正在读取本单原票…</p>}
-    {pdf&&<iframe src={pdf.url+'#toolbar=0'} title="发票原件 PDF"/>}
+    {pdf&&<InvoiceSheet key={pdf.url} blob={pdf.blob} onReady={setPreview} retry={()=>setRetry(v=>v+1)}/>}
     {error&&<p role="alert">{error} {!loading&&!pdf&&<button className="btn" onClick={()=>setRetry(v=>v+1)}>重新读取原票</button>}</p>}
     {message&&<p role="status">{message}</p>}{receipt&&<p role="status">{receipt}</p>}
-    <footer><div>{pdf&&<a href={pdf.url} target="_blank" rel="noreferrer">在新窗口查看 PDF</a>} {pdf&&<a href={pdf.url} download={number+'.pdf'}>下载原票 PDF</a>}<small>本机默认打印机 · A4 竖向 · 黑白 · 发票位于上半页</small></div>
+    <footer><div>{pdf&&<a href={pdf.url} target="_blank" rel="noreferrer">在新窗口查看 PDF</a>} {pdf&&<a href={pdf.url} download={number+'.pdf'}>下载原票 PDF</a>}<small>确认后发送到本机默认打印机</small></div>
       {canPrint&&(receipt?<button className="btn" onClick={()=>{localStorage.removeItem(key);setReceipt('');setMessage('已准备另一份，确认后将再打印一份。')}}>准备再补打一份</button>:
-        <button className="btn p" disabled={!pdf||busy} onClick={()=>void print()}>{busy?'正在送印…':'确认补打一份'}</button>)}</footer>
+        <button className="btn p" disabled={!pdf||preview!==pdf.blob||busy} onClick={()=>void print()}>{busy?'正在送印…':'确认补打一份'}</button>)}</footer>
   </dialog>;
 }
