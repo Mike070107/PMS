@@ -639,3 +639,28 @@ test('verify-grant 路由沿用 business view 权限，POST cards/:id/verify-gra
   assert.equal(Reflect.getMetadata(METHOD_METADATA, handler), RequestMethod.POST);
   assert.deepEqual(Reflect.getMetadata(PERMISSION_KEY, handler), { items: [{ pageKey: 'business', action: 'view' }] });
 });
+
+test('本人刚查过且不在最近列表的实卡可以查看详情和添加，其他人或注销中不可复用', async () => {
+  const {service,state,enqueued}=makeService();
+  delete state.findLegacyCardById;
+  state.legacySnapshotRepo.find=async()=>[];
+  const scan={operator_id:7,stage:'ready',cancelling:false,uid:'7070EE94',changed_at:new Date(),
+    card:{personId:'222',personName:'228/50/202/10',phase2:true},
+    targets:[{buildingNo:'50',accessSystem:'iccard'}]};
+  state.itemRepo={manager:{query:async(sql:string,args:unknown[])=>{
+    assert.match(sql,/tenant_id=\$1/);
+    assert.deepEqual(args,[3,'111']);
+    return [scan];
+  }}};
+  const detail=await service.getLegacyCard(111,user,scopeAll);
+  assert.equal(detail.icCardNo,scan.uid);
+  assert.deepEqual(detail.grantedBuildings,['50']);
+  await service.applyLegacyCardMdb(111,{},user,scopeAll);
+  assert.equal(enqueued.length,1);
+  scan.operator_id=8;
+  await assert.rejects(service.getLegacyCard(111,user,scopeAll),/不存在或已过期/);
+  scan.operator_id=7;
+  scan.cancelling=true;
+  await assert.rejects(service.applyLegacyCardMdb(111,{},user,scopeAll),/不存在或已过期/);
+  assert.equal(enqueued.length,1);
+});

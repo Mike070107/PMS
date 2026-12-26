@@ -103,7 +103,7 @@ function pricingFields(r?: Rule): Pick<Draft, 'monthlyPrice' | 'cycleMonths' | '
   const cycle = cfg.discountCycleMonths ?? 12;
   const annual = cfg.tiers?.find(t => t.months === cycle)?.amountCents;
   const inferred = annual == null || unit === 0 && annual === 0 ? 0 : unit != null && unit > 0 ? cycle - annual! / unit : NaN;
-  const free = cfg.discountMonths ?? inferred;
+  const free = cfg.vehicleClass === '置业泊位' ? 0 : cfg.discountMonths ?? inferred;
   return { monthlyPrice: unit != null && Number.isSafeInteger(unit) && unit >= 0 ? yuan(unit) : '', cycleMonths: String(cycle), freeMonths: Number.isInteger(free) && free >= 0 && free <= cycle ? String(free) : '' };
 }
 
@@ -125,10 +125,10 @@ function GroupsTab({ groups, all, targets, communities, cid, setCid, counts, can
     isDefault: !!r.config?.isDefault, enabled: r.enabled, ...pricingFields(r),
   } : { name: '', communityId: cid || communities[0]?.id || null, targets: [], isDefault: false, enabled: true, ...pricingFields() });
 
-  const PRESET_CLASSES = ['住户车', '亲情车', '租户车'];
+  const PRESET_CLASSES = ['住户车', '亲情车', '租户车', '置业泊位'];
   const quickCreate = (name: string) => {
     if (!canEdit) return;
-    setDraft({ name, communityId: cid || communities[0]?.id || null, targets: [], isDefault: false, enabled: true, ...pricingFields() });
+    setDraft({ name, communityId: cid || communities[0]?.id || null, targets: [], isDefault: false, enabled: true, ...pricingFields(), ...(name === '置业泊位' ? { monthlyPrice: '150' } : {}) });
   };
 
   const check = (d: Draft): string => {
@@ -213,7 +213,7 @@ function GroupsTab({ groups, all, targets, communities, cid, setCid, counts, can
 
       <FormModal open={!!draft} width={640} title={draft?.id ? `编辑车辆类别 · ${draft.name}` : '新增车辆类别'} onClose={() => setDraft(null)} onOk={() => void save()} busy={busy}>
         {draft ? <>
-          <label>车辆类别名称<input className="in" maxLength={20} value={draft.name} placeholder="如：业主车、租客车、大车、小车内场180" onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+          <label>车辆类别名称<input className="in" maxLength={20} value={draft.name} placeholder="如：业主车、租客车、大车、小车内场180" onChange={(e) => setDraft({ ...draft, name: e.target.value, ...(e.target.value.trim() === '置业泊位' ? { monthlyPrice: draft.monthlyPrice || '150', freeMonths: '0', cycleMonths: '12' } : {}) })} />
             <span className="hint">车牌按分组名匹配；改名后分组里的车牌自动跟着改。</span></label>
           <label>适用小区<select className="in" value={draft.communityId ?? ''} onChange={(e) => setDraft({ ...draft, communityId: e.target.value ? Number(e.target.value) : null, targets: [] })}>
             {communities.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}<option value="">全部小区（通用）</option></select></label>
@@ -229,11 +229,11 @@ function GroupsTab({ groups, all, targets, communities, cid, setCid, counts, can
             <Toggle on={draft.isDefault} onChange={(isDefault) => setDraft({ ...draft, isDefault })} label={['默认分组', '不是默认分组']} />
             <Toggle on={draft.enabled} onChange={(enabled) => setDraft({ ...draft, enabled })} label={['启用', '停用']} />
           </div>
-          <div className="set-field">月单价与满减设置<span className="hint">覆盖所有1–60个月；仅每满一个完整周期减免一次，剩余月份继续按月单价累计。</span></div>
+          <div className="set-field">{draft.name.trim() === '置业泊位' ? '固定月单价，按月计费，无优惠' : <>月单价与满减设置<span className="hint">覆盖所有1–60个月；仅每满一个完整周期减免一次，剩余月份继续按月单价累计。</span></>}</div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%,170px),1fr))', gap: 14 }}>
             <label>月单价（元/月）<input className="in" aria-label="停车月单价" inputMode="decimal" value={draft.monthlyPrice} placeholder="请输入月单价" onChange={e => setDraft({ ...draft, monthlyPrice: e.target.value })} /></label>
-            <label>每满（个月）<input className="in" aria-label="满减周期月数" type="number" min={2} max={60} step={1} value={draft.cycleMonths} onChange={e => setDraft({ ...draft, cycleMonths: e.target.value })} /></label>
-            <label>减免（个月）<input className="in" aria-label="减免月数" type="number" min={0} max={Number(draft.cycleMonths) || 60} step={1} value={draft.freeMonths} onChange={e => setDraft({ ...draft, freeMonths: e.target.value })} /><span className="hint">填0表示不减免</span></label>
+            {draft.name.trim() !== '置业泊位' && <><label>每满（个月）<input className="in" aria-label="满减周期月数" type="number" min={2} max={60} step={1} value={draft.cycleMonths} onChange={e => setDraft({ ...draft, cycleMonths: e.target.value })} /></label>
+            <label>减免（个月）<input className="in" aria-label="减免月数" type="number" min={0} max={Number(draft.cycleMonths) || 60} step={1} value={draft.freeMonths} onChange={e => setDraft({ ...draft, freeMonths: e.target.value })} /><span className="hint">填0表示不减免</span></label></>}
           </div>
           {!problem ? <div className="note2" style={{ marginTop: 14, display: 'flex', gap: 12, flexWrap: 'wrap' }}>
             {[2, 3, 6, 12, 13, 24].map(months => <span key={months}>{months}个月 <b>{money(priceRule(months, toCents(draft.monthlyPrice), { priceMode: 'monthly', monthlyPriceCents: toCents(draft.monthlyPrice), discountCycleMonths: Number(draft.cycleMonths), discountMonths: Number(draft.freeMonths) }).amountCents / 100)}</b></span>)}

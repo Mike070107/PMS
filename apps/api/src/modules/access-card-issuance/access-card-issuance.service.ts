@@ -680,7 +680,7 @@ export class AccessCardIssuanceService {
   /** 单卡详情 + 已写入 Access 库/已授权楼栋聚合。 */
   async getLegacyCard(id: number, user: AuthUser, access?: ResolvedAccess) {
     const tenantId = this.requireTenant(user);
-    const found = await this.findLegacyCardById(tenantId, id);
+    const found = await this.findLegacyCardById(tenantId, id, user.id);
     if (!found) throw new NotFoundException('捷顺发卡记录不存在或已过期，请先刷新发卡历史');
     const context = await this.resolveLegacyCardRoom(tenantId, found.row, access);
     const mapped = mapLegacyCardRow(found.row, 1, context?.roomKey ?? null);
@@ -781,7 +781,7 @@ export class AccessCardIssuanceService {
    */
   async verifyLegacyCardGrant(id: number, user: AuthUser, access?: ResolvedAccess) {
     const tenantId = this.requireTenant(user);
-    const found = await this.findLegacyCardById(tenantId, id);
+    const found = await this.findLegacyCardById(tenantId, id, user.id);
     if (!found) throw new NotFoundException('捷顺发卡记录不存在或已过期，请先刷新发卡历史');
     const context = await this.resolveLegacyCardRoom(tenantId, found.row, access, true);
     if (!context) throw new BadRequestException('未能匹配这张卡的房号，无法从 .88 Access 权限表验证授权');
@@ -866,7 +866,7 @@ export class AccessCardIssuanceService {
    */
   async getLegacyCardGrantOptions(id: number, user: AuthUser, access?: ResolvedAccess) {
     const tenantId = this.requireTenant(user);
-    const found = await this.findLegacyCardById(tenantId, id);
+    const found = await this.findLegacyCardById(tenantId, id, user.id);
     if (!found) throw new NotFoundException('捷顺发卡记录不存在或已过期，请先刷新发卡历史');
     const context = await this.resolveLegacyCardRoom(tenantId, found.row, access);
     if (!context) throw new BadRequestException('未能在 PMS 精确匹配这张卡的房号，无法选择授权楼栋');
@@ -904,7 +904,7 @@ export class AccessCardIssuanceService {
   /** 把捷顺卡写入 .88 Access 库（iCCard / MjSystem），复用历史卡授权任务通道。 */
   async applyLegacyCardMdb(id: number, dto: ApplyLegacyCardMdbDto, user: AuthUser, access?: ResolvedAccess) {
     const tenantId = this.requireTenant(user);
-    const found = await this.findLegacyCardById(tenantId, id);
+    const found = await this.findLegacyCardById(tenantId, id, user.id);
     if (!found) throw new NotFoundException('捷顺发卡记录不存在或已过期，请先刷新发卡历史');
     const context = await this.resolveLegacyCardRoom(tenantId, found.row, access, true);
     if (!context) throw new BadRequestException('未能在 PMS 精确匹配这张卡的房号，无法写入 Access 库');
@@ -964,7 +964,7 @@ export class AccessCardIssuanceService {
    */
   async grantLegacyCardBoards(id: number, dto: GrantLegacyCardBoardsDto, user: AuthUser, access?: ResolvedAccess) {
     const tenantId = this.requireTenant(user);
-    const found = await this.findLegacyCardById(tenantId, id);
+    const found = await this.findLegacyCardById(tenantId, id, user.id);
     if (!found) throw new NotFoundException('捷顺发卡记录不存在或已过期，请先刷新发卡历史');
     if (!dto.buildingNos?.length) throw new BadRequestException('请至少选择一栋楼');
     const context = await this.resolveLegacyCardRoom(tenantId, found.row, access, true);
@@ -5746,7 +5746,29 @@ export class AccessCardIssuanceService {
     return current;
   }
 
-  private async findLegacyCardById(tenantId: number, id: number) {
+  private async findLegacyCardById(tenantId: number, id: number, operatorId: number) {
+    // 实卡未必在最近 30 笔或房号缓存中。只接受本人在本租户刚核验的登记。
+    const [scan] = await this.itemRepo.manager.query(`
+      SELECT uid,card,stage,cancelling,fault,operator_id,targets,changed_at FROM access_card_desk
+      WHERE tenant_id=$1 AND card->>'sourceId'=$2 AND changed_at>now()-interval '10 minutes'
+      ORDER BY changed_at DESC LIMIT 1`, [tenantId, String(id)]);
+    if (scan?.cancelling || scan?.stage === 'done') return null;
+    if (scan?.operator_id === operatorId && scan.stage === 'ready' && !scan.fault) {
+      const personId = Number(scan.card.personId);
+      if (!Number.isSafeInteger(personId) || personId < 1 || !/^[0-9A-F]{8}$/.test(scan.uid)) return null;
+      const row = { cardInfoId: id, personId, personNo: '', sequence: 1, personName: scan.card.personName,
+        issuedAt: scan.card.issuedAt ?? null, icCardNo: scan.uid };
+      const snapshot = new AccessCardLegacySnapshot();
+      if (scan.card.phase2) {
+        snapshot.permissionStatus = 'ready';
+        snapshot.permissionRefreshedAt = scan.changed_at;
+        snapshot.permissions = (scan.targets ?? []).map((target: {accessSystem: string;buildingNo: string}) => ({
+          wgCardNo: icToWg(scan.uid), accessSystem: target.accessSystem, buildingNo: target.buildingNo,
+          sourceTable: target.accessSystem === 'mjsystem' ? 'MJ_MacPower' : 't_d_Privilege',
+        }));
+      }
+      return { row, snapshot };
+    }
     const snapshots = await this.legacySnapshotRepo.find({
       where: { tenantId },
       order: { refreshedAt: 'DESC' },

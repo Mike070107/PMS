@@ -15,6 +15,7 @@ const rules = [
   { ...base, config: { priceMode: 'table', vehicleClass: '亲情车', isDefault: true, tiers } },
   { ...base, id: 19, name: '免费月价', config: { priceMode: 'table', isDefault: true, tiers: [{ months: 1, amountCents: 0 }] } },
   { ...base, id: 20, name: '只有年价', unitPriceCents: 12500, config: { priceMode: 'table', isDefault: true, tiers: [{ months: 12, amountCents: 150000 }] } },
+  { ...base, id: 22, name: '置业泊位', unitPriceCents: 15000, config: { vehicleClass: '置业泊位', priceMode: 'monthly', isDefault: true, monthlyPriceCents: 15000, discountMonths: 0 } },
   { ...base, id: 21, name: '月价满减', config: { priceMode: 'monthly', isDefault: true, monthlyPriceCents: 15000, discountCycleMonths: 12, discountMonths: 2 } },
 ];
 // Real React components -> loopback test adapter -> real BusinessService.estimateParking.
@@ -96,6 +97,10 @@ createRoot(document.getElementById('root')).render(<Fixture/>);` }, bundle: true
       await page.goto(`${origin}/?rule=19`); await page.getByLabel('自定义续期月数').fill('11'); await waitCart(11, 0);
       await page.goto(`${origin}/?rule=21`); await page.getByLabel('自定义续期月数').fill('11'); await waitCart(11, 165000);
       await page.getByRole('button', { name: '12 个月', exact: true }).click(); await waitCart(12, 150000);
+      await page.goto(`${origin}/?rule=22`);
+      await page.getByRole('button', {name:'12 个月', exact:true}).click();
+      await waitCart(12,180000);
+      assert.equal(await page.getByText('自定日期',{exact:true}).count(),0);
       await page.goto(`${origin}/?vehicle=1`);
       await page.getByLabel('续期车辆类别').selectOption('18');
       await page.getByLabel('自定义续期月数').fill('11'); await page.getByText('标准 ¥1650', { exact: true }).waitFor();

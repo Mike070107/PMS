@@ -95,7 +95,11 @@ export class CardDesk {
 
   private view(j:any){
     const fault=j.fault||(j.expired?'工作站未返回结果，请核对后重试':j.delayed && !j.lease && steps[j.stage as AgentStage]?'助手未接单，请检查对应电脑是否在线并已升级':'');
-    const card=j.card && {personName:j.card.personName,issuedAt:j.card.issuedAt,icNo:j.card.icNo,
+    const id=Number(j.card?.sourceId);
+    const record=j.stage==='ready' && !fault && !j.cancelling && Number.isSafeInteger(id) && id>0
+      ? {id,communityId:j.community_id,icCardNo:j.uid,wgCardNo:icToWg(j.uid),personName:j.card.personName,
+        roomLabel:j.card.personName,issuedAt:j.card.issuedAt} : undefined;
+    const card=j.card && {record,personName:j.card.personName,issuedAt:j.card.issuedAt,icNo:j.card.icNo,
       phase2:j.card.phase2,source:j.card.source};
     return {id:j.id,stage:j.stage,station:j.station,uid:j.uid,card,targets:j.targets,
       cancelling:j.cancelling,fault,events:j.events};

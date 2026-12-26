@@ -53,6 +53,8 @@ test('物业处默认工作站、查卡、换卡拒绝、分步注销、离线�
     await run('legacy_sync','lookup',{record:{sourceId:'111',icNo:60000,personName:'228/26/1103/10',issuedAt:'2024-04-10',personId:'222'}});
     await run('access_gateway','permissions',{permissions:[{buildingNo:'26',accessSystem:'mjsystem'}]});
     const view=await call('status',{id});
+    assert.equal(view.card.record.id,111);
+    assert.equal(view.card.record.icCardNo,view.uid);
     assert.equal(view.card.source,'PMS');assert.equal(view.card.personName,'228/26/1103/10');
     await assert.rejects(call('cancel',{id,uid:'00000000'}));
     await pg.exec("INSERT INTO access_card_legacy_index VALUES (1,'7070EE95',999)");

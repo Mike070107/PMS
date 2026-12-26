@@ -197,7 +197,7 @@ export async function request<T>(options: any): Promise<T> {
     if(op==='offices')return [{id:1,name:'合成物业管理处',communityId:1,communities:[1,2]}] as T;
     if(op==='default')w.__savedStation=call.data.station;
     if(op==='default'||op==='settings')return {station:w.__savedStation??null,pending:[]} as T;
-    const job={id:'test-desk',station:'desk',uid:'7070EE94',card:{source:'PMS',personName:'228/26/1103/10',issuedAt:'2024-04-10T13:21:00',phase2:true,icNo:4386},targets:[{buildingNo:'26'}]};
+    const job={id:'test-desk',station:'desk',uid:'7070EE94',card:{record:{id:111,communityId:2,icCardNo:'7070EE94',wgCardNo:'112233',issuedAt:'2024-04-10T13:21:00',personName:'228/26/1103/10',roomLabel:'228/26/1103/10'},source:'PMS',personName:'228/26/1103/10',issuedAt:'2024-04-10T13:21:00',phase2:true,icNo:4386},targets:[{buildingNo:'26'}]};
     if(op==='scan')return {id:job.id,station:'desk',stage:'scan'} as T;
     if(op==='cancel'){w.__cancelled=true;return {...job,stage:'revoke',fault:'26号楼离线',cancelling:true} as T}
     if(op==='retry')return {...job,stage:'done',cancelling:true} as T;

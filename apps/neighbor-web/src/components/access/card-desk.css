@@ -17,3 +17,29 @@
 .card-desk .desk-danger:hover{background:#901d14;color:white}
 @container(max-width:830px){.card-desk dl{grid-template-columns:repeat(2,minmax(0,1fr))}.card-desk .desk-reader{grid-template-columns:1fr auto}.card-desk .desk-reader .issue-reader{grid-column:1/-1;min-width:0}.card-desk .desk-reader>.btn{margin-top:0}.card-desk .desk-result{align-items:flex-start}}
 @container(max-width:480px){.card-desk dl{flex-basis:100%}.card-desk .desk-reader{gap:8px}.card-desk .desk-reader>.btn{min-width:0;padding:8px}.card-desk .desk-reader>.btn.p{min-width:80px}.card-desk .panelHd label{margin-left:0;width:100%}.card-desk .panelHd label select{flex:1}.card-desk .desk-actions{gap:8px}}
+
+.card-desk dl.desk-summary{grid-template-columns:repeat(2,minmax(0,1fr))}
+.card-desk .t-scroll{margin-top:12px;max-width:100%;overflow-x:auto}
+
+/* 实卡只有一条结果，窄屏直接展示卡号和操作，不必横向找按钮。 */
+@container (max-width: 850px) {
+  .card-desk table.ac-history-table, .card-desk .ac-history-table tbody,
+  .card-desk .ac-detail-row, .card-desk .ac-detail-row > td {
+    display:block; width:100%; min-width:0; box-sizing:border-box;
+  }
+  .card-desk .ac-history-table thead,
+  .card-desk .ac-clickable-row > td:is(:first-child,:nth-child(2),:nth-child(4)) {display:none}
+  .card-desk .ac-clickable-row {display:grid; grid-template-columns:repeat(2,minmax(0,1fr))}
+  .card-desk .ac-history-table .ac-clickable-row > td {
+    white-space:normal; overflow-wrap:anywhere; padding:8px 4px; font-size:14px;
+  }
+  .card-desk .ac-clickable-row > td:is(:nth-child(3),:nth-child(7),:last-child) {grid-column:1/-1}
+  .card-desk .ac-clickable-row > td:nth-child(3)::after {content:'查看操作记录 ▸';float:right;color:var(--acc-t)}
+  .card-desk .ac-clickable-row[aria-expanded=true] > td:nth-child(3)::after {content:'收起操作记录 ▾'}
+  .card-desk .ac-clickable-row > td:nth-child(5)::before {content:'IC卡号 '}
+  .card-desk .ac-clickable-row > td:nth-child(6)::before {content:'WG卡号 '}
+  .card-desk .ac-clickable-row > td:nth-child(7)::before {content:'发卡时间 '}
+  .card-desk .ac-actions {display:flex; flex-wrap:wrap; gap:8px}
+  .card-desk .ac-history-table .ac-actions .btn {margin:0;min-height:40px;flex:auto}
+  .card-desk .ac-card-detail {min-width:0;white-space:normal;overflow-wrap:anywhere}
+}

@@ -180,6 +180,7 @@ export default function RenewSheet({
     return () => { alive = false; };
   }, [quoteKey]);
   const rateAmount = quote?.key === quoteKey ? quote.value.amountCents / 100 : null;
+  const fixedMonthly = selectedRule?.config?.vehicleClass === '置业泊位';
   const manualAmount = amountStr.trim() !== '';
   const amount = manualAmount ? (/^\d+(?:\.\d{1,2})?$/.test(amountStr) ? Number(amountStr) : NaN) : endOverride ? null : rateAmount;
   const selectRule = (value: string) => { quoteGeneration.current++; setRuleId(value ? Number(value) : null); setQuote(null); setQuoteError(''); setAmountStr(''); setEndOverride(''); setReason(''); };
@@ -356,7 +357,7 @@ export default function RenewSheet({
 
         <div className="renew-date-grid">
           <div><small>当前到期</small><b>{baseEnd || '尚无到期日'}</b></div>
-          <label><small>本次续到</small><DateInput aria-label="续期结束日期" type="date" disabled={running || submitted.current}
+          <label><small>本次续到</small><DateInput aria-label="续期结束日期" type="date" disabled={fixedMonthly || running || submitted.current}
             aria-invalid={!!dateIssue && (!!endOverride || reviewed)} aria-describedby="renew-date-message" value={newEnd}
             onChange={e => { setEndOverride(e.target.value); setAmountStr(''); }} />
             <span id="renew-date-message" className="renew-error">{(endOverride || reviewed) && dateIssue}</span></label>
@@ -364,7 +365,7 @@ export default function RenewSheet({
         <div className="renew-payment-total"><label>实收金额（元）
           <input className="in" aria-label="续期实收金额" inputMode="decimal" disabled={running || submitted.current}
             aria-invalid={!!amountIssue && reviewed} aria-describedby="renew-amount-message"
-            value={amountStr} onChange={e => setAmountStr(e.target.value)}
+            readOnly={fixedMonthly} value={amountStr} onChange={e => setAmountStr(e.target.value)}
             placeholder={endOverride ? '请输入金额' : rateAmount == null ? '待试算' : String(rateAmount)} /></label>
           <small id="renew-amount-message" className={reviewed && amountIssue ? 'renew-error' : 'muted'}>
             {reviewed && amountIssue ? amountIssue : endOverride ? '自定义日期，请填写本次实收金额' : quoteError || (rateAmount == null ? '等待试算' : `标准 ¥${rateAmount}`)}

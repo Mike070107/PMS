@@ -1228,6 +1228,9 @@ export class BusinessService {
     }
     const hasDates = dto.startDate != null || dto.endDate != null;
     const hasManual = dto.manualAmountCents != null;
+    if (rule.config?.vehicleClass === '置业泊位' && (hasManual || hasDates)) {
+      throw new BadRequestException('置业泊位按固定月单价续期，请选择月数');
+    }
     if (hasDates) {
       const validDay = (d: unknown): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)
         && Number.isFinite(Date.parse(d + 'T00:00:00Z')) && new Date(d + 'T00:00:00Z').toISOString().slice(0, 10) === d;
@@ -1391,6 +1394,12 @@ export class BusinessService {
         cfg.tiers = normalizeTiers(cfg.tiers);
       } catch (e) { throw new BadRequestException((e as Error).message); }
       cfg.priceMode = cfg.priceMode === 'monthly' ? 'monthly' : 'table';
+      if (cfg.vehicleClass === '置业泊位') {
+        cfg.priceMode = 'monthly';
+        cfg.monthlyPriceCents ??= dto.unitPriceCents;
+        cfg.discountCycleMonths = 12;
+        cfg.discountMonths = 0;
+      }
       if (cfg.priceMode === 'monthly') {
         try {
           priceRule(60, dto.unitPriceCents, cfg);

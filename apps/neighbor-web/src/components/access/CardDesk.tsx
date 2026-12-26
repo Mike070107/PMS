@@ -7,8 +7,9 @@ import {cardWorkstations} from './card-workstations';
 import './card-desk.css';
 
 type Office={id:number;name:string;communityId:number;communities:number[]};
+type DeskRecord={id:number;communityId:number;personName:string;roomLabel:string;issuedAt?:string;icCardNo:string;wgCardNo:string};
 type Job={id:string;uid?:string;station:string;stage:string;cancelling?:boolean;fault?:string;
-  card?:{source:string;issuedAt:string;personName:string;icNo:number;phase2:boolean};
+  card?:{record?:DeskRecord;source:string;issuedAt:string;personName:string;icNo:number;phase2:boolean};
   targets?:Array<{buildingNo:string}>;events?:Array<{at:string;stage:string;ok:boolean|null}>};
 type Pref={station:string|null;pending:Job[]};
 const titles:Record<string,string>={scan:'正在读取实卡',lookup:'正在核对捷顺登记',permissions:'正在查询楼栋权限',
@@ -18,7 +19,7 @@ const steps:Record<string,string>={verify:'复核原登记',reset:'恢复实卡'
 const send=<T,>(op:string,data:object)=>request<T>({method:'POST',url:'/access-card-issuance/desk/'+op,data});
 export const readerDefaults=(communityId:number)=>send<Pref>('settings',{communityId});
 const message=(e:unknown)=>e instanceof Error?e.message:'请求未完成，请重试';
-type Props={communityId?:number;readiness:AccessCardReadiness|null;refresh:()=>void;changed:()=>void;editable:boolean;error:string};
+type Props={renderRecord:(row:DeskRecord)=>React.ReactNode;communityId?:number;readiness:AccessCardReadiness|null;refresh:()=>void;changed:()=>void;editable:boolean;error:string};
 
 export default function CardDesk(props:Props){
   const [offices,setOffices]=useState<Office[]>([]);
@@ -44,7 +45,7 @@ export default function CardDesk(props:Props){
   </section>;
 }
 
-function DeskForOffice({communityId,readiness,refresh,changed,editable,error}:Props&{communityId:number}){
+function DeskForOffice({renderRecord,communityId,readiness,refresh,changed,editable,error}:Props&{communityId:number}){
   const [pref,setPref]=useState<Pref>({station:null,pending:[]});
   const [chosen,choose]=useState<string|null>(null);
   const [job,setJob]=useState<Job|null>(null);
@@ -100,6 +101,7 @@ function DeskForOffice({communityId,readiness,refresh,changed,editable,error}:Pr
   const numbers=[...new Set(job?.targets?.map(t=>t.buildingNo))].sort((a,b)=>Number(a)-Number(b));
   const original=job?.card;
   const done=job?.stage==='done';
+  const record=job?.stage==='ready' && !job.fault && !job.cancelling ? original?.record : undefined;
   const canCancel=editable&&job?.stage==='ready'&&!job.fault&&!!original?.icNo&&job.station===station?.id;
   return <>
     <div className="desk-reader">
@@ -121,11 +123,12 @@ function DeskForOffice({communityId,readiness,refresh,changed,editable,error}:Pr
       {job?.uid&&!original&&<strong>　IC 卡号 {job.uid}</strong>}
       {job?.fault&&job.cancelling&&<button className="btn" disabled={pending} onClick={()=>void get('retry')}>重试当前步骤</button>}
     </div>
+    {record && renderRecord(record)}
     {original&&job&&<div className="desk-result">
-      <dl>{[['IC 卡号',job.uid],['用户姓名',original.personName],['发卡时间',original.issuedAt?.replace('T',' ').slice(0,19)||'—'],
-        ['发卡来源',original.source],['已授权楼栋',!original.phase2?'一期无需楼栋授权':done||job.stage==='remove'?'已撤销':job.stage==='permissions'?'待核对':numbers.length?numbers.map(n=>n+'号楼').join('、'):'无']].map(([label,value])=>
+      <dl className={record?'desk-summary':undefined}>{[...(record?[]:[['IC 卡号',job.uid],['用户姓名',original.personName],['发卡时间',original.issuedAt?.replace('T',' ').slice(0,19)||'—']]),
+        ['发卡来源',original.source],['查卡时已授权楼栋',!original.phase2?'一期无需楼栋授权':done||job.stage==='remove'?'已撤销':job.stage==='permissions'?'待核对':numbers.length?numbers.map(n=>n+'号楼').join('、'):'无']].map(([label,value])=>
         <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
-      {canCancel&&<button className="btn" aria-controls={actions} aria-expanded={expanded} onClick={()=>{expand(!expanded);confirm(false)}}>{expanded?'收起':'操作'} <Icon name="chev" size={14}/></button>}
+      {canCancel&&<button className="btn" aria-controls={actions} aria-expanded={expanded} onClick={()=>{expand(!expanded);confirm(false)}}>{expanded?'收起':'注销操作'} <Icon name="chev" size={14}/></button>}
     </div>}
     {job?.stage==='ready'&&!original?.icNo&&<p role="alert">捷顺编号缺失，请核对原登记，暂不能注销。</p>}
     {canCancel&&expanded&&<div className="desk-actions" id={actions}>

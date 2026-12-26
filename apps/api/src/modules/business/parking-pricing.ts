@@ -69,6 +69,9 @@ export function priceMonthly(months: number, cfg: ParkingRuleConfig): { amountCe
 /** 明确选择计价模式；不把未知价格当免费，也不套用其他车辆类别。 */
 export function priceRule(months: number, unitPriceCents: number, cfg: ParkingRuleConfig): { amountCents: number; breakdown: string } {
   if (!Number.isInteger(months) || months < 1 || months > MAX_MONTHS) throw new Error(`缴费月数要在 1~${MAX_MONTHS} 之间`);
+  if (cfg.vehicleClass === '置业泊位') {
+    return priceMonthly(months, { monthlyPriceCents: cfg.monthlyPriceCents ?? unitPriceCents, discountMonths: 0 });
+  }
   if (cfg.priceMode === 'monthly') return priceMonthly(months, cfg);
   if (cfg.priceMode !== 'table') return priceParking(months, unitPriceCents, cfg.tiers ?? []);
   return priceTable(months, normalizeTiers(cfg.tiers ?? []));

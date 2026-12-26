@@ -565,7 +565,7 @@ export function CarRenewal({ car: sel, rules, house, onCart, onRemove, intakeId,
   const [quoteRevision, setQuoteRevision] = useState(0);
   const invalidateQuote = () => { quoteGeneration.current++; setQuoteRevision(value => value + 1); setEst(null); setEstErr(''); onCart(sel.plate, null); };
   // 非标准续期
-  const [custom, setCustom] = useState(false);
+  const [customRequested, setCustom] = useState(false);
   const [ce, setCe] = useState('');
   const [amt, setAmt] = useState('');
   const [reason, setReason] = useState('');
@@ -604,6 +604,8 @@ export function CarRenewal({ car: sel, rules, house, onCart, onRemove, intakeId,
   useEffect(() => { setRuleId(usable[0]?.id ?? null); }, [usable.map((r) => r.id).join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
   const rule = usable.find((r) => r.id === ruleId) ?? null;
 
+  const fixedMonthly = rule?.config?.vehicleClass === '置业泊位';
+  const custom = customRequested && !fixedMonthly;
   const ends = lots.map((l) => l.endDate).filter((d): d is string => !!d).sort();
   const currentEnd = ends[ends.length - 1] ?? null;
   const mismatch = new Set(ends).size > 1;
@@ -715,7 +717,7 @@ export function CarRenewal({ car: sel, rules, house, onCart, onRemove, intakeId,
               <div className="quickMonths" style={{ marginTop: 0 }}>
                 <span style={{ fontSize: 14, color: 'var(--ink2)', marginRight: 4 }}>{intakeId ? '车牌授权期限' : '续：'}</span>
                 <RenewalMonths value={months} active={!custom} onValidityChange={valid => { if (!valid) invalidateQuote(); setMonthsValid(valid); }} onChange={m => { invalidateQuote(); setCustom(false); setMonthsValid(true); setMonths(m); }} />
-                <button className={`chip ${custom ? 'on' : ''}`} onClick={() => { invalidateQuote(); setCustom(true); }}><Icon name="clock" size={14} />自定日期</button>
+                {!fixedMonthly && <button className={`chip ${custom ? 'on' : ''}`} onClick={() => { invalidateQuote(); setCustom(true); }}><Icon name="clock" size={14} />自定日期</button>}
                 {!custom ? (
                   <span style={{ marginLeft: 'auto', fontSize: 14 }}>
                     {est ? <>{est.startDate} → <b>{est.endDate}</b> · <b className="money">{money(est.amountCents / 100)}</b>{est.breakdown && /套餐/.test(est.breakdown) ? <small className="muted">（{est.breakdown}）</small> : null}</> : estErr ? <span style={{ color: 'var(--dang)' }}>{estErr}</span> : !monthsValid ? <span style={{ color: 'var(--dang)' }}>月份未填写正确，不能试算或收款</span> : !lots.length ? <span className="muted">选好车库后试算</span> : usable.length ? <span className="muted">计算中…</span> : null}

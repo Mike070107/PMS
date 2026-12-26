@@ -130,7 +130,7 @@ interface VerifyGrantState {
   busy: boolean; message?: string; error?: string; checkedAt?: string | null; grantedBuildings?: string[];
 }
 
-/** 发卡历史与最近 30 笔共用的行视图（11 列表格）；displayNo 为页面上显示的序号。 */
+/** 发卡历史与最近 30 笔共用的行视图（8 列表格）；displayNo 为页面上显示的序号。 */
 interface CardRecordView {
   id: number; personNo?: string | null; personName?: string | null; roomLabel: string; hidden?: boolean; status?: string | null;
   personCreatedAt?: string | null; icCardNo?: string | null; wgCardNo?: string | null;
@@ -151,21 +151,11 @@ interface GrantOption { buildingNo: string; doorName?: string | null; accessSyst
 const HISTORY_PAGE_SIZE = 10;
 const RECENT_PAGE_SIZE = 10;
 const UPGRADE_HINT = '需升级现场助手（.80）后由助手回传';
-/**
- * 最后刷卡时间/出入口来自 .80 捷顺库 MC.LastBrushInfo，只到 2020 年；
- * 2021 年后二期换到 .88 Access 系统，新卡/近年卡在 .80 本来就没有刷卡记录，字段为空是正常的。
- * 只有 fieldsIncomplete=true（助手没回传字段）才提示升级；字段已回传时显示 — 并说明原因。
- */
-const SWIPE_EMPTY_TITLE = '该卡无 .80 捷顺刷卡记录（2021 年后二期刷卡在 .88 门禁系统，暂未接入）';
-const SWIPE_SOURCE_NOTE = '最后刷卡时间/出入口来自 .80 捷顺库最后一次刷卡；2021 年后二期门禁刷卡记录在 .88 系统，接入前显示 —。';
-const SWIPE_HEADER_TITLE = '来自 .80 捷顺库最后一次刷卡；2021 年后二期刷卡在 .88 门禁系统，暂未接入，无记录显示 —。助手未回传字段时显示「需升级现场助手（.80）」';
 const PERSON_CREATED_HEADER_TITLE = '人事资料添加时间由现场助手回传；未回传字段时显示「需升级现场助手（.80）」，本期无记录显示 —';
 const PERSON_CREATED_EMPTY_TITLE = '该卡在 .80 捷顺人事资料中没有添加时间记录';
-type CardFieldKey = 'personCreatedAt' | 'lastSwipeAt' | 'lastDevice';
+type CardFieldKey = 'personCreatedAt';
 const EMPTY_FIELD_TITLE: Record<CardFieldKey, string> = {
   personCreatedAt: PERSON_CREATED_EMPTY_TITLE,
-  lastSwipeAt: SWIPE_EMPTY_TITLE,
-  lastDevice: SWIPE_EMPTY_TITLE,
 };
 /** 空字段提示：接口/行标记 fieldsIncomplete 才提示升级助手，否则说明是 .80 无记录并显示 —。 */
 function cardFieldHint(field: CardFieldKey, incomplete: boolean) {
@@ -357,11 +347,12 @@ function Pager({ page, pageCount, total, onChange, testId }: {
   );
 }
 
-/** 发卡历史 / 最近 30 笔共用 11 列表格；空字段按 fieldsIncomplete 提示升级或显示 —，操作行内反馈。 */
+/** 发卡历史 / 最近 30 笔共用 8 列表格；空字段按 fieldsIncomplete 提示升级或显示 —，操作行内反馈。 */
 export function CardRecordsTable({
-  rows, canEdit, cardDetails, applyBusyIds, applyState, verifyState, expandedId, onToggle, onApply, onGrant, onVerify,
+  rows, canEdit, detailErrors, cardDetails, applyBusyIds, applyState, verifyState, expandedId, onToggle, onApply, onGrant, onVerify,
 }: {
   rows: CardRecordView[];
+  detailErrors?: Record<number,string>;
   canEdit: boolean;
   cardDetails: Record<number, CardDetail>;
   applyBusyIds: Record<number, boolean>;
@@ -385,9 +376,6 @@ export function CardRecordsTable({
             <th>IC卡号</th>
             <th>WG卡号</th>
             <th>发卡时间</th>
-            <th title={SWIPE_HEADER_TITLE}>最后刷卡时间</th>
-            <th title={SWIPE_HEADER_TITLE}>出入口</th>
-            <th>状态</th>
             <th>操作</th>
           </tr>
         </thead>
@@ -396,7 +384,6 @@ export function CardRecordsTable({
             const detail = cardDetails[row.id];
             const incomplete = row.fieldsIncomplete === true;
             const room = cardRegistrationName(row);
-            const statusText = row.status || '在用';
             const systems = detail?.appliedSystems ?? row.appliedSystems ?? [];
             const local = applyState[row.id];
             const applied = local ? local.ok : (row.accessSystem ? systems.includes(row.accessSystem) : systems.length > 0);
@@ -404,7 +391,9 @@ export function CardRecordsTable({
             const busy = !!applyBusyIds[row.id];
             return (
               <Fragment key={row.id}>
-                <tr className="ac-clickable-row" data-card-id={row.id} data-expanded={expandedId === row.id ? 'true' : 'false'} onClick={() => onToggle(row)}>
+                <tr tabIndex={0} aria-expanded={expandedId === row.id}
+                  onKeyDown={event => { if (event.target === event.currentTarget && ['Enter',' '].includes(event.key)) { event.preventDefault(); onToggle(row); } }}
+                  className="ac-clickable-row" data-card-id={row.id} data-expanded={expandedId === row.id ? 'true' : 'false'} onClick={() => onToggle(row)}>
                   <td className="nw muted">{row.displayNo}<span className="ac-expand-arrow" aria-hidden="true">{expandedId === row.id ? '▾' : '▸'}</span></td>
                   <td className="nw">{row.personNo || '—'}</td>
                   <td className="nw"><b>{room}</b></td>
@@ -412,11 +401,6 @@ export function CardRecordsTable({
                   <td className="nw">{row.icCardNo || '—'}</td>
                   <td className="nw">{row.wgCardNo || '—'}</td>
                   <td className="nw">{fmtCardTime(row.issuedAt)}</td>
-                  <td className="nw">{row.lastSwipeAt ? fmtCardTime(row.lastSwipeAt) : cardFieldHint('lastSwipeAt', incomplete)}</td>
-                  <td className="nw">{row.lastDevice || cardFieldHint('lastDevice', incomplete)}</td>
-                  <td className="nw">
-                    <span className="tag ok">{statusText}</span>
-                  </td>
                   <td className="nw ac-actions">
                     {canEdit ? <>
                       {applied ? (
@@ -435,7 +419,7 @@ export function CardRecordsTable({
                 </tr>
                 {expandedId === row.id ? (
                   <tr className="ac-detail-row">
-                    <td colSpan={11}>
+                    <td colSpan={8}>
                       {detail ? (
                       <div className="ac-card-detail">
                         <span><b>已应用系统：</b>{(detail.appliedSystems ?? []).length ? (detail.appliedSystems ?? []).map(systemCN).join('、') : '—'}</span>
@@ -486,7 +470,9 @@ export function CardRecordsTable({
                           {verifyState[row.id]?.error ? <div className="ac-permission-result dang">{verifyState[row.id]!.error}</div> : null}
                         </div>
                       </div>
-                      ) : <div className="muted" data-testid="card-detail-loading">读取详情…</div>}
+                      ) : detailErrors?.[row.id] ? <div role="alert">{detailErrors[row.id]}
+                        <button className="btn sm" onClick={() => onToggle(row)}>收起后重新查询</button>
+                      </div> : <div className="muted" data-testid="card-detail-loading">读取详情…</div>}
                     </td>
                   </tr>
                 ) : null}
@@ -636,6 +622,7 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
     try { return localStorage.getItem('access.recent.open') === '1'; } catch { return false; }
   });
   const [pickedShop, setPickedShop] = useState<PickedAddress | null>(null);
+  const [detailErrors, setDetailErrors] = useState<Record<number,string>>({});
   const toggleRecent = () => setRecentOpen((open) => {
     const next = !open;
     try { localStorage.setItem('access.recent.open', next ? '1' : '0'); } catch { /* 忽略存储失败 */ }
@@ -745,7 +732,12 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
   const toggleCardDetail = (row: CardRecordView) => {
     if (expandedCardId === row.id) { setExpandedCardId(null); return; }
     setExpandedCardId(row.id);
-    if (!cardDetails[row.id]) void refreshCardDetail(row.id).catch(() => undefined);
+    if (!cardDetails[row.id]) {
+      setDetailErrors(prev => ({ ...prev, [row.id]: '' }));
+      void refreshCardDetail(row.id).catch(error => setDetailErrors(prev => ({
+        ...prev, [row.id]: error instanceof Error ? error.message : '操作记录读取失败，请重试',
+      })));
+    }
   };
 
   /** 添加到二期门禁系统：不弹二次确认，直接 POST；成功后行内显示绿色状态，失败行内提示。 */
@@ -961,6 +953,22 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
       fieldsIncomplete: row.fieldsIncomplete === true || !!recent?.fieldsIncomplete,
       displayNo: safeRecentPage * RECENT_PAGE_SIZE + index + 1,
     }));
+  const renderRecords = (rows: CardRecordView[]) => (
+    <CardRecordsTable
+      rows={rows}
+      detailErrors={detailErrors}
+      canEdit={canEdit}
+      cardDetails={cardDetails}
+      applyBusyIds={applyBusyIds}
+      applyState={applyState}
+      verifyState={verifyState}
+      expandedId={expandedCardId}
+      onToggle={toggleCardDetail}
+      onApply={(row) => void applyCardToAccess(row)}
+      onGrant={(row) => void openGrant(row)}
+      onVerify={(cardId) => void verifyGrant(cardId)}
+    />
+  );
   const visibleGrantOptions = grantOptions.filter((item) => (
     !grantSearch.trim()
     || item.buildingNo.includes(grantSearch.trim())
@@ -988,10 +996,6 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
         </div>
       </div>
 
-      <div className="note2 ac-swipe-note" data-testid="swipe-source-note" style={{ marginBottom: 14 }}>
-        <Icon name="alert" size={14} />{SWIPE_SOURCE_NOTE}
-      </div>
-
       <div className="findBar" style={{ marginBottom: 14 }}>
         <HousePicker communities={communities} value={selection} shopValue={pickedShop}
           placeholder="搜索室号、商铺号或商铺名称"
@@ -1001,7 +1005,7 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
           onIncomplete={() => { setPicked(null); setPickedShop(null); toast('请选择具体室号或商铺'); }} />
       </div>
 
-      {!pickedShop && <CardDesk communityId={picked?.communityId} readiness={readiness} error={readinessError}
+      {!pickedShop && <CardDesk renderRecord={row => renderRecords([{ ...row, displayNo: 1 }])} communityId={picked?.communityId} readiness={readiness} error={readinessError}
         editable={canEdit} refresh={()=>setReadinessRetry(v=>v+1)}
         changed={()=>{setHistoryRetry(v=>v+1);setRecentRetry(v=>v+1)}}/>}
       </>}
@@ -1042,19 +1046,7 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
               <div className="issue-history-empty"><Icon name="key" size={18}/>该户在捷顺系统里没有发卡记录</div>
             ) : (
               <div data-testid="history-block">
-                <CardRecordsTable
-                  rows={historyView}
-                  canEdit={canEdit}
-                  cardDetails={cardDetails}
-                  applyBusyIds={applyBusyIds}
-                  applyState={applyState}
-                  verifyState={verifyState}
-                  expandedId={expandedCardId}
-                  onToggle={toggleCardDetail}
-                  onApply={(row) => void applyCardToAccess(row)}
-                  onGrant={(row) => void openGrant(row)}
-                  onVerify={(cardId) => void verifyGrant(cardId)}
-                />
+                {renderRecords(historyView)}
                 <Pager page={safeHistoryPage} pageCount={historyPageCount} total={historyTotal} onChange={setHistoryPage} testId="history-pager" />
               </div>
             )}
@@ -1092,19 +1084,7 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
             ) : null}
             {recent && recentRows.length ? (
               <>
-                <CardRecordsTable
-                  rows={recentView}
-                  canEdit={canEdit}
-                  cardDetails={cardDetails}
-                  applyBusyIds={applyBusyIds}
-                  applyState={applyState}
-                  verifyState={verifyState}
-                  expandedId={expandedCardId}
-                  onToggle={toggleCardDetail}
-                  onApply={(row) => void applyCardToAccess(row)}
-                  onGrant={(row) => void openGrant(row)}
-                  onVerify={(cardId) => void verifyGrant(cardId)}
-                />
+                {renderRecords(recentView)}
                 <Pager page={safeRecentPage} pageCount={recentPageCount} total={recentTotal} onChange={setRecentPage} testId="recent-pager" />
               </>
             ) : recent && !recentErrorText && recent.status === 'ready' ? (

@@ -257,10 +257,8 @@ test('最近 30 笔：进页即显示、10 条/页、添加到二期门禁系统
     assert.ok(!bodyText.includes('暂无最近做卡记录'), 'pending 时不得显示暂无记录');
     // 接口级 fieldsIncomplete=true（旧助手快照）：pending 旧行的空字段仍要提示升级。
     assert.ok(bodyText.includes('需升级现场助手（.80）'), '接口级 fieldsIncomplete=true 时旧行空字段应提示升级');
-    assert.ok(
-      (await js("document.querySelector('[data-testid=swipe-source-note]')?.textContent || ''")).includes('2021 年后二期门禁刷卡记录在 .88 系统，接入前显示 —。'),
-      '页面应说明最后刷卡/出入口来源与 .88 未接入',
-    );
+    assert.equal(await js("document.querySelector('[data-testid=swipe-source-note]')"), null);
+
     await screenshot('access-recent-pending.png');
 
     // ready 30 条：第 1 页 10 条、序号 1..10；分页到第 2/3 页。
@@ -277,22 +275,19 @@ test('最近 30 笔：进页即显示、10 条/页、添加到二期门禁系统
     assert.ok((await js("document.querySelector('[data-testid=recent-pager]').textContent")).includes('共 30 条'));
     assert.deepEqual(
       await js("[...document.querySelectorAll('[data-testid=recent-block] thead th')].map((th) => th.textContent.trim())"),
-      ['序号', '编号', '房号', '人事资料添加时间', 'IC卡号', 'WG卡号', '发卡时间', '最后刷卡时间', '出入口', '状态', '操作'],
-      '最近记录 11 列与发卡历史一致',
+      ['序号', '编号', '房号', '人事资料添加时间', 'IC卡号', 'WG卡号', '发卡时间', '操作'],
+      '最近记录 8 列与发卡历史一致',
     );
-    // 空字段提示：只有 fieldsIncomplete 才提示升级；.80 无刷卡记录时显示 — 并带原因 title。
+    // 只有人事资料缺失且 fieldsIncomplete 才提示升级。
     const recentCells = async (id) => js(`[...document.querySelectorAll('[data-testid=recent-block] tbody tr[data-card-id="${id}"] td')].map((td) => ({ text: td.textContent.trim(), title: td.querySelector('[title]')?.getAttribute('title') || '', upgrade: !!td.querySelector('[data-upgrade-hint]') }))`);
     const swipeRow = await recentCells(1);
-    assert.ok(swipeRow[7].text.includes('2026-11-01'), '有 lastSwipeAt 应显示最后刷卡时间：' + swipeRow[7].text);
-    assert.equal(swipeRow[8].text, '228弄3号大门', '有 lastDevice 应显示出入口');
+    assert.equal(swipeRow.length, 8);
+
     const incompleteRow = await recentCells(2);
-    assert.equal(incompleteRow[7].text, '需升级现场助手（.80）', '行级 fieldsIncomplete=true 仍应提示升级');
-    assert.equal(incompleteRow[8].text, '需升级现场助手（.80）');
+
     assert.ok(incompleteRow[3].upgrade, '行级 fieldsIncomplete=true 时人事资料添加时间为空也应提示升级');
     const noRecordRow = await recentCells(3);
-    assert.equal(noRecordRow[7].text, '—', 'fieldsIncomplete=false 且无刷卡记录应显示 —');
-    assert.equal(noRecordRow[8].text, '—');
-    assert.ok(noRecordRow[7].title.includes('2021 年后二期') && noRecordRow[8].title.includes('2021 年后二期'), '无记录 title 应说明 .88 未接入：' + JSON.stringify(noRecordRow[7]));
+
     assert.ok(!noRecordRow.some((cell) => cell.text.includes('需升级现场助手')), '字段已回传时无刷卡记录不得提示升级');
     await screenshot('access-recent-fields.png');
     await js("(() => { const buttons = [...document.querySelectorAll('[data-testid=recent-pager] button')]; buttons.find((b) => b.textContent.trim() === '2').click(); })()");
@@ -403,8 +398,8 @@ test('门禁操作区：已添加变绿、授权轮询完成自动关弹窗、�
     assert.ok(appliedBtn.includes('data-applied=\"true\"'), '已添加按钮标记');
     assert.match(appliedBtn, /ac-applied-btn/);
     assert.match(appliedBtn, /disabled/);
-    const statusCell = await js("document.querySelector('[data-card-id=\"1\"]').children[9].textContent");
-    assert.equal(statusCell.includes('已添加二期门禁系统'), false, '状态列不再重复已添加 tag');
+    assert.equal(await js("document.querySelector('[data-card-id]').children.length"),8);
+
     // 未添加：可点，成功后立即变绿 disabled；点击按钮不触发行展开。
     assert.equal(await js("document.querySelector('[data-card-id=\"2\"] [data-testid=apply-btn]').disabled"), false);
     await js("document.querySelector('[data-card-id=\"2\"] [data-testid=apply-btn]').click()");
@@ -461,7 +456,6 @@ test('门禁操作区：已添加变绿、授权轮询完成自动关弹窗、�
     await js("window.__noGrant = true; document.querySelector('.ac-detail-row [data-testid=verify-grant-btn]').click()");
     await waitFor("document.querySelector('.ac-permission-result.dang')?.textContent.includes('未查到') && !document.querySelector('.ac-permission-result.ok')", '无授权提示为失败色');
 
-
     // 授权失败：保持弹窗，显示中文逐栋失败与「重新提交」。
     await js("window.__grantMode = 'fail'");
     await js("document.querySelector('[data-card-id=\"3\"] .ac-grant-btn').click()");
@@ -501,7 +495,7 @@ test('最近30笔默认折叠在发卡历史之后、隐藏记录按普通行展
     await js("document.querySelector('[data-testid=recent-block]').scrollIntoView({ block: 'end' })");
     await pause(200);
     await screenshot('access-recent-collapsed-1440.png');
-    // 1440 发卡历史 11 列完整显示：容器无横向滚动，表格宽度≈容器。
+    // 1440 发卡历史 8 列完整显示：容器无横向滚动，表格宽度≈容器。
     const historyFit = await js("(() => { const wrap = document.querySelector('[data-testid=history-block] .t-scroll'); const table = wrap.querySelector('table'); return { scroll: wrap.scrollWidth, client: wrap.clientWidth, table: table.getBoundingClientRect().width }; })()");
     assert.ok(historyFit.scroll <= historyFit.client + 1, '1440 发卡历史不应横向滚动：' + JSON.stringify(historyFit));
     assert.ok(historyFit.table >= historyFit.client - 2, '发卡历史表格应填满容器：' + JSON.stringify(historyFit));
@@ -515,10 +509,10 @@ test('最近30笔默认折叠在发卡历史之后、隐藏记录按普通行展
     await pause(200);
     await screenshot('access-recent-expanded-1440.png');
     // 隐藏记录保留源姓名，并沿用普通行样式和操作。
-    const hiddenRow = await js("(() => { const row = document.querySelector('[data-card-id=\"3\"]'); return { text: row.textContent, cls: row.className, room: row.children[2].textContent.trim(), status: row.children[9].textContent.trim(), applyDisabled: row.querySelector('[data-testid=apply-btn]').disabled }; })()");
+    const hiddenRow = await js("(() => { const row = document.querySelector('[data-card-id=\"3\"]'); return { text: row.textContent, cls: row.className, room: row.children[2].textContent.trim(), applyDisabled: row.querySelector('[data-testid=apply-btn]').disabled }; })()");
     assert.equal(hiddenRow.cls.includes('ac-hidden-row'), false);
     assert.equal(hiddenRow.room, '已隐藏228/06/502/3', '最近记录保留捷顺原姓名的前缀、补零和卡片序号');
-    assert.equal(hiddenRow.status, '在用');
+
     assert.equal(hiddenRow.applyDisabled, false, '隐藏记录操作可用');
     // 390 页面不溢出，表格内部可滚动。
     await call('Emulation.setDeviceMetricsOverride', { width: 390, height: 900, deviceScaleFactor: 1, mobile: false });
@@ -539,7 +533,7 @@ test('发卡历史：personCreatedAt 倒序、全量倒序序号 30..21/20..11�
       const layout = await js(`(() => {
         const table=document.querySelector('[data-testid=history-block] .ac-history-table'), wrap=table.parentElement;
         const cells=[...table.tHead.rows[0].cells,...table.tBodies[0].rows[0].cells];
-        const singleLine=[3,6,7,14,17,18].every(i=>getComputedStyle(cells[i]).whiteSpace==='nowrap');
+        const singleLine=[3,6,11,14].every(i=>getComputedStyle(cells[i]).whiteSpace==='nowrap');
         wrap.scrollLeft=wrap.scrollWidth;
         const end=table.tHead.rows[0].lastElementChild.getBoundingClientRect().right;
         return {singleLine,left:wrap.scrollLeft,endVisible:end<=wrap.getBoundingClientRect().right+1,
@@ -557,11 +551,9 @@ test('发卡历史：personCreatedAt 倒序、全量倒序序号 30..21/20..11�
     );
     assert.ok((await js("document.querySelector('[data-testid=history-block] .ac-history-table').textContent")).includes('10930'), '最新（personCreatedAt 最大）的行在第一页');
     const headers = await js("[...document.querySelectorAll('[data-testid=history-block] thead th')].map((th) => ({ text: th.textContent.trim(), title: th.getAttribute('title') || '' }))");
-    assert.equal(headers.length, 11);
-    for (const name of ['最后刷卡时间', '出入口']) {
-      const header = headers.find((item) => item.text === name);
-      assert.ok(header && header.title.includes('2021 年后二期') && header.title.includes('需升级现场助手'), name + ' 列头应同时说明 .88 未接入与升级提示');
-    }
+    assert.equal(headers.length,8);
+    assert.ok(headers.every(h=>!['最后刷卡时间','出入口','状态'].includes(h.text)));
+
     const personCreatedHeader = headers.find((item) => item.text === '人事资料添加时间');
     assert.ok(personCreatedHeader && personCreatedHeader.title.includes('现场助手'), '人事资料添加时间列头应有助手回传说明');
     // 第 1 页混三种行：130 有 2020 年 .80 刷卡记录；129 行级 fieldsIncomplete=true；128 字段已回传但无记录。
@@ -569,18 +561,15 @@ test('发卡历史：personCreatedAt 倒序、全量倒序序号 30..21/20..11�
     const swipeRow = await historyCells(130);
     assert.equal(swipeRow[4].text, '7070EE94');
     assert.equal(swipeRow[2].text, '228/26/1103/10', '房号取捷顺原姓名，表格行号为 30 也应保留 /10');
-    assert.ok(swipeRow[7].text.includes('2020-07-29'), '有 .80 刷卡记录应显示最后刷卡时间：' + swipeRow[7].text);
-    assert.equal(swipeRow[8].text, '198弄6号大门', '有 .80 刷卡记录应显示出入口');
+    assert.equal(swipeRow.length,8);
+
     const incompleteRow = await historyCells(129);
     assert.equal(incompleteRow[2].text, '198/6/502', '缺源姓名时保留已知房号');
-    assert.equal(incompleteRow[7].text, '需升级现场助手（.80）', '行级 fieldsIncomplete=true 仍应提示升级');
-    assert.equal(incompleteRow[8].text, '需升级现场助手（.80）');
+
     const noRecordRow = await historyCells(128);
-    assert.equal(noRecordRow[7].text, '—', 'fieldsIncomplete=false 且无 .80 记录应显示 —');
-    assert.equal(noRecordRow[8].text, '—');
-    assert.ok(noRecordRow[7].title.includes('2021 年后二期') && noRecordRow[8].title.includes('2021 年后二期'), '无记录 title 应说明 .88 未接入');
+
     assert.ok(!noRecordRow.some((cell) => cell.text.includes('需升级现场助手')), '字段已回传时无 .80 记录不得提示升级');
-    assert.ok((await js("document.querySelector('[data-testid=history-block] .ac-history-table').textContent")).includes('需升级现场助手（.80）'), 'fieldsIncomplete 行显示升级提示');
+    assert.match(incompleteRow[3].text,/2026-03-01/,'仅缺刷卡字段时仍显示已有的人事资料时间');
     await js("document.querySelector('[data-testid=history-block]').scrollIntoView({ block: 'center' })");
     await js("new Promise((resolve) => setTimeout(resolve, 120))");
     await screenshot('access-history-fields.png');
@@ -609,14 +598,18 @@ test('查卡与注销：默认工作站、核对原卡、离线重试和窄屏�
     await js("document.getElementById('show-cards').click()");
     await waitFor("document.querySelector('[aria-label=写卡工作站]')?.value==='desk|'",'重新进入沿用默认工作站');
     await clickText('.card-desk button','查询');
-    await waitFor("document.querySelector('.desk-result')?.textContent.includes('228/26/1103/10')",'完整用户姓名');
-    assert.match(await js("document.querySelector('.desk-result').textContent"),/7070EE94.*2024-04-10.*PMS.*26号楼/);
+    await waitFor("document.querySelector('.card-desk tr[data-card-id]')?.textContent.includes('228/26/1103/10')",'完整用户姓名');
+    assert.match(await js("document.querySelector('.card-desk').textContent"),/7070EE94.*2024-04-10.*添加到二期门禁系统.*授权楼栋.*PMS.*26号楼/);
+    await js("document.querySelector('.card-desk tr[data-card-id]').click()");
+    await waitFor("document.querySelector('.card-desk [data-testid=task-log]')?.textContent.includes('操作日志')",'实卡记录日志');
+    await js("document.querySelector('.card-desk tr[data-card-id]').click()");
     assert.equal(await js("!!document.querySelector('.desk-danger')"),false);
-    await clickText('.card-desk button','操作');await clickText('.desk-actions button','注销');
+    await clickText('.card-desk button','注销操作');await clickText('.desk-actions button','注销');
     for(const [width,height] of [[1440,850],[390,740],[320,540],[960,480]]){
       await call('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<500});
       await pause(170);
       assert.ok(await js("document.querySelector('.card-desk').scrollWidth<=document.querySelector('.card-desk').clientWidth+1"),'width '+width);
+      if(width<500) assert.ok(await js("Array.from(document.querySelectorAll('.card-desk .ac-actions button')).every(b=>b.getBoundingClientRect().right<=innerWidth)"),'查卡操作在手机屏内');
       await js("document.querySelector('.desk-actions').scrollIntoView({block:'center'})");
       await screenshot('desk-confirm-'+width+'.png');
     }
