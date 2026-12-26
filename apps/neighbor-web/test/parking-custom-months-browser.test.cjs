@@ -34,7 +34,8 @@ import '@/styles/app.css';import '@/styles/design.css';import '@/styles/guards.c
 window.__priceRule=priceRule;
 function Fixture(){const [cart,setCart]=useState(null);const rule=window.__rule;const vehicle=new URLSearchParams(location.search).has('vehicle');
 const lot={key:'local1',targetKey:'local:phase1_parking',label:'一期地面',endDate:'2027-01-31',system:'local',ref:{kind:'local',database:'parking1',sourceRecordId:'1',previousEndDate:'2027-01-31',label:'一期地面'}};
-return <ConfigProvider><main style={{padding:12,maxWidth:1000,margin:'auto'}}><h1>自定义月份隔离验收</h1><p>合成车辆，不真实收费，不下发设备</p>{vehicle?<RenewSheet plate="沪TEST01" rows={[{database:'parking1',fields:{P_id:1,P_plate:'沪TEST01',P_enddate:'2027-01-31',P_effective:'0000101000000000000000',Car_Brand:'亲情车'}}]} cloud={null} onClose={()=>{}} onDone={()=>{}}/>:<><CarRenewal car={{plate:'沪TEST01',identity:'亲情车',lots:[lot]}} rules={[rule]} house={{id:1,communityId:1}} onCart={(_,c)=>setCart(c)}/><output id="cart" style={{display:'block',overflowWrap:'anywhere'}}>{cart?JSON.stringify(cart.estimate):'无可收款报价'}</output></>}</main></ConfigProvider>}
+return <ConfigProvider><main style={{padding:12,maxWidth:1000,margin:'auto'}}><h1>自定义月份隔离验收</h1><p>合成车辆，不真实收费，不下发设备</p>{vehicle?<RenewSheet plate="沪TEST01" rows={[{database:'parking1',fields:{P_id:1,P_plate:'沪TEST01',P_enddate:'2027-01-31',P_effective:'0000101000000000000000',Car_Brand:'亲情车'}}]} cloud={null} onClose={()=>{}} onDone={()=>{}}/>:<><CarRenewal vehicleClass={rule.id===22?'置业泊位':''} car={{plate:'沪TEST01',identity:'亲情车',lots:rule.id===22?[{...lot,targetKey:'local:phase2_parking',ref:{...lot.ref,database:'parking2'}},
+    {key:'civil',label:'人防车库',system:'deliyun',targetKey:'deliyun:枫桦景苑',propertySpace:'RF-08',ref:{kind:'deliyun',park:'枫桦景苑'}}]:[lot]}} rules={[rule]} house={{id:1,communityId:1}} onCart={(_,c)=>setCart(c)}/><output id="cart" style={{display:'block',overflowWrap:'anywhere'}}>{cart?JSON.stringify(cart.estimate):'无可收款报价'}</output></>}</main></ConfigProvider>}
 createRoot(document.getElementById('root')).render(<Fixture/>);` }, bundle: true, write: false, outfile: 'entry.js', format: 'iife', jsx: 'automatic', alias: { '@': path.join(app, 'src') }, plugins: [{ name: 'loopback-only', setup(b) {
     b.onResolve({ filter: /^@pms\/api-client$/ }, () => ({ path: 'api', namespace: 'fixture' }));
     b.onResolve({ filter: /^@\/lib\/perm$/ }, () => ({ path: 'perm', namespace: 'fixture' }));
@@ -100,6 +101,8 @@ createRoot(document.getElementById('root')).render(<Fixture/>);` }, bundle: true
       await page.goto(`${origin}/?rule=22`);
       await page.getByRole('button', {name:'12 个月', exact:true}).click();
       await waitCart(12,180000);
+      assert.ok((await page.locator('body').innerText()).includes('RF-08'));
+      assert.equal(await page.locator('input[type=checkbox]:checked').count(),2);
       assert.equal(await page.getByText('自定日期',{exact:true}).count(),0);
       await page.goto(`${origin}/?vehicle=1`);
       await page.getByLabel('续期车辆类别').selectOption('18');

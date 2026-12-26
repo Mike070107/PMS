@@ -151,7 +151,7 @@ function GroupsTab({ groups, all, targets, communities, cid, setCid, counts, can
     try {
       await request({ method: draft.id ? 'PATCH' : 'POST', url: draft.id ? `/business/rules/${draft.id}` : '/business/rules', data: {
         serviceType: 'parking_monthly', name: draft.name.trim(), communityId: draft.communityId, billingUnit: 'month', unitPriceCents: monthlyPriceCents, enabled: draft.enabled,
-        config: { ...(prev?.config ?? {}), vehicleClass: draft.name.trim(), tiers: [], parkingTargets: draft.targets, isDefault: draft.isDefault, priceMode: 'monthly', monthlyPriceCents, discountCycleMonths: Number(draft.cycleMonths), discountMonths: Number(draft.freeMonths) },
+        config: { ...(prev?.config ?? {}), vehicleClass: draft.name.trim(), tiers: [], parkingTargets: draft.name.trim() === '置业泊位' ? ['local:phase2_parking','deliyun:枫桦景苑'] : draft.targets, isDefault: draft.isDefault, priceMode: 'monthly', monthlyPriceCents, discountCycleMonths: Number(draft.cycleMonths), discountMonths: Number(draft.freeMonths) },
       } });
       toast('分组已保存'); setDraft(null); await reload();
     } catch (e) { toast(err(e, '保存失败，填写内容已保留')); }
@@ -217,14 +217,14 @@ function GroupsTab({ groups, all, targets, communities, cid, setCid, counts, can
             <span className="hint">车牌按分组名匹配；改名后分组里的车牌自动跟着改。</span></label>
           <label>适用小区<select className="in" value={draft.communityId ?? ''} onChange={(e) => setDraft({ ...draft, communityId: e.target.value ? Number(e.target.value) : null, targets: [] })}>
             {communities.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}<option value="">全部小区（通用）</option></select></label>
-          <div className="set-field">适用车库
+          {draft.name.trim() === '置业泊位' ? <div className="set-field">适用车库 · 二期地面、德立云人防车库</div> : <div className="set-field">适用车库
             <div className="set-inline" style={{ fontWeight: 400 }}>
               {avail.length ? avail.map((t) => (
                 <label key={t.key} className="set-inline" style={{ gap: 5 }}><input type="checkbox" checked={draft.targets.includes(t.key)} onChange={(e) => setDraft({ ...draft, targets: e.target.checked ? [...draft.targets, t.key] : draft.targets.filter((k) => k !== t.key) })} />{t.short || t.label}</label>
               )) : <span className="muted">这个小区没有接入的车库</span>}
             </div>
             <span className="hint">都不勾 = 本小区全部车库都用这个分组。</span>
-          </div>
+          </div>}
           <div className="set-inline" style={{ gap: 18 }}>
             <Toggle on={draft.isDefault} onChange={(isDefault) => setDraft({ ...draft, isDefault })} label={['默认分组', '不是默认分组']} />
             <Toggle on={draft.enabled} onChange={(enabled) => setDraft({ ...draft, enabled })} label={['启用', '停用']} />

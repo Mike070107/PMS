@@ -62,3 +62,9 @@ export function targetsForCommunity(communityName: string | null): ParkingTarget
   if (!communityName) return [];
   return PARKING_TARGETS.filter((t) => t.communities.includes(communityName));
 }
+
+/** 置业泊位走二期地面入口，车位号只属于德立云人防车库。 */
+export const BERTH_TARGETS = ['local:phase2_parking', 'deliyun:枫桦景苑'] as const;
+export function isBerthPair(keys: string[]) {
+  return keys.length === 2 && BERTH_TARGETS.every(key => keys.includes(key));
+}

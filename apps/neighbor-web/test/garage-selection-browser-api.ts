@@ -30,6 +30,10 @@ export async function request(input: any) {
   if (input.url === '/business/plate-tags') return [{vehicleClass:fixture.tasks.find(op=>op.payload.billingClass && op.status === 'completed')?.payload.billingClass}];
   if (input.url === '/business/rules') return [{enabled:true,serviceType:'parking_monthly',config:{vehicleClass:'产权车位'}}];
   if (input.url === '/business/parking-targets') return parkingTargets;
+  if (input.url.endsWith('/class') && scenario==='berth') {
+    Object.assign(intake,{vehicleClass:input.data.vehicleClass,garages:['local:phase2_parking','deliyun:枫桦景苑'],garageNumbers:{}});
+    return structuredClone(intake);
+  }
   if (input.url.endsWith('/garages')) { if (scenario === 'saveError') throw new Error('受控登记保存失败'); Object.assign(intake, { garages: input.data.garages, garageNumbers: input.data.garageNumbers }); return structuredClone(intake); }
   if (input.url === '/vehicle-intakes/1') return structuredClone(intake);
   return { rows: [], total: 0 };

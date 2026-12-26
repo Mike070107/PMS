@@ -1,3 +1,4 @@
+import { isBerthPair } from './parking-targets';
 import { pendingParkingOperationCountSql } from '../access-card-issuance/pending-garage';
 import { parkingDownloadsCovered, phaseTwoReceipts } from '../access-card-issuance/parking-history.util';
 import { CANCELLED_PLATE_RELEASED } from '../../common/vehicle-registration-claim';
@@ -724,6 +725,8 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
       // 收费在扫码前完成时，登记单类别可为空；原收款快照才是已确认收费口径。
       const quotedClass = (txn.snapshot?.estimate as { vehicleClass?: unknown } | undefined)?.vehicleClass;
       const vehicleClass = (typeof quotedClass === 'string' ? quotedClass.trim() : '') || intake.vehicleClass?.trim() || String(txn.snapshot?.ruleName ?? '').trim();
+      if (vehicleClass === '置业泊位' && (!isBerthPair(selected) || !intake.garageNumbers.civil?.trim()))
+        throw new BadRequestException('置业泊位需要二期地面、人防授权和人防车位号，未执行');
       const legacyProfile = legacyRegistrationProfile(vehicleClass);
       if (!legacyProfile) throw new BadRequestException('新办车辆类别无法对应停车库授权类型，请核对');
       const { identity, carType } = legacyProfile;
@@ -886,7 +889,8 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
     const exec = { ...execution, finishedAt: final ? new Date().toISOString() : null };
     const refs = txn.snapshot?.propertySpaces as PropertySpaceRef[] | undefined;
     const changes = { externalSyncStatus: status, snapshot: { ...(txn.snapshot || {}), execution: exec } as any };
-    if (status === 'synced' && refs?.length) {
+    // 仅凭车牌办理时保留流水中的车位编号，不推断或覆盖房屋归属。
+    if (status === 'synced' && refs?.length && txn.targetType !== 'parking_plate') {
       try {
         await this.txnRepo.manager.transaction(async manager => {
           await updatePropertySpaces(manager, txn, refs);

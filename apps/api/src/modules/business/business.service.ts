@@ -1,3 +1,4 @@
+import { BERTH_TARGETS, isBerthPair } from './parking-targets';
 import { resolveAddressForTenant } from '../../common/address-lookup';
 import {
   BadRequestException,
@@ -870,6 +871,7 @@ export class BusinessService {
       throw new BadRequestException('该收费标准不适用于所选停车车库');
     const signature = JSON.stringify([dto.ruleId, dto.months, dto.startDate, dto.endDate, dto.manualAmountCents, dto.customReason,
       dto.expectedAmountCents, dto.paymentMethod, dto.confirmedVehicleClass, dto.legacyStartDate,
+      ...(dto.confirmedVehicleClass === '置业泊位' ? [dto.civilSpaceNo] : []),
       selected.map(sys => [sys.database, sys.sourceRecordId, sys.targetKey]).sort(), ...(dto.collectionDate ? [dto.collectionDate] : [])]);
     const txnNo = `PKPL-${queryId}`;
     const age = Date.now() - query.completedAt.getTime();
@@ -884,7 +886,7 @@ export class BusinessService {
   }
 
   private async propertySpaceRefs(dto: CompleteBusinessDto, tenantId: number, communityId: number,
-    scope: number[] | null, intake?: { garages: string[]; garageNumbers: Record<string,string> }) {
+    scope: number[] | null, intake?: { garages: string[]; garageNumbers: Record<string,string> }, berth = false) {
     const houseCommunity = await this.communityRepo.findOneBy({id:communityId,tenantId});
     const targets = targetsForCommunity(houseCommunity?.name ?? '');
     const plate = normPlate(dto.plateNo || '');
@@ -895,7 +897,7 @@ export class BusinessService {
       if (intake.garages.includes('deliyun:枫桦景苑')) numbers.set('civil', intake.garageNumbers.civil);
     } else {
       for (const sys of dto.parkingSystems ?? []) {
-        if (sys.kind === 'local' && sys.database === 'parking2') {
+        if (!berth && sys.kind === 'local' && sys.database === 'parking2') {
           const repo = this.houseRepo.manager.getRepository(ParkingQuery);
           const query = await repo.findOne({where:{tenantId,status:'completed',queryKind:'vehicle',
             ...(sys.queryId ? {id:sys.queryId} : {term:plate})},order:{id:'DESC'}});
@@ -911,7 +913,7 @@ export class BusinessService {
           const results = await this.deliyun.findVehiclesByPlate(plate,sys.park).catch(() => null);
           const exact = (results?.rows ?? []).filter(r => normPlate(r.plate) === plate && r.civilDefenseAuthorized);
           if (exact.length !== 1) continue;
-          numbers.set('civil',exact[0].cardNo?.trim() || '');
+          numbers.set('civil',exact[0].cardNo?.trim() || exact[0].parkingSpace?.trim() || '');
         }
       }
     }
@@ -928,7 +930,7 @@ export class BusinessService {
       const ids = communities.map(c=>c.id).filter(id=>!scope || scope.includes(id));
       const lookup = (number: string) => this.spaceRepo.findBy({tenantId,communityId:In(ids),garage,spaceNo:number});
       let rows = spaceNo?.trim() ? await lookup(spaceNo.trim()) : [];
-      if (rows.length !== 1 && !intake && dto.houseId) {
+      if (rows.length !== 1 && !intake && dto.houseId && (!berth || !spaceNo?.trim())) {
         const bindings = (await this.boundPropertySpaces(tenantId,dto.houseId,ids,[plate]))
           .filter(row => row.garage === garage && normPlate(row.plate) === plate);
         // An external card number may have a different format from the bound PMS card number.
@@ -944,6 +946,10 @@ export class BusinessService {
         continue;
       }
       refs.push({id:rows[0].id,communityId:rows[0].communityId,garage,spaceNo:rows[0].spaceNo});
+    }
+    if (berth && (refs.length !== 1 || refs[0].garage !== 'civil' || !refs[0].spaceNo.trim()
+      || (dto.civilSpaceNo && dto.civilSpaceNo.trim() !== refs[0].spaceNo))) {
+      throw new BadRequestException('置业泊位须核实唯一的人防车位号，请检查人防授权和车位档案后重试');
     }
     return refs;
   }
@@ -1055,11 +1061,21 @@ export class BusinessService {
     if (dto.collectionDate) snapshot.collectionDate = dto.collectionDate;
     if (parkingPayment) snapshot.parkingPaymentSignature = parkingPayment.signature;
     if (plateRenewal) snapshot.plateRenewalSignature = plateRenewal.signature;
-    if (!plateRenewal && ['产权车','产权车位'].includes(selectedParkingClass)) {
-      if (!communityId) throw new BadRequestException('产权车流水需要明确房屋所属小区');
-      snapshot.propertySpaces = await this.propertySpaceRefs(dto, tenantId, communityId, scope, intake?.row);
+    const berth = selectedParkingClass === '置业泊位';
+    const spaceBilling = berth || ['产权车','产权车位'].includes(selectedParkingClass);
+    if (berth) {
+      const systems = dto.parkingSystems ?? [];
+      if (systems.length !== 2 || !systems.some(s => s.kind === 'local' && s.database === 'parking2')
+        || !systems.some(s => s.kind === 'deliyun' && s.park === '枫桦景苑')
+        || (intake && (!isBerthPair(intake.row.garages) || !intake.row.garageNumbers.civil?.trim()))) {
+        throw new BadRequestException('置业泊位须同时选择二期地面、德立云人防车库并确认人防车位号');
+      }
     }
-    if (house && ['产权车','产权车位'].includes(selectedParkingClass)) {
+    if (berth || (!plateRenewal && spaceBilling)) {
+      if (!communityId) throw new BadRequestException('产权车流水需要明确房屋所属小区');
+      snapshot.propertySpaces = await this.propertySpaceRefs(dto, tenantId, communityId, scope, intake?.row, berth);
+    }
+    if (house && spaceBilling) {
       const currentHouse = await this.houseRepo.findOneOrFail({where:{tenantId,id:house.id},relations:{unit:true}});
       const building = await this.buildingRepo.findOneByOrFail({tenantId,id:currentHouse.buildingId});
       const owner = dto.ownerId ? await this.userRepo.findOneBy({tenantId,id:dto.ownerId,houseId:currentHouse.id,role:UserRole.OWNER})
@@ -1071,7 +1087,7 @@ export class BusinessService {
       snapshot.propertyContact = { houseId:currentHouse.id, houseNo:[building.lane,building.buildingNo,currentHouse.unit?.unitNo,currentHouse.roomNo].filter(Boolean).join('/'),
         ownerName:owner?.name ?? null, ownerPhone:owner?.phone ?? null, contactPhone:registration?.contactPhone || null };
     }
-    if (shopIntake && ['产权车','产权车位'].includes(selectedParkingClass)) {
+    if (shopIntake && spaceBilling) {
       snapshot.propertyContact = { houseId: null, shopBuildingId: shopIntake.shopBuildingId, houseNo: shopIntake.houseLabel,
         ownerName: shopIntake.ownerName || null, ownerPhone: shopIntake.ownerPhone || null, contactPhone: shopIntake.contactPhone || null };
     }
@@ -1396,6 +1412,7 @@ export class BusinessService {
       cfg.priceMode = cfg.priceMode === 'monthly' ? 'monthly' : 'table';
       if (cfg.vehicleClass === '置业泊位') {
         cfg.priceMode = 'monthly';
+        cfg.parkingTargets = [...BERTH_TARGETS];
         cfg.monthlyPriceCents ??= dto.unitPriceCents;
         cfg.discountCycleMonths = 12;
         cfg.discountMonths = 0;

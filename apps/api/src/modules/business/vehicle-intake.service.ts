@@ -1,3 +1,4 @@
+import { BERTH_TARGETS, isBerthPair } from './parking-targets';
 import { BadRequestException, ForbiddenException, GoneException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { discardDeadline, expiredDraftSql } from './vehicle-draft-expiry';
@@ -277,12 +278,15 @@ export class VehicleIntakeService {
     }
     const nonce = randomBytes(18).toString('base64url');
     const token = this.tokenOf(nonce);
+    const berth = input.kind === 'paid' && this.cls(input.vehicleClass) === '置业泊位';
+    if (berth) await this.validateGarages({tenantId, communityId: house.communityId} as VehicleIntake, 'paid', [...BERTH_TARGETS]);
     const row = await this.repo.save(this.repo.create({
       tenantId, kind: input.kind, status: 'waiting', houseId: house.id, shopBuildingId: house.shopBuildingId, communityId: house.communityId,
       houseLabel: house.label, ownerName: house.ownerName, ownerPhone: house.ownerPhone,
       plate: '', contactName: '', contactPhone: '', relation: '', files: [], vehicleClass: input.kind === 'paid' ? this.cls(input.vehicleClass) : '',
       inputSource: 'owner', dataVersion: 1, officeConfirmedVersion: null, materialHistory: [], registrationTerm: null,
-      garages: this.cleanList(input.garages), garageNumbers: this.cleanNumbers(input.garageNumbers),
+      garages: berth ? [...BERTH_TARGETS] : this.cleanList(input.garages),
+      garageNumbers: berth ? this.numbersForGarages([...BERTH_TARGETS],this.cleanNumbers(input.garageNumbers),'paid') : this.cleanNumbers(input.garageNumbers),
       tokenHash: this.hash(token), tokenNonce: nonce, expiresAt: new Date(Date.now() + INTAKE_TTL_MS), openedAt: null, submittedAt: null,
       reviewedBy: null, reviewedAt: null, reviewNote: '', transactionId: null, familyCarId: null, log: [],
       createdBy: user.id, updatedBy: user.id,
@@ -404,7 +408,8 @@ export class VehicleIntakeService {
     if (!['waiting', 'submitted', 'reupload', 'approved'].includes(row.status)) throw new BadRequestException('登记已作废，不能转换类型');
     if (row.kind === 'family' && row.status === 'approved') throw new BadRequestException('已进入亲情车办理，请到「亲情车管理」处理原登记，不能转换');
     if (input.kind === row.kind) return this.view(row);
-    const garages = input.garages === undefined ? [] : this.cleanList(input.garages);
+    const garages = input.kind === 'paid' && this.cls(input.vehicleClass) === '置业泊位'
+      ? [...BERTH_TARGETS] : input.garages === undefined ? [] : this.cleanList(input.garages);
     if (input.garages !== undefined && !Array.isArray(input.garages)) throw new BadRequestException('车库必须为列表');
     await this.validateGarages(row, input.kind, garages);
     const nums = input.garages === undefined ? {} : this.numbersForGarages(garages, this.cleanNumbers(input.garageNumbers), input.kind);
@@ -432,8 +437,16 @@ export class VehicleIntakeService {
     const row = await this.load(id, user, access);
     if (row.kind !== 'paid' || row.transactionId || row.status === 'void') throw new BadRequestException('已收款或已作废，不能再改缴费规则分组');
     const cls = this.cls(vehicleClass);
-    if (cls === row.vehicleClass) return this.view(row);
+    if (cls === row.vehicleClass && (cls !== '置业泊位' || isBerthPair(row.garages))) return this.view(row);
+    if (cls === '置业泊位') {
+      if (row.status === 'approved' && !this.canConfigureApproved(row)) throw new BadRequestException('已办结登记不能变更授权车库');
+      await this.validateGarages(row, row.kind, [...BERTH_TARGETS]);
+    }
     this.revisePlan(row, user, '修改计费分组');
+    if (cls === '置业泊位') {
+      row.garages = [...BERTH_TARGETS];
+      row.garageNumbers = this.numbersForGarages(row.garages,row.garageNumbers,row.kind);
+    }
     row.log = [...row.log, await this.entry(user, `缴费规则分组改为「${cls || '默认分组'}」`, row.vehicleClass ? `原为「${row.vehicleClass}」` : undefined)];
     row.vehicleClass = cls;
     row.updatedBy = user.id;
@@ -449,6 +462,7 @@ export class VehicleIntakeService {
       throw new BadRequestException('已收款或已办理，不能再改车库');
     }
     const next = this.cleanList(garages);
+    if (row.vehicleClass === '置业泊位' && !isBerthPair(next)) throw new BadRequestException('置业泊位须同时授权二期地面和人防车库');
     await this.validateGarages(row, row.kind, next);
     const nums = this.numbersForGarages(next, this.cleanNumbers(garageNumbers), row.kind);
     if (next.join(',') === row.garages.join(',') && JSON.stringify(nums) === JSON.stringify(row.garageNumbers)) return this.view(row);
@@ -775,10 +789,12 @@ export class VehicleIntakeService {
     if ((contactPhone && !PHONE.test(contactPhone)) || (input.confirm && !contactPhone)) throw new BadRequestException('请填写 11 位手机号');
     if (row.kind === 'family' && ((input.confirm && !relation) || relation === '其他亲属' || relation.length > 12)) throw new BadRequestException('请写明车主与业主的具体关系，最多12字');
     if (input.garages !== undefined && !Array.isArray(input.garages)) throw new BadRequestException('车库必须为列表');
-    const garages = input.garages === undefined ? row.garages : this.cleanList(input.garages);
+    const garages = row.kind === 'paid' && input.vehicleClass?.trim() === '置业泊位' && row.vehicleClass !== '置业泊位'
+      ? [...BERTH_TARGETS] : input.garages === undefined ? row.garages : this.cleanList(input.garages);
     await this.validateGarages(row, row.kind, garages);
     const garageNumbers = this.numbersForGarages(garages, input.garageNumbers === undefined ? row.garageNumbers : this.cleanNumbers(input.garageNumbers), row.kind);
     const vehicleClass = row.kind === 'paid' ? (input.vehicleClass === undefined ? row.vehicleClass : this.cls(input.vehicleClass)) : '';
+    if (vehicleClass === '置业泊位' && !isBerthPair(garages)) throw new BadRequestException('置业泊位须同时授权二期地面和人防车库');
     const registrationTerm = input.registrationTerm === undefined ? row.registrationTerm : normalizeRegistrationTerm(input.registrationTerm);
     if (row.transactionId && JSON.stringify({ plate, garages, garageNumbers, vehicleClass, registrationTerm }) !== JSON.stringify({ plate: row.plate, garages: row.garages, garageNumbers: row.garageNumbers, vehicleClass: row.vehicleClass, registrationTerm: row.registrationTerm })) throw new BadRequestException('已收款，不能修改车牌、车库、期限或计费分组，请核对原流水');
     const indexes = input.keepFileIndexes ?? row.files.map((_, index) => index);
@@ -1048,6 +1064,7 @@ export class VehicleIntakeService {
 
   /** 一位多车：车位号保存在各办理单/执行快照，不覆盖车位主档；在库互斥由停车系统控制。 */
   private async bindSpaces(row: VehicleIntake, user: AuthUser, manager = this.repo.manager) {
+    if (row.vehicleClass === '置业泊位' && !isBerthPair(row.garages)) throw new BadRequestException('置业泊位须同时授权二期地面和人防车库');
     const selected = this.numbersForGarages(row.garages, { main: 'main', civil: 'civil' }, row.kind);
     const repo = manager.getRepository(ParkingSpace);
     const references: Array<{ id: number; garage: string; spaceNo: string }> = [];

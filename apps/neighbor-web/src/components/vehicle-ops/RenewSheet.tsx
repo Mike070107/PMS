@@ -22,7 +22,7 @@ interface RenewalPlan {
   customEndDate?: boolean;
   billingClass?: string; startDate?: string; batch: string; plate: string; endDate: string; months: number;
   locals: Array<{ database: 'parking1' | 'parking2'; pid: string; amount: number; id?: number; status?: string }>;
-  civil: { vehicleId: string; previousEndDate: string; id?: number; status?: string } | null;
+  civil: { spaceNo?: string; vehicleId: string; previousEndDate: string; id?: number; status?: string } | null;
 }
 const journalKey = (plate: string) => `pms-parking-renewal-v1:${normPlate(plate)}`;
 function loadPlan(plate: string): RenewalPlan | null {
@@ -129,15 +129,10 @@ export default function RenewSheet({
   const identity = vehicleIdentity(field(rows[0]?.fields, 'identity'));
   const pmsContact = rows.find(r => r.pmsMatch?.houseId)?.pmsMatch;
   // 优先带入已保存收费分组；旧库宽泛身份仅在可唯一匹配时使用。
-  const targets = useMemo(() => rows.filter(r =>
+  const authorizedRows = useMemo(() => rows.filter(r =>
     normPlate(field(r.fields, 'plate')) === normPlate(plate) && !!pidOf(r.fields) &&
     GARAGES.some(g => g.db === r.database && garageState([r], g).authorized)), [rows, plate]);
-  const localBaseEnd = useMemo(() => {
-    const ends = targets.map((r) => ymd(field(r.fields, 'expiry'))).filter(Boolean).sort();
-    return ends.length ? ends[ends.length - 1] : '';
-  }, [targets]);
-
-  const context = JSON.stringify([plate, targets.map(r => [r.database, r.fields]), identity]);
+  const context = JSON.stringify([plate, authorizedRows.map(r => [r.database, r.fields]), identity]);
   const [formContext, setFormContext] = useState(context);
   useEffect(() => {
     setStartDate(null); setFormContext(context); setMonths(12); setMonthsValid(true); setAmountStr(''); setEndOverride(''); setReason(''); setErr(''); setLog([]);
@@ -147,18 +142,29 @@ export default function RenewSheet({
   }, [context]);
   const applicableRules = rules.filter(r => r.enabled && r.serviceType === 'parking_monthly' && communityId != null && (r.communityId == null || r.communityId === communityId) && (() => {
     const keys = r.config?.parkingTargets ?? (r.config?.parkingTarget ? [r.config.parkingTarget] : []);
-    return !keys.length || targets.some(t => GARAGES.some(g => g.db === t.database && garageState([t], g).authorized && keys.includes(g.key === 'phase1' ? 'local:phase1_parking' : g.key === 'phase2' ? 'local:phase2_parking' : 'local:phase2_main_garage'))) || !!(cloud && cloud !== 'loading' && cloud.civilDefenseAuthorized && keys.includes('deliyun:枫桦景苑'));
+    return !keys.length || authorizedRows.some(t => GARAGES.some(g => g.db === t.database && garageState([t], g).authorized && keys.includes(g.key === 'phase1' ? 'local:phase1_parking' : g.key === 'phase2' ? 'local:phase2_parking' : 'local:phase2_main_garage'))) || !!(cloud && cloud !== 'loading' && cloud.civilDefenseAuthorized && keys.includes('deliyun:枫桦景苑'));
   })());
   const defaultRuleId = renewalRule(plate, rows, applicableRules, savedClass.plate === plate ? savedClass.value : null);
   useEffect(() => {
     if (!ruleEdited.current) setRuleId(defaultRuleId);
   }, [defaultRuleId, context, communityId]);
   const selectedRule = applicableRules.find(r => r.id === ruleId) ?? null;
+  const fixedMonthly = selectedRule?.config?.vehicleClass === '置业泊位';
+  const targets = useMemo(() => fixedMonthly ? authorizedRows.filter(r=>r.database==='parking2') : authorizedRows, [fixedMonthly,authorizedRows]);
+  const localBaseEnd = useMemo(() => {
+    const ends = targets.map((r) => ymd(field(r.fields, 'expiry'))).filter(Boolean).sort();
+    return ends.length ? ends[ends.length - 1] : '';
+  }, [targets]);
+
   const cloudKnown = cloud !== undefined && cloud !== 'loading';
   const civil = cloudKnown && cloud ? (cloud as DeliyunVehicle) : null;
 
   // 人防（德立云）只服务二期人防车库：这辆车没开人防就直接续旧库，不等人防状态、不碰德立云
-  const [syncCivil, setSyncCivil] = useState(false);
+  const [civilSelected, setSyncCivil] = useState(false);
+  const syncCivil = fixedMonthly || civilSelected;
+  const civilNumber = (civil?.cardNo || civil?.parkingSpace || '').trim();
+  const berthIssue = fixedMonthly && (!civil?.civilDefenseAuthorized || !civilNumber || targets.length !== 1
+    || !garageState(targets,GARAGES.find(g=>g.key==='phase2')!).authorized);
   useEffect(() => { setSyncCivil(!!civil?.civilDefenseAuthorized); }, [civil?.civilDefenseAuthorized]);
   const civilEnd = syncCivil && civil?.civilDefenseAuthorized ? ymd(civil.endDate || '') : '';
   const baseEnd = [localBaseEnd, civilEnd].filter(Boolean).sort().pop() || '';
@@ -180,7 +186,6 @@ export default function RenewSheet({
     return () => { alive = false; };
   }, [quoteKey]);
   const rateAmount = quote?.key === quoteKey ? quote.value.amountCents / 100 : null;
-  const fixedMonthly = selectedRule?.config?.vehicleClass === '置业泊位';
   const manualAmount = amountStr.trim() !== '';
   const amount = manualAmount ? (/^\d+(?:\.\d{1,2})?$/.test(amountStr) ? Number(amountStr) : NaN) : endOverride ? null : rateAmount;
   const selectRule = (value: string) => { quoteGeneration.current++; setRuleId(value ? Number(value) : null); setQuote(null); setQuoteError(''); setAmountStr(''); setEndOverride(''); setReason(''); };
@@ -193,7 +198,7 @@ export default function RenewSheet({
   const formRef = useRef<HTMLDivElement>(null);
   const needsReason = !!endOverride || (manualAmount && amount !== rateAmount);
   const reasonMissing = needsReason && !reason.trim();
-  const canSubmit = (startDate === null || (!!startDate && startDate <= newEnd)) && !reasonMissing && !!selectedRule && entryAuthorized && cloudKnown && (garage !== 'civil' || syncCivil) && new Set(targets.map(t => t.database)).size === targets.length && formContext === context && targets.length > 0 && !running && !submitted.current && monthsValid && Number.isInteger(months) && months >= 1 && months <= 60 && amount !== null && Number.isFinite(amount) && amount >= 0 && amount <= 1000000 && /^\d{4}-\d{2}-\d{2}$/.test(newEnd) && dayjs(newEnd).isValid() && dayjs(newEnd).format('YYYY-MM-DD') === newEnd;
+  const canSubmit = !berthIssue && (startDate === null || (!!startDate && startDate <= newEnd)) && !reasonMissing && !!selectedRule && entryAuthorized && cloudKnown && (garage !== 'civil' || syncCivil) && new Set(targets.map(t => t.database)).size === targets.length && formContext === context && targets.length > 0 && !running && !submitted.current && monthsValid && Number.isInteger(months) && months >= 1 && months <= 60 && amount !== null && Number.isFinite(amount) && amount >= 0 && amount <= 1000000 && /^\d{4}-\d{2}-\d{2}$/.test(newEnd) && dayjs(newEnd).isValid() && dayjs(newEnd).format('YYYY-MM-DD') === newEnd;
 
   const verify = async (plan: RenewalPlan) => {
     const readback = await freshRows(plan.plate);
@@ -204,6 +209,8 @@ export default function RenewSheet({
     if (plan.civil) {
       const cloudRows = await accessCardIssuance.deliyunVehiclesByPlate(plan.plate);
       const hit = cloudRows.rows.find(r => r.id === plan.civil!.vehicleId && normPlate(r.plate) === normPlate(plan.plate));
+      if (plan.civil.spaceNo && (hit?.cardNo || hit?.parkingSpace || '').trim() !== plan.civil.spaceNo)
+        throw new Error('人防车位号读回不一致，请核对原任务，勿重复收费');
       if (!hit?.civilDefenseAuthorized || ymd(hit.endDate || '') !== plan.endDate) throw new Error('人防读回日期或授权不一致，结果待核对，勿重复收费');
     }
     window.localStorage.removeItem(journalKey(plan.plate));
@@ -286,7 +293,7 @@ export default function RenewSheet({
     const renewalIdentity = parkingIdentityForBillingClass(billingClass || '');
     const plan: RenewalPlan = { ...(billingClass && renewalIdentity ? {billingClass} : {}), ...(startDate ? { startDate } : {}), customEndDate: !!endOverride, batch, plate, endDate: newEnd, months,
       locals: targets.map((t, i) => ({ database: t.database as 'parking1' | 'parking2', pid: pidOf(t.fields), amount: amounts[i] })),
-      civil: syncCivil && civil?.civilDefenseAuthorized ? { vehicleId: civil.id, previousEndDate: ymd(civil.endDate || '') } : null };
+      civil: syncCivil && civil?.civilDefenseAuthorized ? { ...(fixedMonthly ? {spaceNo:civilNumber} : {}), vehicleId: civil.id, previousEndDate: ymd(civil.endDate || '') } : null };
     try { storePlan(plan); } catch { setErr('无法保存防重复办理记录，未提交，请检查浏览器存储设置'); return; }
     planRef.current = plan; submitted.current = true;
     setRunning(true); setLog([]);
@@ -378,7 +385,9 @@ export default function RenewSheet({
           {reviewed && reasonMissing && <small className="renew-error" role="alert" id="renew-reason-error">请填写调整原因</small>}
         </label>}
         {/* 人防只在开通时才有意义：没开通就不查、不等、不写德立云 */}
-        {civil?.civilDefenseAuthorized ? (
+        {fixedMonthly ? <p role={berthIssue?'alert':'status'} className="note">{berthIssue
+          ? '置业泊位须核对二期地面授权、德立云人防授权和人防车位号，请先完善车库授权。'
+          : `二期地面和德立云人防车库一并续期 · 人防车位号 ${civilNumber}`}</p> : civil?.civilDefenseAuthorized ? (
           <label className="note" style={{ marginBottom: 12, display: 'flex', gap: 8, alignItems: 'flex-start', background: 'var(--bg)', color: 'var(--ink2)', fontSize: 13, cursor: 'pointer' }}>
             <input type="checkbox" disabled={running || submitted.current || garage === 'civil'} checked={syncCivil} onChange={(e) => setSyncCivil(e.target.checked)} style={{ marginTop: 2 }} />
             <span>这辆车开通了二期人防车库（当前到期 {ymd(civil.endDate || '') || '未知'}）。勾选会把德立云一并续到 {newEnd}；不勾选只续旧库。</span>

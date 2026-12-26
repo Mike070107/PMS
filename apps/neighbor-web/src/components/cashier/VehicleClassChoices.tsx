@@ -7,7 +7,8 @@ export function vehicleClassLabel(value: string) {
 
 export function vehicleClassCaption(value: string, spaces: string[] = []) {
   const label = vehicleClassLabel(value);
-  return label === '产权车' && spaces.length ? `${label}（${spaces.join('、')}）` : label;
+  if (label === '置业泊位') spaces = spaces.filter(s => s.startsWith('人防车库 '));
+  return (label === '产权车' || label === '置业泊位') && spaces.length ? `${label}（${spaces.join('、')}）` : label;
 }
 
 /** Display grouping never changes the configured billing rule value. */

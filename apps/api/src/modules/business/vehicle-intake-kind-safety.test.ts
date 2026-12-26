@@ -4,7 +4,7 @@ import test from 'node:test';
 import { createHash } from 'node:crypto';
 import { VehicleIntakeService } from './vehicle-intake.service';
 import { BusinessService } from './business.service';
-import { BusinessLog, BusinessTransaction, FamilyCar, Notification, ParkingOperation, ParkingSpace, ParkingVehicle, VehicleIntake } from '../../entities';
+import { BusinessLog, BusinessTransaction, FamilyCar, Notification, ParkingQuery, ParkingOperation, ParkingSpace, ParkingVehicle, VehicleIntake } from '../../entities';
 import { BusinessServiceType, BusinessTransactionStatus } from '../../common/enums';
 import { REVERSED_INTAKE_RELEASED } from '../../common/vehicle-registration-claim';
 import { Reflector } from '@nestjs/core';
@@ -23,6 +23,7 @@ function fixture() {
   const matches = (r: any, w: any): boolean => Array.isArray(w) ? w.some(item => matches(r, item)) : Object.entries(w || {}).every(([k, v]: [string, any]) => v?._type === 'like' ? String(r[k] ?? '').startsWith(v._value.slice(0, -1)) : v?._type === 'in' ? v._value.includes(r[k]) : r[k] === v);
   const repository = (entity: any, manager: any): any => ({
     manager, create: (v: any) => clone(v),
+    findOneBy: async (where:any) => clone(tables.get(entity)!.find(r=>matches(r,where)) ?? null),
     find: async ({ where, lock }: any) => { if (lock) locks++; return clone(tables.get(entity)!.filter(r => matches(r, where))); },
     findOne: async ({ where, lock }: any) => { if (lock) { assert.equal(lock.mode, 'pessimistic_write'); locks++; } return clone(tables.get(entity)!.find(r => matches(r, where)) ?? null); },
     save: async (v: any): Promise<any> => {
@@ -41,7 +42,7 @@ function fixture() {
       }}; return qb;
     },
   });
-  const manager: any = { queryRunner: { isTransactionActive: true }, query: async (sql: string) => { assert.match(sql, /pg_advisory_xact_lock|FROM vehicle_intakes i|FROM family_cars f|vehicle_registration_claims/); return []; }, getRepository: (e: any) => { if (!tables.has(e)) tables.set(e, []); return repository(e, manager); }, save: async (entity:any, value:any) => manager.getRepository(entity).save(value), create: (_e: any, v: any) => v };
+  const manager: any = { queryRunner: { isTransactionActive: true }, query: async (sql: string) => { assert.match(sql, /^(?:ROLLBACK TO )?SAVEPOINT intake_duplicate_check$|pg_advisory_xact_lock|FROM vehicle_intakes i|FROM family_cars f|vehicle_registration_claims/); return []; }, getRepository: (e: any) => { if (!tables.has(e)) tables.set(e, []); return repository(e, manager); }, save: async (entity:any, value:any) => manager.getRepository(entity).save(value), create: (_e: any, v: any) => v };
   manager.transaction = async (work: any) => {
     const previous = tail; let done!: () => void; tail = new Promise<void>(r => { done = r; }); await previous;
     const backup = new Map([...tables].map(([e, rows]) => [e, clone(rows)]));
@@ -63,7 +64,11 @@ function fixture() {
   tables.get(VehicleIntake)!.push(initial);
   const business: any = Object.create(BusinessService.prototype);
   Object.assign(business, { txnRepo: txns, logRepo: logs, intakes: service, houseRepo, buildingRepo, communityRepo, execution, tagRepo: { findOne: async () => null }, estimate: async () => ({ quantity: 1, startDate: '2026-11-11', endDate: '2026-12-31', amountCents: 10000 }), findRule: async () => ({ id: 2, name: '合成规则', config: {} }), notifyReviewers: async () => {} });
-  const pay = (extra = {}) => business.complete({ ...extra, serviceType: BusinessServiceType.PARKING_MONTHLY, intakeId: 1, houseId: 5, ruleId: 2, paymentMethod: 'cash' }, user);
+  const pay = (extra = {}) => {
+    tables.set(ParkingQuery,[{id:42,tenantId:1,createdBy:user.id,queryKind:'vehicle',term:tables.get(VehicleIntake)![0].plate,
+      status:'completed',completedAt:new Date(),rows:[],database:null}]);
+    return business.complete({ duplicateCheckQueryId:42, ...extra, serviceType: BusinessServiceType.PARKING_MONTHLY, intakeId: 1, houseId: 5, ruleId: 2, paymentMethod: 'cash' }, user);
+  };
   return { service: service as any, business, pay, user, token, txns, tables, row: () => tables.get(VehicleIntake)![0], transactions: () => tables.get(BusinessTransaction)!, audit: () => tables.get(BusinessLog)!, familyCreates: () => familyCreates, locks: () => locks, kicked, failAttach: () => { failAttach = true; } };
 }
 
@@ -336,7 +341,7 @@ test('工作人员附件校验、数量上限和扫码交接保留已传资料',
 test('代填拒绝重复车牌、本户已有车、另一户已有车；并发同牌单据仅一张提交成功', async () => {
   for (const houseId of [5, 99]) {
     const h = staffFixture(); h.tables.set(ParkingVehicle, [{ id: 8, tenantId: 1, plateNo: staffBody.plate, houseId }]);
-    await assert.rejects(h.service.staffSubmit(1, staffBody, h.user), houseId === 5 ? /已有车辆/ : /另一户/);
+    await assert.rejects(h.service.staffSubmit(1, staffBody, h.user), /此车牌在系统中已存在，不能重复新增/);
     assert.equal(h.row().status, 'waiting');
   }
   const h = staffFixture(); h.tables.get(VehicleIntake)!.push({ ...structuredClone(h.row()), id: 2 });
@@ -525,5 +530,45 @@ test('新办产权车收银快照保存选中的大车库车位和两种电话',
     {kind:'local',database:'parking2',label:'二期大车库',targetKey:'local:phase2_main_garage'}
   ]});
   assert.deepEqual(paid.snapshot.propertySpaces,[{id:21,communityId:3,garage:'main',spaceNo:'A021'}]);
+  assert.deepEqual(paid.snapshot.propertyContact,{houseId:5,houseNo:'53/902',ownerName:'合成业主',ownerPhone:'13800000000',contactPhone:'13900000000'});
+});
+
+test('置业泊位切换后默认二期地面和德立云，清除大库号，必须选择有效人防车位', async()=>{
+  const h=staffFixture();
+  await h.service.staffSubmit(1,staffBody,h.user);
+  const keys=['local:phase2_parking','deliyun:枫桦景苑'];
+  const changed=await h.service.setClass(1,'置业泊位',h.user);
+  assert.deepEqual(changed.garages,keys);
+  assert.deepEqual(changed.garageNumbers,{});
+  await assert.rejects(h.service.setGarages(1,[keys[0]],{},h.user),/置业泊位/);
+  await assert.rejects(h.service.review(1,{decision:'approve'},h.user),/人防/);
+  h.tables.set(ParkingSpace,[{id:3,tenantId:1,communityId:3,garage:'civil',spaceNo:'RF-08'}]);
+  const saved=await h.service.setGarages(1,keys,{civil:'RF-08',main:'M1'},h.user);
+  assert.deepEqual(saved.garageNumbers,{civil:'RF-08'});
+  await h.service.review(1,{decision:'approve'},h.user);
+  assert.equal(h.row().garageNumbers.civil,'RF-08');
+  assert.ok(h.row().log.some((l:any)=>l.spaceReferences?.[0]?.spaceNo==='RF-08'));
+});
+
+test('新办置业泊位只保存人防车位号，并拒绝单库或错号收款',async()=>{
+  const h=fixture();
+  Object.assign(h.row(),{vehicleClass:'置业泊位',garages:['local:phase2_parking','deliyun:枫桦景苑'],garageNumbers:{civil:'RF-08'}});
+  Object.assign(h.business,{
+    houseRepo:{...h.business.houseRepo,findOneOrFail:async()=>({id:5,buildingId:2,roomNo:'902'})},
+    buildingRepo:{...h.business.buildingRepo,findOneByOrFail:async()=>({id:2,communityId:3,buildingNo:'53'})},
+    communityRepo:{findOne:async()=>({name:'枫桦景苑二期'}),findOneBy:async()=>({name:'枫桦景苑二期'}),findBy:async()=>[{id:3}]},
+    spaceRepo:{findBy:async()=>[{id:21,communityId:3,garage:'civil',spaceNo:'RF-08'}]},
+    userRepo:{find:async()=>[{name:'合成业主',phone:'13800000000'}]},
+  });
+  h.business.findRule=async()=>({id:2,name:'置业泊位',config:{vehicleClass:'置业泊位'}});
+  const parkingSystems=[
+    {kind:'local',database:'parking2',label:'二期地面',targetKey:'local:phase2_parking'},
+    {kind:'deliyun',park:'枫桦景苑',label:'二期人防车库',targetKey:'deliyun:枫桦景苑'}
+  ];
+  await assert.rejects(h.pay({parkingSystems:parkingSystems.slice(0,1)}),/置业泊位/);
+  await assert.rejects(h.pay({parkingSystems,civilSpaceNo:'RF-09'}),/人防车位号/);
+  assert.equal(h.transactions().length,0);
+  const paid=await h.pay({parkingSystems,civilSpaceNo:'RF-08'});
+  assert.deepEqual(paid.snapshot.propertySpaces,[{id:21,communityId:3,garage:'civil',spaceNo:'RF-08'}]);
   assert.deepEqual(paid.snapshot.propertyContact,{houseId:5,houseNo:'53/902',ownerName:'合成业主',ownerPhone:'13800000000',contactPhone:'13900000000'});
 });

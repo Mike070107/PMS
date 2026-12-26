@@ -571,13 +571,16 @@ export function CarRenewal({ car: sel, rules, house, onCart, onRemove, intakeId,
   const [reason, setReason] = useState('');
   useEffect(() => () => onCart(sel.plate, null), []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const lots = sel ? sel.lots.filter((l) => !off.includes(l.key)) : [];
+  const berth = vehicleClass === '置业泊位';
+  const lots = sel ? sel.lots.filter(l => berth
+    ? (l.ref.kind === 'local' ? l.ref.database === 'parking2' : l.targetKey === PAID_GARAGE_KEYS.civil)
+    : !off.includes(l.key)) : [];
   // 车辆类别：本小区、适用车库与这辆车所在车库有交集的分组（没勾车库 = 全部车库）
   // 车牌归在哪个分组就按哪张价格表收；没归组的按默认分组
   const own = useMemo(() => {
     const keys = new Set(lots.map((l) => l.targetKey).filter(Boolean));
     const tg = (r: ParkRule) => r.config?.parkingTargets ?? (r.config?.parkingTarget ? [r.config.parkingTarget] : []);
-    return rules.filter((r) => r.serviceType === 'parking_monthly' && r.enabled && r.communityId === house.communityId && (!keys.size || !tg(r).length || tg(r).some((k) => keys.has(k))));
+    return rules.filter((r) => r.serviceType === 'parking_monthly' && r.enabled && r.communityId === house.communityId && (r.config?.vehicleClass === '置业泊位' || !keys.size || !tg(r).length || tg(r).some((k) => keys.has(k))));
   }, [sel, lots, rules, house.communityId]); // eslint-disable-line react-hooks/exhaustive-deps
   const classOptions = useMemo(() => [...new Set(own.map((r) => r.config?.vehicleClass || '').filter(Boolean))], [own]);
   const residentGroup = classOptions.find(c => c.replace(/[-－\s]/g, '') === '住户车1');
@@ -604,7 +607,7 @@ export function CarRenewal({ car: sel, rules, house, onCart, onRemove, intakeId,
   useEffect(() => { setRuleId(usable[0]?.id ?? null); }, [usable.map((r) => r.id).join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
   const rule = usable.find((r) => r.id === ruleId) ?? null;
 
-  const fixedMonthly = rule?.config?.vehicleClass === '置业泊位';
+  const fixedMonthly = berth || rule?.config?.vehicleClass === '置业泊位';
   const custom = customRequested && !fixedMonthly;
   const ends = lots.map((l) => l.endDate).filter((d): d is string => !!d).sort();
   const currentEnd = ends[ends.length - 1] ?? null;
@@ -623,18 +626,24 @@ export function CarRenewal({ car: sel, rules, house, onCart, onRemove, intakeId,
   // 绑定完整报价上下文（同 id 规则改价、系统引用或身份变化也必须重新试算）。
   const [chosenSpaces, setChosenSpaces] = useState<Record<string, string>>({});
   const propertyRate = !intakeId && /^产权车(?:位)?$/.test(group);
-  const selectableSpaces = propertyRate ? lots.filter(lot => (lot.spaceChoices?.length ?? 0) > 1) : [];
+  const selectableSpaces = propertyRate || fixedMonthly ? lots.filter(lot => (!fixedMonthly || lot.targetKey === PAID_GARAGE_KEYS.civil) && (lot.spaceChoices?.length ?? 0) > 1) : [];
   const confirmedChoice = (lot: Lot) => lot.spaceChoices?.includes(chosenSpaces[lot.key]) ? chosenSpaces[lot.key] : undefined;
   const selectedMainSpace = selectableSpaces.find(lot => lot.targetKey === PAID_GARAGE_KEYS.main);
   const selectedCivilSpace = selectableSpaces.find(lot => lot.targetKey === PAID_GARAGE_KEYS.civil);
-  const quoteKey = JSON.stringify([allowCart, chosenSpaces, quoteRevision, legacyStart, sel.plate, house.id, house.communityId, house.owner?.id, rule, lots, vehicleClass, months, monthsValid, custom, cs, ce, amt, reason, label, clsBusy, collectionDate]);
+  const civilLot = lots.find(lot => lot.targetKey === PAID_GARAGE_KEYS.civil);
+  const civilNumber = civilLot && (confirmedChoice(civilLot) || civilLot.propertySpace?.trim());
+  const berthIssue = !fixedMonthly ? '' : !civilLot || lots.length !== 2 ||
+    !lots.some(lot => lot.ref.kind === 'local' && lot.ref.database === 'parking2')
+    ? '置业泊位须同时开通二期地面和德立云人防车库，请核对车库授权。'
+    : !civilNumber ? '置业泊位须确认人防车位号，请选择或补录后再收款。' : '';
+  const quoteKey = JSON.stringify([allowCart, berthIssue, civilNumber, chosenSpaces, quoteRevision, legacyStart, sel.plate, house.id, house.communityId, house.owner?.id, rule, lots, vehicleClass, months, monthsValid, custom, cs, ce, amt, reason, label, clsBusy, collectionDate]);
   const currentQuoteKey = useRef(quoteKey);
   if (currentQuoteKey.current !== quoteKey) { currentQuoteKey.current = quoteKey; quoteGeneration.current++; }
   const est = estimateKey === quoteKey && (custom || monthsValid) && !clsBusy ? quotedEst : null;
 
   useEffect(() => {
     const generation = ++quoteGeneration.current;
-    if (!rule || !lots.length || clsBusy || (!custom && !monthsValid) || (custom && !customOk)) { setEst(null); onCart(sel.plate, null); if (custom && cs && ce && !customOk) setEstErr('结束日期不能早于开始日期'); return; }
+    if (berthIssue || !rule || !lots.length || clsBusy || (!custom && !monthsValid) || (custom && !customOk)) { setEst(null); onCart(sel.plate, null); if (custom && cs && ce && !customOk) setEstErr('结束日期不能早于开始日期'); return; }
     if (custom && (manualCents == null || !reason.trim())) { setEst(null); onCart(sel.plate, null); setEstErr(manualCents == null ? '请输入实收金额（0元请填0）' : '请选择或填写自定日期的原因'); return; }
     let alive = true;
     setEstErr('');
@@ -652,7 +661,7 @@ export function CarRenewal({ car: sel, rules, house, onCart, onRemove, intakeId,
         setEst(e); setEstimateKey(quoteKey);
         if (!allowCart) { onCart(sel.plate, null); return; }
         if (legacyStart !== null && (!legacyStart || legacyStart > e.endDate)) { onCart(sel.plate, null); return; }
-        const base = { mainSpaceNo: selectedMainSpace && confirmedChoice(selectedMainSpace), civilSpaceNo: selectedCivilSpace && confirmedChoice(selectedCivilSpace), ...(legacyStart ? { legacyStartDate: legacyStart } : {}), plate: label ?? sel.plate, rule, months: e.quantity, currentEndDate: currentEnd, systems: lots.map((l) => l.ref), systemsLabel: lots.map((l) => l.label).join(' + '), ...(intakeId ? { intakeId } : {}), ...(collectionDate ? { collectionDate } : {}) };
+        const base = { mainSpaceNo: selectedMainSpace && confirmedChoice(selectedMainSpace), civilSpaceNo: fixedMonthly ? civilNumber : selectedCivilSpace && confirmedChoice(selectedCivilSpace), ...(legacyStart ? { legacyStartDate: legacyStart } : {}), plate: label ?? sel.plate, rule, months: e.quantity, currentEndDate: currentEnd, systems: lots.map((l) => l.ref), systemsLabel: lots.map((l) => l.label).join(' + '), ...(intakeId ? { intakeId } : {}), ...(collectionDate ? { collectionDate } : {}) };
         if (!custom) { onCart(sel.plate, { ...base, months, estimate: e, custom: null }); return; }
         if (manualCents == null || !reason.trim()) { onCart(sel.plate, null); return; }
         onCart(sel.plate, { ...base, estimate: e, custom: { startDate: cs, endDate: ce, manualAmountCents: manualCents, reason: reason.trim(), standardAmountCents: e.standardAmountCents ?? null } });
@@ -673,7 +682,7 @@ export function CarRenewal({ car: sel, rules, house, onCart, onRemove, intakeId,
               <div className="muted" style={{ fontSize: 13.5, marginBottom: 6 }}>{intakeId ? '一笔款同时开通以下车库（不开的取消勾选）：' : '一笔款同时续这辆车在以下系统的有效期（不续的取消勾选）：'}</div>
               {sel.lots.map((l) => (
                 <label key={l.key} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginRight: 16, fontSize: 15 }}>
-                  <input type="checkbox" checked={!off.includes(l.key)} onChange={(e) => { invalidateQuote(); setOff((p) => (e.target.checked ? p.filter((x) => x !== l.key) : [...p, l.key])); }} />
+                  <input type="checkbox" checked={lots.includes(l)} disabled={fixedMonthly} onChange={(e) => { invalidateQuote(); setOff((p) => (e.target.checked ? p.filter((x) => x !== l.key) : [...p, l.key])); }} />
                   {l.label}{l.endDate ? <span className="muted">（至 {l.endDate}）</span> : null}
                 </label>
               ))}
@@ -688,13 +697,15 @@ export function CarRenewal({ car: sel, rules, house, onCart, onRemove, intakeId,
               {clsErr ? <span style={{ color: 'var(--dang)', fontSize: 14 }}>{clsErr}</span> : null}
             </div>
           ) : null}
+          {berthIssue && <p role="alert" className="note">{berthIssue}</p>}
+          {fixedMonthly && civilNumber && <p>人防车位号 <b>{civilNumber}</b></p>}
           {selectableSpaces.map(lot => <label key={lot.key} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
             {lot.targetKey === PAID_GARAGE_KEYS.main ? '大车库车位' : '人防车位'}
             <select className="in" value={confirmedChoice(lot) ?? ''} onChange={e => {
               invalidateQuote();
               setChosenSpaces(values => ({ ...values, [lot.key]: e.target.value }));
             }}>
-              <option value="">可选车位（可稍后补录）</option>
+              <option value="">{fixedMonthly ? '请选择人防车位号' : '可选车位（可稍后补录）'}</option>
               {lot.spaceChoices?.map(space => <option key={space} value={space}>{space}</option>)}
             </select>
           </label>)}

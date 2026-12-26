@@ -254,12 +254,22 @@ export default function NewPlateCard({ intake: it, house, rules, targets: target
     });
   };
   const staffSubmit = () => call('保存登记', () => request<Intake>({ method: 'POST', url: `/vehicle-intakes/${it.id}/staff-submit`, data: { ...edit, ...(it.kind === 'family' ? { registrationTerm: term } : {}) } }));
+  const berth = it.kind === 'paid' && it.vehicleClass === '置业泊位';
   const basementKeys = ['main', 'civil'].filter(k => picked.includes(it.kind === 'family' ? k : k === 'main' ? 'local:phase2_main_garage' : 'deliyun:枫桦景苑'));
   // 历史已审核单可能没有车位绑定记录；不追溯改写、也不阻断原收款。
   const missingSpace = !it.transaction && (it.status !== 'approved' || it.canConfigureApproved) && basementKeys.some(k => !spaceSource.rows.some(s => s.garage === k && s.spaceNo === nums[k] && !s.unavailableReason));
   const setClass = async (v: string) => {
     if (it.kind !== 'paid' || it.status === 'void' || it.transaction) return;
-    await call('保存价格分类', () => request<Intake>({ method: 'POST', url: `/vehicle-intakes/${it.id}/class`, data: { vehicleClass: v } }), true);
+    await call('保存价格分类', async () => {
+      const saved = await request<Intake>({ method:'POST', url:`/vehicle-intakes/${it.id}/class`, data:{vehicleClass:v} });
+      if (v === '置业泊位') {
+        setPicked(saved.garages);
+        setNums(saved.garageNumbers ?? {});
+        setGarageError('');
+        if (!saved.garageNumbers?.civil && canEditGarages) setSpaceGarage('civil');
+      }
+      return saved;
+    }, true);
   };
   const selectVehicleClass = async (value: string) => {
     const family = value === '亲情车';
@@ -370,12 +380,12 @@ export default function NewPlateCard({ intake: it, house, rules, targets: target
     void staffSubmit();
   };
   const garageFields = (<fieldset className="np-garages intake-card" aria-invalid={submitAttempted && (!picked.length || missingSpace)} aria-describedby={submitAttempted && (!picked.length || missingSpace) ? fieldId("garage-error") : undefined} aria-busy={savingGarages}>
-              <legend>开通车库授权 <span>可多选</span></legend>
-              <p className="np-garage-help">大车库、人防车库需同时授权二期地面；取消二期地面会一并取消这两项。</p>
+              <legend>开通车库授权 <span>{berth ? '置业泊位' : '可多选'}</span></legend>
+              <p className="np-garage-help">{berth ? '同时授权二期地面和德立云人防车库，请选择人防车位号。' : '大车库、人防车库需同时授权二期地面；取消二期地面会一并取消这两项。'}</p>
               <div className="np-garage-options">
                 {(it.kind === 'family' ? FAMILY_GARAGES : targets.map((t) => [t.key, t.short || t.label.replace(`${community} `, '')])).map(([k, label]) => (
                   <label key={k} className={`np-garage-option ${picked.includes(k) ? 'is-checked' : ''}`}>
-                    <input type="checkbox" checked={picked.includes(k)} disabled={savingGarages || !!busy} onChange={() => togglePick(k)} /><span>{label}</span>
+                    <input type="checkbox" checked={picked.includes(k)} disabled={berth || savingGarages || !!busy} onChange={() => togglePick(k)} /><span>{label}</span>
                   </label>
                 ))}
                 {it.kind === 'paid' && !targets.length ? <span className="muted">{catalog === null ? '正在读取本小区停车场…' : '本小区没有接入停车系统'}</span> : null}

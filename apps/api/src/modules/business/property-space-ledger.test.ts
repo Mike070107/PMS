@@ -105,3 +105,19 @@ test('现场成功后同步 PMS 台账，可重试，不改其他库和共用主
     assert.equal((await read())[0].day,'2027-05-01');
   } finally {await db.close();}
 });
+
+test('置业泊位续期只记录人防车位，核对德立云授权和车位号', async () => {
+  const svc = Object.create(BusinessService.prototype);
+  svc.communityRepo = { findOneBy: async () => ({name:'枫桦景苑二期'}), findBy: async () => [{id:10}] };
+  svc.spaceRepo = { findBy: async (where: PropertySpaceRef) =>
+    where.garage === 'civil' && where.spaceNo === civil.spaceNo ? [civil] : [] };
+  const vehicle = {plate, civilDefenseAuthorized:true, cardNo:civil.spaceNo};
+  svc.deliyun = {findVehiclesByPlate: async () => ({rows:[vehicle]})};
+  const refs = (civilSpaceNo: string) => svc.propertySpaceRefs({plateNo:plate,civilSpaceNo,parkingSystems:[
+    {kind:'local',database:'parking2'}, {kind:'deliyun',park:'枫桦景苑'},
+  ]},1,10,null,undefined,true);
+  assert.deepEqual(await refs('R012'), [civil]);
+  await assert.rejects(refs('R013'), /人防车位号/);
+  vehicle.civilDefenseAuthorized = false;
+  await assert.rejects(refs('R012'), /人防车位号/);
+});

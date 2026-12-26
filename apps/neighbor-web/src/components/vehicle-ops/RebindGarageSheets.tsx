@@ -186,7 +186,8 @@ export function GaragesSheet({ plate, rows, cloud, onClose, onDone }: OpProps) {
     setRunning(true); setLog([]);
     let spaceNeedsReview = false;
     try {
-    const billingClass = needsChoices ? await propertyCarBillingClass(plate, targets[0]?.pmsMatch?.house?.communityId) : null;
+    const billingClass = needsChoices ? await propertyCarBillingClass(plate, targets[0]?.pmsMatch?.house?.communityId, sel.has('civil')) : null;
+    if (billingClass === '置业泊位' && !sel.has('phase2')) throw new Error('置业泊位须同时选择二期地面和人防车库');
     setSubmitted(true);
     const onLog = (line: string) => setLog(lines => [...lines, line]);
     const localToRemove = oldDbSel.length ? [] : targetsOf(await freshRows(plate));
@@ -279,7 +280,7 @@ export function GaragesSheet({ plate, rows, cloud, onClose, onDone }: OpProps) {
     <Sheet open onClose={() => (running || spaceGarage ? null : onClose())} title={`调整车库授权 · ${plate}`}
       subtitle={targets.map((t) => dbShort(t.database)).join(' + ')} width={560}>
       <div style={{ padding: '4px 2px' }}>
-        <div className="note" style={{ marginBottom: 12, fontSize: 13 }}>{needsChoices ? '本次收费档位：产权车' : '请选择允许通行的车库。'}</div>
+        <div className="note" style={{ marginBottom: 12, fontSize: 13 }}>{needsChoices ? '地下车位按产权车办理，已有置业泊位保留原收费档位' : '请选择允许通行的车库。'}</div>
         {roomConflict && sel.size > 0 && <label className="field">勾选车库统一使用的房号
           <select value={chosenDatabase} disabled={running || submitted} onChange={e => { setChosenDatabase(e.target.value); setErr(''); }}>
             <option value="">请选择房号</option>

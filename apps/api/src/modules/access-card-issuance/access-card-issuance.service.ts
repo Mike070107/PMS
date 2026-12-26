@@ -2926,7 +2926,7 @@ export class AccessCardIssuanceService {
           if(!changed.affected)throw new ConflictException('原档位任务已变化，请刷新');
           return {message:`仅继续原收费档位任务 #${item.billingId}`};
         }
-        if(!['产权车','产权车位'].includes(item.billingClass))throw new ConflictException('请在车辆档案核对本单的产权车收费档位');
+        if(!['产权车','产权车位','置业泊位'].includes(item.billingClass))throw new ConflictException('请在车辆档案核对本单的产权车收费档位');
         const op=await this.createParkingOperation({database:item.billingDb,kind:'update_vehicle_type',sourceRecordId:sourceId,
           idempotencyKey:item.batch+'-type'+(dbs.length>1?'-'+item.billingDb:''),
           payload:{plate:item.plate,ownerRoom:item.legacyRoom,identity:'住户车',...(dbs[dbs.length-1]===item.billingDb?{billingClass:item.billingClass}:{})}},user,access);
