@@ -21,6 +21,7 @@ async function main(){
       '@pms/shared-types':path.join(root,'packages/shared-types/src/index.ts')},
     define:{'import.meta.env':'{}','process.env.NODE_ENV':'"production"','import.meta.env.BASE_URL':'"/"','import.meta.env.VITE_API_BASE_URL':'"/api/v1"'}});
   const assets=Object.fromEntries(output.outputFiles.map(f=>['/'+path.basename(f.path),f.contents]));
+  assets['/pdfjs-dist/build/pdf.worker.min.mjs']=fs.readFileSync(require.resolve('pdfjs-dist/build/pdf.worker.min.mjs'));
   const data=process.env.BAIWANG_SANDBOX_DATA||path.join(process.env.LOCALAPPDATA,'PMS','CashierInvoiceSandbox');
   fs.mkdirSync(data,{recursive:true});
   const child=spawn(process.execPath,['-r','ts-node/register/transpile-only','test/baiwang-workbench-sandbox.ts'],{

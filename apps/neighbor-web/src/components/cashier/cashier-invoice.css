@@ -8,9 +8,17 @@
 .cashier-invoice.ci-result{width:min(500px,calc(100vw - 24px));overflow-wrap:anywhere}
 .ci-result main>p{margin:0 0 10px}
 .ci-result main>a{display:inline-flex;align-items:center;min-height:36px}
-.ci-print-choice{display:grid;gap:4px;margin-top:12px;padding:12px;background:#f3f8f7;border-radius:8px}
-.ci-print-choice strong{font-size:17px;color:#146c66}
-.ci-print-choice span{font-size:14px;color:#425f5b}
+.ci-preview>p{margin:0 0 4px;overflow-wrap:anywhere}
+.ci-preview details{font-size:14px;max-height:24dvh;overflow:auto}
+.ci-preview summary{cursor:pointer;padding:4px 0}
+.ci-print-actions{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto}
+@media(max-width:540px),(max-height:600px){
+  .ci-preview header{gap:4px}
+  .ci-preview h2{font-size:17px}
+  .ci-preview .btn{padding-inline:10px;font-size:14px}
+  .ci-preview footer{margin-top:4px}
+  .ci-preview .ci-print-actions{gap:4px}
+}
 .ci-head{border-bottom:1px solid #dae6e3}
 .ci-head h2{margin:0;font-size:20px;color:var(--acc-t,#146c66)}
 .cashier-invoice main{min-height:0;overflow:auto;overscroll-behavior:contain}

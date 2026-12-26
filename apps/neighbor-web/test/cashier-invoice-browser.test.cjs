@@ -1,7 +1,7 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const {chromium}=require('playwright-core');
 const origin='http://127.0.0.1:'+(Number(process.env.CASHIER_SANDBOX_PORT)||18758);
-test('真实收银页四个入口：预览、后台确认、原票和本机默认驱动', {timeout:180000}, async()=>{
+test('真实收银页四个入口：预览、后台确认、原票预览和模拟打印队列', {timeout:180000}, async()=>{
   const browser=await chromium.launch({channel:'chrome',headless:true});
   try{
     for(const [tab,project,width,height,company,print] of [
@@ -18,11 +18,14 @@ test('真实收银页四个入口：预览、后台确认、原票和本机默�
       page.on('request',r=>requests.push(new URL(r.url()).pathname));
       page.on('response',async r=>{if(r.url()==='http://127.0.0.1:18759/invoice'&&r.request().method()==='POST')jobs.push(await r.json())});
       await page.route('**/*',r=>[origin,'http://127.0.0.1:18759'].includes(new URL(r.request().url()).origin)?r.continue():r.abort());
-      await page.route('**/original.pdf',r=>delayOriginal?r.fulfill({status:503,contentType:'application/json',body:JSON.stringify({message:'测试原票服务稍后可用'})}):r.continue());
+      if(process.env.CASHIER_DRIVER_TEST!=='1')await page.route('http://127.0.0.1:18759/invoice',r=>r.fulfill({json:{state:'spooled',job:17,device:'模拟打印机',driverTest:true}}));
+      await page.route('**/original.pdf',r=>delayOriginal?r.fulfill({status:409,contentType:'application/json',body:JSON.stringify({message:'测试原票服务稍后可用'})}):r.continue());
       try{
+        await page.route('**/postings/preflight',r=>r.fulfill({json:{ok:true,collectorPrefilled:true,collectorName:'合成收款员'}}));
         await page.goto(origin);
         await page.locator('.projTab').filter({hasText:tab}).click();
         if(project==='IC卡')await page.getByLabel('发卡电脑',{exact:true}).selectOption({label:'隔离测试发卡电脑'});
+        if(project!=='IC卡')await page.locator('.mis-collection-panel').getByText('现金',{exact:true}).click();
         await page.locator('input[inputmode="decimal"]:visible').fill('37.60');
         await page.getByRole('button',{name:/^确认实收/}).click();
         if(project==='IC卡')await page.getByRole('dialog',{name:'写门禁卡'}).getByRole('button',{name:'完成',exact:true}).click();
@@ -52,19 +55,28 @@ test('真实收银页四个入口：预览、后台确认、原票和本机默�
         const submitting=page.waitForRequest(r=>r.url().endsWith('/confirm'));
         await btn.click();
         assert.equal((await submitting).postDataJSON().name,company?'上海联调设备有限公司':'88-6-301 测试住户');
-        if(delayOriginal){await dialog.getByRole('button',{name:'继续办理原单'}).waitFor();assert.equal(await dialog.getByRole('button',{name:'直接打印'}).count(),0);
+        if(delayOriginal){await dialog.getByRole('button',{name:'继续办理原单'}).waitFor();assert.equal(await dialog.getByRole('button',{name:'确认打印一份'}).count(),0);
           delayOriginal=false;
           await page.evaluate(()=>{const key=Object.keys(sessionStorage).find(k=>k.startsWith('pms.cashier.invoice:'));
             const rows=JSON.parse(sessionStorage[key]);rows[0].print=true;sessionStorage[key]=JSON.stringify(rows)});
           await page.reload();}
         await dialog.getByRole('link',{name:'查看原票 PDF'}).waitFor({timeout:55000});
-        await dialog.getByText('是否直接打印？',{exact:true}).waitFor();
+        const sheet=dialog.locator('canvas[aria-label="A4 打印预览"]');
+        await sheet.waitFor();
+        const box=await sheet.boundingBox();
+        assert.ok(box.y>=0&&box.y+box.height<=height&&Math.abs(box.width/box.height-210/297)<.005);
+        assert.ok(await sheet.evaluate(c=>{
+          const {width:w,height:h}=c,px=c.getContext('2d').getImageData(0,0,w,h).data;
+          return px.subarray(0,2*w*h).some(v=>v<180)&&px.subarray(2*w*h).every(v=>v===255);
+        }));
+        assert.equal(requests.filter(p=>p==='/invoice').length,0);
+        if(process.env.INVOICE_SCREEN)await page.screenshot({path:process.env.INVOICE_SCREEN+width+'.png'});
         assert.equal(jobs.length,0);
-        const decision=dialog.getByRole('button',{name:print?'直接打印':'暂不打印',exact:true});
+        const decision=dialog.getByRole('button',{name:print?'确认打印一份':'暂不打印',exact:true});
         assert.ok(await decision.evaluate(el=>{const r=el.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight}));
         await decision.click();
         if(print)await dialog.getByText(/Windows 作业号/).waitFor({timeout:55000});
-        else await dialog.waitFor({state:'hidden'});
+        else await page.getByRole('dialog',{name:'发票打印预览'}).waitFor({state:'hidden'});
         assert.equal(requests.filter(p=>p.endsWith('/confirm')).length,1);
         assert.ok(requests.filter(p=>p.endsWith('/original.pdf')).length>=(project==='泊位费'?2:1));
         assert.equal(jobs.length,print?1:0);
@@ -77,7 +89,8 @@ test('真实收银页四个入口：预览、后台确认、原票和本机默�
     for(const outcome of ['decline','cancelPreview','failed','free']){
       const page=await browser.newPage();
       const calls=[];page.on('request',r=>calls.push(r.url()));
-      if(outcome==='failed')await page.route('**/fees/mis/postings',r=>r.fulfill({status:503,body:'{}'}));
+      if(outcome==='failed')await page.route('**/fees/mis/postings',r=>r.abort('timedout'));
+      await page.route('**/postings/preflight',r=>r.fulfill({json:{ok:true,collectorPrefilled:true,collectorName:'合成收款员'}}));
       await page.goto(origin);
       const free=outcome==='free';
       await page.locator('.projTab').filter({hasText:free?'门禁卡':'物业费'}).click();
@@ -86,7 +99,10 @@ test('真实收银页四个入口：预览、后台确认、原票和本机默�
         await page.getByRole('button',{name:'零元发卡',exact:true}).click({timeout:4000});
         assert.equal(await page.locator('.cartFoot .payPick:visible').count(),0);
       }
-      else await page.locator('input[inputmode="decimal"]:visible').fill('37.60');
+      else {
+        await page.locator('.mis-collection-panel').getByText('现金',{exact:true}).click();
+        await page.locator('input[inputmode="decimal"]:visible').fill('37.60');
+      }
       const zeroRequest=free?page.waitForRequest(r=>r.url().endsWith('/business/complete')):null;
       await page.getByRole('button',{name:free?/^确认发卡/:/^确认实收/}).click();
       if(zeroRequest){
@@ -107,7 +123,7 @@ test('真实收银页四个入口：预览、后台确认、原票和本机默�
         assert.match(await page.getByLabel('发卡进度').innerText(),/写卡回读成功.*捷顺已登记/);
         assert.ok(!calls.some(url=>url.includes('/fees/baiwang/')));
       }
-      assert.equal(await page.getByRole('dialog').count(),0);
+      assert.equal(await page.locator('dialog[open]:not(.payment-proof)').count(),0);
       if(outcome==='cancelPreview')assert.ok(calls.every(url=>!url.endsWith('/confirm')&&!url.includes(':18759/')));
       else assert.ok(calls.every(url=>(!url.includes('/fees/baiwang/')||url.endsWith('/availability'))&&!url.includes(':18759/')));
       await page.close();

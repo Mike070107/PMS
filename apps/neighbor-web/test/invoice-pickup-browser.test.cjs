@@ -23,8 +23,10 @@ test('收费确认后能独立展码，手机匿名领取相同原票', {timeout
         if (url.pathname.endsWith('/original.pdf'))originalReads++;
         return url.origin === origin ? route.continue() : route.abort();
       });
+      await page.route('**/postings/preflight',r=>r.fulfill({json:{ok:true,collectorPrefilled:true,collectorName:'合成收款员'}}));
       await page.goto(origin);
       await page.locator('.projTab').filter({hasText:'物业费'}).click();
+      await page.locator('.mis-collection-panel').getByText('现金',{exact:true}).click();
       await page.locator('input[inputmode="decimal"]:visible').fill('37.60');
       await page.getByRole('button',{name:/^确认实收/}).click();
       await page.getByRole('button',{name:'是，开发票'}).click();
@@ -33,7 +35,7 @@ test('收费确认后能独立展码，手机匿名领取相同原票', {timeout
       await originalLink.waitFor({timeout:45000});
       assert.equal(jobs,0);
       if(print){
-        await page.getByRole('button',{name:'直接打印',exact:true}).click();
+        await page.getByRole('button',{name:'确认打印一份',exact:true}).click();
         await page.getByText(/隔离打印机离线/).waitFor();
         assert.equal(confirms,1);
       }
@@ -73,7 +75,7 @@ test('收费确认后能独立展码，手机匿名领取相同原票', {timeout
       assert.ok(await originalLink.isVisible());
       if(print){
         const reads=originalReads;
-        await page.getByRole('button',{name:'重试打印'}).click();
+        await page.getByRole('button',{name:'确认重试打印'}).click();
         await page.getByText(/Windows 作业号 20/).waitFor();
         assert.equal(jobs,2);assert.equal(confirms,1);assert.equal(originalReads,reads);
         assert.deepEqual(sent[0],Buffer.from(original));assert.deepEqual(sent[1],sent[0]);

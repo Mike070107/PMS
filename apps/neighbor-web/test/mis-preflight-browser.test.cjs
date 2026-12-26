@@ -37,6 +37,7 @@ test('收银台预检、拒绝提示、核对手工销账和开票入口',{timeo
     mode='ready';await panel.getByText('重新核验',{exact:true}).click();
     await panel.getByText(/将使用当前登录账号.*合成收款员/).waitFor();
     assert.ok(await panel.getByText(tab==='物业费'?/保留一致的工号/:/已预填其他收款人/).isVisible());
+    await panel.getByText('现金',{exact:true}).click();
     if(tab==='物业费'){
      mode='unknown';await confirm.click();await panel.getByText(/本次登记结果未确认/).waitFor();
      mode='paid';await panel.getByText('核对原办理单',{exact:true}).click();await panel.getByText(/账单已在一通 MIS 销账/).waitFor();
@@ -54,9 +55,10 @@ test('收银台预检、拒绝提示、核对手工销账和开票入口',{timeo
      await dialog.getByText('202601-202612',{exact:true}).waitFor();
      await dialog.getByRole('button',{name:'确认开票'}).click();
      await dialog.getByRole('link',{name:'查看原票 PDF'}).waitFor({timeout:60000});
-     await dialog.getByText('是否直接打印？',{exact:true}).waitFor();
+     await dialog.locator('canvas[aria-label="A4 打印预览"]').waitFor();
+     await dialog.getByText('办理进度',{exact:true}).click();
      await dialog.locator('.done').getByText('开票成功',{exact:true}).waitFor();
-     await dialog.getByRole('button',{name:'直接打印',exact:true}).click();
+     await dialog.getByRole('button',{name:'确认打印一份',exact:true}).click();
      await dialog.locator('.waiting').getByText('等待打印队列回执').waitFor();
      await dialog.locator('.done').getByText('发票打印已发送').waitFor();
      assert.doesNotMatch(await dialog.innerText(),/未确认收到打印回执/);
@@ -208,7 +210,7 @@ test('原申请二次确认、等待出票和等待原票分开显示，关闭�
   await page.getByRole('button',{name:'确认税率，继续开票'}).click();
   await page.getByText(/百旺已受理/).first().waitFor();
   await page.getByText(/等待百旺生成 PDF/).first().waitFor();
-  assert.equal(await page.getByText('直接打印',{exact:true}).count(),0);
+  assert.equal(await page.getByText('确认打印一份',{exact:true}).count(),0);
   await page.getByRole('link',{name:'下载原票 PDF'}).waitFor();
   await page.getByRole('button',{name:'暂不打印'}).click();
   assert.deepEqual([submit,approve,read,pdf],[1,2,2,2]);
