@@ -154,6 +154,10 @@ async function main() {
       case '/ykp/elec/queryElecQyxx.do': return json({code:0,data:seller});
       case '/ykp/elec/getFpkjid.do': return json({code:0,data:randomUUID()});
       case '/ykp/elec/applyElecInvoice.do':
+        if(body.gmfMc==='隔离二次确认'&&!body.gmfEmail&&!body.gmfMobile){
+          if(body.tsqrkj!=='1')return json({code:-5,message:'缺少推送方式'});
+          if(body.qrkj!=='1')return json({code:-4,message:'请确认税率'});
+        }
         if (body.jshj!=='37.60') return json({code:2});
         await query('INSERT INTO sandbox_vendor(id,doc) VALUES ($1,$2)',[body.id,JSON.stringify(body)]);
         return json({code:0});

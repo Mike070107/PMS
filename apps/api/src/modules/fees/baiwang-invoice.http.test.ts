@@ -32,7 +32,7 @@ test('PMS HTTP 短信登录、收费预览、并发确认、断线回查、原�
   await new InvoiceSubmitReason1798300000000().up({query} as any);
   const bill = {id:1,houseId:10,communityId:10,feeCode:'repair',amountCents:3000,quantity:'1',unitPriceCents:3000,
     status:'paid',paidAt:new Date(),originalReceiptNo:null,reversalReceiptNo:null,invoiceNo:null,unit:'次'};
-  const repo = {find:async ({where}: any) => where.tenantId === 1 && ['TEST','SECOND','REJECT'].includes(where.receiptNo) ? [bill] : []};
+  const repo = {find:async ({where}: any) => where.tenantId === 1 && ['TEST','SECOND','REJECT','CHALLENGE'].includes(where.receiptNo) ? [bill] : []};
   const fees = Object.assign(Object.create(FeesService.prototype),{billRepo:repo});
   const source = {query,manager:{query,findOne:async (_:unknown,{where}:any)=>where.id===81&&where.tenantId===1?{id:81,tenantId:1,communityId:10,serviceType:'mis_property'}:null},transaction:(fn: Function) => db.transaction(tx => fn({
     query:async (sql: string,p?: any[]) => (await tx.query(sql,p)).rows,getRepository:()=>repo}))};
@@ -48,7 +48,7 @@ test('PMS HTTP 短信登录、收费预览、并发确认、断线回查、原�
     for (const {instance} of map.values()) if (instance instanceof JwtAuthGuard) instance.canActivate = ((ctx: any) => {
       const r = ctx.switchToHttp().getRequest(), edit = r.headers['x-edit'] !== 'no';
       r.user = {id:7,tenantId:Number(r.headers['x-tenant'] ?? 1)};
-      r.access = {scopeAll:false,communityIds:r.headers['x-area'] === 'other' ? [2] : [10],
+      r.access = {scopeAll:r.headers['x-area']==='all',communityIds:r.headers['x-area'] === 'other' ? [2] : [10],
         pages:{business:{view:r.headers['x-records']==='yes',edit:false},fees:{view:true,edit},settings:{view:r.headers['x-settings']==='yes',edit:r.headers['x-settings']==='yes'},
           'invoice-account':{view:r.headers['x-account']!=='none',edit:edit&&r.headers['x-account']!=='none'}}};
       return true;
@@ -80,6 +80,8 @@ test('PMS HTTP 短信登录、收费预览、并发确认、断线回查、原�
       case '/ykp/elec/getFpkjid.do': return ok({code:0,data:'id-'+(++orders)});
       case '/ykp/elec/applyElecInvoice.do':
         writes++;
+        const doc=JSON.parse(String(options?.body));
+        if(doc.id==='id-4')return ok(doc.tsqrkj!=='1'?{code:-5}:doc.qrkj!=='1'?{code:-4,message:'请核对税率'}:{code:0});
         if(JSON.parse(String(options?.body)).id==='id-3')return ok({code:-1,reason:'商品编码无效',debug:'private'});
         if (JSON.parse(String(options?.body)).id === 'id-2') return ok({code:0});
         assert.equal(JSON.parse(String(options?.body)).id,'id-1');
@@ -127,6 +129,10 @@ test('PMS HTTP 短信登录、收费预览、并发确认、断线回查、原�
     assert.equal(orders,1); assert.equal(writes,1);
     const read = async () => (await (await post(base+'reconcile')).json()) as any;
     assert.equal((await read()).state,'review');
+    await query("UPDATE baiwang_invoice_orders SET next_check_at=now()-interval '2 seconds' WHERE receipt_no='TEST'");
+    await app.get(BaiwangInvoiceService).pendingChecks();
+    assert.equal((await query("SELECT next_check_at>now() leased FROM baiwang_invoice_orders WHERE receipt_no='TEST'"))[0].leased,true);
+    assert.equal(writes,1);
     completed = true; amount = '29.70';
     assert.equal((await post(base+'reconcile')).status,409);
     amount = '30.00';
@@ -165,7 +171,28 @@ test('PMS HTTP 短信登录、收费预览、并发确认、断线回查、原�
       assert.doesNotMatch(JSON.stringify(result),/private/);
     }
     assert.equal(writes,3);
+    const path='receipts/CHALLENGE/';
+    const {hash}=await (await post(path+'preview',buyer)).json() as any;
+    assert.equal((await (await post(path+'confirm',{...buyer,hash})).json() as any).challenge,-5);
+    assert.equal((await post(path+'approve',{hash,code:-5},{'x-edit':'no'})).status,403);
+    for(const code of [-5,-4]){
+      const results=await Promise.all([1,2].map(()=>post(path+'approve',{hash,code})));
+      assert.deepEqual(results.map(x=>x.status),[201,201]);
+    }
+    assert.equal(writes,6);assert.equal(orders,4);
+    assert.equal((await (await post(path+'approve',{hash,code:-4})).json() as any).state,'accepted');
+    assert.equal(writes,6);
     await query('UPDATE baiwang_invoice_orders SET receipt_no=$1 WHERE receipt_no=$2',['@cashier:81','TEST']);
+    await db.exec("CREATE TABLE business_transactions(id integer,tenant_id integer,community_id integer,service_type text,txn_no text); INSERT INTO business_transactions VALUES (81,1,10,'mis_property','SYNTHETIC')");
+    const dayNow=new Date(Date.now()+28800000).toISOString().slice(0,10);
+    const search=(area:string,src:string,date:string)=>fetch(host+'/fees/baiwang/invoices?from='+date+'&to='+date+'&source='+src,{headers:{'x-area':area}});
+    assert.equal((await search('other','company',day)).status,403);
+    assert.equal((await (await search('other','local',dayNow)).json() as any).total,0);
+    assert.equal((await (await search('own','local',dayNow)).json() as any).rows[0].number,number);
+    assert.equal((await (await search('all','company',day)).json() as any).rows[0].number,number);
+    const remote=host+'/fees/baiwang/invoices/'+number+'/original.pdf?day='+day;
+    assert.equal((await fetch(remote)).status,403);
+    assert.equal((await fetch(remote,{headers:{'x-area':'all'}})).status,200);
     const recordPdf=(headers:Record<string,string>)=>fetch(host+'/fees/baiwang/cashier/81/original.pdf',{headers:{'x-edit':'no',...headers}});
     pdfAvailable=false; // 百旺下载离线后仍应返回先前核验的原始字节。
     const printed={number,attempt:'a'.repeat(32),kind:'print',state:'sent',job:17};
@@ -201,7 +228,7 @@ test('PMS HTTP 短信登录、收费预览、并发确认、断线回查、原�
     await query("UPDATE baiwang_invoice_orders SET invoice_no='20000000000000000002' WHERE receipt_no='@cashier:81'");
     assert.equal((await download(pickup.token)).status,404);
     assert.equal((await post('cashier/81/confirm',body,{'x-edit':'no','x-records':'yes'})).status,403);
-    assert.equal(writes,3);
+    assert.equal(writes,6);
   } finally {
     if (oldSecret === undefined) delete process.env.JWT_SECRET; else process.env.JWT_SECRET = oldSecret;
     global.fetch = originalFetch;

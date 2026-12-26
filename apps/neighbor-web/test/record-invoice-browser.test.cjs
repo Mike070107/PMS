@@ -57,6 +57,11 @@ test('办理记录按单查看原票；重试保留同一作业，成功回执�
         if(body.state==='sent')prints.unshift({...body,receivedAt:'2026-12-01T00:02:10Z',requestedAt:'2026-12-01T00:02:09Z'});
         return route.fulfill({json:body});
       }
+      if(url.pathname.endsWith('/fees/baiwang/invoices')){
+        const company=url.searchParams.get('source')==='company';
+        return route.fulfill({json:{rows:[{id:company?undefined:81,issuedAt:'2026-12-01 10:00:00',day:'2026-12-01',buyer:'隔离物业客户',number:'10000000000000000001',ready:true,amountCents:3000}],total:company?11:1}});
+      }
+      if(url.pathname.endsWith('/invoices/10000000000000000001/original.pdf'))return route.fulfill({contentType:'application/pdf',body:original});
       if(url.pathname.includes('/fees/baiwang'))writes++;
       return route.fulfill({json:[]});
     });
@@ -130,5 +135,17 @@ test('办理记录按单查看原票；重试保留同一作业，成功回执�
     await progress.getByText('发票打印已发送',{exact:true}).first().waitFor();
     assert.equal(await progress.locator('.receipt-steps li.done').count(),4);
     assert.match(await progress.innerText(),/08:02:10/);
+    await page.goto(origin+base+'/invoices');
+    await page.getByRole('heading',{name:'发票查询'}).waitFor();
+    await page.getByRole('button',{name:'下一页'}).click();
+    await page.getByText(/2 \/ 2/).first().waitFor();
+    await page.getByLabel('每页条数').selectOption('50');
+    await page.getByRole('button',{name:'查看原票',exact:true}).click();
+    await page.getByRole('link',{name:'下载原票 PDF'}).waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button',{name:'PMS 开票订单'}).click();
+    await page.getByText('隔离物业客户').waitFor();
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+    assert.equal(writes,0);
   } finally {await browser.close();await new Promise(ok=>server.close(ok))}
 });

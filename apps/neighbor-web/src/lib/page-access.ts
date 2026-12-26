@@ -30,6 +30,7 @@ export const PAGE_ACCESS = [
   { paths: ['/qr'], keys: ['qr'] },
   { paths: ['/logs'], keys: ['logs'] },
   { paths: ['/settings', '/apartment-standards'], keys: ['settings'] },
+  { paths: ['/invoices'], keys: ['business','fees'] },
   { paths: ['/invoice-account'], keys: ['invoice-account'] },
   // 「内网应用」独立成可授权页面；只有 settings 权限不再自动放行 /intranet。
   { paths: ['/intranet'], keys: ['intranet'] },

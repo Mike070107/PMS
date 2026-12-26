@@ -5,7 +5,7 @@ import InvoicePickup from './InvoicePickup';
 import './record-invoice.css';
 
 type Attempt = {id:string; receipt?:string};
-type Props = {id:number; txnNo:string; number:string; tenant:number|string; canPrint:boolean; onClose:()=>void};
+type Props = {vendorDay?:string;id:number; txnNo:string; number:string; tenant:number|string; canPrint:boolean; onClose:()=>void};
 
 function lastAttempt(key:string):Attempt|null {
   const raw=localStorage.getItem(key);
@@ -15,7 +15,7 @@ function lastAttempt(key:string):Attempt|null {
   return value;
 }
 
-export default function RecordInvoice({id,txnNo,number,tenant,canPrint,onClose}:Props){
+export default function RecordInvoice({id,txnNo,number,tenant,canPrint,onClose,vendorDay}:Props){
   const dialog=useRef<HTMLDialogElement>(null),running=useRef(false);
   const [pdf,setPdf]=useState<{blob:Blob;url:string}|null>(null);
   const [loading,setLoading]=useState(true),[retry,setRetry]=useState(0);
@@ -30,7 +30,7 @@ export default function RecordInvoice({id,txnNo,number,tenant,canPrint,onClose}:
     setPdf(null);setLoading(true);setError('');setMessage('');setReceipt('');
     async function load(){
       try{
-        const blob=await request<Blob>({url:'/fees/baiwang/cashier/'+id+'/original.pdf',responseType:'blob',timeout:45000});
+        const blob=await request<Blob>({url:vendorDay?'/fees/baiwang/invoices/'+number+'/original.pdf?day='+vendorDay:'/fees/baiwang/cashier/'+id+'/original.pdf',responseType:'blob',timeout:45000});
         if(!blob.type.startsWith('application/pdf')||await blob.slice(0,5).text()!=='%PDF-')throw Error('未取得这笔办理单的原票 PDF');
         if(!current)return;
         url=URL.createObjectURL(blob);setPdf({blob,url});
@@ -42,7 +42,7 @@ export default function RecordInvoice({id,txnNo,number,tenant,canPrint,onClose}:
     }
     void load();
     return ()=>{current=false;if(url)URL.revokeObjectURL(url)};
-  },[id,key,retry]);
+  },[id,key,retry,vendorDay]);
   async function print(){
     if(!pdf||!canPrint||running.current||receipt)return;
     running.current=true;setBusy(true);setError('');setMessage('');
@@ -53,15 +53,15 @@ export default function RecordInvoice({id,txnNo,number,tenant,canPrint,onClose}:
         if(job?.receipt){setReceipt(job.receipt);return}
         job??={id:crypto.randomUUID().replace(/-/g,'')};
         localStorage.setItem(key,JSON.stringify(job));
-        report=printAttempt(id,number,'reprint',job.id);
-        void report('sending');
+        if(!vendorDay)report=printAttempt(id,number,'reprint',job.id);
+        void report?.('sending');
         const res=await fetch('http://127.0.0.1:18759/reprint',{
           method:'POST',body:pdf.blob,signal:AbortSignal.timeout(45000),
           headers:{'Content-Type':'application/pdf','X-Invoice-Number':number,'X-Reprint-Id':job.id}
         });
         const reply=await res.json();
         if(!res.ok||reply.state!=='spooled'||!Number.isInteger(reply.job)||reply.job<1)throw Error(reply.message||'未收到打印作业回执');
-        const saved=await report('sent',reply.job);
+        const saved=vendorDay||await report?.('sent',reply.job);
         const result=(saved?'发票打印已发送':'发票打印已发送，办理记录未确认收到回执，请勿重复打印')+' · '+(reply.driverTest?'驱动测试作业':'已送至默认打印机')+' · '+reply.device+' · Windows 作业号 '+reply.job;
         setReceipt(result);localStorage.setItem(key,JSON.stringify({...job,receipt:result}));
       });
@@ -71,7 +71,7 @@ export default function RecordInvoice({id,txnNo,number,tenant,canPrint,onClose}:
   return <dialog className="rec-invoice" ref={dialog} aria-labelledby="rec-invoice-title"
     onCancel={e=>{e.preventDefault();if(!running.current)onClose()}}>
     <header><h2 id="rec-invoice-title">发票原件</h2><button type="button" className="btn" disabled={busy} onClick={onClose}>关闭</button></header>
-    <div className="rec-invoice-meta"><span>办理单号 {txnNo}</span><span>发票号码 {number}</span><InvoicePickup id={id} number={number}/></div>
+    <div className="rec-invoice-meta"><span>{vendorDay?'开票日期 '+vendorDay:'办理单号 '+txnNo}</span><span>发票号码 {number}</span>{!vendorDay&&<InvoicePickup id={id} number={number}/>}</div>
     {loading&&<p role="status">正在读取本单原票…</p>}
     {pdf&&<iframe src={pdf.url+'#toolbar=0'} title="发票原件 PDF"/>}
     {error&&<p role="alert">{error} {!loading&&!pdf&&<button className="btn" onClick={()=>setRetry(v=>v+1)}>重新读取原票</button>}</p>}

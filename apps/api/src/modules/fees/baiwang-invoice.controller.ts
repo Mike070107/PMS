@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Header, Param, ParseIntPipe, Post, Query, StreamableFile, UseGuards } from '@nestjs/common';
+import { fetchOriginal } from './baiwang-original';
+import { BadRequestException, ForbiddenException, ServiceUnavailableException, Body, Controller, Get, Header, Param, ParseIntPipe, Post, Query, StreamableFile, UseGuards } from '@nestjs/common';
 import { IsInt, Min, Max, IsIn, IsOptional, IsString, Matches, MaxLength } from 'class-validator';
 import { AuthUser, CurrentUser } from '../../common/current-user.decorator';
 import { RequirePermission } from '../../common/require-permission.decorator';
@@ -26,6 +27,16 @@ class BuyerDto implements InvoiceBuyer {
   @IsOptional() @IsString() @MaxLength(11) phone?: string;
 }
 class ConfirmDto extends BuyerDto { @Matches(/^[0-9a-f]{64}$/) hash: string; }
+class ApprovalDto {
+  @Matches(/^[0-9a-f]{64}$/) hash:string;
+  @IsIn([-4,-5,-100]) code:number;
+}
+function validDay(v:string){
+  return /^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
+}
+function companyAccess(a:ResolvedAccess){
+  return !!a.scopeAll && (a.isPlatformAdmin||a.isTenantAdmin||a.pages?.fees?.edit||a.pages?.['invoice-account']?.view);
+}
 class PrintReceiptDto {
   @Matches(/^[a-f0-9]{32}$/) attempt:string;
   @Matches(/^\d{20}$/) number:string;
@@ -64,6 +75,37 @@ export class BaiwangInvoiceController {
   @Post('cashier/:id/confirm') @RequirePermission(['fees','business'],'edit')
   cashierConfirm(@Param('id',ParseIntPipe) id:number,@Body() buyer:ConfirmDto,@CurrentUser() u:AuthUser,@CurrentAccess() a:ResolvedAccess){
     return this.invoices.confirm(id,buyer,buyer.hash,u,a);
+  }
+  @Post('cashier/:id/approve') @RequirePermission(['fees','business'],'edit')
+  approve(@Param('id',ParseIntPipe) id:number,@Body() body:ApprovalDto,@CurrentUser() u:AuthUser,@CurrentAccess() a:ResolvedAccess){
+    return this.invoices.approve(id,body.hash,body.code,u,a);
+  }
+  @Post('receipts/:receipt/approve') @RequirePermission(['fees','apartment-cashier'],'edit')
+  approveReceipt(@Param('receipt') receipt:string,@Body() body:ApprovalDto,@CurrentUser() u:AuthUser,@CurrentAccess() a:ResolvedAccess){
+    return this.invoices.approve(receipt,body.hash,body.code,u,a);
+  }
+  @Get('invoices') @RequirePermission(['fees','business'],'view')
+  @Header('Cache-Control','private, no-store')
+  async search(@Query() q:Record<string,string>,@CurrentUser() user:AuthUser,@CurrentAccess() a:ResolvedAccess){
+    const tenant=invoiceTenant(user),page=Number(q.page||1),size=Number(q.pageSize||10);
+    if(!validDay(q.from)||!validDay(q.to)||q.from>q.to||Date.parse(q.to)-Date.parse(q.from)>30*86400000||
+      !Number.isSafeInteger(page)||page<1||page>10000||![10,50,100].includes(size)||
+      (q.number&&!/^\d{20}$/.test(q.number))||typeof (q.buyer??'')!=='string'||(q.buyer||'').length>100)
+      throw new BadRequestException('请核对日期、发票号码或抬头，查询范围不超过31天');
+    if(q.source==='company'){
+      if(!companyAccess(a))throw new ForbiddenException('当前数据范围仅可查本范围内的收款发票');
+      return this.client.listIssued(tenant,q.from,q.to,page,size,q.number,q.buyer);
+    }
+    return this.invoices.localList(tenant,a,q.from,q.to,page,size,q.number,q.buyer);
+  }
+  @Get('invoices/:number/original.pdf') @RequirePermission(['fees','business'],'view')
+  @Header('Cache-Control','private, no-store')
+  async remotePdf(@Param('number') number:string,@Query('day') day:string,@CurrentUser() u:AuthUser,@CurrentAccess() a:ResolvedAccess){
+    if(!companyAccess(a))throw new ForbiddenException('没有全公司发票查询权限');
+    if(!/^\d{20}$/.test(number)||!validDay(day))throw new BadRequestException('发票号码或日期无效');
+    const {link,expected}=await this.client.searchOriginal(invoiceTenant(u),day,number);
+    if(!link)throw new ServiceUnavailableException('版式文件暂未生成，请稍后刷新');
+    return new StreamableFile(await fetchOriginal(link,expected),{type:'application/pdf',disposition:'inline; filename="'+number+'.pdf"'});
   }
   @Post('cashier/:id/reconcile') @RequirePermission(['fees','business'],'edit')
   cashierReconcile(@Param('id',ParseIntPipe) id:number,@CurrentUser() u:AuthUser,@CurrentAccess() a:ResolvedAccess){

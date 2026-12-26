@@ -286,7 +286,7 @@ export default function Records(){
  const [refresh,setRefresh]=useState(0);
  const [result,setResult]=useState<{key:string;data:Ledger}|null>(null),[failure,setFailure]=useState<{key:string;message:string}|null>(null),[loading,setLoading]=useState(false);
  const [issuedOnly,setIssuedOnly]=useState(params.get('invoice')==='issued');
- const [resume,setResume]=useState<{id:number;scope:string}|null>(null);
+ const [resume,setResume]=useState<{id:number;scope:string;confirm?:boolean}|null>(null);
  const [invoice,setInvoice]=useState<{row:Txn;scope:string}|null>(null);
  const [expanded,setExpanded]=useState<number[]>([]);
  const [reverseTarget,setReverseTarget]=useState<Txn|null>(null);
@@ -366,9 +366,10 @@ export default function Records(){
      </div>}
      {(t.invoiceState||t.invoicePreviewAt||t.invoicePreviewFailedAt||t.invoiceSubmitAt)&&<div className="desk-proof"><Icon name="receipt"/><b>百旺发票</b>
       {t.invoiceState==='issued'&&t.invoiceNumber?<>{resultTag('good','已开票')}<span>发票号码 {t.invoiceNumber}</span><button type="button" className="btn sm" onClick={()=>setInvoice({row:t,scope:key})}>查看原票及补打</button> <InvoicePickup id={t.id} number={t.invoiceNumber}/></>:<>
-       {t.invoiceOutcome==='not_accepted'?resultTag('bad','百旺未受理'):t.invoiceState||t.invoiceSubmitAt?resultTag('wait','开票待核对'):timeKey(t.invoicePreviewFailedAt)>timeKey(t.invoicePreviewAt)?resultTag('bad','预览失败'):resultTag('quiet','已生成预览')}
+       {t.invoiceOutcome==='confirmation'?resultTag('wait','等待二次确认'):t.invoiceOutcome==='not_accepted'?resultTag('bad','百旺未受理'):t.invoiceState||t.invoiceSubmitAt?resultTag('wait','开票待核对'):timeKey(t.invoicePreviewFailedAt)>timeKey(t.invoicePreviewAt)?resultTag('bad','预览失败'):resultTag('quiet','已生成预览')}
        {t.invoiceOutcome==='not_accepted'&&<small>{rejectionText({reason:t.invoiceReason})}</small>}
-       {t.invoiceState&&(t.serviceType==='access_card'?session.access?.pages?.business?.edit||session.access?.isTenantAdmin||session.access?.isPlatformAdmin:canEditFees)&&<button className="btn sm" disabled={checking!==null} onClick={()=>void checkInvoice(t)}>{checking===t.id?'正在回查…':'回查百旺开票结果'}</button>}
+       {t.invoiceOutcome==='confirmation'&&(t.serviceType==='access_card'?!!(session.access?.isPlatformAdmin||session.access?.isTenantAdmin||session.access?.pages.business?.edit):canEditFees)&&<button className="btn sm" onClick={()=>setResume({id:t.id,scope:key,confirm:true})}>继续确认开票</button>}
+       {t.invoiceState&&t.invoiceOutcome!=='confirmation'&&(t.serviceType==='access_card'?session.access?.pages?.business?.edit||session.access?.isTenantAdmin||session.access?.isPlatformAdmin:canEditFees)&&<button className="btn sm" disabled={checking!==null} onClick={()=>void checkInvoice(t)}>{checking===t.id?'正在回查…':'回查百旺开票结果'}</button>}
       </>}
       {t.invoiceState&&!t.invoiceSubmitAt&&<small>未记录百旺调用时间。</small>}
      </div>}
@@ -470,7 +471,7 @@ export default function Records(){
   </tbody></table></div></div>
   <div className="desk-pager"><label>每页 <select className="in" value={pageSize} onChange={e=>{setPageSize(Number(e.target.value));setPage(1)}}>{[10,50,100].map(n=><option key={n} value={n}>{n}条</option>)}</select></label><span>{data?`第${data.page}页 / 共${Math.max(1,Math.ceil(data.total/pageSize))}页`:'页数未获取'}</span><button className="btn" disabled={loading||!data||page<=1} onClick={()=>setPage(p=>p-1)}>上一页</button><button className="btn" disabled={loading||!data||page*pageSize>=data.total} onClick={()=>setPage(p=>p+1)}>下一页</button></div>
   <p className="muted">收款已登记不代表MIS/停车/门禁已完成。结果未知时先核对原办理单，不要重新收款。</p>
-  {resume?.scope===key&&<CashierInvoice key={resume.id} id={resume.id}
+  {resume?.scope===key&&<CashierInvoice resume={resume.confirm} key={resume.id} id={resume.id}
     scope={JSON.stringify([session.actingTenant?.id??session.user?.tenantId,session.user?.id,session.actingOffice?.id])}
     onClose={()=>{setResume(null);setRefresh(n=>n+1)}}/>}
   {invoice?.scope===key&&invoice.row.invoiceNumber&&<RecordInvoice key={invoice.row.id} id={invoice.row.id} txnNo={invoice.row.txnNo} number={invoice.row.invoiceNumber} tenant={session.actingTenant?.id??session.user?.tenantId??0} canPrint={!!(session.access?.pages?.business?.edit||(invoice.row.serviceType!=='access_card'&&canEditFees)||session.access?.isPlatformAdmin||session.access?.isTenantAdmin)} onClose={()=>{setInvoice(null);setRefresh(n=>n+1)}}/>}

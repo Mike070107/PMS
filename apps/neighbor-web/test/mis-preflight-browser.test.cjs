@@ -174,3 +174,43 @@ test('泊位费开票提示在慢查询期间可见，未受理明确提示且�
   assert.equal(await page.evaluate(()=>Object.keys(sessionStorage).filter(k=>k.startsWith('pms.cashier.invoice:')).flatMap(k=>JSON.parse(sessionStorage[k])).length),0);
  }finally{release();await browser.close()}
 });
+
+test('原申请二次确认、等待出票和等待原票分开显示，关闭后不重复开票',{timeout:65000},async()=>{
+ const browser=await chromium.launch({channel:'chrome',headless:true});
+ const page=await browser.newPage({viewport:{width:375,height:640}});
+ page.setDefaultTimeout(18000);
+ let submit=0,approve=0,read=0,pdf=0;
+ try{
+  await page.route('**/*',async route=>{
+   const req=route.request(),u=new URL(req.url());
+   if(u.origin!==origin)return route.abort();
+   if(u.pathname.endsWith('/postings/preflight'))return route.fulfill({json:{ok:true,collectorPrefilled:true,collectorName:'合成收款员'}});
+   if(u.pathname.endsWith('/confirm'))submit++;
+   if(u.pathname.endsWith('/approve'))approve++;
+   if(u.pathname.endsWith('/reconcile')){
+    read++;
+    const r=await route.fetch();
+    const o=await r.json();
+    if(o.number&&read===1)return route.fulfill({json:{...o,state:'accepted',number:null,outcome:'accepted'}});
+    return route.fulfill({response:r});
+   }
+   if(u.pathname.endsWith('/original.pdf')&&++pdf===1)return route.fulfill({status:503,json:{message:'原票生成中'}});
+   return route.continue();
+  });
+  await page.goto(origin);await page.locator('.projTab').filter({hasText:'泊位费'}).click();
+  await page.locator('.mis-collection-panel').getByText('现金',{exact:true}).click();
+  await page.locator('input[inputmode="decimal"]:visible').fill('37.60');
+  await page.getByRole('button',{name:/^确认实收/}).click();
+  await page.getByRole('button',{name:'是，开发票'}).click();
+  await page.locator('#ci-name').fill('隔离二次确认');
+  await page.getByRole('button',{name:'确认开票'}).click();
+  await page.getByRole('button',{name:'不推送，继续开票'}).click();
+  await page.getByRole('button',{name:'确认税率，继续开票'}).click();
+  await page.getByText(/百旺已受理/).first().waitFor();
+  await page.getByText(/等待百旺生成 PDF/).first().waitFor();
+  assert.equal(await page.getByText('直接打印',{exact:true}).count(),0);
+  await page.getByRole('link',{name:'下载原票 PDF'}).waitFor();
+  await page.getByRole('button',{name:'暂不打印'}).click();
+  assert.deepEqual([submit,approve,read,pdf],[1,2,2,2]);
+ }finally{await browser.close()}
+});

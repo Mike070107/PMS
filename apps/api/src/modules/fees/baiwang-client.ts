@@ -38,7 +38,7 @@ export class BaiwangClient {
     const response = await fetch(origin + path, {...options, headers, redirect:'manual',signal:AbortSignal.timeout(12000)});
     const location=response.headers.get('location');
     if (path.startsWith('/ykp/') && (response.status===401 ||
-        (response.status>=300 && response.status<400 && location && /(?:^|\/)loginYp\.html(?:[?#]|$)/i.test(location)))) {
+        (response.status>=300 && response.status<400 && location && /(?:^|\/)(?:loginYp\.html|ykp\/console\/manage|yhzx\/home\/login\.html)(?:[?#]|$)/i.test(location)))) {
       for(const [tenant,session] of this.active) if(session.jar===jar)this.active.delete(tenant);
       const binding=this.bindings.get(jar);
       if(binding)await this.sessions?.expire(binding).catch(()=>this.storageWarning());
@@ -143,7 +143,7 @@ export class BaiwangClient {
     if (code !== 0 || !data?.xsfMc || data.xsfNsrsbh !== (await this.settings(tenant)).sellerTaxId ||
         !data.qyId || !data.sksbh) throw new BadGatewayException('百旺当前销方与本租户配置不匹配');
     if (String(data.openMac) === '1') throw new ServiceUnavailableException('百旺要求使用已绑定设备');
-    return {xsfMc:data.xsfMc,xsfNsrsbh:data.xsfNsrsbh,qyId:String(data.qyId),sksbh:String(data.sksbh)};
+    return {...(data.tbkp!=null && {tbkp:Number(data.tbkp),zdsh:Number(data.zdsh)}),xsfMc:data.xsfMc,xsfNsrsbh:data.xsfNsrsbh,qyId:String(data.qyId),sksbh:String(data.sksbh)};
   }
   async orderId(tenant: number) {
     // 调用方已核对销方。仅申请业务标识，提交开票时再次核对当前租户账号。
@@ -170,26 +170,90 @@ export class BaiwangClient {
     }
     return [...unique.values()].slice(0,10);
   }
-  async submit(tenant: number, id: string, invoice: ReturnType<typeof buildOrdinaryInvoice>) {
+  async submit(tenant: number, id: string, invoice: ReturnType<typeof buildOrdinaryInvoice>, approved:number[]=[]) {
     const current=await this.settings(tenant);
     if(current.sellerTaxId!==invoice.xsfNsrsbh)throw new BadRequestException('销方已变更，请核对原订单');
     if (current.issuingEnabled !== true) throw new ServiceUnavailableException('本租户未启用正式开具');
-    const result = await this.json(await this.session(tenant),'/ykp/elec/applyElecInvoice.do',{...invoice,id});
+    const payload = {...invoice,id,tspz:'00',synInvoice:0,spflxconfirm:'1',
+      qrkj:approved.includes(-4)?'1':'0',tsqrkj:approved.includes(-5)?'1':'0',qrcekj:approved.includes(-100)?'1':'0'};
+    const result = await this.json(await this.session(tenant),'/ykp/elec/applyElecInvoice.do',payload);
     if (result.code === 0) return {accepted:true};
     // 未知格式不能当作明确拒绝，也不能把原始票面、认证信息或调试文本带回前端。
     if (!Number.isSafeInteger(result.code)) throw unavailable();
-    const detail = [result.reason,result.message,result.msg].find(v =>
+    const detail = [result.renson,result.reason,result.message,result.msg].find(v =>
       typeof v==='string' && v.trim() && !['失败','操作失败','请求失败'].includes(v.trim()));
     const safe = typeof detail==='string' && !/密码|密钥|令牌|手机号为|购方名称为|公司|cookie|token|https?:|[<>@]/i.test(detail)
       ? detail.replace(/[A-Za-z0-9_.-]{5,}/g,'***').replace(/[\r\n\t]+/g,' ').trim().slice(0,140) : '';
-    return {accepted:false,reason:'返回码 '+result.code+(safe?'，'+safe:'，百旺未提供可显示的原因')};
+    if(result.code===-100){
+      const d=result.data??{};
+      const allowed=String(d.sfcekp)==='1'&&!approved.includes(-100);
+      const amount=(v:unknown)=>v!=null&&Number.isFinite(Number(v))?Number(v).toFixed(2):'未返回';
+      const quota='开票限额 '+amount(d.szxe)+' 元，已开 '+amount(d.zje)+' 元，剩余 '+amount(d.syed)+' 元，本张 '+amount(d.bzje)+' 元。';
+      return {accepted:false,challenge:allowed?-100:undefined,reason:quota+(allowed?'继续提交将超出限额，申报产生的税款由纳税人自行缴纳。':'百旺未允许超额开票，请在百旺核对限额。')};
+    }
+    const challenge=[-4,-5].includes(result.code)&&!approved.includes(result.code)?result.code:undefined;
+    return {accepted:false,challenge,reason:'返回码 '+result.code+(safe?'，'+safe:'，百旺未提供可显示的原因')};
   }
-  async result(tenant: number, id: string) {
-    const r = await this.json(await this.session(tenant),'/ykp/elec/queryInvRes.do?id='+encodeURIComponent(id));
-    if (r.code !== 0) return null;
-    const number = r.data?.qdfphm || r.data?.fpHm, day = String(r.data?.kprq || '').slice(0,10);
-    if (typeof number !== 'string' || !/^\d{20}$/.test(number) || !/^\d{4}-\d\d-\d\d$/.test(day)) return null;
-    return {number,day};
+  async result(tenant:number,id:string,createdDay?:string,sellerId?:string) {
+    const seller=await this.seller(tenant);
+    if(sellerId && seller.xsfNsrsbh!==sellerId)throw new BadRequestException('销方已变更，请核对原订单');
+    const jar=await this.session(tenant);
+    if(seller.tbkp==null || (seller.tbkp===1&&seller.zdsh===1)){
+      const r=await this.json(jar,'/ykp/elec/queryInvRes.do?id='+encodeURIComponent(id));
+      if(r.code===0 && r.data) {
+        const hit=this.invoiceRef(r.data);
+        if(hit)return hit;
+      }
+      if(r.code===-2||r.code===-3)throw new BadRequestException('百旺返回开票异常（'+r.code+'），请在百旺订单查询中核对原单，勿重复提交');
+      if(seller.tbkp==null || !createdDay)return null;
+    }
+    if(!createdDay)return null;
+    const end=new Date(Date.now()+28800000).toISOString().slice(0,10);
+    for(let pageNo=1;pageNo<=20;pageNo++){
+      const r=await this.json(jar,'/ykp/order/queryOrder.do',{pageNo,pageSize:100,startTime:createdDay,endTime:end,
+        elecBz:1,qxxkdm:'1484',tspz:null});
+      const rows:Record<string,any>[]=r.data?.data;
+      if(r.code!==0||!Array.isArray(rows))throw unavailable();
+      const matches=rows.filter(x=>x.id===id||x.fpqqlsh===id);
+      if(matches.length>1)throw new BadGatewayException('百旺原订单不唯一，请人工核对');
+      if(matches.length){
+        const row=matches[0];
+        if([3,7].includes(Number(row.status)))throw new BadRequestException('百旺订单异常，请核对原订单，勿重复开具');
+        return Number(row.status)===2?this.invoiceRef(row):null;
+      }
+      if(!rows.length||pageNo*100>=Number(r.data.total)||rows.length<100)return null;
+    }
+    throw new BadGatewayException('百旺订单超过查询范围，请在百旺按原单核对');
+  }
+  private invoiceRef(row:Record<string,any>){
+    const number=row.qdfphm||row.fpHm;
+    const day=String(row.kprq||'').replace(/^(\d{4})(\d{2})(\d{2})(?:\d{6})?$/,'$1-$2-$3').slice(0,10);
+    return typeof number==='string'&&/^\d{20}$/.test(number)&&/^\d{4}-\d{2}-\d{2}$/.test(day)?{number,day}:null;
+  }
+  async listIssued(tenant:number,from:string,to:string,page:number,pageSize:number,number?:string,buyer?:string){
+    const seller=await this.seller(tenant);
+    const r=await this.json(await this.session(tenant),'/ykp/stats/invoiceComputeList.do',{
+      pageNo:page,pageSize,startTime:from,endTime:to,elecBz:2,...(number&&{qdfphm:number}),...(buyer&&{gmfMc:buyer})});
+    if(r.code!==0||!Array.isArray(r.data?.data))throw unavailable();
+    const rows=r.data.data.map((row:Record<string,any>)=>{
+      const ref=this.invoiceRef(row);
+      if(!ref||row.xsfNsrsbh!==seller.xsfNsrsbh||ref.day<from||ref.day>to||!Number.isSafeInteger(Math.round(Number(row.jshj)*100)))throw unavailable();
+      return {...ref,amountCents:Math.round(Number(row.jshj)*100),buyer:String(row.gmfMc||''),issuedAt:String(row.kprq),
+        ready:!!(row.pdf||row.gspdfdz)};
+    });
+    return {rows,total:Number(r.data.total??rows.length)};
+  }
+  async searchOriginal(tenant:number,day:string,number:string){
+    const seller=await this.seller(tenant);
+    const r=await this.json(await this.session(tenant),'/ykp/stats/invoiceComputeList.do',{
+      pageNo:1,pageSize:10,startTime:day,endTime:day,elecBz:2,qdfphm:number});
+    const rows=r.data?.data;
+    if(r.code!==0||!Array.isArray(rows))throw unavailable();
+    const matches=rows.filter(x=>this.invoiceRef(x)?.number===number&&this.invoiceRef(x)?.day===day&&x.xsfNsrsbh===seller.xsfNsrsbh);
+    if(matches.length!==1||!matches[0].gmfMc)throw new BadGatewayException('未找到唯一匹配的百旺原票，请刷新后核对');
+    const t=matches[0];
+    return {link:t.pdf||t.gspdfdz,expected:{number,day,buyer:String(t.gmfMc),buyerTaxId:String(t.gmfNsrsbh||''),
+      sellerTaxId:seller.xsfNsrsbh,amountCents:Math.round(Number(t.jshj)*100)}};
   }
   async record(tenant: number, expected: ExpectedInvoice) {
     const r = await this.json(await this.session(tenant),'/ykp/stats/invoiceComputeList.do',{

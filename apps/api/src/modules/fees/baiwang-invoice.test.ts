@@ -75,7 +75,7 @@ test('同租户连续业务复用短信会话，百旺退回登录页后提示�
     if(path.endsWith('sendSmsCode.do')){smsCount++;return Response.json({code:1})}
     if(path.endsWith('/login.do'))return Response.json({code:1,data:{USERID:42}});
     assert.ok(path.endsWith('/queryElecQyxx.do'));
-    if(expired)return new Response('',{status:302,headers:{Location:'/portal/manage/loginYp.html'}});
+    if(expired)return new Response('',{status:302,headers:{Location:'http://yun.baiwangjs.com/ykp/console/manage'}});
     return Response.json({code:0,data:{...seller}});
   });
   await client.sendCode(1,7);await client.login(1,7,'000000');

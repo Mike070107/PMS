@@ -21,6 +21,7 @@ import { Loading, Toaster } from '@/components/ui';
 const IncomeStatement = lazy(() => import('@/pages/IncomeStatement'));
 const Today = lazy(() => import('@/pages/Today'));
 const WorkOrders = lazy(() => import('@/pages/WorkOrders'));
+const Invoices = lazy(() => import('@/pages/Invoices'));
 const InvoiceAccount = lazy(() => import('@/pages/InvoiceAccount'));
 const Cashier = lazy(() => import('@/pages/Cashier'));
 const Records = lazy(() => import('@/pages/Records'));
@@ -222,6 +223,7 @@ export default function App() {
             <Route path="/today" element={<Today />} />
             <Route path="/work-orders" element={<WorkOrders />} />
             <Route path="/historical-invoice" element={<Navigate to="/records?invoice=issued" replace />} />
+            <Route path="/invoices" element={<Invoices />} />
             <Route path="/invoice-account" element={<InvoiceAccount />} />
             <Route path="/cashier" element={<Cashier />} />
             <Route path="/records" element={<Records />} />

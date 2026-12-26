@@ -26,12 +26,13 @@ export function invoiceTenant(user: AuthUser) {
   return user.tenantId;
 }
 interface Order {
+  created_day:string;confirm_code?:number;confirm_data?:{invoice:ReturnType<typeof buildOrdinaryInvoice>;approved:number[]};
   submit_outcome?:string; submit_reason?:string;
   archived: boolean; receipt_no: string; vendor_id: string; draft_hash: string; state: string; invoice_no: string | null;
   issue_day: string | null; amount_cents: string; buyer: string; buyer_tax_id: string; seller_tax_id: string;
 }
 function status(row: Order) {
-  return {outcome:row.submit_outcome,reason:row.submit_reason,receiptNo:row.receipt_no,hash:row.draft_hash,state:row.state,number:row.invoice_no,day:row.issue_day,amountCents:Number(row.amount_cents)};
+  return {...(row.confirm_code&&row.confirm_data&&{buyer:row.buyer,lines:row.confirm_data.invoice.detailParam.map(x=>({name:x.spmc,rate:x.slv,amount:x.je}))}),challenge:row.confirm_code??undefined,ready:row.archived,outcome:row.submit_outcome,reason:row.submit_reason,receiptNo:row.receipt_no,hash:row.draft_hash,state:row.state,number:row.invoice_no,day:row.issue_day,amountCents:Number(row.amount_cents)};
 }
 @Injectable()
 export class BaiwangInvoiceService {
@@ -149,7 +150,7 @@ export class BaiwangInvoiceService {
     return draft;
   }
   private async row(tenant: number,receipt: string,em = this.db.manager): Promise<Order | undefined> {
-    return (await em.query('SELECT (original_pdf IS NOT NULL) AS archived,submit_outcome,submit_reason,receipt_no,vendor_id,draft_hash,state,invoice_no,issue_day,amount_cents,buyer,buyer_tax_id,seller_tax_id FROM baiwang_invoice_orders WHERE tenant_id=$1 AND receipt_no=$2',[tenant,receipt]))[0];
+    return (await em.query(`SELECT to_char(created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD') created_day,confirm_code,confirm_data,(original_pdf IS NOT NULL) AS archived,submit_outcome,submit_reason,receipt_no,vendor_id,draft_hash,state,invoice_no,issue_day,amount_cents,buyer,buyer_tax_id,seller_tax_id FROM baiwang_invoice_orders WHERE tenant_id=$1 AND receipt_no=$2`,[tenant,receipt]))[0];
   }
   async confirm(source: Source,buyer: InvoiceBuyer,hash: string,user: AuthUser,access: ResolvedAccess) {
     const tenant = invoiceTenant(user);
@@ -186,16 +187,52 @@ export class BaiwangInvoiceService {
       return {id,invoice:doc};
     });
     if (reservation.previous) return reservation.previous;
-    // 提交前已持久化订单号。断线、进程退出或用户双击都只允许回查这张订单。
-    await this.db.query('UPDATE baiwang_invoice_orders SET submit_started_at=now() WHERE tenant_id=$1 AND receipt_no=$2',[tenant,receipt]);
-    let outcome='unknown',reason:string|null=null;
-    let state = 'review';
+    return this.sendReserved(tenant,receipt,reservation.id!,reservation.invoice!,[]);
+  }
+  async approve(source:Source,hash:string,code:number,user:AuthUser,access:ResolvedAccess){
+    const {tenant,row}=await this.authorized(source,user,access);
+    if(row.draft_hash!==hash)throw new ConflictException('票面已变更，请重新核对原单');
+    if(!row.confirm_data||row.confirm_code!==code||row.invoice_no)return status(row);
+    const {invoice,approved}=row.confirm_data;
+    if(approved.includes(code)||![-4,-5,-100].includes(code))throw new ConflictException('请重新回查原单');
+    const seller=await this.client.seller(tenant);
+    if(seller.xsfNsrsbh!==invoice.xsfNsrsbh||seller.qyId!==invoice.qyId||seller.sksbh!==invoice.sksbh)
+      throw new ConflictException('销方或设备已变化，请核对原单');
+    const claimed=await this.db.transaction(async em=>{
+      if(typeof source==='number'){
+        const payment=await this.transaction(source,tenant,access,em);
+        cashierCharge(payment);
+        if(payment.amountCents!==Number(row.amount_cents))throw new ConflictException('原收款金额已变更');
+      }
+      // 同一提示只能消费一次。断线后只能按原申请号回查。
+      const taken=await em.query(`WITH claim AS (
+        UPDATE baiwang_invoice_orders SET confirm_code=NULL,confirm_data=NULL,state='pending',submit_outcome=NULL,
+          submit_reason=NULL,submit_finished_at=NULL,submit_started_at=now(),next_check_at=now()+interval '45 seconds'
+        WHERE tenant_id=$1 AND receipt_no=$2 AND draft_hash=$3 AND confirm_code=$4 AND invoice_no IS NULL
+          AND state='review' AND submit_outcome='confirmation' RETURNING vendor_id)
+        SELECT * FROM claim`,[tenant,row.receipt_no,hash,code]);
+      return taken.length===1;
+    });
+    if(!claimed)return status((await this.row(tenant,row.receipt_no))!);
+    return this.sendReserved(tenant,row.receipt_no,row.vendor_id,invoice,[...approved,code]);
+  }
+  private async sendReserved(tenant:number,receipt:string,id:string,invoice:ReturnType<typeof buildOrdinaryInvoice>,approved:number[]){
+    if(!approved.length)await this.db.query("UPDATE baiwang_invoice_orders SET submit_started_at=now(),next_check_at=now()+interval '45 seconds' WHERE tenant_id=$1 AND receipt_no=$2",[tenant,receipt]);
+    let outcome='unknown',reason:string|null=null,challenge:number|null=null;
     try {
-      const response=await this.client.submit(tenant,reservation.id!,reservation.invoice!);
-      if(response.accepted){state='accepted';outcome='accepted'}
-      else {outcome='not_accepted';reason=response.reason??null}
-    } catch { /* 上游可能已经受理。 */ }
-    await this.db.query("UPDATE baiwang_invoice_orders SET state=CASE WHEN state='pending' THEN $3 ELSE state END, submit_outcome=$4, submit_reason=$5, submit_finished_at=now(), updated_at=CASE WHEN state='issued' THEN updated_at ELSE now() END WHERE tenant_id=$1 AND receipt_no=$2",[tenant,receipt,state,outcome,reason]);
+      const response=await this.client.submit(tenant,id,invoice,approved);
+      if(response.accepted)outcome='accepted';
+      else {
+        challenge=response.challenge??null;
+        outcome=challenge?'confirmation':'not_accepted';
+        reason=response.reason??null;
+      }
+    } catch { /* 发送结果未知，禁止自动重发 */ }
+    await this.db.query(`UPDATE baiwang_invoice_orders SET state=$3, submit_outcome=$4, submit_reason=$5,
+      confirm_code=$6,confirm_data=$7,submit_finished_at=now(),updated_at=now(),
+      next_check_at=CASE WHEN $4::varchar IN ('accepted','unknown') THEN now()+interval '20 seconds' ELSE NULL END
+      WHERE tenant_id=$1 AND receipt_no=$2 AND state='pending' AND invoice_no IS NULL`,
+      [tenant,receipt,outcome==='accepted'?'accepted':'review',outcome,reason,challenge,challenge?JSON.stringify({invoice,approved}):null]);
     return status((await this.row(tenant,receipt))!);
   }
   private async authorized(source: Source,user: AuthUser,access: ResolvedAccess,readOriginal=false) {
@@ -211,18 +248,66 @@ export class BaiwangInvoiceService {
     return {number,day,buyer:row.buyer,buyerTaxId:row.buyer_tax_id,sellerTaxId:row.seller_tax_id,amountCents:Number(row.amount_cents)};
   }
   async reconcile(source: Source,user: AuthUser,access: ResolvedAccess) {
-    const receipt=receiptKey(source);
     const {tenant,row} = await this.authorized(source,user,access);
-    if (row.state === 'issued') return status(row);
-    const result = await this.client.result(tenant,row.vendor_id);
+    return this.checkOrder(tenant,row);
+  }
+  private async checkOrder(tenant:number,row:Order){
+    const receipt=row.receipt_no;
+    if (row.state === 'issued'||row.confirm_code) return status(row);
+    const result = await this.client.result(tenant,row.vendor_id,row.created_day,row.seller_tax_id);
     if (!result) return status(row);
     await this.client.record(tenant,this.expected(row,result.number,result.day));
     await this.db.transaction(async em=>{
-      await em.query("UPDATE baiwang_invoice_orders SET state='issued',invoice_no=$3,issue_day=$4,updated_at=now() WHERE tenant_id=$1 AND receipt_no=$2 AND invoice_no IS NULL",
+      await em.query("UPDATE baiwang_invoice_orders SET state='issued',invoice_no=$3,issue_day=$4,confirm_data=NULL,confirm_code=NULL,next_check_at=NULL,updated_at=now() WHERE tenant_id=$1 AND receipt_no=$2 AND invoice_no IS NULL",
         [tenant,receipt,result.number,result.day]);
-      if(typeof source==='number')await em.update(BusinessTransaction,{id:source,tenantId:tenant},{invoiceStatus:'issued'});
+      if(receipt.startsWith('@cashier:'))await em.update(BusinessTransaction,{id:Number(receipt.slice(9)),tenantId:tenant},{invoiceStatus:'issued'});
     });
     return status((await this.row(tenant,receipt))!);
+  }
+  async localList(tenant:number,access:ResolvedAccess,from:string,to:string,page:number,size:number,number?:string,buyer?:string){
+    const scope=scopeCommunityIds(access);
+    const rows=await this.db.query(`SELECT t.id,t.txn_no AS "txnNo",t.service_type AS "serviceType",
+      o.buyer,o.invoice_no AS number,o.issue_day AS day,o.amount_cents::int AS "amountCents",o.state,
+      o.submit_outcome AS outcome,o.submit_reason AS reason,o.confirm_code AS challenge,
+      to_char(o.created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD HH24:MI:SS') AS "issuedAt",count(*) OVER() AS total
+      FROM baiwang_invoice_orders o JOIN business_transactions t ON t.tenant_id=o.tenant_id AND o.receipt_no='@cashier:'||t.id
+      WHERE o.tenant_id=$1 AND ($2::integer[] IS NULL OR t.community_id=ANY($2))
+        AND o.created_at>=($3::date::timestamp AT TIME ZONE 'Asia/Shanghai')
+        AND o.created_at<(($4::date+1)::timestamp AT TIME ZONE 'Asia/Shanghai')
+        AND ($5='' OR o.invoice_no=$5) AND ($6='' OR position(lower($6) in lower(o.buyer))>0)
+        AND ($9::boolean OR t.service_type IN ('mis_property','mis_berth'))
+      ORDER BY o.created_at DESC,t.id DESC LIMIT $7 OFFSET $8`,
+      [tenant,scope,from,to,number||'',buyer||'',size,(page-1)*size,!!(access.isPlatformAdmin||access.isTenantAdmin||access.pages.business?.view)]);
+    return {rows,total:Number(rows[0]?.total||0)};
+  }
+  private timer?:ReturnType<typeof setInterval>;
+  private checking=false;
+  onModuleInit(){
+    if(process.env.NODE_ENV==='production' && process.env.BAIWANG_RECONCILE_ENABLED!=='false'){
+      this.timer=setInterval(()=>void this.pendingChecks(),15000);
+      this.timer.unref();
+    }
+  }
+  onModuleDestroy(){clearInterval(this.timer)}
+  async pendingChecks(){
+    if(this.checking)return;
+    this.checking=true;
+    try{
+      const jobs=await this.db.query(`WITH due AS (
+          SELECT tenant_id,receipt_no FROM baiwang_invoice_orders WHERE next_check_at<=now()
+          AND created_at>now()-interval '24 hours' AND invoice_no IS NULL AND confirm_code IS NULL
+          AND (submit_outcome IN ('accepted','unknown') OR state='pending')
+          ORDER BY next_check_at LIMIT 4 FOR UPDATE SKIP LOCKED
+        ), leased AS (UPDATE baiwang_invoice_orders b SET next_check_at=now()+
+          CASE WHEN b.created_at>now()-interval '3 minutes' THEN interval '30 seconds' ELSE interval '5 minutes' END
+          FROM due WHERE b.tenant_id=due.tenant_id AND b.receipt_no=due.receipt_no RETURNING b.tenant_id,b.receipt_no)
+          SELECT * FROM leased`);
+      for(const job of jobs){
+        const row=await this.row(job.tenant_id,job.receipt_no);
+        if(row)await this.checkOrder(job.tenant_id,row).catch(()=>new Logger('Baiwang').warn('原单自动回查未完成，将按原号重查'));
+      }
+    }catch{new Logger('Baiwang').error('读取待查开票订单失败')}
+    finally{this.checking=false}
   }
   async pickup(id: number, user: AuthUser, access: ResolvedAccess) {
     const {tenant,row} = await this.authorized(id,user,access,true);
@@ -273,6 +358,7 @@ export class BaiwangInvoiceService {
     const [cached]=await this.db.query('SELECT original_pdf FROM baiwang_invoice_orders WHERE tenant_id=$1 AND receipt_no=$2 AND invoice_no=$3',[tenant,key,expected.number]);
     if(cached?.original_pdf)return {number:expected.number,bytes:Buffer.from(cached.original_pdf)};
     const record=await this.client.record(tenant,expected);
+    if(!record.pdf&&!record.gspdfdz)throw new ServiceUnavailableException('已出票，百旺正在生成原票文件，请稍后再查');
     const raw=await fetchOriginal(record.pdf||record.gspdfdz,expected);
     const [saved]=await this.db.query(`WITH saved AS (UPDATE baiwang_invoice_orders SET original_pdf=COALESCE(original_pdf,$4)
       WHERE tenant_id=$1 AND receipt_no=$2 AND invoice_no=$3 RETURNING original_pdf) SELECT original_pdf FROM saved`,[tenant,key,expected.number,raw]);

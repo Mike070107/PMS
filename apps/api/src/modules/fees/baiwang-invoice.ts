@@ -15,6 +15,8 @@ export interface InvoiceBuyer {
   email?: string;
 }
 export interface Seller {
+  tbkp?: number;
+  zdsh?: number;
   xsfMc: string;
   xsfNsrsbh: string;
   sksbh: string;

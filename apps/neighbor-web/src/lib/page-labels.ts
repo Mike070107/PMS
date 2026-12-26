@@ -3,7 +3,7 @@ export const WEB_PAGE_LABELS: Readonly<Record<string, string>> = {
   '/today': '今日工作', '/meters': '抄表管理', '/apartment': '公寓收费台', '/apartment-cashier': '公寓收费台',
   '/cashier': '收银台', '/vehicles': '车辆管理', '/access-cards': '门禁发卡', '/access-devices': '设备管理',
   '/plates': '车牌登记审核', '/family-cars': '亲情车管理', '/parking/main': '大车库车位', '/parking/civil': '人防车位',
-  '/records': '办理记录', '/pending': '待处理', '/bills': '账单与待缴', '/work-orders': '工单调度', '/maint': '养护单',
+  '/invoices': '发票查询', '/records': '办理记录', '/pending': '待处理', '/bills': '账单与待缴', '/work-orders': '工单调度', '/maint': '养护单',
   '/patrol-settings': '巡检配置',
   '/patrol': '地点巡检',
   '/experience': '知识库', '/purchase': '采购流程', '/stock': '库存', '/stocktakes': '盘点', '/materials': '材料SKU',
