@@ -3,6 +3,7 @@ import ToneIcon from '@/components/ToneIcon';
 import '@/styles/fee-desk.css';
 import InvoicePickup from '@/components/cashier/InvoicePickup';
 import {ReceiptSteps,paymentSteps,type PaymentProof,type Step} from '@/components/cashier/ReceiptProgress';
+import CashierInvoice,{rejectionText} from '@/components/cashier/CashierInvoice';
 import RecordInvoice from '@/components/cashier/RecordInvoice';
 import ParkingRequestRows from '@/components/cashier/ParkingRequestRows';
 import { formatBeijingDateTime } from '@pms/shared-types';
@@ -46,7 +47,7 @@ const taskStates:Record<string,string>={review:'待审核',approved:'已审核',
 const garages:Record<string,string>={main:'二期大车库',civil:'人防车库',phase1:'一期地面车库',phase2:'二期地面车库'};
 const CARD_STEP_CN:Record<string,string>={created:'建立发卡任务',card_inspect:'识别卡片',card_resume:'原卡续办',card_review:'原卡只读复核',card_write:'写入实卡',card_retired:'注销门禁卡',card_retry:'换卡验卡',legacy_sync:'捷顺门禁系统写入',access_db:'二期门禁系统写入',access_grant:'楼栋门禁权限下发',access_retry:'手动重试下发',access_retry_auto:'离线自动重试'};
 const CARD_STEP_STATUS_CN:Record<string,string>={succeeded:'成功',failed:'失败',waiting:'等待重试',started:'执行中',unknown:'结果待核对'};
-interface Txn{standaloneCard?:boolean;invoicePreviewAt?:string;invoicePreviewFailedAt?:string;invoiceSubmitAt?:string;invoiceResultAt?:string;invoiceOutcome?:string;invoiceVerifiedAt?:string;invoiceState?:string|null;invoiceNumber?:string|null;operation?:ParkingEvent;id:number;txnNo:string;serviceType:string;status:string;amountCents:number;paymentMethod:string|null;createdAt:string;collectionDate?:string;externalSyncStatus:string;address?:string;plateNo?:string;cashier?:string;detail?:TxnDetail|null;canReverse?:boolean;reversedByTxnNo?:string|null;reversal?:{originalTxnNo:string;reason:string;reviewValidity?:boolean}|null;}
+interface Txn{standaloneCard?:boolean;invoicePreviewAt?:string;invoicePreviewFailedAt?:string;invoiceSubmitAt?:string;invoiceResultAt?:string;invoiceOutcome?:string;invoiceReason?:string;invoiceVerifiedAt?:string;invoiceState?:string|null;invoiceNumber?:string|null;operation?:ParkingEvent;id:number;txnNo:string;serviceType:string;status:string;amountCents:number;paymentMethod:string|null;createdAt:string;collectionDate?:string;externalSyncStatus:string;address?:string;plateNo?:string;cashier?:string;detail?:TxnDetail|null;canReverse?:boolean;reversedByTxnNo?:string|null;reversal?:{originalTxnNo:string;reason:string;reviewValidity?:boolean}|null;}
 function backdatedCollection(t: Pick<Txn,'collectionDate'|'createdAt'>) {
   return t.collectionDate && t.collectionDate !== formatBeijingDateTime(t.createdAt, 'YYYY-MM-DD') ? t.collectionDate : null;
 }
@@ -199,7 +200,7 @@ function receiptSteps(t:Txn){
  if(t.invoiceState||t.invoiceSubmitAt){
   const issued=t.invoiceState==='issued'&&!!t.invoiceNumber;
   const waiting=!issued&&t.invoiceOutcome!=='not_accepted'&&t.invoiceState!=='review'&&!!t.invoiceSubmitAt&&Date.now()-Date.parse(t.invoiceSubmitAt)<180000;
-  steps.push({label:issued?'开票成功':waiting?'等待百旺开票回执':'开票结果待核对',state:issued?'done':waiting?'waiting':'attention',at:issued?t.invoiceVerifiedAt:t.invoiceResultAt});
+  steps.push({label:issued?'开票成功':t.invoiceOutcome==='not_accepted'?'百旺未受理':waiting?'等待百旺开票回执':'开票结果待核对',state:issued?'done':waiting?'waiting':'attention',at:issued?t.invoiceVerifiedAt:t.invoiceResultAt});
  }
  for(const job of d?.prints||[]){
   const sent=job.state==='sent'&&!!job.receivedAt&&!!job.job;
@@ -285,6 +286,7 @@ export default function Records(){
  const [refresh,setRefresh]=useState(0);
  const [result,setResult]=useState<{key:string;data:Ledger}|null>(null),[failure,setFailure]=useState<{key:string;message:string}|null>(null),[loading,setLoading]=useState(false);
  const [issuedOnly,setIssuedOnly]=useState(params.get('invoice')==='issued');
+ const [resume,setResume]=useState<{id:number;scope:string}|null>(null);
  const [invoice,setInvoice]=useState<{row:Txn;scope:string}|null>(null);
  const [expanded,setExpanded]=useState<number[]>([]);
  const [reverseTarget,setReverseTarget]=useState<Txn|null>(null);
@@ -318,9 +320,9 @@ export default function Records(){
   setChecking(t.id);setCheckNotice('');
   const previousKey=generation.current.key;
   try{
-   const order=await request<{state:string}>({method:'POST',url:'/fees/baiwang/cashier/'+t.id+'/reconcile'});
+   const order=await request<{state:string;outcome?:string;reason?:string}>({method:'POST',url:'/fees/baiwang/cashier/'+t.id+'/reconcile'});
    if(generation.current.key!==previousKey)return;
-   if(order.state==='issued'){setRefresh(n=>n+1)}else setCheckNotice('百旺尚未确认开票结果，请稍后回查。');
+   if(order.state==='issued'){setRefresh(n=>n+1)}else if(order.outcome==='not_accepted')setCheckNotice(rejectionText(order));else setCheckNotice('百旺尚未确认开票结果，请稍后回查。');
   }catch(e){if(generation.current.key===previousKey)setCheckNotice(e instanceof Error?e.message:'回查失败，请稍后重试')}
   finally{setChecking(null)}
  }
@@ -364,7 +366,8 @@ export default function Records(){
      </div>}
      {(t.invoiceState||t.invoicePreviewAt||t.invoicePreviewFailedAt||t.invoiceSubmitAt)&&<div className="desk-proof"><Icon name="receipt"/><b>百旺发票</b>
       {t.invoiceState==='issued'&&t.invoiceNumber?<>{resultTag('good','已开票')}<span>发票号码 {t.invoiceNumber}</span><button type="button" className="btn sm" onClick={()=>setInvoice({row:t,scope:key})}>查看原票及补打</button> <InvoicePickup id={t.id} number={t.invoiceNumber}/></>:<>
-       {t.invoiceState||t.invoiceSubmitAt?resultTag('wait','开票待核对'):timeKey(t.invoicePreviewFailedAt)>timeKey(t.invoicePreviewAt)?resultTag('bad','预览失败'):resultTag('quiet','已生成预览')}
+       {t.invoiceOutcome==='not_accepted'?resultTag('bad','百旺未受理'):t.invoiceState||t.invoiceSubmitAt?resultTag('wait','开票待核对'):timeKey(t.invoicePreviewFailedAt)>timeKey(t.invoicePreviewAt)?resultTag('bad','预览失败'):resultTag('quiet','已生成预览')}
+       {t.invoiceOutcome==='not_accepted'&&<small>{rejectionText({reason:t.invoiceReason})}</small>}
        {t.invoiceState&&(t.serviceType==='access_card'?session.access?.pages?.business?.edit||session.access?.isTenantAdmin||session.access?.isPlatformAdmin:canEditFees)&&<button className="btn sm" disabled={checking!==null} onClick={()=>void checkInvoice(t)}>{checking===t.id?'正在回查…':'回查百旺开票结果'}</button>}
       </>}
       {t.invoiceState&&!t.invoiceSubmitAt&&<small>未记录百旺调用时间。</small>}
@@ -449,10 +452,12 @@ export default function Records(){
       <td className="nw">{payText(t.detail?.paymentMethod??t.paymentMethod)}</td>
       <td className="nw">{backdatedCollection(t) ?? formatBeijingDateTime(t.createdAt, 'YYYY-MM-DD HH:mm')}</td>
       <td className="nw">{blank(t.detail?.operatorName??t.cashier)}</td>
-      <td className="nw">{t.reversal?'红冲单':t.reversedByTxnNo?'已红冲':t.status==='pending_card'?'待发卡办结':zeroCard(t)?'零元发卡':t.status==='paid'?'已登记收款':t.status==='refunded'?'已退款':t.status==='cancelled'?'已取消':'待核实'}{!t.reversal&&t.status==='paid'&&<div className="muted">{t.invoiceState==='issued'&&t.invoiceNumber?'已开票 · '+t.invoiceNumber:t.invoiceState?'开票待核对':zeroCard(t)?'无需开票':'暂无关联发票'}</div>}</td>
+      <td className="nw">{t.reversal?'红冲单':t.reversedByTxnNo?'已红冲':t.status==='pending_card'?'待发卡办结':zeroCard(t)?'零元发卡':t.status==='paid'?'已登记收款':t.status==='refunded'?'已退款':t.status==='cancelled'?'已取消':'待核实'}{!t.reversal&&t.status==='paid'&&<div className="muted">{t.invoiceState==='issued'&&t.invoiceNumber?'已开票 · '+t.invoiceNumber:t.invoiceOutcome==='not_accepted'?'百旺未受理':t.invoiceState?'开票待核对':t.invoicePreviewAt?'已预览，未提交':zeroCard(t)?'无需开票':'暂无关联发票'}</div>}</td>
       <td><span className={`tag ${t.externalSyncStatus==='synced'&&!t.detail?.execution?.manualDone&&t.serviceType!=='access_card'&&!field?'ok':/unknown|failed|manual/.test(t.externalSyncStatus)?'warn':'mute'}`}>{t.reversal?reversalSyncLabel(t):txnSyncLabel(t)}</span>{field&&<div className="muted">{field}</div>}</td>
       <td className="nw"><div className="rec-actions">
        <button type="button" className="btn sm rec-detail-btn" aria-expanded={open} onClick={(e)=>{e.stopPropagation();toggle(t.id)}}><Icon name="chev" size={13} style={{transform:open?'rotate(180deg)':undefined}}/>{open?'收起':'详情'}</button>
+       {canEditFees&&['mis_berth','mis_property'].includes(t.serviceType)&&t.status==='paid'&&t.amountCents>0&&!t.reversal&&!t.reversedByTxnNo&&!t.invoiceState&&!t.invoiceSubmitAt&&
+         <button type="button" className="btn sm" onClick={e=>{e.stopPropagation();setResume({id:t.id,scope:key})}}>继续开票</button>}
        {t.invoiceState==='issued'&&t.invoiceNumber&&<button type="button" className="btn sm" onClick={e=>{e.stopPropagation();setInvoice({row:t,scope:key})}}>查看发票</button>}
        {t.invoiceState==='issued'&&t.invoiceNumber&&<InvoicePickup id={t.id} number={t.invoiceNumber}/>}
        {canEditFees&&t.canReverse&&<button type="button" className="btn sm rec-reverse-btn" onClick={e=>{e.stopPropagation();setReverseNotice('');setReverseTarget(t);}}>红冲</button>}
@@ -465,6 +470,9 @@ export default function Records(){
   </tbody></table></div></div>
   <div className="desk-pager"><label>每页 <select className="in" value={pageSize} onChange={e=>{setPageSize(Number(e.target.value));setPage(1)}}>{[10,50,100].map(n=><option key={n} value={n}>{n}条</option>)}</select></label><span>{data?`第${data.page}页 / 共${Math.max(1,Math.ceil(data.total/pageSize))}页`:'页数未获取'}</span><button className="btn" disabled={loading||!data||page<=1} onClick={()=>setPage(p=>p-1)}>上一页</button><button className="btn" disabled={loading||!data||page*pageSize>=data.total} onClick={()=>setPage(p=>p+1)}>下一页</button></div>
   <p className="muted">收款已登记不代表MIS/停车/门禁已完成。结果未知时先核对原办理单，不要重新收款。</p>
+  {resume?.scope===key&&<CashierInvoice key={resume.id} id={resume.id}
+    scope={JSON.stringify([session.actingTenant?.id??session.user?.tenantId,session.user?.id,session.actingOffice?.id])}
+    onClose={()=>{setResume(null);setRefresh(n=>n+1)}}/>}
   {invoice?.scope===key&&invoice.row.invoiceNumber&&<RecordInvoice key={invoice.row.id} id={invoice.row.id} txnNo={invoice.row.txnNo} number={invoice.row.invoiceNumber} tenant={session.actingTenant?.id??session.user?.tenantId??0} canPrint={!!(session.access?.pages?.business?.edit||(invoice.row.serviceType!=='access_card'&&canEditFees)||session.access?.isPlatformAdmin||session.access?.isTenantAdmin)} onClose={()=>{setInvoice(null);setRefresh(n=>n+1)}}/>}
   {reverseTarget&&canEditFees&&<ParkingReversalSheet key={reverseTarget.id} payment={reverseTarget} onClose={()=>setReverseTarget(null)} onReversed={result=>{
    setReverseNotice(`已红冲 ${money(result.amountCents/100)} · 红冲单 ${result.reversalTxnNo}`);

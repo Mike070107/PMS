@@ -127,11 +127,15 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
   const activeProof=proof?.scope===invoiceScope?proof:null;
   const [invoiceOrder,setInvoiceOrder]=useState<{id:number;scope:string}|null>(null);
   useEffect(()=>{const id=pendingInvoice(invoiceScope);setInvoiceOrder(id?{id,scope:invoiceScope}:null)},[invoiceScope]);
+  const [offer,setOffer]=useState<{id:number;scope:string;state:'checking'|'enabled'|'disabled'|'failed'}|null>(null);
   const offerInvoice=useCallback((id:number,onChecked?:()=>void)=>{
     let active=true;
+    setOffer({id,scope:invoiceScope,state:'checking'});
     void request<{enabled:boolean}>({url:'/fees/baiwang/availability',timeout:10000}).then(r=>{
-      if(active && r.enabled)setInvoiceOrder({id,scope:invoiceScope});
-    }).catch(()=>{if(active)toast('收款已登记，开票服务状态暂未取得');})
+      if(!active)return;
+      setOffer({id,scope:invoiceScope,state:r.enabled?'enabled':'disabled'});
+      if(r.enabled)setInvoiceOrder({id,scope:invoiceScope});
+    }).catch(()=>{if(active){setOffer({id,scope:invoiceScope,state:'failed'});if(onChecked)toast('收款已登记，开票服务状态暂未取得');}})
       .finally(()=>{if(active)onChecked?.();});
     return ()=>{active=false;};
   },[invoiceScope]);
@@ -865,7 +869,14 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
   return (
     <>
       {activeProof&&!invoiceDialog&&<ReceiptDialog title={activeProof.title} summary={activeProof.summary}
-        steps={[...activeProof.steps,...activeProof.invoice]} onClose={()=>{cancelOffer.current?.();setProof(null)}}/>}
+        steps={[...activeProof.steps,...activeProof.invoice]} onClose={()=>{cancelOffer.current?.();setProof(null)}}>
+        {offer?.scope===invoiceScope&&offer.id===activeProof.id&&!activeProof.invoice.length&&<div role="status">
+          {offer.state==='checking'?'正在查询开票服务…关闭后可在办理记录中继续开票。':
+           offer.state==='enabled'?<button className="btn" onClick={()=>setInvoiceOrder({id:offer.id,scope:invoiceScope})}>继续开票</button>:
+           <>{offer.state==='failed'?'未能查询开票服务，收款已登记。':'百旺开票未启用或配置不完整，请联系管理员。'}
+             <button className="btn" onClick={()=>{cancelOffer.current?.();cancelOffer.current=offerInvoice(offer.id)}}>重新查询开票服务</button></>}
+        </div>}
+      </ReceiptDialog>}
       {writeOpen && busy && station
         ? <CardWriteDialog registering station={station.name} address={writeAddress} quantity={cardQty} onClose={()=>setWriteOpen(false)}/>
         : invoiceDialog}
@@ -1037,7 +1048,9 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
           {embedded && linkedBlocked ? null : embedded && !parkCarts.length ? <div className="card cart2" style={{padding:16}}>
             <button type="button" className="btn p" onClick={showChargeErrors}>收费并办理</button>
             <small className="muted">{chargeAttempted ? '请补齐标红项；资料确认并试算完成后可收款' : '请核对本次登记'}</small>
-          </div> : isBillTab && house?<MisCollectionPanel key={`${house.id}-${tab}`} houseId={house.id} label={billLabel} bills={selBillRows} loading={bills===null||!!billErr} onSaved={posting=>{
+          </div> : isBillTab && house?<MisCollectionPanel key={`${house.id}-${tab}`} houseId={house.id} label={billLabel} bills={selBillRows} loading={bills===null||!!billErr}
+            onInvoice={id=>{cancelOffer.current?.();setInvoiceOrder({id,scope:invoiceScope})}}
+            onSaved={posting=>{
             setSelBills([]);
             if(!posting)loadBills(house);
             else if(posting.status==='paid'){

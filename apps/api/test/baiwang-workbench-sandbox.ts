@@ -27,6 +27,7 @@ import { InvoicePickupController } from '../src/modules/fees/invoice-pickup.cont
 import { BaiwangInvoiceService } from '../src/modules/fees/baiwang-invoice.service';
 import { InvoicePrintReceipts1798100000000 } from '../src/migrations/1798100000000-InvoicePrintReceipts';
 import { CashierInvoiceHistory1797500000001 } from '../src/migrations/1797500000001-CashierInvoiceHistory';
+import { InvoiceSubmitReason1798300000000 } from '../src/migrations/1798300000000-InvoiceSubmitReason';
 import { BaiwangInvoiceOrders1797500000000 } from '../src/migrations/1797500000000-BaiwangInvoiceOrders';
 
 const seller = {xsfMc:'本机联调销方',xsfNsrsbh:process.env.BAIWANG_EMPTY_TEST_ACCOUNT==='1'?'913100000000000001':'SANDBOX-SELLER',qyId:'sandbox',sksbh:'sandbox'};
@@ -54,6 +55,7 @@ async function main() {
     await new BaiwangInvoiceOrders1797500000000().up({query} as any);
     await new InvoicePrintReceipts1798100000000().up({query} as any);
     await new CashierInvoiceHistory1797500000001().up({query} as any);
+    await new InvoiceSubmitReason1798300000000().up({query} as any);
   await db.exec('CREATE TABLE IF NOT EXISTS sandbox_vendor (id text PRIMARY KEY, n bigint GENERATED ALWAYS AS IDENTITY UNIQUE, doc jsonb NOT NULL, day date NOT NULL DEFAULT CURRENT_DATE)');
   await db.exec('ALTER TABLE sandbox_vendor ADD COLUMN IF NOT EXISTS original bytea');
   await db.exec(`CREATE TABLE IF NOT EXISTS tenants(id integer PRIMARY KEY,name text);

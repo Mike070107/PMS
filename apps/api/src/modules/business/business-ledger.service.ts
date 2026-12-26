@@ -200,7 +200,7 @@ export class BusinessLedgerService{
   if(q.invoice)detailQuery.addSelect('inv.state','invoiceState').addSelect('inv.invoice_no','invoiceNumber')
     .addSelect('ip.prepared_at','invoicePreviewAt').addSelect('ip.failed_at','invoicePreviewFailedAt')
     .addSelect('inv.submit_started_at','invoiceSubmitAt').addSelect('inv.submit_finished_at','invoiceResultAt')
-    .addSelect('inv.submit_outcome','invoiceOutcome').addSelect("CASE WHEN inv.state='issued' THEN inv.updated_at END",'invoiceVerifiedAt');
+    .addSelect('inv.submit_outcome','invoiceOutcome').addSelect('inv.submit_reason','invoiceReason').addSelect("CASE WHEN inv.state='issued' THEN inv.updated_at END",'invoiceVerifiedAt');
   let timeline:Awaited<ReturnType<typeof parkingTimelinePage>>|undefined;
   if(q.includeOperations===1 && q.invoice!=='issued' && !q.kind && !q.status && (!q.serviceType||q.serviceType==='parking_monthly'||q.serviceType==='access_card')){
     const paymentKeys=base.clone().select(['t.id AS id','t.created_at AS at',`${collectionDay} AS day`]);

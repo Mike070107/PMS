@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { DataSource, QueryRunner } from 'typeorm';
 import { InvoicePrintReceipts1798100000000 } from './migrations/1798100000000-InvoicePrintReceipts';
 import { CashierInvoiceHistory1797500000001 } from './migrations/1797500000001-CashierInvoiceHistory';
+import { InvoiceSubmitReason1798300000000 } from './migrations/1798300000000-InvoiceSubmitReason';
 import { BaiwangInvoiceOrders1797500000000 } from './migrations/1797500000000-BaiwangInvoiceOrders';
 
 export async function ensureInvoiceOrders(q: QueryRunner) {
@@ -15,6 +16,7 @@ export async function ensureInvoiceOrders(q: QueryRunner) {
     await q.query('SELECT tenant_id,receipt_no,vendor_id,draft_hash,buyer,buyer_tax_id,seller_tax_id,amount_cents,state,invoice_no,issue_day,created_by,created_at,updated_at FROM public.baiwang_invoice_orders LIMIT 0');
     await new InvoicePrintReceipts1798100000000().up(q);
     await new CashierInvoiceHistory1797500000001().up(q);
+    await new InvoiceSubmitReason1798300000000().up(q);
     const keys=await q.query("SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint WHERE conrelid='public.baiwang_invoice_orders'::regclass");
     for(const key of ['PRIMARY KEY (tenant_id, receipt_no)','UNIQUE (tenant_id, vendor_id)','UNIQUE (tenant_id, invoice_no)']){
       assert.ok(keys.some((item:{definition:string})=>item.definition===key),'百旺订单表唯一约束不匹配');

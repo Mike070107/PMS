@@ -175,7 +175,14 @@ export class BaiwangClient {
     if(current.sellerTaxId!==invoice.xsfNsrsbh)throw new BadRequestException('销方已变更，请核对原订单');
     if (current.issuingEnabled !== true) throw new ServiceUnavailableException('本租户未启用正式开具');
     const result = await this.json(await this.session(tenant),'/ykp/elec/applyElecInvoice.do',{...invoice,id});
-    return result.code === 0;
+    if (result.code === 0) return {accepted:true};
+    // 未知格式不能当作明确拒绝，也不能把原始票面、认证信息或调试文本带回前端。
+    if (!Number.isSafeInteger(result.code)) throw unavailable();
+    const detail = [result.reason,result.message,result.msg].find(v =>
+      typeof v==='string' && v.trim() && !['失败','操作失败','请求失败'].includes(v.trim()));
+    const safe = typeof detail==='string' && !/密码|密钥|令牌|手机号为|购方名称为|公司|cookie|token|https?:|[<>@]/i.test(detail)
+      ? detail.replace(/[A-Za-z0-9_.-]{5,}/g,'***').replace(/[\r\n\t]+/g,' ').trim().slice(0,140) : '';
+    return {accepted:false,reason:'返回码 '+result.code+(safe?'，'+safe:'，百旺未提供可显示的原因')};
   }
   async result(tenant: number, id: string) {
     const r = await this.json(await this.session(tenant),'/ykp/elec/queryInvRes.do?id='+encodeURIComponent(id));

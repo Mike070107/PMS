@@ -103,6 +103,9 @@ test('物业费登记后等待原单回读，再刷新应收和历史，不重�
   await proof.locator('.done').getByText('一通销账成功').waitFor();
   await proof.getByRole('button',{name:/继续办理其他业务/}).click();
   await panel.getByText(/物业费收款完成/).waitFor();
+  await panel.getByRole('button',{name:'办理本单发票'}).click();
+  await page.getByRole('button',{name:'否',exact:true}).click();
+  assert.equal(saves,1);
   assert.equal(await page.evaluate(()=>Object.keys(sessionStorage).some(k=>k.startsWith('pms.mis.pending:'))),false);
   if(await page.locator('.hist-hd[aria-expanded="false"]').count())await page.locator('.hist-hd:visible').first().click();
   await page.waitForLoadState('networkidle');
@@ -141,4 +144,33 @@ test('一通成功后停车仍等待，只在独立续期回执到达后打勾�
    await page.close();
   }
  }finally{await browser.close()}
+});
+test('泊位费开票提示在慢查询期间可见，未受理明确提示且不轮询',{timeout:45000},async()=>{
+ const browser=await chromium.launch({channel:'chrome',headless:true});
+ const page=await browser.newPage({viewport:{width:390,height:650}});
+ page.setDefaultTimeout(8000);
+ let submits=0,queries=0,release;
+ const gate=new Promise(r=>release=r);
+ try{
+  await page.route('**/*',async route=>{
+   const req=route.request(),u=new URL(req.url());
+   if(u.origin!==origin)return route.abort();
+   if(u.pathname.endsWith('/postings/preflight'))return route.fulfill({json:{ok:true,collectorPrefilled:true,collectorName:'合成收款员'}});
+   if(u.pathname.endsWith('/baiwang/availability')){await gate;return route.fulfill({json:{enabled:true}})}
+   if(u.pathname.endsWith('/confirm')){submits++;return route.fulfill({json:{hash:req.postDataJSON().hash,state:'review',outcome:'not_accepted',reason:'商品编码无效'}})}
+   if(u.pathname.endsWith('/reconcile')){queries++;return route.abort()}
+   return route.continue();
+  });
+  await page.goto(origin);await page.locator('.projTab').filter({hasText:'泊位费'}).click();
+  await page.locator('.mis-collection-panel').getByText('现金',{exact:true}).click();
+  await page.locator('input[inputmode="decimal"]:visible').fill('37.60');
+  await page.getByRole('button',{name:/^确认实收/}).click();
+  await page.getByText(/正在查询开票服务/).waitFor({timeout:3500});
+  release();
+  await page.getByRole('button',{name:'是，开发票'}).click();
+  await page.getByRole('button',{name:'确认开票'}).click();
+  await page.getByText(/百旺未受理.*商品编码无效/).first().waitFor();
+  assert.equal(submits,1);assert.equal(queries,0);
+  assert.equal(await page.evaluate(()=>Object.keys(sessionStorage).filter(k=>k.startsWith('pms.cashier.invoice:')).flatMap(k=>JSON.parse(sessionStorage[k])).length),0);
+ }finally{release();await browser.close()}
 });

@@ -26,11 +26,12 @@ export function invoiceTenant(user: AuthUser) {
   return user.tenantId;
 }
 interface Order {
+  submit_outcome?:string; submit_reason?:string;
   archived: boolean; receipt_no: string; vendor_id: string; draft_hash: string; state: string; invoice_no: string | null;
   issue_day: string | null; amount_cents: string; buyer: string; buyer_tax_id: string; seller_tax_id: string;
 }
 function status(row: Order) {
-  return {receiptNo:row.receipt_no,hash:row.draft_hash,state:row.state,number:row.invoice_no,day:row.issue_day,amountCents:Number(row.amount_cents)};
+  return {outcome:row.submit_outcome,reason:row.submit_reason,receiptNo:row.receipt_no,hash:row.draft_hash,state:row.state,number:row.invoice_no,day:row.issue_day,amountCents:Number(row.amount_cents)};
 }
 @Injectable()
 export class BaiwangInvoiceService {
@@ -148,7 +149,7 @@ export class BaiwangInvoiceService {
     return draft;
   }
   private async row(tenant: number,receipt: string,em = this.db.manager): Promise<Order | undefined> {
-    return (await em.query('SELECT (original_pdf IS NOT NULL) AS archived,receipt_no,vendor_id,draft_hash,state,invoice_no,issue_day,amount_cents,buyer,buyer_tax_id,seller_tax_id FROM baiwang_invoice_orders WHERE tenant_id=$1 AND receipt_no=$2',[tenant,receipt]))[0];
+    return (await em.query('SELECT (original_pdf IS NOT NULL) AS archived,submit_outcome,submit_reason,receipt_no,vendor_id,draft_hash,state,invoice_no,issue_day,amount_cents,buyer,buyer_tax_id,seller_tax_id FROM baiwang_invoice_orders WHERE tenant_id=$1 AND receipt_no=$2',[tenant,receipt]))[0];
   }
   async confirm(source: Source,buyer: InvoiceBuyer,hash: string,user: AuthUser,access: ResolvedAccess) {
     const tenant = invoiceTenant(user);
@@ -187,13 +188,14 @@ export class BaiwangInvoiceService {
     if (reservation.previous) return reservation.previous;
     // 提交前已持久化订单号。断线、进程退出或用户双击都只允许回查这张订单。
     await this.db.query('UPDATE baiwang_invoice_orders SET submit_started_at=now() WHERE tenant_id=$1 AND receipt_no=$2',[tenant,receipt]);
-    let outcome='unknown';
+    let outcome='unknown',reason:string|null=null;
     let state = 'review';
     try {
-      if (await this.client.submit(tenant,reservation.id!,reservation.invoice!)) {state='accepted';outcome='accepted'}
-      else outcome='not_accepted';
+      const response=await this.client.submit(tenant,reservation.id!,reservation.invoice!);
+      if(response.accepted){state='accepted';outcome='accepted'}
+      else {outcome='not_accepted';reason=response.reason??null}
     } catch { /* 上游可能已经受理。 */ }
-    await this.db.query("UPDATE baiwang_invoice_orders SET state=CASE WHEN state='pending' THEN $3 ELSE state END, submit_outcome=$4, submit_finished_at=now(), updated_at=CASE WHEN state='issued' THEN updated_at ELSE now() END WHERE tenant_id=$1 AND receipt_no=$2",[tenant,receipt,state,outcome]);
+    await this.db.query("UPDATE baiwang_invoice_orders SET state=CASE WHEN state='pending' THEN $3 ELSE state END, submit_outcome=$4, submit_reason=$5, submit_finished_at=now(), updated_at=CASE WHEN state='issued' THEN updated_at ELSE now() END WHERE tenant_id=$1 AND receipt_no=$2",[tenant,receipt,state,outcome,reason]);
     return status((await this.row(tenant,receipt))!);
   }
   private async authorized(source: Source,user: AuthUser,access: ResolvedAccess,readOriginal=false) {

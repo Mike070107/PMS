@@ -26,12 +26,12 @@ export function ReceiptSteps({steps}:{steps:Step[]}){
  </li>)}</ul>;
 }
 
-export function ReceiptDialog({title,summary,steps,onClose}:{title:string;summary:ReactNode;steps:Step[];onClose:()=>void}){
+export function ReceiptDialog({title,summary,steps,onClose,children}:{children?:ReactNode;title:string;summary:ReactNode;steps:Step[];onClose:()=>void}){
  const ref=useRef<HTMLDialogElement>(null);
  useEffect(()=>{const el=ref.current;el?.showModal();return()=>el?.close()},[]);
  return <dialog className="payment-proof" ref={ref} aria-label="办理回执" onCancel={e=>{e.preventDefault();onClose()}}>
   <header><h2>{title}</h2><div>{summary}</div></header>
-  <main><ReceiptSteps steps={steps}/><p>关闭后不影响后台处理。请到「办理记录」展开本单，查看各项回执和时间。</p></main>
+  <main><ReceiptSteps steps={steps}/>{children}<p>关闭后不影响后台处理。请到「办理记录」展开本单，查看各项回执和时间。</p></main>
   <footer><button type="button" className="btn p" onClick={onClose}>关闭，继续办理其他业务</button></footer>
  </dialog>;
 }
