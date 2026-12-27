@@ -9472,3 +9472,10 @@
 - 自上次（8bc29ef8）以来上线的相关提交：
   - fc948db8 恢复车牌自定日期的经理审核，保留正常应收直收和调价日志
 
+## 2026-12-28 00:38 · api · 0d2160c8
+
+- 包：`pms-api-fast-20261228-003526.tar.gz`
+- 提交：0d2160c8 fix(cashier): separate receivable generation and bill collection with audited parking expiry
+- 自上次（fc948db8）以来上线的相关提交：
+  - 0d2160c8 fix(cashier): separate receivable generation and bill collection with audited parking expiry
+
