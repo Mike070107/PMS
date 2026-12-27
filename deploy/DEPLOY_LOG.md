@@ -9479,3 +9479,10 @@
 - 自上次（fc948db8）以来上线的相关提交：
   - 0d2160c8 fix(cashier): separate receivable generation and bill collection with audited parking expiry
 
+## 2026-12-28 00:43 · web · 0d2160c8
+
+- 包：`pms-web-20261228-003526.tar.gz`
+- 提交：0d2160c8 fix(cashier): separate receivable generation and bill collection with audited parking expiry
+- 自上次（fc948db8）以来上线的相关提交：
+  - 0d2160c8 fix(cashier): separate receivable generation and bill collection with audited parking expiry
+
