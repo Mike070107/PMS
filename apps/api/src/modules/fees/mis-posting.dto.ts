@@ -10,3 +10,12 @@ export class CreateMisPostingDto extends CheckMisPostingDto{
  @Equals(true) confirmed:boolean;
  @IsUUID() idempotencyKey:string;
 }
+
+export class SettleParkingDto {
+ @IsInt() @Min(1) @Max(2147483647) houseId:number;
+ @IsArray() @ArrayMinSize(1) @ArrayMaxSize(60) @ArrayUnique() @Matches(/^[1-9]\d{0,17}$/,{each:true}) billIds:string[];
+ @IsInt() @Min(1) @Max(2147483647) amountCents:number;
+ @IsInt() @Min(1) @Max(2147483647) original:number;
+ @Matches(/^[1-9]\d{0,17}$/) requestId:string;
+ @Equals(true) confirmed:boolean;
+}

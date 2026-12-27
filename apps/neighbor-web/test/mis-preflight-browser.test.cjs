@@ -216,3 +216,43 @@ test('原申请二次确认、等待出票和等待原票分开显示，关闭�
   assert.deepEqual([submit,approve,read,pdf],[1,2,2,2]);
  }finally{await browser.close()}
 });
+
+test('已收停车费只显示补销账，现场确认一次，不再收款或续期',{timeout:60000},async()=>{
+ const browser=await chromium.launch({channel:'chrome'});
+ try{
+  for(const width of [1440,360]){
+   const page=await browser.newPage({viewport:{width,height:width===360?580:900}});
+   let posted=0,writes=0,matched;
+   await page.route('**/*',async route=>{
+    const req=route.request(),u=new URL(req.url());
+    if(u.origin!==origin)return route.abort();
+    if(u.pathname.endsWith('/postings/preflight')){
+      matched=req.postDataJSON();
+      return route.fulfill({json:{ok:true,collectorName:'原收款人',parking:{original:558,requestId:'20',txnNo:'PKTEST',plate:'测试车',method:'wechat',paidDate:'20261227',periods:['202701','202702','202703','202704','202705','202706']}}});
+    }
+    if(u.pathname.endsWith('/postings/settle-parking')){
+      const body=req.postDataJSON();
+      assert.deepEqual(body.billIds,matched.billIds);
+      assert.equal(body.original,558);assert.equal(body.requestId,'20');assert.equal(body.confirmed,true);
+      assert.equal(body.paymentMethod,undefined);
+      posted++;
+      await new Promise(r=>setTimeout(r,250));
+      return route.fulfill({json:{original:558,synced:true,receiptNo:'PMS:TEST'}});
+    }
+    if(req.method()==='POST'&&/postings$|complete$|parking\/requests$/.test(u.pathname))writes++;
+    return route.continue();
+   });
+   await page.goto(origin);
+   await page.locator('.projTab').filter({hasText:'泊位费'}).click();
+   const panel=page.locator('.mis-collection-panel');
+   const button=panel.getByRole('button',{name:'确认补销账',exact:true});
+   await button.waitFor({timeout:12000});
+   assert.equal(await panel.getByRole('button',{name:/确认实收|确认收款/}).count(),0);
+   assert.equal(posted,0);
+   await button.evaluate(el=>{el.click();el.click()});
+   await panel.getByText(/一通 MIS 已销账并回读/).waitFor({timeout:8000});
+   assert.equal(posted,1);assert.equal(writes,0);
+   await page.close();
+  }
+ }finally{await browser.close()}
+});

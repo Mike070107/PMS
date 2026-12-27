@@ -37,7 +37,12 @@ export class ParkingRequestService {
     const scope=scopeCommunityIds(access);
     if(id && !/^[1-9]\d{0,17}$/.test(id))throw new BadRequestException('无效办理单号');
     const rows=await this.db.query(`SELECT posting_id,operation_id,created_by,id,house_id,community_id,registration_id,fee_code,plate,first_month,last_month,state,
-      command->'decision' AS pricing,command->>'spaceNo' AS space_no,command->>'garageCode' AS garage_code,command->>'amountCents' AS amount_cents,decision_note,decision_at,created_at,updated_at,bills,last_error FROM mis_parking_requests
+      command->'decision' AS pricing,command->>'spaceNo' AS space_no,command->>'garageCode' AS garage_code,command->>'amountCents' AS amount_cents,decision_note,decision_at,created_at,updated_at,bills,last_error,
+      CASE WHEN state='ready' THEN EXISTS(SELECT 1 FROM business_transactions t WHERE t.tenant_id=r.tenant_id AND t.house_id=r.house_id
+        AND t.community_id=r.community_id AND t.service_type='parking_monthly' AND t.status='paid' AND t.amount_cents>0
+        AND NOT (t.snapshot ? 'reversedByTxnNo') AND t.snapshot#>>'{parking,plate}'=r.plate
+        AND to_char(t.start_date,'YYYYMM')<=r.last_month AND to_char(t.end_date,'YYYYMM')>=r.first_month) ELSE false END AS parking_paid
+      FROM mis_parking_requests r
       WHERE tenant_id=$1 AND ($2::integer[] IS NULL OR community_id=ANY($2)) AND ($3::bigint IS NULL OR id=$3)
       AND ($4=false OR state IN ('review','queued','ready','paid','generation_failed','payment_review')) ORDER BY updated_at DESC,id DESC LIMIT CASE WHEN $4 THEN NULL ELSE 150 END`,[user.tenantId,scope,id??null,pending&&!id]);
     const managed=new Set<number>();
@@ -135,7 +140,7 @@ export class ParkingRequestService {
     await this.db.transaction(async m=>{
       const [row]=await m.query(`SELECT r.*,t.amount_cents,t.snapshot,t.txn_no,t.created_by AS cashier,t.external_sync_status
         FROM mis_parking_requests r JOIN business_transactions t ON t.id=r.posting_id AND t.tenant_id=r.tenant_id
-        WHERE r.id=$1 AND r.state='paid' AND t.status='paid' FOR UPDATE OF r SKIP LOCKED`,[id]);
+        WHERE r.id=$1 AND r.state='paid' AND t.status='paid' AND t.service_type='mis_berth' FOR UPDATE OF r SKIP LOCKED`,[id]);
       if(!row)return;
       await m.query('UPDATE mis_parking_requests SET updated_at=now() WHERE id=$1',[id]);
       if(['mis_queued','mis_checking','mis_unknown','mis_running'].includes(row.external_sync_status))return;

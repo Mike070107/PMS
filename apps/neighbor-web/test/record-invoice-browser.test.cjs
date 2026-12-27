@@ -39,6 +39,15 @@ test('办理记录按单查看原票；重试保留同一作业，成功回执�
       if(!url.pathname.startsWith('/api/'))return route.continue();
       if(url.pathname.endsWith('/auth/admin-login'))return route.fulfill({json:{accessToken:token,user}});
       if(url.pathname.endsWith('/auth/me'))return route.fulfill({json:{user,access}});
+      if(url.pathname.endsWith('/mis/parking/requests'))return route.fulfill({json:[{
+        id:'20',plate:'模拟车辆',fee_code:'04',state:'ready',parking_paid:true,pricing:{kind:'ordinary'},first_month:'202701',last_month:'202706',amount_cents:90000
+      }]});
+      if(url.pathname.endsWith('/postings/parking-bills/20')){
+        assert.equal(request.method(),'GET');
+        return route.fulfill({json:{original:558,bills:Array.from({length:6},(_,i)=>({period:'20270'+(i+1),amountCents:15000,
+          paidAt:'20261227',refunded:false,differences:['收款方式','收款人','凭证号']}))}});
+      }
+      if(url.pathname.includes('/mis/')&&request.method()==='POST')writes++;
       if(url.pathname.endsWith('/business/transaction-ledger')){
         const row={id:81,txnNo:'TEST-81',serviceType:'mis_property',status:'paid',amountCents:3000,createdAt:'2026-12-01',invoiceState:'issued',invoiceNumber:'10000000000000000001',externalSyncStatus:'synced',invoiceSubmitAt:'2026-12-01T00:01:00Z',invoiceResultAt:'2026-12-01T00:01:02Z',invoiceOutcome:'accepted',invoiceVerifiedAt:'2026-12-01T00:01:05Z',detail:{prints,mis:{bills:Array.from({length:12},(_,i)=>({period:'2026'+String(i+1).padStart(2,'0'),amountCents:250})),action:'post',writeStartedAt:'2026-12-01T00:00:01Z',writeFinishedAt:'2026-12-01T00:00:04Z',writeStatus:'synced',attempts:1}}};
         const card={...row,id:83,txnNo:'TEST-CARD',serviceType:'access_card',invoiceState:null,invoiceNumber:null,detail:{cardIssue:{batchId:9,quantity:1,phase:'phase2',targets:['18','19'],events:[{step:'access_grant',status:'waiting',at:'2026-12-01T00:04:00Z',buildings:[{name:'18',status:'controller_uploaded'},{name:'19',status:'controller_failed',databaseWritten:true}]},{step:'access_db',status:'succeeded',at:'2026-12-01T00:03:00Z'},{step:'legacy_sync',status:'succeeded',at:'2026-12-01T00:02:00Z'},{step:'card_write',status:'succeeded',station:'一号收银电脑',at:'2026-12-01T00:01:00Z'}]}}};
@@ -71,6 +80,15 @@ test('办理记录按单查看原票；重试保留同一作业，成功回执�
     await page.getByPlaceholder('密码',{exact:true}).fill('test');
     await page.getByPlaceholder('密码',{exact:true}).press('Enter');
     await page.getByRole('heading',{name:'办理记录',exact:true}).waitFor();
+    const requests=page.locator('.desk-requests');
+    await requests.locator('summary').first().click();
+    await requests.getByText('模拟车辆',{exact:true}).click();
+    await requests.getByRole('button',{name:'核对一通 MIS（只读）'}).click();
+    await requests.getByText(/已缴 6 . 6 笔/).waitFor({timeout:5000});
+    assert.equal(await requests.getByText(/差异项/).count(),6);
+    assert.equal(await requests.getByRole('link').count(),0);
+    assert.equal(writes,0);
+    await requests.locator('summary').first().click();
     await page.getByText('暂无关联发票',{exact:true}).first().waitFor();
     const berthRow=page.getByRole('row').filter({hasText:'TEST-BERTH'});
     await berthRow.getByRole('button',{name:'继续开票'}).click();

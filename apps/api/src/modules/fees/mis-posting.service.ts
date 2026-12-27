@@ -1,3 +1,4 @@
+import {compareParkingBills,checkSettlement,findSettlement,settleReceipt} from './parking-settlement';
 import { parkingReceiptSql } from './parking-receipts';
 import {Cron,CronExpression} from '@nestjs/schedule';
 import {BadRequestException,ConflictException,ForbiddenException,Inject,Injectable,Logger,ServiceUnavailableException} from '@nestjs/common';
@@ -100,7 +101,7 @@ export class MisPostingService{
    if(overlap)throw new ConflictException('所选账单已经登记PMS收款，请查原办理单，不要再次收款');
 
  }
- private async checkParking(manager:Repository<BusinessTransaction>['manager'],dto:Pick<CreateMisPosting,'houseId'|'billIds'>,command:MisPostingCommand,user:AuthUser,lock:boolean){
+ private async checkParking(manager:Repository<BusinessTransaction>['manager'],dto:Pick<CreateMisPosting,'houseId'|'billIds'>,command:MisPostingCommand,user:AuthUser,lock:boolean,settlement=false){
    if(process.env.MIS_PARKING_GENERATION_MODE==='on' && ['04','14'].includes(command.bills[0].feeCode)){
      const requests=await manager.query(`SELECT * FROM mis_parking_requests r WHERE tenant_id=$1 AND house_id=$2 AND state='ready'
        AND EXISTS (SELECT 1 FROM jsonb_array_elements(r.bills) b WHERE b->>'action'='reuse' AND b->>'billId'=ANY($3::text[]))${lock?' FOR UPDATE':''}`,
@@ -114,6 +115,8 @@ export class MisPostingService{
        const [binding]=await manager.query(`SELECT plate FROM mis_parking_bindings WHERE tenant_id=$1 AND house_id=$2 AND registration_id=$3${lock?' FOR UPDATE':''}`,
          [user.tenantId,dto.houseId,request.registration_id]);
        if(binding?.plate!==request.plate)throw new ConflictException('车牌绑定已变化，请核对原申请');
+       if(!settlement&&(request.posting_id||await findSettlement(manager,user.tenantId!,dto.houseId,dto.billIds)))
+         throw new ConflictException('已有停车收款，请刷新并核对原单补销账，禁止重复收款和续期');
        return request.id;
      }
    }
@@ -138,9 +141,114 @@ export class MisPostingService{
   if(result?.state!=='unpaid')throw new ConflictException('原MIS凭证已有销账结果或核验未完成，请核实原办理单；未登记新收款');
   return {context,command,amount,collectorPrefilled:!!result.collectorPrefilled,collectorChanged:!!result.collectorChanged};
  }
+ private async parkingMatch(dto:Pick<CreateMisPosting,'houseId'|'billIds'|'amountCents'>,user:AuthUser,access?:ResolvedAccess){
+  const scope=this.scope(user,access);
+  const row=await findSettlement(this.repo.manager,user.tenantId!,dto.houseId,dto.billIds);
+  if(!row)return null;
+  if(scope&&!scope.includes(row.community_id))throw new ForbiddenException('停车原单不在管理范围');
+  checkSettlement(row,dto.billIds,dto.amountCents);
+  return row;
+ }
+
+ async readParkingBills(requestId:string,user:AuthUser,access:ResolvedAccess){
+  const scope=this.scope(user,access);
+  if(!/^[1-9]\d{0,17}$/.test(requestId))throw new BadRequestException('申请编号无效');
+  const [request]=await this.repo.query("SELECT house_id,community_id,bills,command->>'amountCents' AS amount FROM mis_parking_requests WHERE tenant_id=$1 AND id=$2 AND state='ready'",[user.tenantId,requestId]);
+  if(!request||scope&&!scope.includes(request.community_id))throw new ForbiddenException('申请已处理或不在管理范围');
+  const billIds=request.bills.filter((b:any)=>b.action==='reuse').map((b:any)=>b.billId);
+  const r=await this.parkingMatch({houseId:request.house_id,billIds,amountCents:Number(request.amount)},user,access);
+  if(!r||r.id!==requestId)throw new ConflictException('没有唯一可匹配的停车原单');
+  let mapping;
+  try{mapping=resolveMisCollector(process.env.MIS_POSTING_MAPPING,user.tenantId!,r.cashier,r.method)}
+  catch{throw new ConflictException('请核对原收款人及收款方式映射')}
+  const command:MisPostingCommand=r.snapshot.parkingMis?.command??{
+    ...mapping,ownerId:r.command.ownerId!,officeCodes:[r.command.office],paidDate:r.collected,
+    receiptNo:'PMS:'+r.original.toString(36).toUpperCase(),
+    bills:r.bills.filter(b=>b.action==='reuse').map(b=>({id:b.billId,period:b.period,feeCode:r.fee_code,amountCents:b.collectCents}))};
+  let rows;
+  try{rows=await this.connector.readParkingBills(command)}
+  catch{throw new ServiceUnavailableException('一通 MIS 读取失败，请稍后重新核对')}
+  return {original:r.original,bills:compareParkingBills(command,rows)};
+ }
+
+ async inspectParking(id:number,user:AuthUser,access:ResolvedAccess){
+  const scope=this.scope(user,access);
+  const row=await this.repo.findOne({where:{id,tenantId:user.tenantId!}});
+  if(!row||row.serviceType!=='parking_monthly'||!row.houseId||scope&&!scope.includes(row.communityId!))
+    throw new ForbiddenException('原单不在当前管理范围');
+  const saved=row.snapshot.parkingMis as {requestId:string;command:MisPostingCommand;status:string}|undefined;
+  if(!saved)throw new ConflictException('未找到已确认的原凭证');
+  if(saved.status==='synced')return {synced:true,original:id,receiptNo:saved.command.receiptNo};
+  return this.settleParking({original:id,requestId:saved.requestId,confirmed:true,houseId:row.houseId,
+    amountCents:row.amountCents,billIds:saved.command.bills.map(b=>b.id)},user,access,true);
+ }
+
+ async settleParking(dto:import('./mis-posting.dto').SettleParkingDto,user:AuthUser,access:ResolvedAccess,inspectOnly=false){
+  const tenant=user.tenantId!;
+  if(process.env.MIS_POSTING_MODE!=='on'||process.env.MIS_PARKING_GENERATION_MODE!=='on'||dto.confirmed!==true)
+    throw new ConflictException('未确认补销账或写入未启用');
+  const row=await this.parkingMatch(dto,user,access);
+  if(!row||row.original!==dto.original||row.id!==dto.requestId)
+    throw new ConflictException('关联已变化或已办结，请刷新原单，不要再次收款');
+  let command:MisPostingCommand=row.snapshot.parkingMis?.command;
+  if(!command&&inspectOnly)throw new ConflictException('未找到原凭证，请勿重复收款');
+  if(!command){
+    const context=await this.reader.postingContext(dto.houseId,dto.billIds,user,access);
+    if(context.communityId!==row.community_id||context.houseId!==row.house_id||context.ownerId!==row.command.ownerId||!context.officeCodes.includes(row.command.office))
+      throw new ConflictException('原单房屋不一致');
+    let mapping;
+    try{mapping=resolveMisCollector(process.env.MIS_POSTING_MAPPING,tenant,row.cashier,row.method)}
+    catch{throw new ConflictException('须先核对原收款员与原收款方式的一通 MIS 映射')}
+    command={...mapping,ownerId:context.ownerId,officeCodes:context.officeCodes,bills:context.bills,
+      paidDate:row.collected,receiptNo:'PMS:'+row.original.toString(36).toUpperCase()};
+  }
+  if(validateMisPosting(command)!==dto.amountCents||command.bills.length!==dto.billIds.length||
+    !command.bills.every(b=>b.feeCode===row.fee_code&&row.bills.some(x=>x.billId===b.id&&x.period===b.period&&x.collectCents===b.amountCents&&x.action==='reuse')))
+    throw new ConflictException('原凭证逐月账单不一致，未补销账');
+  // A committed reservation survives an ambiguous remote commit. It never enters the renewal queue.
+  const locked=async(m:import('typeorm').EntityManager)=>{
+    for(const id of [...dto.billIds].sort())await m.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['mis:'+tenant+':'+id]);
+    const current=await findSettlement(m,tenant,dto.houseId,dto.billIds,true);
+    if(!current||current.original!==row.original||current.id!==row.id||current.plate!==row.plate||current.community_id!==row.community_id||
+      current.method!==row.method||current.cashier!==row.cashier||current.collected!==row.collected)
+      throw new ConflictException('原单状态变化，请刷新核对，不要重复收款');
+    checkSettlement(current,dto.billIds,dto.amountCents);
+    await this.checkOverlap(m.getRepository(BusinessTransaction),user,dto.billIds);
+    if(String(await this.checkParking(m,dto,command,user,true,true))!==row.id)throw new ConflictException('车位申请发生变化');
+    return current;
+  };
+  await this.repo.manager.transaction(async m=>{
+    const current=await locked(m);
+    if(current.snapshot.parkingMis)return;
+    const evidence={requestId:row.id,command,status:'pending',confirmedBy:user.id,confirmedAt:new Date().toISOString()};
+    await m.query("UPDATE business_transactions SET snapshot=jsonb_set(snapshot,'{parkingMis}',$1::jsonb),updated_at=now() WHERE id=$2 AND tenant_id=$3",[JSON.stringify(evidence),row.original,tenant]);
+    await m.query("UPDATE mis_parking_requests SET posting_id=$1,updated_at=now() WHERE id=$2 AND tenant_id=$3",[row.original,row.id,tenant]);
+  });
+  return this.repo.manager.transaction(async m=>{
+    const current=await locked(m);
+    const saved=current.snapshot.parkingMis;
+    if(!saved||Number(current.posting_id)!==row.original)throw new ConflictException('原凭证未保留，请核对');
+    let result;
+    try{
+      result=inspectOnly?await this.connector.inspect(saved.command):await settleReceipt(this.connector,saved.command);
+      if(result?.state!=='synced')throw new ConflictException('凭证尚未核实');
+    }
+    catch(e){throw new ConflictException((e instanceof MisPostingError&&e.state==='refused'?e.message+'。':'')+'未确认一通 MIS 销账。已保留停车收款，请从原单核对，勿重复收款或续期。')}
+    const evidence={...saved,result,status:'synced',verifiedAt:new Date().toISOString(),verifiedBy:user.id};
+    await m.query("UPDATE business_transactions SET snapshot=jsonb_set(snapshot,'{parkingMis}',$1::jsonb),updated_at=now() WHERE id=$2 AND tenant_id=$3",[JSON.stringify(evidence),row.original,tenant]);
+    await m.query("UPDATE mis_parking_requests SET state='synced',last_error=NULL,updated_at=now() WHERE id=$1 AND tenant_id=$2",[row.id,tenant]);
+    return {synced:true,original:row.original,receiptNo:saved.command.receiptNo};
+  });
+ }
  async preflight(dto:Omit<CreateMisPosting,'confirmed'|'idempotencyKey'>,user:AuthUser,access?:ResolvedAccess){
   this.scope(user,access);
   if(process.env.MIS_POSTING_MODE!=='on')throw new ServiceUnavailableException('MIS正式收款尚未启用，请勿在PMS收款');
+  if(process.env.MIS_PARKING_GENERATION_MODE==='on'){
+    const r=await this.parkingMatch(dto,user,access);
+    if(r)return {ok:true,collectorName:'原收款人',collectorPrefilled:false,collectorChanged:false,
+      parking:{original:r.original,requestId:r.id,txnNo:r.txn_no,plate:r.plate,method:r.method,paidDate:r.collected,
+        periods:r.bills.filter(b=>b.action==='reuse').map(b=>b.period),pending:!!r.snapshot.parkingMis}};
+  }
   const {command,collectorPrefilled,collectorChanged}=await this.prepare(dto,user,access,'PMS:CHECK-ONLY');
   await this.checkOverlap(this.repo,user,dto.billIds);
   await this.checkParking(this.repo.manager,dto,command,user,false);

@@ -101,8 +101,12 @@ export default function ParkingMonthInventory({houseId,feeCode,vehicles,onGenera
   const [page,setPage]=useState(1),[size,setSize]=useState(10);
   useEffect(()=>setPage(1),[inputsKey,size,open]);
   return <section className="parking-ledger">
-    <button type="button" className="btn counter-generate" disabled={binding} aria-expanded={open} onClick={()=>setOpen(!open)}><Icon name="clipboard" size={18}/>{open?'收起车位账单':'生成应收并收款'}<Icon name="chev" size={14}/></button>
-    {open&&<div className="card pl-panel"><h3><Icon name="car" size={19}/> {feeCode==='04'?'泊位费':'停车管理费'}续费</h3><div className="pl-fields">
+    <button type="button" className="btn counter-generate" disabled={binding||saving} aria-expanded={open} onClick={()=>setOpen(!open)}><Icon name="clipboard" size={18}/>{open?'收起车位账单':'生成应收并收款'}<Icon name="chev" size={14}/></button>
+    {open&&<div className="card pl-panel"><h3><Icon name="car" size={19}/> {feeCode==='04'?'泊位费':'停车管理费'}续费</h3>
+      <div className="pl-options">
+        <label><input type="checkbox" disabled={saving} checked={special} onChange={e=>{setMessage('');setSpecial(e.target.checked)}}/>经理特批</label>
+        <span>{special?'选择车位和车牌后，填写续期范围与实际收费月数，经理通过后再收款。':'需减免月份时，请在生成应收前勾选。已有停车收款请从待缴账单核对补销账。'}</span>
+      </div><div className="pl-fields">
       <label>MIS 车位 <select value={registration} disabled={binding} onChange={e=>{setRegistration(e.target.value);setPlate(rows.find(r=>r.registrationId===e.target.value)?.boundPlate||'');setBindingError('')}}><option value="">请选择车位</option>{rows.map(r=><option key={r.registrationId} value={r.registrationId}>{r.officeCode} 项目 · {r.garageCode} 车库 · {r.spaceNo} 号车位</option>)}</select></label>
       {lookupError&&<span role="alert">{lookupError}</span>}
       <label>本户车牌 <select value={plate} disabled={!registration||binding} onChange={e=>void bindPlate(e.target.value)}><option value="">请选择车牌</option>{vehicles.map(v=><option key={v.plateNo} value={v.plateNo}>{v.plateNo} · 当前截止 {v.validUntil||'待核对'}</option>)}</select></label>
@@ -110,7 +114,7 @@ export default function ParkingMonthInventory({houseId,feeCode,vehicles,onGenera
       {vehicle&&registration&&<>
         <div className="pl-options">{!firstPlate&&<button type="button" className="btn sm" disabled={saving} onClick={()=>void designate()}>认定 {plate} 为本户第一辆车</button>}
         {firstPlate&&<span>本户首车 · {firstPlate}</span>}
-        <label><input type="checkbox" checked={special} onChange={e=>setSpecial(e.target.checked)}/>经理特批</label>
+        {special&&(!Number.isInteger(Number(paid))||Number(paid)<1||Number(paid)>months)&&<span role="alert">特批实收月数应为 1 至 {months} 的整数。</span>}
         {special&&<label>特批实收月数 <input type="number" min={1} max={months} step={1} value={paid} onChange={e=>setPaid(e.target.value)}/></label>}
 
         </div><h4><Icon name="today" size={17}/> 续费期限</h4><div className="pl-term"><label>续费月数 <input type="number" min="1" max="60" value={count} onChange={e=>quantity(e.target.value)}/></label>

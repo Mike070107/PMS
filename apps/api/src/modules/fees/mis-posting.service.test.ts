@@ -63,7 +63,7 @@ test('停车应收预检只查询，逐项拦截月份不全、车牌变化，�
    const request={id:1,plate:'fixture',fee_code:code,bills:[{action:'reuse',billId:check.billIds[0],collectCents:12345},{action:'reuse',billId:'222',collectCents:12345}]};
    f.repo.manager.query=async(sql:string)=>{
     assert.match(sql,/^SELECT /);assert.doesNotMatch(sql,/FOR UPDATE|INSERT|DELETE/);
-    return sql.includes('mis_parking_requests')?[request]:[{plate}];
+    return sql.includes('JOIN business_transactions')?[]:sql.includes('mis_parking_requests')?[request]:[{plate}];
    };
    await assert.rejects(()=>f.service.preflight(check,user,access),/收齐/);
    request.bills.pop();
@@ -72,7 +72,7 @@ test('停车应收预检只查询，逐项拦截月份不全、车牌变化，�
    assert.equal(f.stored.length,0);
    const calls:string[]=[];
    f.repo.manager.transaction=async(fn:any)=>fn({getRepository:()=>f.repo,query:async(sql:string)=>{
-    calls.push(sql);return sql.includes('SELECT * FROM mis_parking_requests')?[request]:[{plate}];
+    calls.push(sql);return sql.includes('JOIN business_transactions')?[]:sql.includes('SELECT * FROM mis_parking_requests')?[request]:[{plate}];
    }});
    await f.service.create(dto,user,access);
    assert.equal(calls.filter(s=>s.includes('FOR UPDATE')).length,2);

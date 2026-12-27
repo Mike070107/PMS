@@ -20,6 +20,7 @@ interface ParkingOperationDetail {
   status?:string|null;operationId?:number|null;note?:string|null;plannedPreviousEndDate?:string|null;plannedTargetEndDate?:string|null;
 }
 interface TxnDetail {
+  parkingMisStatus?:string;
   parking?:PaymentProof['parking'];
   prints?:Array<{kind:string;state:string;job?:number;requestedAt:string;receivedAt?:string}>;
   mis?:{project?:string;bills:{period:string;amountCents:number}[];action?:string;startedAt?:string;finishedAt?:string;
@@ -125,7 +126,7 @@ const operationLabel=(action?:string|null)=>({check:'车牌查重',register:'新
 const zeroCard=(t:Txn)=>t.serviceType==='access_card'&&t.amountCents===0&&t.status==='paid';
 const txnSyncLabel=(t:Txn)=>t.serviceType==='access_card'&&t.detail?.cardIssue?.error?'发卡任务未建立':
  t.serviceType==='access_card'&&t.detail?.cardIssue?.batchId?'发卡进度见详情':
- t.serviceType==='parking_monthly'?(t.detail?.execution?.manualDone?'人工登记办结':t.externalSyncStatus==='synced'?'流程已标记完成':syncLabel(t.externalSyncStatus)):syncLabel(t.externalSyncStatus);
+ t.serviceType==='parking_monthly'?(t.detail?.execution?.manualDone?'人工登记办结':t.externalSyncStatus==='synced'?(t.detail?.parkingMisStatus==='synced'?'停车已续期 · MIS 已销账':t.detail?.parkingMisStatus==='pending'?'停车已续期 · MIS 待核对':'停车已续期 · 未关联 MIS 销账'):syncLabel(t.externalSyncStatus)):syncLabel(t.externalSyncStatus);
 function reversalSyncLabel(t:Txn) {
  if(!t.reversal?.reviewValidity)return '仅冲销金额';
  if(t.externalSyncStatus==='synced')return '有效期已核对';

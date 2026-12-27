@@ -98,7 +98,7 @@ function detailOf(row:any){
     events:[] as Array<Record<string,unknown>>,
   }:null,
    ...(row.serviceType==='parking_monthly'?{
-    manualPricing,parkingOperations:parkingOperations(parking,execution,targetEndDate,spaces),
+    parkingMisStatus:text(snapshot.parkingMis?.status),manualPricing,parkingOperations:parkingOperations(parking,execution,targetEndDate,spaces),
     execution:{status:text(row.externalSyncStatus),mode:text(execution.mode),finishedAt:isoText(execution.finishedAt),lastError:text(execution.lastError),
      operationId:Number.isSafeInteger(execution.operationId)&&execution.operationId>0?execution.operationId:null,
      manualDone:text(manualDone.note)?{at:isoText(manualDone.at),note:text(manualDone.note)}:null},
@@ -129,6 +129,7 @@ export class BusinessLedgerService{
     throw new NotFoundException('原流水不存在或不在当前数据范围');
    const linkedTxnNo=text(original.snapshot?.reversedByTxnNo);
    if(linkedTxnNo)return {reversalTxnNo:linkedTxnNo,amountCents:-original.amountCents};
+   if(original.snapshot?.parkingMis)throw new BadRequestException('已关联一通 MIS 原凭证，请先核对销账和退款，不能单独红冲停车收款');
    if(!canReverseParkingPayment(original))throw new BadRequestException('仅可红冲已办结或审批驳回的停车收款正数原单');
    const snapshot=original.snapshot||{};
    const plate=text(object(snapshot.vehicle).plateNo)||text(object(snapshot.parking).plate);
@@ -273,6 +274,6 @@ export class BusinessLedgerService{
 
 function canReverseParkingPayment(row:Pick<BusinessTransaction,'serviceType'|'status'|'amountCents'|'externalSyncStatus'|'snapshot'>){
  return row.serviceType===BusinessServiceType.PARKING_MONTHLY&&row.status===BusinessTransactionStatus.PAID&&
-  Number.isSafeInteger(row.amountCents)&&row.amountCents>0&&!row.snapshot?.reversedByTxnNo&&
+  Number.isSafeInteger(row.amountCents)&&row.amountCents>0&&!row.snapshot?.parkingMis&&!row.snapshot?.reversedByTxnNo&&
   ['synced','rejected'].includes(row.externalSyncStatus);
 }

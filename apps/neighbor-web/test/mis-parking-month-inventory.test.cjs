@@ -33,6 +33,7 @@ test('车位及车牌选择后按跨年月份核账，两个费项独立', async
       await page.addStyleTag({content:build.outputFiles.find(f=>f.path.endsWith('.css')).text});
       await page.addScriptTag({content:build.outputFiles.find(f=>f.path.endsWith('.js')).text});
       await page.getByRole('button',{name:'生成应收并收款'}).click();
+      assert.ok(await page.getByLabel('经理特批').isVisible());
       await page.getByLabel('本户车牌').selectOption('示例A');
       await page.getByLabel('开始月份').fill('202612');
       await page.getByRole('button',{name:'12个月',exact:true}).click();

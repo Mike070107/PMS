@@ -6,7 +6,8 @@ interface Props{houseId:number;label:string;bills:Array<{id:string;amountCents:n
 interface Readiness{enabled:boolean;methods:string[];reason:string}
 interface Command{houseId:number;billIds:string[];amountCents:number;paymentMethod:string;confirmed:true;idempotencyKey:string}
 interface Posting{status?:string;id:number;txnNo:string;amountCents:number;externalSyncStatus:string;receiptNo?:string;paymentMethod?:string}
-interface CheckResult {ok:boolean;collectorName:string;collectorPrefilled:boolean;collectorChanged:boolean}
+interface ParkingMatch {original:number;requestId:string;txnNo:string;plate:string;method:string;paidDate:string;periods:string[];pending:boolean}
+interface CheckResult {parking?:ParkingMatch;ok:boolean;collectorName:string;collectorPrefilled:boolean;collectorChanged:boolean}
 const verify=({houseId,billIds,amountCents,paymentMethod}:Pick<Command,'houseId'|'billIds'|'amountCents'|'paymentMethod'>)=>
  request<CheckResult>({method:'POST',url:'/fees/mis/postings/preflight',data:{houseId,billIds,amountCents,paymentMethod},timeout:25000});
 function rejection(err:unknown){
@@ -70,7 +71,7 @@ export default function MisCollectionPanel(props:Props){
    try{sessionStorage.removeItem(storageKey);setPending(null)}catch{/* 保留原单核对入口 */}
   }
   setCompleted(null);setPosting({actor,data});setError('');props.onSaved(data)};
- const submit=async()=>{if(running.current||!verified||!confirmed||currentPending)return;running.current=true;setBusy(true);setError('');const n=generation.current.n;let saved=false;
+ const submit=async()=>{if(running.current||verified?.parking||!verified||!confirmed||currentPending)return;running.current=true;setBusy(true);setError('');const n=generation.current.n;let saved=false;
   try{const command:Command={houseId:props.houseId,billIds:props.bills.map(b=>b.id),amountCents:total,paymentMethod:pay,confirmed:true,idempotencyKey:crypto.randomUUID()};sessionStorage.setItem(storageKey,JSON.stringify(command));saved=true;setPending({actor,command});const data=await request<Posting>({method:'POST',url:'/fees/mis/postings',data:command,timeout:25000});if(generation.current.context===context&&generation.current.n===n)accept(data)}
   catch(err){
    if(generation.current.context!==context||generation.current.n!==n)return;
@@ -96,7 +97,7 @@ export default function MisCollectionPanel(props:Props){
    checking=true;
    const result=await verify(command);
    if(!active())return;
-   if(!result?.ok)throw Error('preflight failed');
+   if(!result?.ok||result.parking)throw Error('preflight failed');
    checking=false;
    if(!resume){
     setResumeContext(context);
@@ -112,6 +113,43 @@ export default function MisCollectionPanel(props:Props){
    setError(reason||'原办理单核对或保存未完成，请重试，不要重新收款');
   }finally{running.current=false;if(active())setBusy(false)}
  };
+ const [done,setDone]=useState<{key:string;receipt:string;context:string}|null>(null);
+ if(done&&done.context===context&&done.key!==key&&!props.bills.length&&!record&&!currentPending)return <section className="card cart2 mis-collection-panel" role="status">
+   <h3>一通 MIS 已销账并回读</h3><p>原凭证 {done.receipt} · 未新增收款或续期</p>
+   <button type="button" className="btn" onClick={()=>setDone(null)}>完成</button>
+ </section>;
+ const match=verified?.parking;
+ if(match){
+  const settle=async()=>{
+   if(running.current||!canEdit||done?.key===key)return;
+   const n=generation.current.n;
+   running.current=true;setBusy(true);setError('');
+   try{
+    const result=await request<{synced:boolean;receiptNo:string;original:number}>({url:'/fees/mis/postings/settle-parking',method:'POST',timeout:60000,
+      data:{houseId:props.houseId,billIds:props.bills.map(b=>b.id),amountCents:total,original:match.original,requestId:match.requestId,confirmed:true}});
+    if(!result.synced||result.original!==match.original||!result.receiptNo)throw Error('missing receipt');
+    if(generation.current.n===n&&generation.current.context===context){
+     setDone({key,context,receipt:result.receiptNo});props.onSynced?.();
+    }
+   }catch(e){if(generation.current.n===n)setError(rejection(e)||'补销账结果未确认，请刷新核对原凭证，勿再次收款或续期。')}
+   finally{running.current=false;setBusy(false)}
+  };
+  return <div className="card cart2 mis-collection-panel">
+    <div className="cartHd"><Icon name="receipt"/><b>已收款 · 核对一通 MIS</b></div>
+    <div className="cartBody" style={{overflowWrap:'anywhere'}}>
+      <strong>{match.plate} · {payLabel(match.method)}已收 {money(total/100)}</strong>
+      <p>原收款单 {match.txnNo} · 应收申请 #{match.requestId}</p>
+      <p>{match.paidDate} 已收款，停车已续期。仅核销下列 {match.periods.length} 笔账单，不再收款、不再续期。</p>
+      <p>{match.periods.join('、')}</p>
+      {error&&<p role="alert">{error}</p>}
+      {done?.key===key?<p role="status">一通 MIS 已销账并回读 · {done.receipt}</p>:<>
+        <button type="button" className="btn p" disabled={busy||!canEdit} onClick={()=>void settle()}>
+          {busy?'正在核对原凭证…':match.pending||error?'核对原凭证并确认补销账':'确认补销账'}</button>
+        <button type="button" className="btn" disabled={busy} onClick={()=>{setError('');recheck(v=>v+1)}}>刷新核对</button>
+      </>}
+    </div>
+  </div>;
+ }
  return <div className="card cart2 mis-collection-panel"><div className="cartHd"><Icon name="wallet" size={21}/><b>{receipt?props.label+'收款完成':record?'收款回执 · '+props.label:'本次收款 · '+props.label}</b>
    {!receipt&&!record&&!currentPending&&<span className="cnt">{props.bills.length} 笔</span>}</div><div className="cartBody">
   <p className="counter-clerk"><Icon name="users" size={16}/><span>收款员</span><b>{session.user?.name||'本人'}</b></p>

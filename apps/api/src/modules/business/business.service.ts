@@ -1162,6 +1162,20 @@ export class BusinessService {
       snapshot.cardIssue = cardIssue;
     }
 
+    if(dto.serviceType===BusinessServiceType.PARKING_MONTHLY&&!intake&&dto.plateNo&&process.env.MIS_PARKING_GENERATION_MODE==='on'){
+      const db=manager??this.txnRepo.manager;
+      // Compete for the same request lock as MIS collection. A ready request is collected from its bill list.
+      const conflicts=await db.query(`SELECT id,state,fee_code FROM mis_parking_requests
+        WHERE tenant_id=$1 AND plate=$2 AND ($3::int IS NULL OR house_id=$3)
+        AND state NOT IN ('rejected','quote_changed')
+        AND first_month<=to_char($5::date,'YYYYMM') AND last_month>=to_char($4::date,'YYYYMM')
+        ORDER BY id LIMIT 1 FOR UPDATE`,[tenantId,normPlate(dto.plateNo),dto.houseId??null,estimate.startDate,estimate.endDate]);
+      if(conflicts.length){
+        const r=conflicts[0];
+        throw new BadRequestException('已有'+(r.fee_code==='04'?'泊位费':'停车管理费')+'申请 #'+r.id+
+          (r.state==='review'?'，请等待经理特批':r.state==='ready'?'，请返回对应费项核对原单，勿重复收款或续期':'，请在办理记录核对进度，勿重复收款或续期'));
+      }
+    }
     const record = this.txnRepo.create({
         tenantId,
         txnNo: parkingPayment?.txnNo ?? cardPayment?.txnNo ?? plateRenewal?.txnNo ?? this.makeTxnNo(dto.serviceType),

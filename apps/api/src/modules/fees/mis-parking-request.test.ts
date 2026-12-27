@@ -92,7 +92,7 @@ test('04普通与14特批，隔离数据库验证审批、通知和实收后回�
       settings:()=>({issuingEnabled:true,catalog:{[feeCode]:{spmc:project,spmcJc:'*现代服务*'+project,spbm:'3079900000000000000',rateBps:600}}}),
       seller:async()=>({xsfMc:'隔离销方',xsfNsrsbh:'SANDBOX',qyId:'t',sksbh:'t'}),
       orderId:async()=>{if(special)await wait();return 'order-'+feeCode},
-      submit:async()=>{if(special)throw Error('模拟百旺失联');return true},
+      submit:async()=>{if(special)throw Error('模拟百旺失联');return {accepted:true}},
       result:async()=>({number:'990000000000000000'+feeCode,day:'2026-12-03'}),record:async()=>({})
     } as any,ds);
     const buyer={kind:'person' as const,name:'隔离房号'};
@@ -125,7 +125,7 @@ test('04普通与14特批，隔离数据库验证审批、通知和实收后回�
     products:async()=>[{id:'01',spmc:'物业管理费',spmcJc:'*测试*物业管理费',spbm:'1000000000000000000',rateBps:100}],
     enabled:async()=>true,settings:async()=>({issuingEnabled:true,catalog:{'01':{spmc:'物业管理费',spmcJc:'*测试*物业管理费',spbm:'1000000000000000000',rateBps:100}}}),
     seller:async()=>({xsfMc:'隔离销方',xsfNsrsbh:'SANDBOX',qyId:'t',sksbh:'t'}),orderId:async()=>'property12',
-    submit:async()=>{issuedCount++;return true},result:async()=>({number:'99000000000000000001',day:'2026-12-03'}),record:async()=>({})
+    submit:async()=>{issuedCount++;return {accepted:true}},result:async()=>({number:'99000000000000000001',day:'2026-12-03'}),record:async()=>({})
   } as any,ds);
   await Promise.all([posting.runOne(receipt.id),invoices.prepareAfterPayment(receipt.id,user,access)]);
   const preview=await invoices.defaults(receipt.id,user,access);
@@ -136,6 +136,34 @@ test('04普通与14特批，隔离数据库验证审批、通知和实收后回�
   await invoices.reconcile(receipt.id,user,access);
   const [history]=await m.query("SELECT submit_started_at,submit_finished_at,submit_outcome,state FROM baiwang_invoice_orders WHERE tenant_id=1 AND receipt_no=$1",['@cashier:'+receipt.id]);
   assert.equal(issuedCount,1);assert.equal(history.submit_outcome,'accepted');assert.equal(history.state,'issued');assert.ok(history.submit_started_at&&history.submit_finished_at);
+  // One paid parking order, six matching bills. A lost MIS response must not create money or renewal work.
+  const lines=Array.from({length:6},(_,i)=>({id:String(800+i),period:'20270'+(i+1),feeCode:'04',amountCents:15000}));
+  const [original]=await m.query(`INSERT INTO business_transactions(tenant_id,community_id,house_id,created_by,txn_no,service_type,status,start_date,end_date,
+    amount_cents,payment_method,external_sync_status,snapshot) VALUES(1,5,2,7,'PKTEST','parking_monthly','paid','2026-12-25','2027-06-30',
+    90000,'cash','synced',$1) RETURNING id`,[JSON.stringify({parking:{plate:'沪A12345',systems:[{database:'parking2'}]},execution:{mode:'on'},
+    collectionDate:'2026-12-27',estimate:{requiresReview:true},review:{decision:'approved',manualAmountCents:90000,endDate:'2027-06-30'}})]);
+  const [req]=await m.query(`INSERT INTO mis_parking_requests(tenant_id,community_id,house_id,registration_id,fee_code,plate,first_month,last_month,
+    request_key,created_by,state,command,bills) VALUES(1,5,2,'10','04','沪A12345','202701','202706',$1,7,'ready',$2,$3) RETURNING id`,
+    [crypto.randomUUID(),JSON.stringify({database:'parking2',amountCents:90000,ownerId:'3',office:'01'}),
+     JSON.stringify(lines.map(b=>({billId:b.id,action:'reuse',period:b.period,collectCents:b.amountCents})))]);
+  let writes=0;
+  const settle=new MisPostingService(ds.getRepository(BusinessTransaction),{postingContext:async()=>({houseId:2,communityId:5,address:'隔离地址',ownerId:'3',officeCodes:['01'],bills:lines})},
+    {inspect:async()=>({state:writes?'synced':'unpaid'}),post:async(c:any)=>{writes++;assert.equal(c.paidDate,'20261227');throw Error('lost response')}});
+  const input={houseId:2,billIds:lines.map(b=>b.id),amountCents:90000,paymentMethod:'cash'};
+  const settlement={...input,confirmed:true,original:original.id,requestId:String(req.id)};
+  const before=await m.query('SELECT count(*) FROM business_transactions');
+  assert.equal((await settle.preflight(input,user,access)).parking?.original,original.id);
+  await assert.rejects(settle.preflight({...input,billIds:['800']},user,access),/全部账单/);
+  await assert.rejects(settle.create({...input,confirmed:true,idempotencyKey:crypto.randomUUID()},user,access),/已有停车收款/);
+  await assert.rejects(settle.settleParking(settlement,user,{...access,scopeAll:false,communityIds:[6]}),/范围/);
+  await assert.rejects(settle.settleParking(settlement,user,access),/未确认一通/);
+  assert.equal(writes,1);
+  assert.ok((await settle.inspectParking(original.id,user,access)).synced);
+  await assert.rejects(settle.settleParking(settlement,user,access),/已办结/);
+  assert.equal(writes,1);
+  assert.deepEqual(await m.query('SELECT count(*) FROM business_transactions'),before);
+  assert.deepEqual(await m.query('SELECT state,posting_id,operation_id FROM mis_parking_requests WHERE id=$1',[req.id]),
+    [{state:'synced',posting_id:original.id,operation_id:null}]);
   const alerts=await m.query('SELECT event_key FROM notifications');
   for(const name of ['parking.review','parking.rejected','parking.ready','parking.synced'])assert.ok(alerts.some((r:any)=>r.event_key===name));
  } finally{

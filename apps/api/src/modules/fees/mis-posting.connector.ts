@@ -1,6 +1,6 @@
 import { generateParkingMonths, ParkingGeneration } from './mis-parking-generation';
 import {Injectable,OnModuleDestroy} from '@nestjs/common';
-import {MisPostingCommand,MisPostingError,createMssqlPostingDriver,executeMisPosting,inspectMisPosting} from './mis-posting.util';
+import {buildMisPostingSql,MisPostingCommand,MisPostingError,createMssqlPostingDriver,executeMisPosting,inspectMisPosting} from './mis-posting.util';
 /** Separate lazy write boundary; importing/starting the application never connects or writes. */
 @Injectable()
 export class MisPostingConnector implements OnModuleDestroy{
@@ -27,6 +27,12 @@ export class MisPostingConnector implements OnModuleDestroy{
   } catch(error){await transaction.rollback().catch(()=>undefined);throw error;}
  }
  async post(command:MisPostingCommand){if(process.env.MIS_POSTING_MODE!=='on')throw new MisPostingError('MIS正式写入未启用，未修改源库','refused');return executeMisPosting(command,await this.driver(),true);}
+ async readParkingBills(command:MisPostingCommand){
+  const query=buildMisPostingSql(command);
+  const tx=await (await this.driver()).begin('SERIALIZABLE');
+  try{return (await tx.query(query.select,query.params)).recordset??[]}
+  finally{await tx.rollback()}
+ }
  async inspect(command:MisPostingCommand){return inspectMisPosting(command,await this.driver());}
  async onModuleDestroy(){const p=this.poolPromise;this.poolPromise=null;if(p)await p.then(pool=>pool.close()).catch(()=>{});}
 }
