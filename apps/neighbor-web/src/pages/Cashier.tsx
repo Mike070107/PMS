@@ -733,7 +733,14 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
                 if (revision === navigationRevision.current) setDeep({ query: intakeParam, row });
               }).catch(() => undefined); // Payment succeeded; refresh failure must never invite a second charge.
             }
-          } catch (e) { if (revision !== navigationRevision.current) return; failMsg = `${c.plate} 请核对办理结果：${e instanceof Error ? e.message : '提交失败'}`; break; }
+          } catch (e) {
+            if (revision !== navigationRevision.current) return;
+            const reason = e instanceof Error ? e.message : '提交结果未知';
+            failMsg = /已有(?:泊位费|停车管理费)申请 #/.test(reason)
+              ? `${c.plate} ${reason}`
+              : `${c.plate} 收款未取得成功回执，请先核对办理记录，勿重复收款或续期。${reason}`;
+            break;
+          }
         }
         if (!okList.length) throw new Error(failMsg || '收款失败');
         const amt = okList.reduce((t, x) => t + x.c.estimate.amountCents, 0);
