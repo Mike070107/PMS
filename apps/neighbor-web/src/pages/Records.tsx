@@ -124,7 +124,10 @@ function detailItems(t:Txn):{items:DetailItem[];extra:Array<DetailItem&{key:stri
 const stepLabel=(status?:string|null)=>({pending:'等待执行',waiting:'等待执行回执',done:'步骤已完成',manual:'需人工核查',failed:'执行失败',dry_run:'演练未写入'} as Record<string,string>)[status||'']||'未记录分步结果';
 const operationLabel=(action?:string|null)=>({check:'车牌查重',register:'新增车辆登记',renew:'调整停车有效期',restore:'回退停车有效期'} as Record<string,string>)[action||'']||'停车业务办理';
 const zeroCard=(t:Txn)=>t.serviceType==='access_card'&&t.amountCents===0&&t.status==='paid';
-const txnSyncLabel=(t:Txn)=>t.serviceType==='access_card'&&t.detail?.cardIssue?.error?'发卡任务未建立':
+const txnSyncLabel=(t:Txn)=>t.detail?.parking?.some(p=>p.state==='payment_review')?
+ (t.detail.parking.some(p=>p.failureStage==='download')?'设备下发待核对':t.detail.parking.some(p=>p.failureStage==='renewal')?'停车续期待核对':'办理待核对'):
+ t.detail?.parking?.some(p=>p.state==='paid')&&t.externalSyncStatus==='synced'?'已销账 · 停车处理中':
+ t.serviceType==='access_card'&&t.detail?.cardIssue?.error?'发卡任务未建立':
  t.serviceType==='access_card'&&t.detail?.cardIssue?.batchId?'发卡进度见详情':
  t.serviceType==='parking_monthly'?(t.detail?.execution?.manualDone?'人工登记办结':t.externalSyncStatus==='synced'?(t.detail?.parkingMisStatus==='synced'?'停车已续期 · MIS 已销账':t.detail?.parkingMisStatus==='pending'?'停车已续期 · MIS 待核对':'停车已续期 · 未关联 MIS 销账'):syncLabel(t.externalSyncStatus)):syncLabel(t.externalSyncStatus);
 function reversalSyncLabel(t:Txn) {
@@ -191,7 +194,7 @@ function fieldSummary(t:Txn){
 }
 function receiptSteps(t:Txn){
  const d=t.detail,steps:Step[]=[];
- if(d?.mis)steps.push(...paymentSteps({id:t.id,status:t.status,externalSyncStatus:t.externalSyncStatus,
+ if(d?.mis)steps.push(...paymentSteps({id:t.id,status:t.status,externalSyncStatus:t.externalSyncStatus,createdAt:t.createdAt,
   execution:{finishedAt:d.mis.finishedAt||d.mis.writeFinishedAt,lastError:d.mis.error},parking:d.parking}));
  if(t.serviceType==='parking_monthly'&&!t.reversal&&!t.operation){
   const ex=d?.execution,ok=t.externalSyncStatus==='synced'&&!ex?.manualDone&&!!ex?.finishedAt;
@@ -238,7 +241,10 @@ function recordEvents(t:Txn){
   add(job.requestedAt,job.kind==='reprint'?'发票补打':'发票打印','请求送印','quiet');
   if(job.state==='sent'&&job.job)add(job.receivedAt,'打印队列回执','发票打印已发送','good','Windows 作业号 '+job.job);
  }
- for(const p of t.detail?.parking||[])add(p.receivedAt,'停车系统 · '+p.plate,p.state==='synced'?'停车系统续期成功':'续期待核对',p.state==='synced'?'good':'bad',p.error);
+ for(const p of t.detail?.parking||[]){
+   if(p.renewedAt)add(p.renewedAt,'停车系统 · '+p.plate,'续期已核实','good',p.endDate);
+   add(p.receivedAt,'停车系统 · '+p.plate,p.state==='synced'?'设备下发已确认':p.failureStage==='download'?'设备下发待核对':p.failureStage==='mis'?'原凭证待核对':'续期待核对',p.state==='synced'?'good':'bad',p.error);
+ }
  const ex=t.detail?.execution;
  if(ex?.manualDone)add(ex.manualDone.at,'人工登记办结','已登记','quiet',ex.manualDone.note);
  if(ex?.finishedAt)add(ex.finishedAt,'停车系统本轮处理',ex.manualDone?'人工登记办结':txnSyncLabel(t),ex.manualDone||ex.status==='synced'?'quiet':stateTone(ex.status),ex.lastError);
@@ -356,7 +362,7 @@ export default function Records(){
      <div className="desk-progress-hd"><Icon name="flow" size={19}/><b>后台执行记录</b><small>北京时间 · 最新在前</small>
       <button className="btn sm" type="button" disabled={loading} onClick={()=>setRefresh(n=>n+1)}><Icon name="refresh" size={15}/>{loading?'读取中…':'刷新进度'}</button>
      </div>
-     <ReceiptSteps steps={receiptSteps(t)}/>
+     <ReceiptSteps steps={receiptSteps(t)} onRefresh={()=>setRefresh(n=>n+1)}/>
      {t.detail?.mis&&<div className="desk-proof"><Icon name="server"/><b>{projectTitle(t)} MIS 销账</b>
        {resultTag(stateTone(t.externalSyncStatus),syncLabel(t.externalSyncStatus))}
        <span>本次合并收款 {t.detail.mis.bills.length} 笔 · 实收 {money(t.amountCents/100)}</span>
@@ -455,7 +461,7 @@ export default function Records(){
       <td className="nw">{backdatedCollection(t) ?? formatBeijingDateTime(t.createdAt, 'YYYY-MM-DD HH:mm')}</td>
       <td className="nw">{blank(t.detail?.operatorName??t.cashier)}</td>
       <td className="nw">{t.reversal?'红冲单':t.reversedByTxnNo?'已红冲':t.status==='pending_card'?'待发卡办结':zeroCard(t)?'零元发卡':t.status==='paid'?'已登记收款':t.status==='refunded'?'已退款':t.status==='cancelled'?'已取消':'待核实'}{!t.reversal&&t.status==='paid'&&<div className="muted">{t.invoiceState==='issued'&&t.invoiceNumber?'已开票 · '+t.invoiceNumber:t.invoiceOutcome==='not_accepted'?'百旺未受理':t.invoiceState?'开票待核对':t.invoicePreviewAt?'已预览，未提交':zeroCard(t)?'无需开票':'暂无关联发票'}</div>}</td>
-      <td><span className={`tag ${t.externalSyncStatus==='synced'&&!t.detail?.execution?.manualDone&&t.serviceType!=='access_card'&&!field?'ok':/unknown|failed|manual/.test(t.externalSyncStatus)?'warn':'mute'}`}>{t.reversal?reversalSyncLabel(t):txnSyncLabel(t)}</span>{field&&<div className="muted">{field}</div>}</td>
+      <td><span className={`tag ${t.detail?.parking?.some(p=>p.state==='payment_review')?'warn':t.externalSyncStatus==='synced'&&!t.detail?.parking?.some(p=>p.state==='paid')&&!t.detail?.execution?.manualDone&&t.serviceType!=='access_card'&&!field?'ok':/unknown|failed|manual/.test(t.externalSyncStatus)?'warn':'mute'}`}>{t.reversal?reversalSyncLabel(t):txnSyncLabel(t)}</span>{field&&<div className="muted">{field}</div>}</td>
       <td className="nw"><div className="rec-actions">
        <button type="button" className="btn sm rec-detail-btn" aria-expanded={open} onClick={(e)=>{e.stopPropagation();toggle(t.id)}}><Icon name="chev" size={13} style={{transform:open?'rotate(180deg)':undefined}}/>{open?'收起':'详情'}</button>
        {canEditFees&&['mis_berth','mis_property'].includes(t.serviceType)&&t.status==='paid'&&t.amountCents>0&&!t.reversal&&!t.reversedByTxnNo&&!t.invoiceState&&!t.invoiceSubmitAt&&

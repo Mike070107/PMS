@@ -138,7 +138,7 @@ test('一通成功后停车仍等待，只在独立续期回执到达后打勾�
    const dialog=page.getByRole('dialog',{name:'办理回执'});
    await dialog.locator('.done').getByText('一通销账成功').waitFor();
    await dialog.locator('.waiting').getByText('等待停车系统续期回执').waitFor();
-   assert.equal(await dialog.locator('.done').count(),1);
+   assert.equal(await dialog.locator('.done').count(),2);
    if(!closeEarly)await dialog.locator('.done').getByText('停车系统续期成功').waitFor();
    await dialog.getByRole('button',{name:/继续办理其他业务/}).click();
    await panel.getByText('停车管理费收款完成',{exact:true}).waitFor();
@@ -285,6 +285,47 @@ test('两类月账单自定义日期直接按原金额收款，只提交一次',
    await button.click();await page.waitForTimeout(300);
    assert.equal(writes.length,1);assert.equal(writes[0].amountCents,3760);assert.equal(writes[0].renewalEndDate,'2028-02-29');
    assert.equal(writes[0].renewalKey,key);assert.equal(writes[0].billIds.length,12);
+   await page.close();
+  }
+ }finally{await browser.close()}
+});
+
+test('收银台回执分开显示四项，续期和设备只重试各自的失败环节',{timeout:60000},async()=>{
+ const browser=await chromium.launch({channel:'chrome',headless:true});
+ try{
+  for(const [width,height] of [[390,540],[1440,800]]){
+   const page=await browser.newPage({viewport:{width,height}});page.setDefaultTimeout(8000);
+   let charges=0;const retries=[];
+   const data=()=>({id:97,status:'paid',txnNo:'TEST-97',amountCents:3760,paymentMethod:'cash',externalSyncStatus:'synced',
+     parking:[{plate:'测试车',requestId:'22',endDate:'2028-02-29',state:retries.length===2?'synced':'payment_review',
+       ...(retries.length?{renewedAt:'2027-01-01T00:00:00Z',downloadId:'93'}:{}),
+       failureStage:retries.length?'download':'renewal',retryToken:'token'+retries.length,error:'隔离回执未确认'}]});
+   await page.route('**/*',route=>{
+    const req=route.request(),u=new URL(req.url());
+    if(u.origin!==origin)return route.abort();
+    if(u.pathname.endsWith('/postings/preflight'))return route.fulfill({json:{ok:true,collectorName:'隔离收款员'}});
+    if(u.pathname.endsWith('/mis/postings')){charges++;return route.fulfill({json:data()})}
+    if(u.pathname.endsWith('/postings/97'))return route.fulfill({json:data()});
+    if(u.pathname.endsWith('/parking/requests/22/retry')){retries.push(req.postDataJSON());return route.fulfill({json:{state:'paid'}})}
+    if(u.pathname.endsWith('/baiwang/availability'))return route.fulfill({json:{enabled:false}});
+    return route.continue();
+   });
+   await page.goto(origin);await page.locator('.projTab').filter({hasText:'泊位费'}).click();
+   const panel=page.locator('.mis-collection-panel:visible');
+   await panel.locator('input[inputmode="decimal"]').fill('37.60');
+   await panel.getByRole('button',{name:/^确认实收/}).click();
+   const dialog=page.getByRole('dialog',{name:'办理回执'});
+   await dialog.getByText('设备尚未下发').waitFor();
+   assert.equal(await dialog.locator('.done').count(),2);
+   await dialog.getByRole('button',{name:'仅重试停车续期'}).click();
+   await dialog.getByText('设备下发失败或未确认').waitFor();
+   assert.equal(await dialog.locator('.done').count(),3);
+   assert.equal(await dialog.getByRole('button',{name:'仅重试停车续期'}).count(),0);
+   assert.ok(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth&&d.getBoundingClientRect().bottom<=innerHeight));
+   await dialog.getByRole('button',{name:'仅重试设备下发'}).click();
+   await dialog.getByText('设备下发成功').waitFor();
+   assert.equal(await dialog.locator('.done').count(),4);
+   assert.equal(charges,1);assert.deepEqual(retries,[{stage:'renewal',token:'token0'},{stage:'download',token:'token1'}]);
    await page.close();
   }
  }finally{await browser.close()}

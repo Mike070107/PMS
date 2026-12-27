@@ -221,6 +221,7 @@ test('ledger uses SQL scope, whole-filter aggregates, stable 20/50/100 paging an
  // 收费记录筛选不应丢失关联的续期与下发任务，也不能按车牌猜测关联。
  await db.exec(`CREATE TABLE mis_parking_requests(id int,tenant_id int,posting_id int,state text,plate text,last_error text,updated_at timestamptz);
  INSERT INTO mis_parking_requests VALUES(1,1,1,'synced','TEST123',NULL,now()),(2,2,1,'synced','OTHER',NULL,now());
+ ALTER TABLE mis_parking_requests ADD COLUMN command jsonb DEFAULT '{}';
  CREATE TABLE invoice_print_receipts(tenant_id int,txn_id int,invoice_no text,kind text,state text,job int,requested_at timestamptz,received_at timestamptz);
  INSERT INTO invoice_print_receipts VALUES (1,1,'10000000000000000831','print','sent',42,now(),now()),(2,1,'10000000000000000831','print','sent',99,now(),now());
  UPDATE business_transactions SET service_type='mis_berth' WHERE id=1;

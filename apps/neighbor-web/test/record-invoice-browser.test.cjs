@@ -24,7 +24,7 @@ test('办理记录按单查看原票；重试保留同一作业，成功回执�
     const user={id:1,tenantId:1,name:'隔离收银员'};
     const access={scopeAll:true,pages:{business:{view:true,edit:true},fees:{view:true,edit:true}}};
     const token='isolated.'+Buffer.from(JSON.stringify({exp:Math.floor(Date.now()/1000)+600})).toString('base64url')+'.local';
-    const prints=[];const jobs=[];let writes=0,reads=0,offers=0;
+    const attempts=[];const prints=[];const jobs=[];let writes=0,reads=0,offers=0;
     const original=await fs.readFile(path.resolve(__dirname,'../../api/test/fixtures/baiwang-synthetic.pdf'));
     await page.route('**/*',async route=>{
       const request=route.request(),url=new URL(request.url());
@@ -39,7 +39,14 @@ test('办理记录按单查看原票；重试保留同一作业，成功回执�
       if(!url.pathname.startsWith('/api/'))return route.continue();
       if(url.pathname.endsWith('/auth/admin-login'))return route.fulfill({json:{accessToken:token,user}});
       if(url.pathname.endsWith('/auth/me'))return route.fulfill({json:{user,access}});
+      if(url.pathname.endsWith('/mis/parking/requests/31/retry')){
+        attempts.push(request.postDataJSON());return route.fulfill({json:{state:'paid'}});
+      }
       if(url.pathname.endsWith('/mis/parking/requests'))return route.fulfill({json:[{
+        requestId:'31',id:'31',plate:'隔离车牌',fee_code:'14',state:attempts.length?'synced':'payment_review',
+        paidStatus:'paid',misStatus:'synced',posting_id:855,operation_id:100,downloadId:'101',renewedAt:'2026-12-01T00:00:00Z',
+        failureStage:attempts.length?null:'download',retryToken:'rev1',pricing:{kind:'ordinary'},first_month:'202701',last_month:'202706',amount_cents:90000
+      },{
         id:'20',plate:'模拟车辆',fee_code:'04',state:'ready',parking_paid:true,pricing:{kind:'ordinary'},first_month:'202701',last_month:'202706',amount_cents:90000
       }]});
       if(url.pathname.endsWith('/postings/parking-bills/20')){
@@ -87,6 +94,11 @@ test('办理记录按单查看原票；重试保留同一作业，成功回执�
     await requests.getByText(/已缴 6 . 6 笔/).waitFor({timeout:5000});
     assert.equal(await requests.getByText(/缺少收款方式编号、缺少收款人编号、缺少凭证号/).count(),6);
     assert.equal(await requests.getByRole('link').count(),0);
+    await requests.getByText('隔离车牌',{exact:true}).first().click();
+    assert.equal(await requests.getByRole('button',{name:'仅重试停车续期'}).count(),0);
+    await requests.getByRole('button',{name:'仅重试设备下发'}).click();
+    await requests.getByText('设备下发成功').waitFor();
+    assert.deepEqual(attempts,[{stage:'download',token:'rev1'}]);
     assert.equal(writes,0);
     await requests.locator('summary').first().click();
     await page.getByText('暂无关联发票',{exact:true}).first().waitFor();

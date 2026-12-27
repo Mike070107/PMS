@@ -16,7 +16,7 @@ export class ParkingRequestController {
   @Post() @RequirePermission('fees','edit')
   submit(@Body() dto:ParkingRequestInput,@CurrentUser() u:AuthUser,@CurrentAccess() a:ResolvedAccess){return this.service.submit(dto,u,a);}
   @Post(':id/retry') @RequirePermission('fees','edit')
-  retry(@Param('id') id:string,@CurrentUser() u:AuthUser,@CurrentAccess() a:ResolvedAccess){return this.service.retry(id,u,a);}
+  retry(@Param('id') id:string,@Body() body:{stage?:string;token?:string},@CurrentUser() u:AuthUser,@CurrentAccess() a:ResolvedAccess){return this.service.retry(id,u,a,body);}
   @Post(':id/decision') @RequirePermission(['app:approve-business-manager','app:approve-manager'],'edit')
   decide(@Param('id') id:string,@Body() body:{approve:boolean;note:string},@CurrentUser() u:AuthUser,@CurrentAccess() a:ResolvedAccess){
     return this.service.decide(id,body.approve,body.note,u,a);

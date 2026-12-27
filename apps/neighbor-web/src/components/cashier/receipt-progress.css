@@ -19,3 +19,6 @@
 .cashier-invoice>.receipt-steps{margin:0 20px;max-height:25dvh;overflow:auto;flex-shrink:0}
 @keyframes payment-wait{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.receipt-steps i{animation:none}}
+
+.receipt-steps li.idle>span{background:#e9eef4;color:#52647a}
+.receipt-steps li.attention>div>b{color:#a23e12}

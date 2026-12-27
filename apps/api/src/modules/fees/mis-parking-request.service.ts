@@ -1,3 +1,4 @@
+import { parkingStageFields } from './parking-receipts';
 import { AccessCardIssuanceService } from '../access-card-issuance/access-card-issuance.service';
 import { parkingDownloadsCovered } from '../access-card-issuance/parking-history.util';
 import { parkingExactFieldValue } from '../access-card-issuance/parking-query-history';
@@ -36,7 +37,10 @@ export class ParkingRequestService {
     if(!user.tenantId||!access)throw new ForbiddenException();
     const scope=scopeCommunityIds(access);
     if(id && !/^[1-9]\d{0,17}$/.test(id))throw new BadRequestException('无效办理单号');
-    const rows=await this.db.query(`SELECT posting_id,operation_id,created_by,id,house_id,community_id,registration_id,fee_code,plate,first_month,last_month,state,
+    const rows=await this.db.query(`SELECT ${parkingStageFields},
+      (SELECT t.status FROM business_transactions t WHERE t.tenant_id=r.tenant_id AND t.id=r.posting_id AND t.service_type='mis_berth') AS "paidStatus",
+      (SELECT t.external_sync_status FROM business_transactions t WHERE t.tenant_id=r.tenant_id AND t.id=r.posting_id AND t.service_type='mis_berth') AS "misStatus",
+      posting_id,operation_id,created_by,id,house_id,community_id,registration_id,fee_code,plate,first_month,last_month,state,
       command->'renewal' AS renewal,command->'decision' AS pricing,command->>'spaceNo' AS space_no,command->>'garageCode' AS garage_code,command->>'amountCents' AS amount_cents,decision_note,decision_at,created_at,updated_at,bills,last_error,
       CASE WHEN state='ready' THEN EXISTS(SELECT 1 FROM business_transactions t WHERE t.tenant_id=r.tenant_id AND t.house_id=r.house_id
         AND t.community_id=r.community_id AND t.service_type='parking_monthly' AND t.status='paid' AND t.amount_cents>0
@@ -114,15 +118,30 @@ export class ParkingRequestService {
     if(approve)await this.generate(id);
     return (await this.visible(user,access,id))[0];
   }
-  async retry(id:string,user:AuthUser,access:ResolvedAccess){
+  async retry(id:string,user:AuthUser,access:ResolvedAccess,input?:{stage?:string;token?:string}){
     if(!this.enabled())throw new ServiceUnavailableException('停车写入尚未开启');
     const [row]=await this.visible(user,access,id);
     if(!row)throw new ForbiddenException('超出管理处范围');
-    if(row.state==='generation_failed'){
+    if(row.state==='generation_failed'&&!input?.stage){
       await this.db.query("UPDATE mis_parking_requests SET state='queued',last_error=NULL WHERE tenant_id=$1 AND id=$2 AND state='generation_failed'",[user.tenantId,id]);
       await this.generate(id);
-    }else if(row.state==='payment_review'){
-      await this.db.query("UPDATE mis_parking_requests SET state='paid',parking_query_id=NULL,command=command || jsonb_build_object('resumeAt',clock_timestamp()::text) WHERE tenant_id=$1 AND id=$2 AND state='payment_review'",[user.tenantId,id]);
+    }else{
+      const stage=input?.stage;
+      if(row.state!=='payment_review'||!stage||!['renewal','download','mis'].includes(stage)||
+         stage!==row.failureStage||!input?.token||input.token!==row.retryToken||
+         row.paidStatus!=='paid'||row.misStatus!=='synced')
+        throw new ConflictException('原单状态或失败环节已变化，请刷新核对，不要重复办理');
+      // 使用失败时的版本抢占一次，旧页面不能重试下一次失败。此入口没有收款或销账命令。
+      const [claimed]=await this.db.query(`WITH changed AS (
+        UPDATE mis_parking_requests r SET state='paid',parking_query_id=NULL,last_error=NULL,updated_at=clock_timestamp(),
+          command=(command - 'failureStage') || jsonb_build_object('resumeAt',clock_timestamp()::text,'resumeStage',$4::text,
+            'retryLog',coalesce(command->'retryLog','[]'::jsonb)||jsonb_build_array(jsonb_build_object(
+              'at',clock_timestamp(),'by',$5::int,'stage',$4::text,'reason',last_error,'downloadId',command->>'downloadId')))
+        WHERE tenant_id=$1 AND id=$2 AND state='payment_review' AND updated_at=$3::timestamptz
+          AND EXISTS(SELECT 1 FROM business_transactions t WHERE t.id=r.posting_id AND t.tenant_id=r.tenant_id
+            AND t.status='paid' AND t.service_type='mis_berth' AND t.external_sync_status='synced')
+        RETURNING id) SELECT id FROM changed`,[user.tenantId,id,input.token,stage,user.id]);
+      if(!claimed)throw new ConflictException('原单已更新，请刷新查看进度');
       await this.finishPayment(id);
     }
     return (await this.visible(user,access,id))[0];
@@ -144,6 +163,7 @@ export class ParkingRequestService {
       await m.query('UPDATE mis_parking_requests SET updated_at=now() WHERE id=$1',[id]);
       if(['mis_queued','mis_checking','mis_unknown','mis_running'].includes(row.external_sync_status))return;
       const user={id:row.cashier,tenantId:row.tenant_id} as AuthUser;
+      let stage:'mis'|'renewal'|'download'='mis';
       try {
         if(row.external_sync_status!=='synced')throw new Error('MIS 收款待核对');
         const expected=row.bills.filter((b:any)=>b.action==='reuse');
@@ -153,28 +173,42 @@ export class ParkingRequestService {
           expected.reduce((sum:number,b:any)=>sum+b.collectCents,0)!==row.amount_cents)
           throw new Error('PMS 实收与 MIS 原凭证账单不一致');
         const target=row.command.renewal?.endDate??misParkingPeriod(row.first_month,row.command.months,row.command.decision).endDate;
+        const deviceOnly=row.command.resumeStage==='download';
+        stage=deviceOnly||row.command.renewed||row.command.downloadId?'download':'renewal';
+        if(stage==='download'&&!row.operation_id)throw new Error('缺少原续期任务，已停止下发');
         if(row.operation_id){
-          const op=await this.parking.getParkingOperation(row.operation_id,user);
-          if(op.status==='pending'||op.status==='running')return;
-          const issue=op.sourceRecordId;
-          if (!issue || op.payload.plate!==row.plate) throw new Error('原任务与车牌档案不一致，请核对原单编号');
-          let effective=op.result?.effective;
-          if(op.status!=='completed'||op.result?.endDate!==target||op.result?.plate!==row.plate){
-            if(!row.command.resumeAt)throw new Error(`续期任务 #${op.id}：${op.error || '日期回读未确认'}，请核对车辆后继续原单`);
-            if(!row.parking_query_id){
-              const q=await this.parking.createParkingQuery({term:row.plate,database:row.command.database},user);
-              await m.query('UPDATE mis_parking_requests SET parking_query_id=$1 WHERE id=$2',[q.id,id]);return;
+          const saved=row.command.renewed;
+          if(saved&&(saved.operationId!==row.operation_id||saved.plate!==row.plate||saved.target!==target||!saved.issue))
+            throw new Error('原续期回执与目标不一致，已停止下发');
+          let issue=saved?.issue,effective=saved?.effective;
+          if(!saved){
+            const op=await this.parking.getParkingOperation(row.operation_id,user);
+            if(op.status==='pending'||op.status==='running')return;
+            issue=op.sourceRecordId;
+            if (!issue || op.payload.plate!==row.plate) throw new Error('原任务与车牌档案不一致，请核对原单编号');
+            effective=op.result?.effective;
+            if(op.status!=='completed'||op.result?.endDate!==target||op.result?.plate!==row.plate){
+              if(!row.command.resumeAt)throw new Error(`续期任务 #${op.id}：${op.error || '日期回读未确认'}，请核对车辆后继续原单`);
+              if(!row.parking_query_id){
+                const q=await this.parking.createParkingQuery({term:row.plate,database:row.command.database},user);
+                await m.query('UPDATE mis_parking_requests SET parking_query_id=$1 WHERE id=$2',[q.id,id]);return;
+              }
+              const q=await this.parking.getParkingQuery(row.parking_query_id,user);
+              if(q.status==='pending'||q.status==='running')return;
+              const found=q.rows.filter(v=>v.database===row.command.database&&parkingPlateFromFields(v.fields)===row.plate);
+              const actual=found.length===1?parkingExactFieldValue(found[0].fields,['End_Time'])?.slice(0,10):null;
+              if(stage==='renewal' && row.command.resumeStage==='renewal' && q.status==='completed' && q.term===row.plate && actual && actual<target && parkingExactFieldValue(found[0].fields,['P_id'])===String(issue) &&
+                 await this.parking.resumeOriginalRenewal(op.id,row.tenant_id,String(issue),row.plate,actual,target,row.command.resumeAt,row.cashier,m))return;
+              if(q.status!=='completed'||q.term!==row.plate||found.length!==1||parkingExactFieldValue(found[0].fields,['P_id'])!==String(issue)
+                || parkingExactFieldValue(found[0].fields,['End_Time'])?.slice(0,10)!==target)
+                throw new Error(`请核对原车辆编号 ${issue} 和目标到期日 ${target}，再继续原单`);
+              effective=parkingExactFieldValue(found[0].fields,['P_Effective']);
             }
-            const q=await this.parking.getParkingQuery(row.parking_query_id,user);
-            if(q.status==='pending'||q.status==='running')return;
-            const found=q.rows.filter(v=>v.database===row.command.database&&parkingPlateFromFields(v.fields)===row.plate);
-            const actual=found.length===1?parkingExactFieldValue(found[0].fields,['End_Time'])?.slice(0,10):null;
-            if(q.status==='completed' && q.term===row.plate && actual && actual!==target && parkingExactFieldValue(found[0].fields,['P_id'])===String(issue) &&
-               await this.parking.resumeOriginalRenewal(op.id,row.tenant_id,String(issue),row.plate,actual,target,row.command.resumeAt,row.cashier,m))return;
-            if(q.status!=='completed'||q.term!==row.plate||found.length!==1||parkingExactFieldValue(found[0].fields,['P_id'])!==String(issue)
-              || parkingExactFieldValue(found[0].fields,['End_Time'])?.slice(0,10)!==target)
-              throw new Error(`请核对原车辆编号 ${issue} 和目标到期日 ${target}，再继续原单`);
-            effective=parkingExactFieldValue(found[0].fields,['P_Effective']);
+          }
+          stage='download';
+          if(!saved){
+            const proof={operationId:row.operation_id,plate:row.plate,issue,target,effective,at:new Date().toISOString()};
+            await m.query("UPDATE mis_parking_requests SET command=jsonb_set(command,'{renewed}',$1::jsonb) WHERE id=$2",[JSON.stringify(proof),id]);
           }
           if(!row.command.downloadId){
             const task=await this.parking.createParkingOperation({database:row.command.database,kind:'download_vehicle',sourceRecordId:issue,
@@ -188,7 +222,7 @@ export class ParkingRequestService {
           if(download.status!=='completed'||proof?.verified!==true||proof.deviceVerification!=='confirmed'||proof.channelEvidenceVersion!==1||
             proof.plate!==row.plate||String(proof.issueId)!==issue||proof.endDate!==target||(effective&&effective!==proof.effective)||
             !parkingDownloadsCovered(row.command.database,proof.effective,proof.download)){
-            if(row.command.resumeAt && row.command.resumeAt!==row.command.downloadAttempt){
+            if(deviceOnly && row.command.resumeAt && row.command.resumeAt!==row.command.downloadAttempt){
               await m.query("UPDATE mis_parking_requests SET command=command - 'downloadId' WHERE id=$1",[id]);return;
             }
             throw new Error(`到期日已确认，设备任务 #${download.id} 缺少逐机回执。请检查下载服务后继续，已收款项和已确认通道会保留`);
@@ -198,7 +232,9 @@ export class ParkingRequestService {
           return;
         }
         if(!row.parking_query_id){
+          stage='mis';
           if((await this.writer.inspect(posted)).state!=='synced')throw new Error('一通 MIS 原收款凭证回读不一致');
+          stage='renewal';
           const query=await this.parking.createParkingQuery({term:row.plate,database:row.command.database},user);
           await m.query('UPDATE mis_parking_requests SET parking_query_id=$1 WHERE id=$2',[query.id,id]);
           return;
@@ -223,8 +259,8 @@ export class ParkingRequestService {
         await m.query('UPDATE mis_parking_requests SET operation_id=$1 WHERE id=$2',[operation.id,id]);
       }catch(error){
         const message=error instanceof Error?error.message.slice(0,200):'执行结果待核对';
-        await m.query("UPDATE mis_parking_requests SET state='payment_review',updated_at=clock_timestamp(),last_error=$1 WHERE id=$2",[message,id]);
-        await this.notify(m,row.tenant_id,[row.cashier],id,'停车实收已登记，后续执行待核对 · '+row.plate,'payment_review');
+        await m.query("UPDATE mis_parking_requests SET state='payment_review',updated_at=clock_timestamp(),last_error=$1,command=(command - 'resumeStage' - 'resumeAt') || jsonb_build_object('failureStage',$3::text) WHERE id=$2",[message,id,stage]);
+        await this.notify(m,row.tenant_id,[row.cashier],id,({mis:'一通 MIS 销账待核对',renewal:'已销账，停车续期待核对',download:'已续期，设备下发待核对'})[stage]+' · '+row.plate,'payment_review');
       }
     });
   }

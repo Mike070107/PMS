@@ -890,7 +890,7 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
   return (
     <>
       {activeProof&&!invoiceDialog&&<ReceiptDialog title={activeProof.title} summary={activeProof.summary}
-        steps={[...activeProof.steps,...activeProof.invoice]} onClose={()=>{cancelOffer.current?.();setProof(null)}}>
+        onProgress={row=>setProof(p=>p?.id===row.id&&p.scope===invoiceScope?{...p,steps:paymentSteps(row)}:p)} steps={[...activeProof.steps,...activeProof.invoice]} onClose={()=>{cancelOffer.current?.();setProof(null)}}>
         {offer?.scope===invoiceScope&&offer.id===activeProof.id&&!activeProof.invoice.length&&<div role="status">
           {offer.state==='checking'?'正在查询开票服务…关闭后可在办理记录中继续开票。':
            offer.state==='enabled'?<button className="btn" onClick={()=>setInvoiceOrder({id:offer.id,scope:invoiceScope})}>继续开票</button>:
