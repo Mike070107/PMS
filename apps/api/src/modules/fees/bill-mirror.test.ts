@@ -76,7 +76,7 @@ function billRow(zjId: string, overrides: Record<string, unknown> = {}) {
     receiptWarehouseNo: null,
     invoiceNo: null,
     receiptVoucherNo: null,
-    sourceUpdatedAt: '2026-11-01T00:00:00',
+    sourceUpdatedAt: '2026-11-01T08:00:00', // 北京时间，对应 seedBillState 的 UTC 零点
     ...overrides,
   };
 }
@@ -186,7 +186,7 @@ async function seedBillState(pg: PGlite, input: { lastId?: string; lastSuccessAt
   );
 }
 
-/** 15 分钟补漏未到期（syncBills 只跑主增量），用于把失败点收敛到主批/sweep 指定位置。 */
+/** 模拟上轮已追平，用于把失败点收敛到主批/sweep 指定位置。 */
 async function seedSweepDone(pg: PGlite) {
   await pg.query(
     `INSERT INTO mis_sync_state(tenant_id,source_table,last_updated_at,last_success_at)
@@ -525,7 +525,7 @@ test('reloadAll：首批账单坏源整批拒绝，不 upsert 账单也不推进
 });
 
 test('sweep：坏源整批拒绝不推进水位；合法但非全局递增的按时间批可通过', async () => {
-  // 坏 sweep：main 为空、无 bill_sweep 水位 → 15 分钟补漏到期。
+  // 坏 sweep：main 为空、无 bill_sweep 水位 → 本轮补漏。
   const bad = await makeFixture({ mainResults: [[]], sweepResult: records([billRow(BIG, { lId: 1 })]) });
   try {
     await seedBillState(bad.pg, { lastUpdatedAt: '2026-11-01T00:00:00Z' });
@@ -538,7 +538,7 @@ test('sweep：坏源整批拒绝不推进水位；合法但非全局递增的按
   }
 
   // 合法 sweep：按 updatedate 排序、zjId 非全局递增，不得套用 keyset 递增校验。
-  const good = await makeFixture({ mainResults: [[]], sweepResult: records([billRow(BIG), billRow('42')]) });
+  const good = await makeFixture({ mainResults: [[]], sweepResult: records([billRow(BIG), billRow('42',{sourceUpdatedAt:'2026-11-01T08:01:00'})]) });
   try {
     await seedBillState(good.pg, { lastUpdatedAt: '2026-11-01T00:00:00Z' });
     await good.service.syncBills(1);
@@ -575,4 +575,26 @@ test('syncBills：旧安全整数 state 转字符串；unsafe/损坏 state 503 �
       await unsafe.pg.close();
     }
   }
+});
+
+test('原凭证点查仅刷新本单，旧批次和不匹配的凭证不得覆盖已缴结果',async()=>{
+ const f=await makeFixture({mainResults:[[]]});
+ const old=process.env.MIS_FEES_TENANT_ID;
+ try{
+  process.env.MIS_FEES_TENANT_ID='1';
+  const row=billRow('123',{receiptVoucherNo:'PMS:A'});
+  const cmd={ownerId:row.zhId,officeCodes:['02'],receiptNo:'PMS:A',bills:[{id:'123',period:row.period,feeCode:'01',amountCents:12340}]};
+  f.service.misFees.mirrorRead=async(sql:string,params:any)=>{
+    assert.ok(sql.includes('w.ZJ_ID IN (@id0)'));assert.equal(params.id0,'123');return records([row]);
+  };
+  await f.service.refreshPostedBills(1,cmd);
+  await assert.rejects(f.service.refreshPostedBills(1,{...cmd,receiptNo:'PMS:B'}));
+  await assert.rejects(f.service.refreshPostedBills(2,cmd));
+  await f.service.upsertBills([{...row,paidDate:null,receiptVoucherNo:null,sourceUpdatedAt:'2026-11-01T07:59:00'}]);
+  const [saved]:any=(await f.pg.query('SELECT paid_date::text AS paid,receipt_voucher_no AS voucher FROM mis_mirror_bill')).rows;
+  assert.equal(saved.paid,'2026-10-01');assert.equal(saved.voucher,'PMS:A');
+ }finally{
+  if(old==null)delete process.env.MIS_FEES_TENANT_ID;else process.env.MIS_FEES_TENANT_ID=old;
+  await f.pg.close();
+ }
 });

@@ -80,3 +80,19 @@ test('停车应收预检只查询，逐项拦截月份不全、车牌变化，�
   }
  }finally{vars.forEach((key,i)=>{if(old[i]===undefined)delete process.env[key];else process.env[key]=old[i]})}
 });
+
+test('提交成功后独立回查，断线只查原凭证，核实后刷新镜像，不二次写入',async()=>{
+ const old=process.env.MIS_POSTING_MODE; process.env.MIS_POSTING_MODE='on';
+ try{
+  const f=fixture(), calls:string[]=[];
+  const row:any={id:2,tenantId:1,serviceType:'mis_berth',status:'paid',externalSyncStatus:'mis_queued',snapshot:{mis:{command:{receiptNo:'PMS:2',bills:[{id:'42'}]}}}};
+  f.stored.push(row);
+  f.repo.update=async(_:any,p:any)=>{Object.assign(row,p);return {affected:1}};
+  f.connector.post=async()=>{calls.push('post');return {state:'synced'}};
+  f.connector.inspect=async()=>{calls.push('inspect');if(calls.length===2)throw Error('timeout');return {state:'synced'}};
+  (f.service as any).mirror={refreshPostedBills:async()=>{calls.push('mirror')}};
+  await f.service.runOne(2);assert.equal(row.externalSyncStatus,'mis_unknown');
+  await f.service.runOne(2);assert.equal(row.externalSyncStatus,'synced');
+  assert.deepEqual(calls,['post','inspect','inspect','mirror']);
+ }finally{if(old==null)delete process.env.MIS_POSTING_MODE;else process.env.MIS_POSTING_MODE=old}
+});

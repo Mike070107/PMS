@@ -1,3 +1,4 @@
+import {MisMirrorService} from './mis-mirror.service';
 import {compareParkingBills,checkSettlement,findSettlement,settleReceipt} from './parking-settlement';
 import { parkingReceiptSql } from './parking-receipts';
 import {Cron,CronExpression} from '@nestjs/schedule';
@@ -10,7 +11,11 @@ export interface MisPostingContext {houseId:number;communityId:number;address:st
 export interface CreateMisPosting {houseId:number;billIds:string[];amountCents:number;paymentMethod:string;confirmed:boolean;idempotencyKey:string;}
 @Injectable()
 export class MisPostingService{
- constructor(@InjectRepository(BusinessTransaction) private readonly repo:Repository<BusinessTransaction>,@Inject(MisFeesService) private readonly reader:{postingContext(houseId:number,billIds:string[],user:AuthUser,access?:ResolvedAccess):Promise<MisPostingContext>},@Inject('MIS_POSTING_CONNECTOR') private readonly connector:any){}
+ constructor(@InjectRepository(BusinessTransaction) private readonly repo:Repository<BusinessTransaction>,@Inject(MisFeesService) private readonly reader:{postingContext(houseId:number,billIds:string[],user:AuthUser,access?:ResolvedAccess):Promise<MisPostingContext>},@Inject('MIS_POSTING_CONNECTOR') private readonly connector:any,private readonly mirror?:MisMirrorService){}
+ private async refreshMirror(tenant:number,command:MisPostingCommand){
+  try{await this.mirror?.refreshPostedBills(tenant,command)}
+  catch{new Logger(MisPostingService.name).warn('原凭证已核实，账单镜像即时刷新未完成，交由增量同步追赶')}
+ }
  private sweeping=false;
  @Cron(CronExpression.EVERY_MINUTE)
  async sweep():Promise<void>{
@@ -28,11 +33,13 @@ export class MisPostingService{
   }catch{new Logger(MisPostingService.name).error('MIS队列本轮处理未完成，持久办理单已保留；请核查服务状态');}finally{this.sweeping=false;}
  }
  dispatchQueued(id:number):void{
-  void this.runOne(id).catch(()=>new Logger(MisPostingService.name).error('即时核销未完成，原单由定时任务继续处理'));
+  void this.runOne(id).then(unknown=>{
+   if(unknown)setTimeout(()=>void this.runOne(id,true).catch(()=>new Logger(MisPostingService.name).warn('原凭证即时回查未完成')),2000).unref();
+  }).catch(()=>new Logger(MisPostingService.name).error('即时核销未完成，原单由定时任务继续处理'));
  }
- async runOne(id:number):Promise<void>{
+ async runOne(id:number,inspectOnly=false){
   if(process.env.MIS_POSTING_MODE!=='on')return;
-  const row=await this.repo.findOne({where:{id}});if(!row||!['mis_property','mis_berth'].includes(row.serviceType)||row.status!=='paid'||!['mis_queued','mis_unknown'].includes(row.externalSyncStatus))return;
+  const row=await this.repo.findOne({where:{id}});if(!row||(inspectOnly&&row.externalSyncStatus!=='mis_unknown')||!['mis_property','mis_berth'].includes(row.serviceType)||row.status!=='paid'||!['mis_queued','mis_unknown'].includes(row.externalSyncStatus))return;
   const inspect=row.externalSyncStatus==='mis_unknown',claimedStatus=inspect?'mis_checking':'mis_running';
   const now=new Date().toISOString();
   const mis={...(row.snapshot.mis as any)},snapshot={...row.snapshot,mis:{...mis,runId:randomUUID(),attempts:Number(mis.attempts||0)+1,startedAt:now,finishedAt:null,action:inspect?'inspect':'post',...(!inspect?{writeStartedAt:now,writeFinishedAt:null,writeStatus:null}:{})}};
@@ -41,6 +48,11 @@ export class MisPostingService{
   let status:string,lastError:string|null=null,result:any=null;
   try{
    result=inspect?await this.connector.inspect(mis.command):await this.connector.post(mis.command);
+   if(!inspect && result?.state==='synced'){
+    // COMMIT 后用独立事务回查，回查异常不得改成确定失败或重新提交。
+    const confirmed=await this.connector.inspect(mis.command).catch(()=>null);
+    if(confirmed?.state!=='synced')throw new MisPostingError('原凭证回读未确认','unknown');
+   }
    if(result?.state==='synced')status='synced';else{status=inspect?'mis_manual':'mis_unknown';lastError=inspect?'原凭证未确认销账；收款事实已保留，请核查后在原单重试，勿再次收款':'源库未给出完整核验结果，请按原凭证核查';}
   }catch(e){
    const refused=e instanceof MisPostingError&&e.state==='refused';
@@ -55,7 +67,9 @@ export class MisPostingService{
     fillHistory.push({runId:snapshot.mis.runId,receiptNo:mis.command.receiptNo,operatorId:row.createdBy,
       startedAt:now,finishedAt,fills:result.fills});
   }
-  await this.repo.update({id:row.id,tenantId:row.tenantId,externalSyncStatus:claimedStatus,snapshot:Equal(snapshot)},{externalSyncStatus:status,snapshot:{...snapshot,mis:{...snapshot.mis,lastError,result,fillHistory,finishedAt,...(!inspect?{writeFinishedAt:finishedAt,writeStatus:status}:{})}} as any});
+  const applied=await this.repo.update({id:row.id,tenantId:row.tenantId,externalSyncStatus:claimedStatus,snapshot:Equal(snapshot)},{externalSyncStatus:status,snapshot:{...snapshot,mis:{...snapshot.mis,lastError,result,fillHistory,finishedAt,...(!inspect?{writeFinishedAt:finishedAt,writeStatus:status}:{})}} as any});
+  if(applied.affected && status==='synced')await this.refreshMirror(row.tenantId,mis.command);
+  return !!applied.affected && status==='mis_unknown';
  }
  async retry(id:number,user:AuthUser,access?:ResolvedAccess){
   await this.detail(id,user,access);if(process.env.MIS_POSTING_MODE!=='on')throw new ServiceUnavailableException('MIS正式写入未启用，不会重试销账');
@@ -75,6 +89,7 @@ export class MisPostingService{
     attempts:Number(mis.attempts||0)+1,lastError:null,retryRequestedBy:user.id,retryRequestedAt:startedAt};
   await this.repo.update({id,tenantId:user.tenantId!,status:BusinessTransactionStatus.PAID,externalSyncStatus:row.externalSyncStatus,snapshot:Equal(row.snapshot)},
     {externalSyncStatus:next,snapshot:{...row.snapshot,mis:verified},updatedBy:user.id});
+  if(next==='synced')await this.refreshMirror(user.tenantId!,(row.snapshot.mis as any).command);
   return this.detail(id,user,access);
  }
  async detail(id:number,user:AuthUser,access?:ResolvedAccess){
@@ -224,7 +239,7 @@ export class MisPostingService{
     await m.query("UPDATE business_transactions SET snapshot=jsonb_set(snapshot,'{parkingMis}',$1::jsonb),updated_at=now() WHERE id=$2 AND tenant_id=$3",[JSON.stringify(evidence),row.original,tenant]);
     await m.query("UPDATE mis_parking_requests SET posting_id=$1,updated_at=now() WHERE id=$2 AND tenant_id=$3",[row.original,row.id,tenant]);
   });
-  return this.repo.manager.transaction(async m=>{
+  const outcome=await this.repo.manager.transaction(async m=>{
     const current=await locked(m);
     const saved=current.snapshot.parkingMis;
     if(!saved||Number(current.posting_id)!==row.original)throw new ConflictException('原凭证未保留，请核对');
@@ -239,12 +254,19 @@ export class MisPostingService{
     await m.query("UPDATE mis_parking_requests SET state='synced',last_error=NULL,updated_at=now() WHERE id=$1 AND tenant_id=$2",[row.id,tenant]);
     return {synced:true,original:row.original,receiptNo:saved.command.receiptNo};
   });
+  await this.refreshMirror(tenant,command);
+  return outcome;
  }
  async preflight(dto:Omit<CreateMisPosting,'confirmed'|'idempotencyKey'>,user:AuthUser,access?:ResolvedAccess){
   this.scope(user,access);
   if(process.env.MIS_POSTING_MODE!=='on')throw new ServiceUnavailableException('MIS正式收款尚未启用，请勿在PMS收款');
   if(process.env.MIS_PARKING_GENERATION_MODE==='on'){
     const r=await this.parkingMatch(dto,user,access);
+    if(r&&!r.snapshot.parkingMis){
+      const audit=await this.readParkingBills(r.id,user,access!);
+      if(audit.original!==r.original||audit.bills.some(b=>b.refunded||b.paidAt))
+        throw new ConflictException('停车已收款，一通 MIS 有已缴或退款记录。请刷新账单并核对原单，不要再次收款、销账或续期');
+    }
     if(r)return {ok:true,collectorName:'原收款人',collectorPrefilled:false,collectorChanged:false,
       parking:{original:r.original,requestId:r.id,txnNo:r.txn_no,plate:r.plate,method:r.method,paidDate:r.collected,
         periods:r.bills.filter(b=>b.action==='reuse').map(b=>b.period),pending:!!r.snapshot.parkingMis}};

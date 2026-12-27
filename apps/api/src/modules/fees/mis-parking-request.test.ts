@@ -82,7 +82,8 @@ test('04普通与14调整实收月数均直接生成，保留日志、通知和�
     const gate=new Promise<void>(resolve=>{release=resolve});
     const started=new Promise<void>(resolve=>{entered=resolve});
     const wait=async()=>{entered();await gate};
-    const posting=new MisPostingService(ds.getRepository(BusinessTransaction),{postingContext:async()=>({houseId:2,communityId:5,address:'隔离地址',ownerId:'3',officeCodes:[office],bills})},{inspect:async()=>({state:'unpaid'}),post:async()=>{if(!special)await wait();return {state:'synced'}}});
+    let writesConfirmed=0;
+    const posting=new MisPostingService(ds.getRepository(BusinessTransaction),{postingContext:async()=>({houseId:2,communityId:5,address:'隔离地址',ownerId:'3',officeCodes:[office],bills})},{inspect:async()=>({state:writesConfirmed?'synced':'unpaid'}),post:async()=>{if(!special)await wait();writesConfirmed++;return {state:'synced'}}});
     const payment={houseId:2,billIds:bills.map(b=>b.id),amountCents:dto.amountCents,paymentMethod:'cash',confirmed:true,idempotencyKey:crypto.randomUUID()};
     const receipt=await posting.create(payment,user,access);
     assert.equal((await posting.create(payment,user,access)).id,receipt.id);
@@ -112,11 +113,12 @@ test('04普通与14调整实收月数均直接生成，保留日志、通知和�
       try{await Promise.race([other,delay(4000,null,{signal:timer.signal}).then(()=>{throw Error('外部请求占用了另一条办理链的数据库事务')})])}finally{timer.abort()}
     }finally{release();await first}
     if(special)assert.equal((await issue()).state,'review');
-    assert.equal(verified,1);assert.equal(renewed,1);assert.equal(downloaded,1);
+    assert.equal(writesConfirmed,1);assert.equal(verified,1);assert.equal(renewed,1);assert.equal(downloaded,1);
     assert.equal((await service.visible(user,access,ready.id))[0].state,'synced');
   }
   const bills=Array.from({length:12},(_,i)=>({id:String(81000+i),feeCode:'01',period:'2026'+String(i+1).padStart(2,'0'),amountCents:250}));
-  const posting=new MisPostingService(ds.getRepository(BusinessTransaction),{postingContext:async()=>({houseId:2,communityId:5,address:'隔离路5511弄332号403室',ownerId:'3',ownerName:'测试住户',officeCodes:['01'],bills})},{inspect:async()=>({state:'unpaid'}),post:async()=>({state:'synced'})});
+  let propertyPosts=0;
+  const posting=new MisPostingService(ds.getRepository(BusinessTransaction),{postingContext:async()=>({houseId:2,communityId:5,address:'隔离路5511弄332号403室',ownerId:'3',ownerName:'测试住户',officeCodes:['01'],bills})},{inspect:async()=>({state:propertyPosts?'synced':'unpaid'}),post:async()=>{propertyPosts++;return {state:'synced'}}});
   const payment={houseId:2,billIds:bills.map(b=>b.id),amountCents:3000,paymentMethod:'cash',confirmed:true,idempotencyKey:crypto.randomUUID()};
   const receipt=await posting.create(payment,user,access);
   assert.equal((await posting.create(payment,user,access)).id,receipt.id);
@@ -131,7 +133,7 @@ test('04普通与14调整实收月数均直接生成，保留日志、通知和�
   const preview=await invoices.defaults(receipt.id,user,access);
   assert.equal(issuedCount,0);assert.equal(preview.note,'202601-202612');assert.equal(preview.prepared.invoice.gmfMc,'隔离路5511弄332号403室 测试住户');assert.equal(Number(preview.prepared.invoice.jshj),30);
   const detail=await posting.detail(receipt.id,user,access);
-  assert.equal(detail.bills.length,12);assert.equal(detail.externalSyncStatus,'synced');assert.ok(detail.execution.startedAt&&detail.execution.finishedAt);
+  assert.equal(propertyPosts,1);assert.equal(detail.bills.length,12);assert.equal(detail.externalSyncStatus,'synced');assert.ok(detail.execution.startedAt&&detail.execution.finishedAt);
   await invoices.confirm(receipt.id,{kind:'person',name:preview.personTitle},preview.prepared.hash,user,access);
   await invoices.reconcile(receipt.id,user,access);
   const [history]=await m.query("SELECT submit_started_at,submit_finished_at,submit_outcome,state FROM baiwang_invoice_orders WHERE tenant_id=1 AND receipt_no=$1",['@cashier:'+receipt.id]);
@@ -146,12 +148,16 @@ test('04普通与14调整实收月数均直接生成，保留日志、通知和�
     request_key,created_by,state,command,bills) VALUES(1,5,2,'10','04','沪A12345','202701','202706',$1,7,'ready',$2,$3) RETURNING id`,
     [crypto.randomUUID(),JSON.stringify({database:'parking2',amountCents:90000,ownerId:'3',office:'01'}),
      JSON.stringify(lines.map(b=>({billId:b.id,action:'reuse',period:b.period,collectCents:b.amountCents})))]);
-  let writes=0;
+  let writes=0,externalPaid=true;
   const settle=new MisPostingService(ds.getRepository(BusinessTransaction),{postingContext:async()=>({houseId:2,communityId:5,address:'隔离地址',ownerId:'3',officeCodes:['01'],bills:lines})},
-    {inspect:async()=>({state:writes?'synced':'unpaid'}),post:async(c:any)=>{writes++;assert.equal(c.paidDate,'20261227');throw Error('lost response')}});
+    {readParkingBills:async()=>lines.map((b,i)=>({...b,ownerId:'3',officeCode:'01',amount:150,paidAt:externalPaid&&i===0?'20261227':null})),
+     inspect:async()=>({state:writes?'synced':'unpaid'}),post:async(c:any)=>{writes++;assert.equal(c.paidDate,'20261227');throw Error('lost response')}});
   const input={houseId:2,billIds:lines.map(b=>b.id),amountCents:90000,paymentMethod:'cash'};
   const settlement={...input,confirmed:true,original:original.id,requestId:String(req.id)};
   const before=await m.query('SELECT count(*) FROM business_transactions');
+  await assert.rejects(settle.preflight(input,user,access),/有已缴或退款记录/);
+  assert.equal(writes,0);
+  externalPaid=false;
   assert.equal((await settle.preflight(input,user,access)).parking?.original,original.id);
   await assert.rejects(settle.preflight({...input,billIds:['800']},user,access),/全部账单/);
   await assert.rejects(settle.create({...input,confirmed:true,idempotencyKey:crypto.randomUUID()},user,access),/已有停车收款/);

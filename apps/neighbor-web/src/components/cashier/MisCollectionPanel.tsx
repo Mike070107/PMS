@@ -47,6 +47,17 @@ export default function MisCollectionPanel(props:Props){
   },cashPayment ? 180 : 0);
   return()=>{alive=false;clearTimeout(timer)};
  },[key,canCheck,blocked,cashPayment]);
+ // 只重读核验，不重放收款。离开页面后返回时不再沿用旧结果。
+ useEffect(()=>{
+  if(!verified||busy||record||currentPending||verified.parking?.pending)return;
+  const invalidate=()=>{if(!running.current)recheck(v=>v+1)};
+  const timer=setTimeout(invalidate,45000);
+  if(typeof document!=='undefined')document.addEventListener('visibilitychange',invalidate);
+  return()=>{
+   clearTimeout(timer);
+   if(typeof document!=='undefined')document.removeEventListener('visibilitychange',invalidate);
+  };
+ },[verified,busy,record,currentPending]);
  const [completed,setCompleted]=useState<{actor:string;data:Posting}|null>(null);
  const receipt=completed?.actor===actor&&!props.bills.length?completed.data:null;
  const refreshed=useRef<number|null>(null);

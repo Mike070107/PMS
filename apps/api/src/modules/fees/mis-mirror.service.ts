@@ -5,6 +5,7 @@ import { DataSource } from 'typeorm';
 import { AuthUser } from '../../common/current-user.decorator';
 import { ResolvedAccess } from '../access/access.service';
 import { TenantConfig } from '../../entities';
+import type { MisPostingCommand } from './mis-posting.util';
 import { MisFeesService } from './mis-fees.service';
 import { misFeeCategoryLabel, misFeeCategorySql } from './mis-fee-category';
 import { loadCollectionTargets } from './collection-targets.util';
@@ -99,10 +100,12 @@ export class MisMirrorService {
    * 没有 initialized_at 时不做全表扫描，必须由管理员先执行手工 reload。
    */
   async syncTick(tenantId: number) {
-    const lock = await this.dataSource.query(`SELECT pg_try_advisory_lock(hashtext('mis-mirror-sync')) AS ok`).catch(() => [{ ok: false }]);
-    if (!lock?.[0]?.ok) return { skipped: 'locked', rows: 0 };
-    let rows = 0;
+    const runner = this.dataSource.createQueryRunner();
+    let locked = false, rows = 0;
     try {
+      const [lock] = await runner.query(`SELECT pg_try_advisory_lock(hashtext('mis-mirror-sync')) AS ok`);
+      locked = !!lock?.ok;
+      if (!locked) return { skipped: 'locked', rows: 0 };
       rows = await this.syncBills(tenantId);
       await this.syncSmallDimensions();
       await this.syncExtraMirrors(tenantId);
@@ -122,7 +125,9 @@ export class MisMirrorService {
       this.logger.warn(`MIS 镜像增量同步失败：${(error as Error).message}`);
       return { skipped: 'error', rows, failed: true, consecutiveFailures, lastError: String((error as Error).message), lastSuccessAt };
     } finally {
-      await this.dataSource.query(`SELECT pg_advisory_unlock(hashtext('mis-mirror-sync'))`).catch(() => undefined);
+      try {
+        if (locked) await runner.query(`SELECT pg_advisory_unlock(hashtext('mis-mirror-sync'))`);
+      } finally { await runner.release(); }
     }
   }
 
@@ -145,55 +150,55 @@ export class MisMirrorService {
     }
     let lastUpdated = state.last_updated_at ? new Date(state.last_updated_at) : null;
     let lastId = billCursorId(state.last_id ?? '0');
-    let total = 0;
+    let total = 0, moreNew = false;
     // 主增量：ZJ_ID 主键 keyset；不碰 updatedate，保证不扫 65 万行。
     for (let i = 0; i < MAX_BATCHES_PER_TICK; i += 1) {
       const rows = await this.readNewBillBatch(lastId);
+      moreNew = rows.length === BATCH_SIZE;
       if (!rows.length) break;
       await this.upsertBills(rows);
       total += rows.length;
       lastId = rows[rows.length - 1].zjId;
       if (rows.length < BATCH_SIZE) break;
     }
-    // 补漏：旧 ZJ_ID 的 updatedate 变更每 15 分钟扫一次；不能作为每 5 分钟主谓词。
-    const sweepStates: any[] = await this.dataSource.query(
-      `SELECT * FROM mis_sync_state WHERE tenant_id=$1 AND source_table='bill_sweep' LIMIT 1`,
-      [tenantId],
-    );
-    const sweep = sweepStates[0];
-    const sweepSince = sweep?.last_updated_at
-      ? new Date(sweep.last_updated_at)
-      : (lastUpdated ?? new Date(Date.now() - 15 * 60_000));
-    const due = !sweep?.last_updated_at || Date.now() - new Date(sweep.last_updated_at).getTime() >= 15 * 60_000;
-    if (due) {
-      let rows: any[] = [];
-      try {
-        rows = await this.readUpdatedBillBatch(sweepSince);
-      } catch (error) {
-        // 超时/慢查询降级到 200 行再试一次；仍失败才上抛。
-        rows = await this.readUpdatedBillBatch(sweepSince, SWEEP_BATCH_FALLBACK);
-      }
-      if (rows.length) {
-        await this.upsertBills(rows);
-        total += rows.length;
-        lastUpdated = rows[rows.length - 1].sourceUpdatedAt ? new Date(rows[rows.length - 1].sourceUpdatedAt) : lastUpdated;
-      }
-      const sweepLast = rows.length ? rows[rows.length - 1].sourceUpdatedAt : sweepSince;
-      await this.dataSource.query(
-        `INSERT INTO mis_sync_state(tenant_id,source_table,last_updated_at,last_success_at,last_attempt_at,last_error)
-         VALUES($1,'bill_sweep',$2,now(),now(),NULL)
-         ON CONFLICT (tenant_id,source_table) DO UPDATE SET
-           last_updated_at=EXCLUDED.last_updated_at,last_success_at=now(),last_attempt_at=now(),last_error=NULL`,
-        [tenantId, sweepLast],
-      );
+    // MIS updatedate 是北京时间 smalldatetime。满批按时间与精确 ID 续读，追平后重叠两分钟覆盖同分钟迟到的提交。
+    const [sweep] = await this.dataSource.query(
+      `SELECT * FROM mis_sync_state WHERE tenant_id=$1 AND source_table='bill_sweep' LIMIT 1`, [tenantId]);
+    const start = sweep?.last_updated_at ? new Date(sweep.last_updated_at) : lastUpdated ?? new Date(Date.now()-15*60000);
+    let after = sweep?.last_id == null ? null : billCursorId(sweep.last_id);
+    let since = new Date(start.getTime() - (after === null ? 120000 : 0));
+    let high = start;
+    for (let i=0; i<MAX_BATCHES_PER_TICK; i++) {
+      let rows: any[], take = BATCH_SIZE;
+      try { rows = await this.readUpdatedBillBatch(since, after, take); }
+      catch { take = SWEEP_BATCH_FALLBACK; rows = await this.readUpdatedBillBatch(since, after, take); }
+      if (!rows.length) { after = null; break; }
+      const tail = rows[rows.length-1];
+      const next = new Date(tail.sourceUpdatedAt+'+08:00');
+      if (!Number.isFinite(next.getTime()) || next < since ||
+          (next.getTime()===since.getTime() && after!==null && BigInt(tail.zjId)<=BigInt(after)))
+        throw new ServiceUnavailableException('账单更新时间或分页异常，未推进水位');
+      await this.upsertBills(rows);
+      total += rows.length;
+      since = next;
+      if (next > high) high = next;
+      after = rows.length === take ? tail.zjId : null;
+      if (after===null) break;
     }
+    lastUpdated = high;
+    await this.dataSource.query(
+      `INSERT INTO mis_sync_state(tenant_id,source_table,last_updated_at,last_id,last_success_at,last_attempt_at,last_error)
+       VALUES($1,'bill_sweep',$2,$3,now(),now(),NULL)
+       ON CONFLICT (tenant_id,source_table) DO UPDATE SET
+         last_updated_at=EXCLUDED.last_updated_at,last_id=EXCLUDED.last_id,last_success_at=now(),last_attempt_at=now(),last_error=NULL`,
+      [tenantId, after===null ? high : since, after]);
     await this.dataSource.query(
       `UPDATE mis_sync_state
           SET last_updated_at=$2,last_id=$3,last_success_at=now(),last_attempt_at=now(),
               last_error=NULL,lag_rows=$4,synced_rows=COALESCE(synced_rows,0)+$5,
               consecutive_failures=0,last_failure_at=NULL
         WHERE tenant_id=$1 AND source_table='bill'`,
-      [tenantId, lastUpdated, lastId, total >= BATCH_SIZE ? BATCH_SIZE : 0, total],
+      [tenantId, lastUpdated, lastId, moreNew || after!==null ? BATCH_SIZE : 0, total],
     );
     return total;
   }
@@ -238,11 +243,33 @@ export class MisMirrorService {
     return billMirrorRows(result, params.lastId as string);
   }
 
-  private async readUpdatedBillBatch(since: Date, take = BATCH_SIZE) {
+  private async readUpdatedBillBatch(since: Date, after: string | null, take: number) {
     const params: Record<string, string | number> = { take, since: this.misDateTime(since) };
-    const sql = this.billSelect('w.updatedate > CONVERT(datetime,@since,126)', 'w.updatedate ASC,w.ZJ_ID ASC', params);
+    if (after!==null) params.afterId = after;
+    const predicate = 'w.updatedate >= CONVERT(datetime,@since,126)' +
+      (after===null ? '' : ' AND (w.updatedate > CONVERT(datetime,@since,126) OR w.ZJ_ID > @afterId)');
+    const sql = this.billSelect(predicate, 'w.updatedate ASC,w.ZJ_ID ASC', params);
     const result = await this.misFees.mirrorRead(sql, params, MIS_TIMEOUT);
     return billMirrorRows(result);
+  }
+
+  async refreshPostedBills(tenantId:number, command:MisPostingCommand) {
+    if (tenantId!==Number(process.env.MIS_FEES_TENANT_ID)) throw new Error('镜像租户不匹配');
+    const ids = new Set(command.bills.map(b=>billCursorId(b.id)));
+    if (!ids.size || ids.size>120 || ids.size!==command.bills.length) throw new Error('原单账单范围异常');
+    const params: Record<string,string|number> = {take:ids.size};
+    const keys = [...ids].map((id,i)=>{params['id'+i]=id;return '@id'+i});
+    const sql = this.billSelect('w.ZJ_ID IN ('+keys.join(',')+')','w.ZJ_ID ASC',params);
+    const rows = billMirrorRows(await this.misFees.mirrorRead(sql,params,5000));
+    for (const row of rows) {
+      const bill = command.bills.find(b=>b.id===row.zjId);
+      if (!bill || !ids.delete(row.zjId) || row.zhId!==command.ownerId || !command.officeCodes.includes(row.officeCode)
+        || row.feeCode!==bill.feeCode || row.period!==bill.period || Number(row.amountCents)!==bill.amountCents
+        || row.receiptVoucherNo!==command.receiptNo || !row.paidDate || row.refundDate)
+        throw new Error('原凭证与镜像回读不一致');
+    }
+    if (ids.size) throw new Error('原凭证账单不全');
+    await this.upsertBills(rows);
   }
 
   private async upsertBills(rows: any[]) {
@@ -253,7 +280,7 @@ export class MisMirrorService {
     const tuples: string[] = [];
     for (const row of rows) {
       const placeholders = fields.map((field) => {
-        values.push(row[field] ?? null);
+        values.push(field==='sourceUpdatedAt' && row[field] ? row[field]+'+08:00' : row[field] ?? null);
         return `$${values.length}`;
       });
       tuples.push(`(${placeholders.join(',')})`);
@@ -272,7 +299,10 @@ export class MisMirrorService {
          income_cents=EXCLUDED.income_cents,receipt_warehouse_no=EXCLUDED.receipt_warehouse_no,
          invoice_no=EXCLUDED.invoice_no,receipt_voucher_no=EXCLUDED.receipt_voucher_no,
          receipt_paid_at=EXCLUDED.receipt_paid_at,receipt_remark=EXCLUDED.receipt_remark,
-         source_updated_at=EXCLUDED.source_updated_at,synced_at=now()`,
+         source_updated_at=EXCLUDED.source_updated_at,synced_at=now()
+       WHERE mis_mirror_bill.source_updated_at IS NULL OR EXCLUDED.source_updated_at > mis_mirror_bill.source_updated_at
+          OR (EXCLUDED.source_updated_at = mis_mirror_bill.source_updated_at AND
+              (mis_mirror_bill.paid_date IS NULL OR EXCLUDED.paid_date IS NOT NULL OR EXCLUDED.refund_date IS NOT NULL))`,
       values,
     );
   }
@@ -615,8 +645,7 @@ export class MisMirrorService {
   }
 
   private misDateTime(value: Date) {
-    const pad = (n: number) => String(n).padStart(2, '0');
-    return `${value.getUTCFullYear()}-${pad(value.getUTCMonth() + 1)}-${pad(value.getUTCDate())}T${pad(value.getUTCHours())}:${pad(value.getUTCMinutes())}:${pad(value.getUTCSeconds())}`;
+    return new Date(value.getTime()+8*3600000).toISOString().slice(0,19);
   }
 
   // ---------------- 镜像读路径 ----------------

@@ -265,7 +265,7 @@ test('镜像未初始化时明确报错，不返回全 0 假装有数据', async
   } finally { await pg.close(); }
 });
 
-test('增量同步主谓词用 ZJ_ID keyset，updatedate 只做 15 分钟补漏，不再生成 WHERE AND', async () => {
+test('增量同步主谓词用 ZJ_ID keyset，updatedate 每轮按北京时间补漏，不再生成 WHERE AND', async () => {
   const service: any = Object.create(MisMirrorService.prototype);
   const state = { tenant_id: 1, source_table: 'bill', initialized_at: new Date(), last_updated_at: new Date('2026-11-07T15:34:00+08:00'), last_id: 654544 };
   const sqls: string[] = [];
@@ -284,4 +284,32 @@ test('增量同步主谓词用 ZJ_ID keyset，updatedate 只做 15 分钟补漏�
   assert.ok(newSql, '主增量必须走 ZJ_IDkeyset');
   assert.ok(sweepSql, '旧行补漏走 updatedate');
   assert.ok(!sqls.some((sql) => /WHERE\s+AND/.test(sql)), '不得生成 WHERE AND');
+});
+
+test('北京时间增量不倒退八小时，同分钟满批后以精确账单号继续，跨批不漏单',async()=>{
+ const svc:any=Object.create(MisMirrorService.prototype);
+ const at='2026-12-26T14:48:00', seen:any[]=[], saved:any[]=[];
+ const state={initialized_at:new Date(),last_updated_at:new Date(at+'+08:00'),last_id:'659462'};
+ svc.dataSource={query:async(sql:string)=>sql.includes('SELECT *')?[sql.includes('bill_sweep')?{...state,last_id:'9007199254740993'}:state]:[]};
+ svc.upsertBills=async(rows:any[])=>saved.push(...rows);
+ svc.misFees={mirrorRead:async(sql:string,p:any)=>{
+   if(sql.includes('WHERE w.ZJ_ID >'))return {recordsets:[[]]};
+   seen.push(p);
+   const count=seen.length===1?500:1;
+   return {recordsets:[Array.from({length:count},(_,i)=>({zjId:String(BigInt('9007199254740993')+BigInt(i+1+(seen.length-1)*500)),lId:'1',sId:'2',zhId:'3',sourceUpdatedAt:at}))]};
+ }};
+ await svc.syncBills(1);
+ assert.equal(seen[0].since,at);
+ assert.equal(seen[0].afterId,'9007199254740993');
+ assert.equal(seen[1].afterId,'9007199254741493');
+ assert.equal(saved.length,501);
+});
+
+test('增量任务必须在同一条连接取得并释放会话锁',async()=>{
+ const calls:string[]=[];
+ const service:any=Object.create(MisMirrorService.prototype);
+ service.dataSource={createQueryRunner:()=>({query:async(sql:string)=>{calls.push(sql.includes('unlock')?'unlock':'lock');return [{ok:true}]},release:async()=>calls.push('release')})};
+ service.syncBills=async()=>1;service.syncSmallDimensions=async()=>{};service.syncExtraMirrors=async()=>{};
+ assert.equal((await service.syncTick(1)).rows,1);
+ assert.deepEqual(calls,['lock','unlock','release']);
 });

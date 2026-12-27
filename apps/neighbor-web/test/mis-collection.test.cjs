@@ -23,3 +23,14 @@ test('提交复核出现明确拒绝时保留具体原因，不能把已销账�
  r=h.render();assert.match(r.text,/202601 账单已在一通 MIS 销账/);assert.doesNotMatch(r.text,/继续保存|结果未确认/);assert.equal(h.storage.size,0);
  assert.ok(r.nodes.find(n=>n.type==='button'&&text(n).includes('确认收款')).props.disabled);
 });
+
+test('停留在收款页时原核验过期必须重新读 MIS，不能自动收款',async()=>{
+ const h=fixture();h.render();h.requests[0].resolve({enabled:true,methods:['cash']});await flush();h.render();
+ h.timers.pop()();h.requests.at(-1).resolve({ok:true,collectorName:'合成收款员'});await flush();h.render();
+ const expire=h.timers.pop();assert.equal(typeof expire,'function');expire();h.render();h.timers.pop()();
+ assert.equal(h.requests.at(-1).o.url,'/fees/mis/postings/preflight');
+ h.requests.at(-1).reject(Object.assign(Error('已在一通 MIS 销账'),{httpStatus:409}));await flush();
+ const r=h.render();assert.match(r.text,/已在一通 MIS 销账/);
+ assert.ok(r.nodes.find(n=>n.type==='button'&&text(n).includes('确认实收')).props.disabled);
+ assert.equal(h.requests.filter(q=>q.o.url==='/fees/mis/postings').length,0);
+});
