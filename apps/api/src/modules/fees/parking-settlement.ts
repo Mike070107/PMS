@@ -13,9 +13,11 @@ export interface Settlement {
 export function checkSettlement(r:Settlement,ids:string[],amount:number){
   const s=r.snapshot, review=s.review;
   const bills=r.bills.filter(b=>b.action==='reuse');
-  if(r.sync!=='synced'||s.reversedByTxnNo||s.execution?.manualDone||s.execution?.mode!=='on'||
-    (s.estimate?.requiresReview||review) && (review?.decision!=='approved'||review.manualAmountCents!==amount||review.endDate!==r.until))
-    throw new ConflictException('已有停车收款，请先核对经理审批及设备续期结果，不要再次收款');
+  if(s.reversedByTxnNo)throw new ConflictException('停车原单已红冲，请核对红冲记录，不能用原单销账');
+  if((s.estimate?.requiresReview||review) && (review?.decision!=='approved'||review.manualAmountCents!==amount||review.endDate!==r.until))
+    throw new ConflictException('历史停车收款请核对原审批记录、金额和截止日期，不要再次收款');
+  if(r.sync!=='synced'||s.execution?.manualDone||s.execution?.mode!=='on')
+    throw new ConflictException('停车已收款，请到办理记录核对停车续期和设备回执，不要再次收款或续期');
   if(!r.since||!r.until||!bills.length||bills.some(b=>b.period<r.since.slice(0,7).replace('-','')||b.period>r.last_month)||
     r.amount!==amount||Number(r.command.amountCents)!==amount||r.until.replace(/-/g,'').slice(0,6)!==r.last_month||
     !s.parking?.systems?.some((p:{database:string})=>p.database===r.command.database)||

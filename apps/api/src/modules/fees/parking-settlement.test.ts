@@ -8,6 +8,12 @@ const row={id:'20',original:558,amount:90000,first_month:'202701',last_month:'20
   command:{office:'01',amountCents:90000,database:'parking2'},sync:'synced',snapshot:{parking:{systems:[{database:'parking2'}]},execution:{mode:'on'},
   estimate:{requiresReview:true},review:{decision:'approved',manualAmountCents:90000,endDate:'2027-06-30'}}};
 const ids=bills.map(b=>b.billId);
+test('已收款但设备尚未确认时不引导收银员寻找审批',()=>{
+  const snapshot={...row.snapshot,review:undefined,estimate:{requiresReview:false}};
+  assert.doesNotThrow(()=>checkSettlement({...row,snapshot},ids,90000));
+  assert.throws(()=>checkSettlement({...row,snapshot,sync:'queued'},ids,90000),/已收款.*核对停车续期.*不要再次收款/);
+  assert.throws(()=>checkSettlement({...row,snapshot:{...snapshot,reversedByTxnNo:'R'}},ids,90000),/红冲/);
+});
 test('已审批停车原单只允许一次关联整组月账单',()=>{
   assert.doesNotThrow(()=>checkSettlement(row,ids,90000));
   for(const change of [{sync:'review'},{amount:300},{since:'2027-03-01'},{until:'2027-07-31'},{snapshot:{...row.snapshot,review:{decision:'rejected'}}},
