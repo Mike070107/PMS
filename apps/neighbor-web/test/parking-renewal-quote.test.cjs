@@ -67,12 +67,13 @@ test('custom dates keep amount blank, explicit zero is quoted and clearing it in
  h.render();h.commit();h.render();h.commit();
  const amount=()=>h.nodes().find(n=>n.type==='input'&&n.props.type==='number');
  assert.equal(amount().props.value,'','自定日期金额必须默认留空');
+ assert.ok(h.nodes().some(n=>JSON.stringify(n.props?.children||'').includes('经理审核')));
  const reason=h.nodes().find(n=>n.type==='input'&&n.props['aria-label']==='自定日期原因');
  reason.props.onChange({target:{value:'优惠减免'}});h.render();h.commit();
  assert.equal(h.carts.at(-1),null,'空白金额不能作为免费单');
  amount().props.onChange({target:{value:'0'}});h.render();h.commit();
  const req=h.requests.at(-1);assert.equal(req.o.data.manualAmountCents,0);assert.equal(req.o.data.customReason,'优惠减免');
- req.resolve({...h.quote(2),amountCents:0,standardAmountCents:null,requiresReview:false,startDate:req.o.data.startDate,endDate:req.o.data.endDate});await flush();
+ req.resolve({...h.quote(2),amountCents:0,standardAmountCents:null,requiresReview:true,startDate:req.o.data.startDate,endDate:req.o.data.endDate});await flush();
  assert.equal(h.carts.at(-1).custom.manualAmountCents,0);assert.equal(h.carts.at(-1).custom.standardAmountCents,null);
  h.render();amount().props.onChange({target:{value:''}});assert.equal(h.carts.at(-1),null,'删除金额应立即撤下可收款项');
  h.render();h.commit();assert.equal(amount().props.value,'');assert.equal(h.carts.at(-1),null);

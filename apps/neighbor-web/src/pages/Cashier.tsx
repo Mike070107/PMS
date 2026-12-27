@@ -747,7 +747,7 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
         setParkingOpen(true);
         setDone({ title: `停车续期 ${okList.map((x) => x.c.plate).join('、')}`, amountCents: amt, receiptNo: okList.map((x) => x.txn.txnNo).filter(Boolean).join('、') || '—', tasks:
           okList.map((x) => ({ txnId:x.txn.id, icon: 'car' as const, title: `续期 ${x.c.systemsLabel} · ${x.c.plate} 至 ${x.c.estimate.endDate}`,
-            note: x.txn.externalSyncStatus === 'review' ? '审核通过后自动续期'
+            note: x.txn.externalSyncStatus === 'review' ? '已登记，待经理审核通过后续期，勿重复收款'
               : x.txn.externalSyncStatus === 'awaiting_docs' ? '新办车牌：款已收，等业主扫码填车牌、上传资料并审核通过后自动办理，进度在「车牌登记审核」'
               : syncNote(x.txn.externalSyncStatus), state: resultState(x.txn.externalSyncStatus) })) });
         okList.filter((x) => !['review', 'awaiting_docs'].includes(x.txn.externalSyncStatus)).forEach((x) => watchSync(x.txn.id, `续期 ${x.c.systemsLabel} · ${x.c.plate} 至 ${x.c.estimate.endDate}`));
@@ -1085,7 +1085,7 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
                     <div className="cartItem parkingCartItem" key={pc.plate}>
                       <div className="xi ic green"><Icon name="car" size={18} /></div>
                       <div className="cx">
-                        <b>{pc.plate} · {pc.custom ? '自定日期' : `${pc.months} 个月`}{pc.custom ? <span className="tag warn" style={{ marginLeft: 6, height: 20 }}>自定实收</span> : null}</b>
+                        <b>{pc.plate} · {pc.custom ? '自定日期' : `${pc.months} 个月`}{pc.custom ? <span className="tag warn" style={{ marginLeft: 6, height: 20 }}>需经理审核</span> : null}</b>
                         <small className="parkingCartSummary"><span>{pc.systemsLabel}</span><span>{pc.estimate.startDate} → {pc.estimate.endDate}</span></small>
                       </div>
                       <div className="cv money">{money(pc.estimate.amountCents / 100)}</div>

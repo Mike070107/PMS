@@ -96,6 +96,10 @@ createRoot(document.getElementById('root')).render(<Fixture/>);` }, bundle: true
       await page.getByText(/没有定 11 个月的价格/).waitFor(); assert.equal(await cart().textContent(), '无可收款报价');
       await page.getByRole('button', { name: '12 个月', exact: true }).click(); await waitCart(12, 150000);
       await page.goto(`${origin}/?rule=19`); await page.getByLabel('自定义续期月数').fill('11'); await waitCart(11, 0);
+      await page.goto(origin);
+      await page.getByRole('button',{name:'自定日期',exact:true}).click();
+      await page.getByText(/提交物业经理审核/).waitFor();
+      assert.equal(await page.getByLabel('自定日期实收金额').inputValue(),'');
       await page.goto(`${origin}/?rule=21`); await page.getByLabel('自定义续期月数').fill('11'); await waitCart(11, 165000);
       await page.getByRole('button', { name: '12 个月', exact: true }).click(); await waitCart(12, 150000);
       await page.goto(`${origin}/?rule=22`);
