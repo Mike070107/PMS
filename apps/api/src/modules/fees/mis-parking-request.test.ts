@@ -14,7 +14,7 @@ import {ensureInvoiceOrders} from '../../production-baiwang-invoice-migration';
 import {setTimeout as delay} from 'node:timers/promises';
 import {misParkingPeriod} from './mis-parking-period';
 
-test('04普通与14特批，隔离数据库验证审批、通知和实收后回读流程',async()=>{
+test('04普通与14调整实收月数均直接生成，保留日志、通知和实收后回读',async()=>{
  const db=new PGlite();
  const manager=(conn:any)=>({query:async(sql:string,args:any[]=[])=> (await conn.query(sql,args)).rows});
  const m=manager(db);
@@ -45,7 +45,7 @@ test('04普通与14特批，隔离数据库验证审批、通知和实收后回�
   const user:any={id:7,tenantId:1},access:any={scopeAll:true,pages:{fees:{view:true,edit:true}}};
   for(const feeCode of ['04','14'] as const){
     const special=feeCode==='14',reg=special?'11':'10',rate=special?6750:15000,office=special?'02':'01',garage=special?'002':'001';
-    const decision=special?{kind:'approved' as const,paidMonths:7}:{kind:'ordinary' as const,firstCar:true};
+    const decision=special?{kind:'adjusted' as const,paidMonths:7}:{kind:'ordinary' as const,firstCar:true};
     const period=misParkingPeriod('202701',12,decision);
     const inventory=period.chargeMonths.map((period,index)=>({period,action:'reuse',billId:String((special?200:100)+index),collectCents:rate}));
     let generated=0,renewed=0,verified=0,downloaded=0,changed=true;
@@ -63,18 +63,18 @@ test('04普通与14特批，隔离数据库验证审批、通知和实收后回�
          channelEvidenceVersion:1,deviceVerification:'confirmed',download:bits}:{})}})} as any);
     const dto={houseId:2,feeCode,registrationId:reg,plate:'沪A12345',first:'202701',months:12,...(special?{paidMonths:7}:{}),amountCents:inventory.length*rate,requestKey:crypto.randomUUID()};
     const expired=await service.submit({...dto,requestKey:crypto.randomUUID()},user,access);
-    if(special)await service.decide(expired.id,true,'',{...user,id:8},access);
+
     assert.equal((await service.visible(user,access,expired.id))[0].state,'quote_changed');
     assert.equal(generated,0);assert.equal(renewed,0);changed=false;
     const created=await service.submit(dto,user,access);
+    const ready=created;
+    assert.equal(ready.state,'ready');
     if(special){
-      assert.equal(created.state,'review');assert.equal(generated,0);
-      await assert.rejects(service.decide(created.id,true,'',user,access));
-      const rejected=await service.decide(created.id,false,'重报',{...user,id:8},access);
-      assert.equal(rejected.state,'rejected');assert.equal(generated,0);
+      assert.equal(ready.pricing.kind,'adjusted');assert.equal(ready.pricing.paidMonths,7);
+      assert.equal(ready.created_by,7);assert.equal(ready.decision_at,null);
+      await assert.rejects(service.decide(ready.id,true,'',{...user,id:8},access));
+      assert.equal((await service.submit(dto,user,access)).id,ready.id);
     }
-    const ready=special?await service.submit({...dto,requestKey:crypto.randomUUID()},user,access):created;
-    if(special)await service.decide(ready.id,true,'',{...user,id:8},access);
     assert.equal(generated,1);assert.equal(renewed,0);
     const bills=inventory.map(b=>({id:b.billId,period:b.period,feeCode,amountCents:rate}));
     // 04 让 MIS 回执挂起；14 让百旺取号挂起。另一条链必须能先完成。
@@ -165,7 +165,8 @@ test('04普通与14特批，隔离数据库验证审批、通知和实收后回�
   assert.deepEqual(await m.query('SELECT state,posting_id,operation_id FROM mis_parking_requests WHERE id=$1',[req.id]),
     [{state:'synced',posting_id:original.id,operation_id:null}]);
   const alerts=await m.query('SELECT event_key FROM notifications');
-  for(const name of ['parking.review','parking.rejected','parking.ready','parking.synced'])assert.ok(alerts.some((r:any)=>r.event_key===name));
+  assert.ok(!alerts.some((r:any)=>r.event_key==='parking.review'));
+  for(const name of ['parking.ready','parking.synced'])assert.ok(alerts.some((r:any)=>r.event_key===name));
  } finally{
   for(const key of ['MIS_POSTING_MODE','MIS_PARKING_GENERATION_MODE','MIS_FEES_TENANT_ID','MIS_POSTING_MAPPING'])
     if(old[key]===undefined)delete process.env[key];else process.env[key]=old[key];

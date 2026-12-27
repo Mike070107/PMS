@@ -63,9 +63,11 @@ export function compareParkingBills(command:MisPostingCommand,rows:MisPostingRow
     const differences:string[]=[];
     if(row.paidAt){
       if(row.paidAt!==command.paidDate)differences.push('收款日期');
-      if(row.paymentMethodId!==command.paymentMethodId||row.paymentMethod!==command.paymentMethod)differences.push('收款方式');
-      if(row.collectorId!==command.collectorId||row.collectorName!==command.collectorName)differences.push('收款人');
-      if(row.receiptNo!==command.receiptNo)differences.push('凭证号');
+      if(row.paymentMethod!==command.paymentMethod)differences.push('收款方式');
+      if(row.paymentMethodId!==command.paymentMethodId)differences.push(row.paymentMethodId==null?'缺少收款方式编号':'收款方式编号');
+      if(row.collectorName!==command.collectorName)differences.push('收款人');
+      if(row.collectorId!==command.collectorId)differences.push(!row.collectorId?'缺少收款人编号':'收款人编号');
+      if(row.receiptNo!==command.receiptNo)differences.push(row.receiptNo?'凭证号':'缺少凭证号');
     }
     return {period:b.period,amountCents:b.amountCents,paidAt:row.paidAt,refunded:!!row.refundedAt,differences};
   });

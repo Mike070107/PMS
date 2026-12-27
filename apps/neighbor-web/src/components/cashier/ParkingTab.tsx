@@ -63,7 +63,7 @@ export interface ParkingCart {
   mainSpaceNo?: string; civilSpaceNo?: string; legacyStartDate?: string; estimate: Estimate; systems: SystemRef[]; systemsLabel: string;
   /** 新办车牌：扫码登记单编号（车牌由业主填，可能还没填） */
   intakeId?: number;
-  /** 非标准续期：自定起止日期 + 手填实收金额，提交后等物业经理审核 */
+  /** 非标准续期：自定起止日期 + 手填实收金额，保存原价和调整原因 */
   custom?: { startDate: string; endDate: string; manualAmountCents: number; reason: string; standardAmountCents: number | null } | null;
 }
 
@@ -749,15 +749,15 @@ export function CarRenewal({ car: sel, rules, house, onCart, onRemove, intakeId,
                     <label>实收金额（元）<input className="in" type="number" {...moneyInputProps} min={0} step="0.01" value={amt} aria-required="true" aria-invalid={amountMissing} aria-describedby={amountMissing ? errorId+"-amount" : undefined} aria-label="自定日期实收金额" placeholder="请输入金额，0元请填0" onChange={(e) => { invalidateQuote(); setAmt(e.target.value); }} />{amountMissing && <small id={errorId+"-amount"} role="alert">请输入实收金额，零元请填 0</small>}</label>
                   </div>
                   <div className="muted" style={{ fontSize: 13.5, margin: '6px 0' }}>
-                    {days ? `共 ${days} 天` : ''}{est?.standardAmountCents != null ? ` · 标准参考 ${money(est.standardAmountCents / 100)}（${est.quantity} 个月）` : est ? ' · 该区间未配置标准价，按明确实收提交审核' : ''}
+                    {days ? `共 ${days} 天` : ''}{est?.standardAmountCents != null ? ` · 标准参考 ${money(est.standardAmountCents / 100)}（${est.quantity} 个月）` : est ? ' · 该区间未配置标准价，按填写的实收金额登记' : ''}
                     {estErr ? <span style={{ color: 'var(--dang)', marginLeft: 8 }}>{estErr}</span> : null}
                   </div>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
                     <span style={{ fontSize: 14, color: 'var(--ink2)' }}>原因：</span>
                     {['对齐到月底', '补缴差额', '按天计费', '优惠减免'].map((t) => <button key={t} className={`chip ${reason === t ? 'on' : ''}`} onClick={() => { invalidateQuote(); setReason(t); }}>{t}</button>)}
-                    <input className="in" style={{ height: 36, flex: 1, minWidth: 180 }} aria-label="自定日期原因" aria-required="true" aria-invalid={reasonMissing} aria-describedby={reasonMissing ? errorId+"-reason" : undefined} value={reason} onChange={(e) => { invalidateQuote(); setReason(e.target.value); }} placeholder="写明为什么不按整月续（必填，经理审核看这句）" />{reasonMissing && <small id={errorId+"-reason"} role="alert">请选择或填写原因</small>}
+                    <input className="in" style={{ height: 36, flex: 1, minWidth: 180 }} aria-label="自定日期原因" aria-required="true" aria-invalid={reasonMissing} aria-describedby={reasonMissing ? errorId+"-reason" : undefined} value={reason} onChange={(e) => { invalidateQuote(); setReason(e.target.value); }} placeholder="填写自定日期或调整金额的原因（必填）" />{reasonMissing && <small id={errorId+"-reason"} role="alert">请选择或填写原因</small>}
                   </div>
-                  <div className="note2" style={{ marginTop: 8 }}><Icon name="alert" />非标准续期先登记收款，提交物业经理审核；审核通过后系统才续期，驳回则不续期、由前台按原因退款或重办。</div>
+                  <div className="note2" style={{ marginTop: 8 }}><Icon name="alert" />确认收款后按所选日期办理续期，系统记录标准金额、实收金额和调整原因。</div>
                 </div>
               ) : null}
             </div>

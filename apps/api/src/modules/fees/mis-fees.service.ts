@@ -649,7 +649,7 @@ export class MisFeesService implements OnModuleDestroy {
   if(!rates.length)throw new ForbiddenException('该房号没有所选费项及车位登记');
   const firstPlate=registrations.firstPlate;
   const firstCar=!!firstPlate && rates[0].boundPlate===firstPlate;
-  period=misParkingPeriod(first,months,specialPaidMonths===undefined?{kind:'ordinary',firstCar}:{kind:'approved',paidMonths:specialPaidMonths});
+  period=misParkingPeriod(first,months,specialPaidMonths===undefined?{kind:'ordinary',firstCar}:{kind:'adjusted',paidMonths:specialPaidMonths});
   const end=period.chargeMonths[period.chargeMonths.length-1];
   const result=await this.read(`SELECT CONVERT(varchar(30),w.ZJ_ID) AS id,w.ZJ_CNY AS period,
     CONVERT(varchar(50),w.ZJ_JE,2) AS amount,w.ZJ_SKRQ AS paidAt,w.ZJ_TKRQ AS refundedAt

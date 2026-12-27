@@ -13,7 +13,7 @@ test('车位及车牌选择后按跨年月份核账，两个费项独立', async
       feeCode={window.fee} vehicles={[{plateNo:'示例A',validUntil:'2026-12-31'}]}/>);`;
   const mock = `export async function request({url,query,data}) {
     if (url.endsWith('/bindings/1') && data.feeCode===window.fee && data.registrationId==='1') return {plate:data.plate};
-    if(url==='/fees/mis/parking/requests'){window.submitted=data;if(window.changed){window.changed=false;window.expiredKey=data.requestKey;return {id:'10',state:'quote_changed',last_error:'首月在预览后已缴费，请重新核对剩余月份和金额'}}return {id:'1',state:data.paidMonths?'review':'ready',bills:[{action:'reuse',billId:'35'}]};}
+    if(url==='/fees/mis/parking/requests'){window.submitted=data;if(window.changed){window.changed=false;window.expiredKey=data.requestKey;return {id:'10',state:'quote_changed',last_error:'首月在预览后已缴费，请重新核对剩余月份和金额'}}return {id:'1',state:'ready',bills:[{action:'reuse',billId:'35'}]};}
     if (query.feeCode!==window.fee) throw Error('费项错误');
     if (url.endsWith('/registrations/1')) return {registrations:[{registrationId:'1',spaceNo:'018',garageCode:'001',officeCode:'01'}]};
     if (url.endsWith('/months/1') && query.registrationId==='1') return {inventory:Array.from({length:Number(query.months)||1},(_,i)=>({period:i?String(203000+i):query.first,action:'reuse',collectCents:window.fee==='04'?15000:6750}))};
@@ -33,8 +33,12 @@ test('车位及车牌选择后按跨年月份核账，两个费项独立', async
       await page.addStyleTag({content:build.outputFiles.find(f=>f.path.endsWith('.css')).text});
       await page.addScriptTag({content:build.outputFiles.find(f=>f.path.endsWith('.js')).text});
       await page.getByRole('button',{name:'生成应收并收款'}).click();
-      assert.ok(await page.getByLabel('经理特批').isVisible());
+      assert.ok(await page.getByLabel('调整实收月数').isVisible());
+      if(fee==='14')await page.getByLabel('调整实收月数').check();
       await page.getByLabel('本户车牌').selectOption('示例A');
+      if(fee==='14'){
+        await page.getByLabel('实收月数',{exact:true}).fill('1');
+      }
       await page.getByLabel('开始月份').fill('202612');
       await page.getByRole('button',{name:'12个月',exact:true}).click();
       await page.getByRole('button',{name:'下一页'}).click();assert.equal(await page.locator('tbody tr').count(),2);
@@ -47,9 +51,11 @@ test('车位及车牌选择后按跨年月份核账，两个费项独立', async
       await page.addStyleTag({path:path.join(app,'src/styles/erp-reference.css')});
       for(const width of [320,390,1100]){await page.setViewportSize({width,height:600});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));}
       if(fee==='14'){
-        await page.getByLabel('经理特批').check();
-        await page.getByRole('button',{name:'提交特批审批'}).click();
-        await page.getByText(/已提交管理处审批/).waitFor();
+        assert.ok(await page.getByLabel('调整实收月数').isChecked());
+        assert.equal(await page.getByText('提交特批审批').count(),0);
+        await page.getByLabel('实收月数',{exact:true}).fill('1');
+        await page.getByRole('button',{name:'生成应收'}).click();
+        await page.getByText(/应收已生成/).waitFor();assert.equal(await page.evaluate(()=>window.submitted.paidMonths),1);
       }else{
         await page.evaluate(()=>window.changed=true);
         await page.getByRole('button',{name:'生成应收',exact:true}).click();

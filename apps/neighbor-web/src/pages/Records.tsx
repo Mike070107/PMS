@@ -396,9 +396,9 @@ export default function Records(){
      {items.map((item)=><div className="rec-detail-item" key={item.label}><span>{item.label}</span><b>{item.value}</b></div>)}
     </div>
     {review&&<section className="rec-detail-extra" aria-label="人工核价"><b>人工核价</b>
-      <dl className="rec-review-amounts">{[['标准金额',amount(review.standard)],['核定金额',amount(review.approvedAmount)],['实收金额',amount(review.received)]].map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
-      <div className="rec-detail-grid">{[['调整理由',review.reason],['审批结果',({approved:'通过',rejected:'驳回',pending:'待审批'} as Record<string,string>)[review.decision||'']],
-        ['申请人',review.requestedBy],['申请时间',auditDate(review.requestedAt)],['审批人',review.decidedBy],['审批时间',auditDate(review.decidedAt)],['审批意见',review.decisionReason]].map(([k,v])=><div className="rec-detail-item" key={k}><span>{k}</span><b>{v||missing}</b></div>)}</div>
+      <dl className="rec-review-amounts">{[['标准金额',amount(review.standard)],[review.decision==='recorded'?'登记金额':'核定金额',amount(review.approvedAmount)],['实收金额',amount(review.received)]].map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+      <div className="rec-detail-grid">{(review.decision==='recorded'?[['调整理由',review.reason],['经办人',t.cashier||review.requestedBy],['登记时间',auditDate(review.requestedAt)]]:[['调整理由',review.reason],['审批结果',({approved:'通过',rejected:'驳回',pending:'待审批'} as Record<string,string>)[review.decision||'']],
+        ['申请人',review.requestedBy],['申请时间',auditDate(review.requestedAt)],['审批人',review.decidedBy],['审批时间',auditDate(review.decidedAt)],['审批意见',review.decisionReason]]).map(([k,v])=><div className="rec-detail-item" key={k}><span>{k}</span><b>{v||missing}</b></div>)}</div>
     </section>}
     {renderParkingOperations(t)}
      {extra.length?(

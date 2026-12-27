@@ -31,6 +31,9 @@ test('一通另行销账逐月列示差异，不能视为原凭证成功',()=>{
  const rows=command.bills.map(b=>({...b,ownerId:'1',officeCode:'01',amount:'150.0000',paidAt:'20261227',paymentMethodId:1,collectorId:'B',receiptNo:null}));
  const result=compareParkingBills(command as any,rows as any);
  assert.equal(result.length,6);
- assert.ok(result.every(b=>b.paidAt&&b.differences.join(',')==='收款方式,收款人,凭证号'));
+ assert.ok(result.every(b=>b.paidAt&&b.differences.join(',')==='收款方式编号,收款人编号,缺少凭证号'));
+ const missing=rows.map(r=>({...r,collectorId:null,paymentMethodId:null,collectorName:'测试',paymentMethod:'微信'}));
+ const named=compareParkingBills({...command,collectorName:'测试',paymentMethod:'微信'} as any,missing as any);
+ assert.equal(named[0].differences.join(','),'缺少收款方式编号,缺少收款人编号,缺少凭证号');
  assert.throws(()=>compareParkingBills(command as any,rows.slice(1) as any));
 });

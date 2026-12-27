@@ -30,11 +30,11 @@ export default function ParkingRequestRows({pending,onVisible}:{pending:boolean;
   }
   if(!rows.length&&!error)return null;
   return <details className="card desk-requests" open={pending||!!id||!!error||undefined}>
-    <summary className="desk-tasks-title"><Icon name="car"/><b>{pending?'停车续费特批':'停车续费办理记录'}</b><span className="tag mute">{rows.length} 笔</span><Icon name="chev" size={15}/></summary>
+    <summary className="desk-tasks-title"><Icon name="car"/><b>{pending?'停车续费待处理':'停车续费办理记录'}</b><span className="tag mute">{rows.length} 笔</span><Icon name="chev" size={15}/></summary>
     {error&&<p role="alert">{error} <button className="btn sm" onClick={()=>setRevision(n=>n+1)}>重新读取</button></p>}
     {rows.slice((page-1)*size,page*size).map(r=><details key={r.id} open={String(r.id)===id||undefined}><summary><b>{r.plate}</b> <span>{r.fee_code==='14'?'停车管理费':'泊位费'}</span> <span className="tag mute">{r.state==='ready'&&(r.posting_id||r.parking_paid)?'有停车收款 · MIS 待核对':states[r.state]||'待核对'}</span>{r.updated_at&&<small>更新于 {formatBeijingDateTime(r.updated_at,'YYYY-MM-DD HH:mm:ss')}</small>} <Icon name="chev" size={14}/></summary>
       <p>{r.garage_code} 车库 · {r.space_no} 号车位 · 拟收 ¥{(Number(r.amount_cents)/100).toFixed(2)}</p>
-      <p>{r.first_month} 至 {r.last_month}{r.pricing.kind==='approved'?' · 特批实收 '+r.pricing.paidMonths+' 个月':''}</p>
+      <p>{r.first_month} 至 {r.last_month}{r.pricing.kind==='approved'?' · 特批实收 '+r.pricing.paidMonths+' 个月':r.pricing.kind==='adjusted'?' · 实收月数调整为 '+r.pricing.paidMonths+' 个月':''}</p>
       {r.decision_note&&<p>{r.decision_note}</p>}{r.last_error&&<p role="alert">{r.last_error}</p>}
       {r.posting_id&&<p>PMS 收费记录 #{r.posting_id}{r.operation_id?' · 旧停车系统续期任务 #'+r.operation_id:''}</p>}
       {['queued','paid','payment_review','generation_failed'].includes(r.state)&&<p>{r.state==='queued'?'正在生成原申请的应收，请刷新查看生成结果。':r.state==='generation_failed'?'应收生成未确认，请核对车位、收费月份和上方原因，再核对原申请。':'款项已收，请核对原收费记录及停车系统内的有效期。'} <a href={'/vehicles?plate='+encodeURIComponent(r.plate)}>核对车辆</a> <button className="btn sm" onClick={()=>setRevision(n=>n+1)}>刷新原申请</button></p>}
@@ -49,9 +49,9 @@ export default function ParkingRequestRows({pending,onVisible}:{pending:boolean;
         }}>{busy===r.id?'核对中…':'核对一通 MIS（只读）'}</button>
         {audit?.id===r.id&&<section role="status">
           <strong>停车原单 #{audit.original} · 一通 MIS 已缴 {audit.bills.filter(b=>b.paidAt&&!b.refunded).length} / {audit.bills.length} 笔</strong>
-          {audit.bills.some(b=>b.differences.length>0)&&<p>收款信息与停车原单不一致，请财务核对。不要再次收款或补销账。</p>}
+          {audit.bills.some(b=>b.differences.length>0)&&<p>已缴账单存在缺失或不同的字段，请按下方明细核对，不要重复收款或销账。</p>}
           {audit.bills.map(b=><p key={b.period}>{b.period} · ¥{(b.amountCents/100).toFixed(2)} · {b.refunded?'已退款':b.paidAt?'已缴 '+b.paidAt:'未缴'}
-            {b.differences.length>0&&' · 差异项 '+b.differences.join('、')}</p>)}
+            {b.differences.length>0&&' · 核对项 '+b.differences.join('、')}</p>)}
         </section>}
       </>}
       {r.state==='ready'&&r.posting_id&&can('fees','edit')&&<button type="button" className="btn sm" disabled={!!busy} onClick={async()=>{

@@ -45,7 +45,7 @@ test('办理记录按单查看原票；重试保留同一作业，成功回执�
       if(url.pathname.endsWith('/postings/parking-bills/20')){
         assert.equal(request.method(),'GET');
         return route.fulfill({json:{original:558,bills:Array.from({length:6},(_,i)=>({period:'20270'+(i+1),amountCents:15000,
-          paidAt:'20261227',refunded:false,differences:['收款方式','收款人','凭证号']}))}});
+          paidAt:'20261227',refunded:false,differences:['缺少收款方式编号','缺少收款人编号','缺少凭证号']}))}});
       }
       if(url.pathname.includes('/mis/')&&request.method()==='POST')writes++;
       if(url.pathname.endsWith('/business/transaction-ledger')){
@@ -85,7 +85,7 @@ test('办理记录按单查看原票；重试保留同一作业，成功回执�
     await requests.getByText('模拟车辆',{exact:true}).click();
     await requests.getByRole('button',{name:'核对一通 MIS（只读）'}).click();
     await requests.getByText(/已缴 6 . 6 笔/).waitFor({timeout:5000});
-    assert.equal(await requests.getByText(/差异项/).count(),6);
+    assert.equal(await requests.getByText(/缺少收款方式编号、缺少收款人编号、缺少凭证号/).count(),6);
     assert.equal(await requests.getByRole('link').count(),0);
     assert.equal(writes,0);
     await requests.locator('summary').first().click();

@@ -1,10 +1,10 @@
-type ParkingDecision = { kind: 'ordinary'; firstCar: boolean } | { kind: 'approved'; paidMonths: number };
+type ParkingDecision = { kind: 'ordinary'; firstCar: boolean } | { kind: 'approved' | 'adjusted'; paidMonths: number };
 
 export function misParkingPeriod(first: string, months: number, decision: ParkingDecision) {
   if (!/^[1-9]\d{3}(0[1-9]|1[0-2])$/.test(first) || !Number.isInteger(months) || months < 1 || months > 60) {
     throw new Error('请输入有效的六位年月和 1 至 60 个月的续期月数');
   }
-  const paid = decision.kind === 'approved'
+  const paid = decision.kind !== 'ordinary'
     ? decision.paidMonths
     : months - (decision.firstCar ? Math.floor(months / 12) * 2 : 0);
   if (!Number.isInteger(paid) || paid < 1 || paid > months) throw new Error('实收月数超出续期范围');

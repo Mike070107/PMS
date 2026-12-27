@@ -156,7 +156,7 @@ test('自定日期明确实收150元不被缺少2个月标准档位拦截', () =
   const result = service.estimateParking(table, { serviceType: 'parking_monthly', startDate: '2026-11-06', endDate: '2026-12-31', manualAmountCents: 15000, customReason: '优惠减免' }, 91);
   assert.equal(result.amountCents, 15000);
   assert.equal(result.standardAmountCents, null, '没有配置标准价必须保留未知，不能编造成0元');
-  assert.equal(result.requiresReview, true);
+  assert.equal(result.requiresReview, false);
   assert.equal(result.startDate, '2026-11-06');
   assert.equal(result.endDate, '2026-12-31');
 });
@@ -226,7 +226,7 @@ test('自定日期明确0元合法，缺价不能替代明确金额和原因', a
     assert.equal((await validate(plainToInstance(Dto, dto))).length, 0);
   }
   const result = service.estimateParking(table, dto, 91);
-  assert.equal(result.amountCents, 0); assert.equal(result.requiresReview, true); assert.equal(result.standardAmountCents, null);
+  assert.equal(result.amountCents, 0); assert.equal(result.requiresReview, false); assert.equal(result.standardAmountCents, null);
   for (const invalid of [
     { ...dto, manualAmountCents: undefined }, { ...dto, manualAmountCents: null },
     { ...dto, manualAmountCents: -1 }, { ...dto, manualAmountCents: 0.1 },
@@ -237,7 +237,7 @@ test('自定日期明确0元合法，缺价不能替代明确金额和原因', a
 });
 
 
-test('新办与已有车辆的0元/150元自定日期登记保留待审核，不提前下发停车系统', async () => {
+test('新办与已有车辆的0元/150元自定日期记录原因与金额并仅启动一次续期', async () => {
   for (const intake of [false, true]) for (const amount of [0, 15000]) {
     const saved: any[] = [], logs: any[] = []; let kicked = 0, attached = 0, notified = 0;
     const svc: any = Object.create(BusinessService.prototype);
@@ -255,9 +255,12 @@ test('新办与已有车辆的0元/150元自定日期登记保留待审核，不
     });
     const result = await svc.complete({ serviceType: 'parking_monthly', ruleId: 18, houseId: 1, plateNo: '沪TEST01', startDate: '2026-11-06', endDate: '2026-12-31', manualAmountCents: amount, customReason: '优惠减免', paymentMethod: 'cash', ...(intake ? { intakeId: 5, collectionDate:"2026-11-04" } : {}) }, { id: 7, tenantId: 91 }, { scopeAll: false, communityIds: [1] });
     if(intake)assert.equal(result.snapshot.collectionDate,"2026-11-04");
-    assert.equal(saved.length, 1); assert.equal(result.amountCents, amount); assert.equal(result.externalSyncStatus, 'review');
-    assert.equal(result.snapshot.review.standardAmountCents, 30000); assert.equal(result.snapshot.review.manualAmountCents, amount);
-    assert.ok(logs.some(v => v.action === 'review_requested')); assert.equal(kicked, 0); assert.equal(notified, 1); assert.equal(attached, intake ? 1 : 0);
+    assert.equal(saved.length, 1); assert.equal(result.amountCents, amount); assert.equal(result.externalSyncStatus, 'queued');
+    assert.equal(result.snapshot.pricingAdjustment.standardAmountCents, 30000); assert.equal(result.snapshot.pricingAdjustment.manualAmountCents, amount);
+    assert.equal(result.snapshot.review,undefined);
+    const log=logs.find(v=>v.action==='parking_price_recorded');
+    assert.equal(log.detail.reason,'优惠减免');assert.equal(log.detail.manualAmountCents,amount);assert.equal(log.createdBy,7);
+    assert.equal(kicked, 1); assert.equal(notified, 0); assert.equal(attached, intake ? 1 : 0);
   }
 });
 

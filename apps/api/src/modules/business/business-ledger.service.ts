@@ -61,7 +61,7 @@ function detailOf(row:any){
  const extra:Record<string,unknown>={};
  const spaces=objects(snapshot.propertySpaces).filter(s=>text(s.spaceNo));
  if(spaces.length)extra.spaceNo=spaces.map(s=>(s.garage==='main'?'大车库':s.garage==='civil'?'人防车库':'车位')+' '+s.spaceNo+'号').join('、');
- const quote=object(snapshot.quote),review=object(snapshot.review);
+ const quote=object(snapshot.quote),review=object(snapshot.pricingAdjustment??snapshot.review);
  for(const key of ['quantity','unitPriceCents','standardAmountCents'])if((quote[key]??estimate[key])!=null)extra[key]=quote[key]??estimate[key];
  const manualPricing=row.serviceType==='parking_monthly'&&!snapshot.reversal&&(Object.keys(review).length>0||estimate.requiresReview===true)?{
    standard:review.standardAmountCents??quote.standardAmountCents??estimate.standardAmountCents??null,

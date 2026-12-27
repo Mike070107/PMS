@@ -73,11 +73,9 @@ export class ParkingRequestService {
     });
     if(!maps.length)throw new ConflictException('当前收银员没有可用的一通 MIS 收款映射');
     const command:ParkingGeneration={registrationId:dto.registrationId,ownerId:registration.ownerId,office:registration.officeCode,
-      feeCode:dto.feeCode,first:dto.first,months:dto.months,decision:special?{kind:'approved',paidMonths:dto.paidMonths!}:{kind:'ordinary',firstCar:source.firstPlate===dto.plate},
+      feeCode:dto.feeCode,first:dto.first,months:dto.months,decision:special?{kind:'adjusted',paidMonths:dto.paidMonths!}:{kind:'ordinary',firstCar:source.firstPlate===dto.plate},
       operatorId:maps[0].collectorId,operatorName:maps[0].collectorName,
       quotedCents:Object.fromEntries(quote.inventory.filter(b=>b.action!=='paid').map(b=>[b.period,b.collectCents]))};
-    const recipients=special?await this.reviewers(user.tenantId!,source.communityId):[];
-    if(special&&!recipients.length)throw new ConflictException('本管理处没有待办审批人');
     const id=await this.db.transaction(async m=>{
       await m.query('SELECT pg_advisory_xact_lock(hashtext($1))',[user.tenantId+':parking:'+dto.registrationId]);
       const [prior]=await m.query('SELECT * FROM mis_parking_requests WHERE tenant_id=$1 AND request_key=$2',[user.tenantId,dto.requestKey]);
@@ -94,11 +92,12 @@ export class ParkingRequestService {
       const [binding]=await m.query('SELECT plate FROM mis_parking_bindings WHERE tenant_id=$1 AND house_id=$2 AND registration_id=$3 FOR UPDATE',[user.tenantId,dto.houseId,dto.registrationId]);
       if(binding?.plate!==dto.plate)throw new ConflictException('请刷新车位绑定');
       const [row]=await m.query(`INSERT INTO mis_parking_requests(tenant_id,house_id,community_id,registration_id,fee_code,plate,first_month,last_month,request_key,created_by,state,command)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,[user.tenantId,dto.houseId,source.communityId,dto.registrationId,dto.feeCode,dto.plate,dto.first,quote.end,dto.requestKey,user.id,special?'review':'queued',{...command,database,amountCents:amount,garageCode:registration.garageCode,spaceNo:registration.spaceNo}]);
-      if(special)await this.notify(m,user.tenantId!,recipients,row.id,'停车续费特批待审批 · '+dto.plate,'review');
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,[user.tenantId,dto.houseId,source.communityId,dto.registrationId,dto.feeCode,dto.plate,dto.first,quote.end,dto.requestKey,user.id,'queued',{...command,
+        ...(special?{adjustment:{recordedBy:user.id,recordedAt:new Date().toISOString(),months:dto.months,paidMonths:dto.paidMonths,
+          coveredMonths:quote.coveredMonths,amountCents:amount}}:{}),database,amountCents:amount,garageCode:registration.garageCode,spaceNo:registration.spaceNo}]);
       return row.id;
     });
-    if(!special)await this.generate(id);
+    await this.generate(id);
     return (await this.visible(user,access,id))[0];
   }
   async decide(id:string,approve:boolean,note:string,user:AuthUser,access:ResolvedAccess){

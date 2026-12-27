@@ -1003,13 +1003,13 @@ export class BusinessService {
     }
     const estimate = await this.estimate(dto, user);
     const rule = await this.findRule(tenantId, dto.ruleId, dto.serviceType);
-    // 非标准续期：前台自定开始/结束日期并手填实收金额 → 先登记收款，等物业经理审核通过再执行
+    // 非标准续期：前台自定开始/结束日期并手填实收金额 → 收款时写入调价记录，按车辆资料状态执行
     const custom = dto.serviceType === BusinessServiceType.PARKING_MONTHLY
       && (dto.manualAmountCents != null || (!!dto.startDate || !!dto.endDate));
     if (custom) {
       if (!dto.startDate || !dto.endDate) throw new BadRequestException('非标准续期要填开始日期和结束日期');
       if (dto.manualAmountCents == null) throw new BadRequestException('非标准续期要填实收金额');
-      if (!dto.customReason?.trim()) throw new BadRequestException('请写明非标准续期的原因，供物业经理审核');
+      if (!dto.customReason?.trim()) throw new BadRequestException('请写明非标准续期的原因，便于核对收款记录');
     }
     const amountCents = custom ? dto.manualAmountCents! : estimate.amountCents;
     const zeroCard = !!cardPayment && amountCents === 0;
@@ -1105,7 +1105,8 @@ export class BusinessService {
       throw new BadRequestException('当前现场续期未启用，请恢复续期服务后再收款');
     if (exec.execution) snapshot.execution = exec.execution;
     if (custom) {
-      snapshot.review = {
+      snapshot.pricingAdjustment = {
+        decision: 'recorded',
         reason: dto.customReason!.trim(), requestedBy: user.id, requestedAt: new Date().toISOString(),
         startDate: estimate.startDate, endDate: estimate.endDate, manualAmountCents: amountCents, standardAmountCents: 'standardAmountCents' in estimate ? estimate.standardAmountCents : estimate.amountCents,
       };
@@ -1192,7 +1193,7 @@ export class BusinessService {
         endDate: estimate.endDate,
         amountCents,
         paymentMethod: zeroCard ? null : dto.paymentMethod ?? 'cash',
-        externalSyncStatus: custom ? 'review' : intake && !intake.approved ? 'awaiting_docs' : exec.status,
+        externalSyncStatus: intake && !intake.approved ? 'awaiting_docs' : exec.status,
         invoiceStatus: zeroCard ? 'not_required' : 'pending',
         remark: zeroCard ? dto.remark?.trim() || '零元发卡' : dto.remark ?? null,
         snapshot,
@@ -1216,10 +1217,15 @@ export class BusinessService {
         createdBy: user.id,
         updatedBy: user.id,
       }),
+      ...(custom ? [this.logRepo.create({
+        tenantId, transactionId: txn.id, action: 'parking_price_recorded',
+        detail: { ...(snapshot.pricingAdjustment as Record<string, unknown>), paymentMethod: txn.paymentMethod },
+        createdBy: user.id, updatedBy: user.id,
+      })] : []),
       this.logRepo.create({
         tenantId,
         transactionId: txn.id,
-        action: custom ? 'review_requested' : exec.status === 'queued' ? 'external_sync_queued' : 'external_sync_reserved',
+        action: txn.externalSyncStatus === 'awaiting_docs' ? 'awaiting_docs' : exec.status === 'queued' ? 'external_sync_queued' : 'external_sync_reserved',
         detail: { serviceType: dto.serviceType, targetType, targetId, mode: exec.execution?.mode ?? null },
         createdBy: user.id,
         updatedBy: user.id,
@@ -1276,7 +1282,7 @@ export class BusinessService {
     let priced: { amountCents: number; breakdown: string } | null = null;
     try { priced = priceRule(quantity, rule.unitPriceCents, (rule.config ?? {}) as ParkingRuleConfig); }
     catch (e) {
-      // 明确实收会进入经理审核；只允许缺标准月档，不掩盖其他计价异常。
+      // 明确实收记录调整原因；只允许缺标准月档，不掩盖其他计价异常。
       if (!(hasDates && hasManual && e instanceof MissingParkingPriceError)) throw new BadRequestException((e as Error).message);
     }
     const current = /^\d{4}-\d{2}-\d{2}/.test(dto.currentEndDate || '') ? dto.currentEndDate!.slice(0, 10) : null;
@@ -1298,9 +1304,9 @@ export class BusinessService {
       endDate,
       amountCents: hasManual ? dto.manualAmountCents! : priced!.amountCents,
       standardAmountCents: priced?.amountCents ?? null,
-      requiresReview: hasManual,
+      requiresReview: false,
       summary: `停车月租 ${quantity} 个月`,
-      breakdown: priced?.breakdown ?? '标准价格未配置；按明确实收登记，经理审核后执行',
+      breakdown: priced?.breakdown ?? '标准价格未配置，按填写的实收金额登记并记录原因',
       vehicleClass: ((rule.config ?? {}) as ParkingRuleConfig).vehicleClass ?? null,
       tenantId,
     };

@@ -733,7 +733,7 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
                 if (revision === navigationRevision.current) setDeep({ query: intakeParam, row });
               }).catch(() => undefined); // Payment succeeded; refresh failure must never invite a second charge.
             }
-          } catch (e) { if (revision !== navigationRevision.current) return; failMsg = `${c.plate} 收款未取得成功回执，请核对办理记录：${e instanceof Error ? e.message : '提交失败'}`; break; }
+          } catch (e) { if (revision !== navigationRevision.current) return; failMsg = `${c.plate} 请核对办理结果：${e instanceof Error ? e.message : '提交失败'}`; break; }
         }
         if (!okList.length) throw new Error(failMsg || '收款失败');
         const amt = okList.reduce((t, x) => t + x.c.estimate.amountCents, 0);
@@ -888,7 +888,7 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
         <div className="act"><button className="btn" onClick={() => navigate('/fees')}><Icon name="receipt" size={18} />今日流水 / 红冲</button></div>
       </div>
 
-      {err ? <ErrorNote>{err}</ErrorNote> : null}
+      {err ? <ErrorNote>{err} {err.match(/已有(?:泊位费|停车管理费)申请 #(\d+)/)?.[1]&&<a className="btn sm" href={'/records?parkingRequest='+err.match(/已有(?:泊位费|停车管理费)申请 #(\d+)/)?.[1]}>查看原申请</a>}</ErrorNote> : null}
       {treeError ? <ErrorNote>{treeError}</ErrorNote> : null}
       {intakeParam !== null && !(embedded && linkedIntake && deepReady && parkingSubject) ? <section role="region" aria-label={`本次登记 #${intakeParam}`} className="card" style={{ padding: 16, marginBottom: 16 }}>
         <h2 style={{ fontSize: 18, marginBottom: 10 }}>本次登记 #{intakeParam}</h2>
@@ -1077,7 +1077,7 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
                     <div className="cartItem parkingCartItem" key={pc.plate}>
                       <div className="xi ic green"><Icon name="car" size={18} /></div>
                       <div className="cx">
-                        <b>{pc.plate} · {pc.custom ? '自定日期' : `${pc.months} 个月`}{pc.custom ? <span className="tag warn" style={{ marginLeft: 6, height: 20 }}>需经理审核</span> : null}</b>
+                        <b>{pc.plate} · {pc.custom ? '自定日期' : `${pc.months} 个月`}{pc.custom ? <span className="tag warn" style={{ marginLeft: 6, height: 20 }}>自定实收</span> : null}</b>
                         <small className="parkingCartSummary"><span>{pc.systemsLabel}</span><span>{pc.estimate.startDate} → {pc.estimate.endDate}</span></small>
                       </div>
                       <div className="cv money">{money(pc.estimate.amountCents / 100)}</div>
