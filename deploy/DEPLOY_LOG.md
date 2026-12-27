@@ -9493,3 +9493,10 @@
 - 自上次（0d2160c8）以来上线的相关提交：
   - 3da0acd1 fix(cashier): separate parking receipts and guard retries by failure stage and version
 
+## 2026-12-28 01:10 · web · 3da0acd1
+
+- 包：`pms-web-20261228-010329.tar.gz`
+- 提交：3da0acd1 fix(cashier): separate parking receipts and guard retries by failure stage and version
+- 自上次（0d2160c8）以来上线的相关提交：
+  - 3da0acd1 fix(cashier): separate parking receipts and guard retries by failure stage and version
+
