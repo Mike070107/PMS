@@ -126,7 +126,7 @@ for (const duplicateOnly of [true, false]) test(duplicateOnly ? '已有旧库车
      await tabs.getByRole('button',{name:new RegExp(name)}).click();
      const form=page.locator('.parking-ledger');
      assert.equal(await form.count(),name==='物业费'?0:1);
-     if(name!=='物业费'){await form.getByRole('button',{name:'生成应收并收款'}).click();await form.getByRole('heading',{name:name+'续费'}).waitFor();}
+     if(name!=='物业费'){await form.getByRole('button',{name:'生成应收'}).click();await form.getByRole('heading',{name:name+'续费'}).waitFor();}
      assert.equal(await page.getByRole('button',{name:'收起车位账单'}).count(),name==='物业费'?0:1);
    }
  }

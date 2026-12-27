@@ -4,10 +4,10 @@ import ReceivedAmount from './ReceivedAmount';
 import {useEffect,useRef,useState} from 'react';import {request} from '@pms/api-client';import {useSession} from '@/lib/auth';import {can} from '@/lib/perm';import {money,payLabel} from '@/lib/format';import PayMethods from '@/components/PayMethods';import FeeIcon from '@/components/FeeIcon';import MisPostingStatus from './MisPostingStatus';
 interface Props{houseId:number;label:string;bills:Array<{id:string;amountCents:number;feeName:string;period:string}>;loading?:boolean;onInvoice?:(id:number)=>void;onSaved:(posting?:Posting)=>void;onSynced?:()=>void;onProgress?:(row:PaymentProof)=>void}
 interface Readiness{enabled:boolean;methods:string[];reason:string}
-interface Command{houseId:number;billIds:string[];amountCents:number;paymentMethod:string;confirmed:true;idempotencyKey:string}
+interface Command{renewalKey?:string;renewalEndDate?:string;houseId:number;billIds:string[];amountCents:number;paymentMethod:string;confirmed:true;idempotencyKey:string}
 interface Posting{status?:string;id:number;txnNo:string;amountCents:number;externalSyncStatus:string;receiptNo?:string;paymentMethod?:string}
 interface ParkingMatch {original:number;requestId:string;txnNo:string;plate:string;method:string;paidDate:string;periods:string[];pending:boolean}
-interface CheckResult {parking?:ParkingMatch;ok:boolean;collectorName:string;collectorPrefilled:boolean;collectorChanged:boolean}
+interface CheckResult {renewal?:{key:string;plate:string;endDate:string};parkingNotice?:string;parking?:ParkingMatch;ok:boolean;collectorName:string;collectorPrefilled:boolean;collectorChanged:boolean}
 const verify=({houseId,billIds,amountCents,paymentMethod}:Pick<Command,'houseId'|'billIds'|'amountCents'|'paymentMethod'>)=>
  request<CheckResult>({method:'POST',url:'/fees/mis/postings/preflight',data:{houseId,billIds,amountCents,paymentMethod},timeout:25000});
 function rejection(err:unknown){
@@ -31,6 +31,11 @@ export default function MisCollectionPanel(props:Props){
  const key=JSON.stringify([stamp,revision]);
  const blocked=refusal?.key===key?refusal.reason:undefined;
  const verified=canCheck&&!blocked&&check?.key===key?check.result:undefined;
+ const [choice,setChoice]=useState<{key:string;date:string}|null>(null);
+ const renewal=verified?.renewal;
+ const custom=!!choice&&!!renewal&&choice.key===renewal.key;
+ const dateValid=!custom||!!(choice?.date&&/^20\d{2}-\d{2}-\d{2}$/.test(choice.date)&&Number.isFinite(Date.parse(choice.date))&&new Date(choice.date).toISOString().slice(0,10)===choice.date);
+ useEffect(()=>{if(verified&&choice&&choice.key!==verified.renewal?.key){setChoice(null);setConfirmedStamp('')}},[verified,choice]);
  const failure=canCheck?(blocked||(check?.key===key?check.failure:undefined)):undefined;
  useEffect(()=>{
   if(!canCheck||blocked){setCheck(null);return}
@@ -82,8 +87,8 @@ export default function MisCollectionPanel(props:Props){
    try{sessionStorage.removeItem(storageKey);setPending(null)}catch{/* 保留原单核对入口 */}
   }
   setCompleted(null);setPosting({actor,data});setError('');props.onSaved(data)};
- const submit=async()=>{if(running.current||verified?.parking||!verified||!confirmed||currentPending)return;running.current=true;setBusy(true);setError('');const n=generation.current.n;let saved=false;
-  try{const command:Command={houseId:props.houseId,billIds:props.bills.map(b=>b.id),amountCents:total,paymentMethod:pay,confirmed:true,idempotencyKey:crypto.randomUUID()};sessionStorage.setItem(storageKey,JSON.stringify(command));saved=true;setPending({actor,command});const data=await request<Posting>({method:'POST',url:'/fees/mis/postings',data:command,timeout:25000});if(generation.current.context===context&&generation.current.n===n)accept(data)}
+ const submit=async()=>{if(!dateValid||running.current||verified?.parking||!verified||!confirmed||currentPending)return;running.current=true;setBusy(true);setError('');const n=generation.current.n;let saved=false;
+  try{const command:Command={...(renewal?{renewalKey:renewal.key}:{}),...(custom?{renewalEndDate:choice!.date}:{}),houseId:props.houseId,billIds:props.bills.map(b=>b.id),amountCents:total,paymentMethod:pay,confirmed:true,idempotencyKey:crypto.randomUUID()};sessionStorage.setItem(storageKey,JSON.stringify(command));saved=true;setPending({actor,command});const data=await request<Posting>({method:'POST',url:'/fees/mis/postings',data:command,timeout:25000});if(generation.current.context===context&&generation.current.n===n)accept(data)}
   catch(err){
    if(generation.current.context!==context||generation.current.n!==n)return;
    const reason=rejection(err);
@@ -108,7 +113,7 @@ export default function MisCollectionPanel(props:Props){
    checking=true;
    const result=await verify(command);
    if(!active())return;
-   if(!result?.ok||result.parking)throw Error('preflight failed');
+   if(!result?.ok||result.parking||result.renewal?.key!==command.renewalKey)throw Error('preflight failed');
    checking=false;
    if(!resume){
     setResumeContext(context);
@@ -182,6 +187,22 @@ export default function MisCollectionPanel(props:Props){
   </section>:record?<><MisPostingStatus id={record.id} onProgress={update} onSynced={finish}/><button className="btn" onClick={()=>{try{sessionStorage.removeItem(storageKey);setPending(null);setPosting(null);setConfirmedStamp('');props.onSaved()}catch{setError('原单本地标识未能清理，请保留原单核对')}}}>办理其他账单（本笔已登记）</button></>:currentPending?<div>{settledElsewhere?<button className="btn" disabled={busy} onClick={()=>{sessionStorage.removeItem(storageKey);setPending(null);setSettledElsewhere(false);setError('');props.onSaved()}}>关闭本机待核对提示并刷新应收</button>:<p>原收款请求已保留，请先核对原办理单，不要重复收款。</p>}<button className="btn" disabled={busy||!currentPending.command} onClick={()=>void recover()}>核对原办理单</button>{!currentPending.command?<p>本机原单标识损坏，请到办理记录核查，不能新建收款。</p>:null}</div>:<>
    {props.bills.length?<div className="mis-collection-bills" role="region" aria-label="本次选中账单" tabIndex={0}>{props.bills.map(b=><div className="cartItem" key={b.id}><FeeIcon name={b.feeName} size={26}/><div className="cx"><b>{b.feeName}</b><small>{b.period?.replace(/^(\d{4})(\d{2})$/,'$1年$2月')}</small></div><span className="money">{money(b.amountCents/100)}</span></div>)}</div>:<div className="counter-no-bills"><Icon name="clipboard" size={22}/>{props.loading?'正在读取账单…':'尚未选择账单'}</div>}
    <div className="cartTot"><span>本次应收</span><b>{money(total/100)}</b></div>
+   {verified?.parkingNotice&&<p className="note" role="status">{verified.parkingNotice}</p>}
+   {renewal&&<div style={{display:'grid',gap:8,padding:'10px 0',minWidth:0}}>
+     <strong>{renewal.plate} · 账单到期日 {renewal.endDate}</strong>
+     <label style={{display:'flex',alignItems:'center',gap:8,minHeight:40}}>
+       <input type="checkbox" disabled={busy} checked={custom} onChange={e=>setChoice(e.target.checked?{key:renewal.key,date:''}:null)}/>
+       自定义车牌续期日期
+     </label>
+     {custom&&<><label>车牌实际到期日
+       <input className="in" type="date" min="2000-01-01" max="2099-12-31" style={{width:'100%',minWidth:0}} disabled={busy}
+        value={choice!.date} aria-invalid={!dateValid} aria-describedby="renewal-date-hint" required
+        onChange={e=>setChoice({key:renewal.key,date:e.target.value})}/>
+     </label><small id="renewal-date-hint" style={{color:dateValid?undefined:'var(--dang)'}}>
+       {dateValid?'仅调整停车有效期，按账单收款，无需审批。':'请选择有效的车牌实际到期日。'}
+     </small></>}
+     {dateValid&&<small>一通 MIS 销账核实后续至 {custom?choice!.date:renewal.endDate}</small>}
+   </div>}
    {readiness?.enabled&&canEdit?<div className="payPick"><div className="counter-pay-title">收款方式</div><PayMethods value={pay} options={readiness.methods.map(value=>({value,label:payLabel(value)}))} onChange={v=>{
      if (busy) return;
      if (v === pay && failure) { setError(''); recheck(n=>n+1); }
@@ -192,11 +213,11 @@ export default function MisCollectionPanel(props:Props){
      {payLabel(pay)}核验未通过。{failure}
      <button className="btn" disabled={busy} onClick={()=>{setError('');recheck(n=>n+1)}}>重新核验</button>
    </div>}
-   <button className="btn p lg" style={{width:'100%',minHeight:64,fontSize:23,justifyContent:'center'}} disabled={!verified||!confirmed||busy} onClick={()=>void submit()}><Icon name="check" size={19}/>{busy?'保存本次收款…':!cashPayment && canCheck && !verified && !failure ? `正在核验${payLabel(pay)}…` :`${cashPayment?'确认实收':'确认收款'} · ${money(total/100)}`}</button>
+   <button className="btn p lg" style={{width:'100%',minHeight:64,fontSize:23,justifyContent:'center'}} disabled={!verified||!dateValid||!confirmed||busy} onClick={()=>void submit()}><Icon name="check" size={19}/>{busy?'保存本次收款…':!cashPayment && canCheck && !verified && !failure ? `正在核验${payLabel(pay)}…` :`${cashPayment?'确认实收':'确认收款'} · ${money(total/100)}`}</button>
    {!readiness?<button className="btn" onClick={()=>setRetry(n=>n+1)}>重新核对收款条件</button>:null}
    {props.bills.length&&!validBills?<p>账单含负数、重复或无法确认的金额/标识，请先在MIS核对，不会猜金额或登记收款。</p>:null}
   </>}
   {currentPending&&!record&&resumeContext===context&&canEdit&&readiness?.enabled?<button className="btn" disabled={busy} onClick={()=>void recover(true)}>继续保存原收款（不再收钱）</button>:null}
-  <details className="counter-policy"><summary><Icon name="book" size={16}/>缴费规则</summary><p>按原账单整月缴纳。预缴请先在 MIS 生成应收。</p></details>
+  <details className="counter-policy"><summary><Icon name="book" size={16}/>缴费规则</summary><p>按原账单整月缴纳。预缴请先生成应收，再核对账单收款。</p></details>
  </div></div>;
 }

@@ -1,6 +1,6 @@
 import Icon from '@/components/Icon';
 import './ParkingMonthInventory.css';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { request } from '@pms/api-client';
 import { dayjs, money } from '@/lib/format';
 
@@ -14,6 +14,8 @@ function monthText(index:number) {
   return Number.isInteger(index) ? String(Math.floor(index/12))+String(index%12+1).padStart(2,'0') : '';
 }
 export default function ParkingMonthInventory({houseId,feeCode,vehicles,onGenerated}:Props) {
+  const alive=useRef(true);
+  useEffect(()=>{alive.current=true;return ()=>{alive.current=false}},[]);
   const [open,setOpen]=useState(false);
   const [rows,setRows]=useState<Registration[]>([]);
   const [registration,setRegistration]=useState('');
@@ -85,13 +87,22 @@ export default function ParkingMonthInventory({houseId,feeCode,vehicles,onGenera
       const key=JSON.stringify([houseId,feeCode,registration,plate,first,months,special?paid:null,amountCents]);
       let requestKey=sessionStorage.getItem('parking-request:'+key);
       if(!requestKey){requestKey=crypto.randomUUID();sessionStorage.setItem('parking-request:'+key,requestKey);}
-      const row=await request<{id:string;state:string;parking_paid?:boolean;last_error?:string;bills?:{billId:string;action:string}[]}>({method:'POST',url:'/fees/mis/parking/requests',
+      let row=await request<{id:string;state:string;parking_paid?:boolean;last_error?:string;bills?:{billId:string;action:string}[]}>({method:'POST',url:'/fees/mis/parking/requests',
         data:{houseId,feeCode,registrationId:registration,plate,first,months,...(special?{paidMonths:Number(paid)}:{}),amountCents,requestKey}});
-      if(row.id)sessionStorage.removeItem('parking-request:'+key);
+      // 只读跟踪原申请，生成排队时不重发 POST。
+      for(let attempt=0;alive.current&&row.state==='queued'&&attempt<12;attempt++){
+        setMessage('正在等待一通 MIS 生成应收，尚未收款…');
+        await new Promise(resolve=>setTimeout(resolve,1500));
+        if(!alive.current)return;
+        const rows:typeof row[]=await request({url:'/fees/mis/parking/requests',query:{id:row.id},timeout:6000});
+        row=rows.find(r=>r.id===row.id)??row;
+      }
+      if(!alive.current)return;
+      if(row.id&&row.state!=='queued')sessionStorage.removeItem('parking-request:'+key);
       if(row.state==='quote_changed'){
         setInventory(null);setRevision(n=>n+1);
         setMessage(row.last_error||'缴费状态已变化，请重新核对剩余月份和金额');
-      }else if(row.state==='ready'){setMessage(row.parking_paid?'已有停车收款，请核对一通 MIS，不要再次收款。':'应收已生成，请核对清单后收款');onGenerated?.((row.bills||[]).filter(b=>b.action==='reuse').map(b=>b.billId),plate);}
+      }else if(row.state==='ready'){setOpen(false);setMessage(row.parking_paid?'已有停车收款，请核对一通 MIS，不要再次收款。':'应收已生成，尚未收款。请核对下方账单后收款。');onGenerated?.((row.bills||[]).filter(b=>b.action==='reuse').map(b=>b.billId),plate);}
       else setMessage(row.state==='review'?'历史申请仍待审批，请核对原申请 #'+row.id:'申请 #'+row.id+' 已登记，请在办理记录查看执行结果');
     } catch(e){setError(e instanceof Error?e.message:'提交未确认，请核对原办理记录');}finally{setSaving(false);}
   }
@@ -101,8 +112,9 @@ export default function ParkingMonthInventory({houseId,feeCode,vehicles,onGenera
   const [page,setPage]=useState(1),[size,setSize]=useState(10);
   useEffect(()=>setPage(1),[inputsKey,size,open]);
   return <section className="parking-ledger">
-    <button type="button" className="btn counter-generate" disabled={binding||saving} aria-expanded={open} onClick={()=>{setOpen(!open);setSpecial(false);setPaid('');setMessage('')}}><Icon name="clipboard" size={18}/>{open?'收起车位账单':'生成应收并收款'}<Icon name="chev" size={14}/></button>
-    {open&&<div className="card pl-panel"><h3><Icon name="car" size={19}/> {feeCode==='04'?'泊位费':'停车管理费'}续费</h3>
+    <button type="button" className="btn counter-generate" disabled={binding||saving} aria-expanded={open} onClick={()=>{setOpen(!open);setSpecial(false);setPaid('');setMessage('')}}><Icon name="clipboard" size={18}/>{open?'收起车位账单':'生成应收'}<Icon name="chev" size={14}/></button>
+    {!open&&message&&<p role="status">{message}</p>}
+    {open&&<div className="card pl-panel"><h3><Icon name="car" size={19}/> {feeCode==='04'?'泊位费':'停车管理费'}续费</h3><p>此处只生成应收，不收款、不续期。生成后自动查询账单。</p>
       <div className="pl-options">
         <label><input type="checkbox" disabled={saving} checked={special} onChange={e=>{setMessage('');setPaid('');setSpecial(e.target.checked)}}/>调整实收月数</label>
         <span>{special?'填写实际收费月数。按结束月倒推计费，生成应收时记录本次调整。':'需要减免月份时勾选。已收款请先核对原单。'}</span>

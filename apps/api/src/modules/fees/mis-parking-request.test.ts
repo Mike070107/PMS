@@ -48,6 +48,7 @@ test('04普通与14调整实收月数均直接生成，保留日志、通知和�
     const decision=special?{kind:'adjusted' as const,paidMonths:7}:{kind:'ordinary' as const,firstCar:true};
     const period=misParkingPeriod('202701',12,decision);
     const inventory=period.chargeMonths.map((period,index)=>({period,action:'reuse',billId:String((special?200:100)+index),collectCents:rate}));
+    const target=special?'2028-02-29':'2027-12-31';
     let generated=0,renewed=0,verified=0,downloaded=0,changed=true;
     const bits=special?'0000000010101':'0000101';
     const service=new ParkingRequestService({...m,transaction:(fn:any)=>db.transaction(t=>fn(manager(t)))} as any,
@@ -55,11 +56,11 @@ test('04普通与14调整实收月数均直接生成，保留日志、通知和�
        previewParkingMonths:async()=>({inventory,end:'202712'})} as any,
       {generateParking:async(c:any)=>{assert.deepEqual(c.decision,decision);if(changed)throw new ParkingQuoteChanged('首月在预览后已缴费');generated++;return inventory;},inspect:async()=>{verified++;return {state:'synced'}}} as any,
       {userIdsWithPermission:async()=>[8],filterUsersCoveringOffice:async()=>new Map([[8,'office']])} as any,
-      {createParkingQuery:async()=>({id:55}),getParkingQuery:async()=>({status:'completed',rows:[{database:special?'parking2':'parking1',fields:{P_Plate:'沪A12345',P_id:'42',End_Time:'2028-01-31'}}]}),
-       createParkingOperation:async(op:any)=>{assert.equal(op.payload.endDate,'2027-12-31');assert.equal(op.payload.startDate,undefined);if(op.kind==='download_vehicle'){assert.equal(op.payload.effective,bits);downloaded++;return {id:78};}
+      {createParkingQuery:async()=>({id:55}),getParkingQuery:async()=>({status:'completed',rows:[{database:special?'parking2':'parking1',fields:{P_Plate:'沪A12345',P_id:'42',End_Time:'2026-12-31'}}]}),
+       createParkingOperation:async(op:any)=>{assert.equal(op.payload.endDate,target);assert.equal(op.payload.startDate,undefined);if(op.kind==='download_vehicle'){assert.equal(op.payload.effective,bits);downloaded++;return {id:78};}
          assert.equal(op.payload.amount,inventory.length*rate/100);renewed++;return {id:77};},
        getParkingOperation:async(id:number)=>({id,status:'completed',sourceRecordId:'42',payload:{plate:'沪A12345'},result:{
-         endDate:'2027-12-31',plate:'沪A12345',effective:bits,...(id===78?{issueId:'42',verified:true,
+         endDate:target,plate:'沪A12345',effective:bits,...(id===78?{issueId:'42',verified:true,
          channelEvidenceVersion:1,deviceVerification:'confirmed',download:bits}:{})}})} as any);
     const dto={houseId:2,feeCode,registrationId:reg,plate:'沪A12345',first:'202701',months:12,...(special?{paidMonths:7}:{}),amountCents:inventory.length*rate,requestKey:crypto.randomUUID()};
     const expired=await service.submit({...dto,requestKey:crypto.randomUUID()},user,access);
@@ -85,8 +86,16 @@ test('04普通与14调整实收月数均直接生成，保留日志、通知和�
     let writesConfirmed=0;
     const posting=new MisPostingService(ds.getRepository(BusinessTransaction),{postingContext:async()=>({houseId:2,communityId:5,address:'隔离地址',ownerId:'3',officeCodes:[office],bills})},{inspect:async()=>({state:writesConfirmed?'synced':'unpaid'}),post:async()=>{if(!special)await wait();writesConfirmed++;return {state:'synced'}}});
     const payment={houseId:2,billIds:bills.map(b=>b.id),amountCents:dto.amountCents,paymentMethod:'cash',confirmed:true,idempotencyKey:crypto.randomUUID()};
-    const receipt=await posting.create(payment,user,access);
-    assert.equal((await posting.create(payment,user,access)).id,receipt.id);
+    const pre=await posting.preflight(payment,user,access);
+    assert.equal(pre.renewal?.plate,'沪A12345');
+    assert.equal(pre.renewal?.endDate,'2027-12-31');
+    const dated={...payment,renewalKey:pre.renewal!.key,...(special?{renewalEndDate:target}:{})};
+    await assert.rejects(posting.create({...dated,renewalEndDate:'2027-02-29'},user,access),/日期/);
+    await assert.rejects(posting.create({...dated,renewalKey:'stale'},user,access),/变化/);
+    const receipt=await posting.create(dated,user,access);
+    await assert.rejects(posting.create({...dated,renewalEndDate:'2028-03-02'},user,access),/幂等/);
+    assert.equal(renewed,0);
+    assert.equal((await posting.create(dated,user,access)).id,receipt.id);
     const project=special?'车库管理费':'泊位费';
     const invoices=new BaiwangInvoiceService(null as any,{
       products:async()=>[{id:feeCode,spmc:project,spmcJc:'*现代服务*'+project,spbm:'3079900000000000000',rateBps:600}],
@@ -115,6 +124,38 @@ test('04普通与14调整实收月数均直接生成，保留日志、通知和�
     if(special)assert.equal((await issue()).state,'review');
     assert.equal(writesConfirmed,1);assert.equal(verified,1);assert.equal(renewed,1);assert.equal(downloaded,1);
     assert.equal((await service.visible(user,access,ready.id))[0].state,'synced');
+  }
+  // 既有账单和新生成的月账单都能按所选月份收费，不调用生成接口。
+  for(const code of ['04','14']){
+    const reg=code==='04'?'10':'11',garage=code==='04'?'001':'002';
+    const bill={id:code==='04'?'650':'651',feeCode:code,period:'202901',amountCents:12500};
+    if(code==='14')await m.query(`INSERT INTO mis_parking_requests(tenant_id,community_id,house_id,registration_id,fee_code,plate,first_month,last_month,
+      request_key,created_by,state,command,bills) VALUES(1,5,2,'11','14','沪A12345','202901','202902',$1,7,'ready',$2,$3)`,
+      [crypto.randomUUID(),JSON.stringify({database:'parking2',amountCents:25000,months:2,decision:{kind:'ordinary'}}),
+       JSON.stringify([bill,{...bill,id:'652',period:'202902'}].map(b=>({action:'reuse',period:b.period,billId:b.id,collectCents:b.amountCents})))]);
+    let bound:string|null=null;
+    const svc=new MisPostingService(ds.getRepository(BusinessTransaction),{
+      postingContext:async()=>({houseId:2,communityId:5,address:'隔离',ownerId:'3',officeCodes:['02'],registrationId:reg,bills:[bill]}),
+      parkingRegistrations:async()=>({communityId:5,houseId:2,roomTerm:'',firstPlate:undefined,registrations:[{registrationId:reg,officeCode:'02',ownerId:'3',boundPlate:bound,garageCode:garage}]})
+    },{inspect:async()=>({state:'unpaid'})});
+    const base={houseId:2,billIds:[bill.id],amountCents:12500,paymentMethod:'cash',confirmed:true,idempotencyKey:crypto.randomUUID()};
+    if(code==='04'){
+      const unbound=await svc.preflight(base,user,access);
+      assert.equal(unbound.renewal,undefined);
+      assert.match(unbound.parkingNotice!,/只收款并销账/);
+      await assert.rejects(svc.create({...base,renewalKey:'1'.repeat(64),renewalEndDate:'2029-02-15'},user,access),/变化/);
+    }
+    bound='沪A12345';
+    const plan=(await svc.preflight(base,user,access)).renewal!;
+    assert.equal(plan.endDate,'2029-01-31');
+    const cmd={...base,renewalKey:plan.key,renewalEndDate:'2029-03-18'};
+    await assert.rejects(svc.create({...cmd,amountCents:1},user,access),/金额/);
+    const paid=await svc.create(cmd,user,access);
+    assert.equal((await svc.create(cmd,user,access)).id,paid.id);
+    const links=await m.query('SELECT command,state,bills FROM mis_parking_requests WHERE posting_id=$1',[paid.id]);
+    assert.equal(links.length,1);assert.equal(links[0].state,'paid');assert.equal(links[0].bills.length,1);
+    assert.equal(links[0].command.renewal.endDate,'2029-03-18');assert.equal(links[0].command.amountCents,12500);
+    if(code==='14')assert.equal((await m.query("SELECT bills FROM mis_parking_requests WHERE state='ready' AND registration_id='11'"))[0].bills[0].billId,'652');
   }
   const bills=Array.from({length:12},(_,i)=>({id:String(81000+i),feeCode:'01',period:'2026'+String(i+1).padStart(2,'0'),amountCents:250}));
   let propertyPosts=0;

@@ -4,7 +4,7 @@ import {formatBeijingDateTime} from '@pms/shared-types';
 import './receipt-progress.css';
 
 export type Step={label:string;state:'waiting'|'done'|'attention';at?:string|null;note?:string};
-export type PaymentProof={id:number;externalSyncStatus:string;status?:string;execution?:{finishedAt?:string|null;lastError?:string|null};parking?:Array<{plate:string;state:string;receivedAt?:string;error?:string}>};
+export type PaymentProof={id:number;externalSyncStatus:string;status?:string;execution?:{finishedAt?:string|null;lastError?:string|null};parking?:Array<{plate:string;endDate?:string;state:string;receivedAt?:string;error?:string}>};
 
 export function paymentSteps(row:PaymentProof):Step[]{
  const ok=row.status==='paid'&&row.externalSyncStatus==='synced';
@@ -13,7 +13,7 @@ export function paymentSteps(row:PaymentProof):Step[]{
   state:ok?'done':pending?'waiting':'attention',at:row.execution?.finishedAt,note:row.execution?.lastError||undefined},
   ...(row.parking||[]).map((p):Step=>({
    label:p.state==='synced'?'停车系统续期成功':p.state==='paid'?'等待停车系统续期回执':'停车系统续期待核对',
-   state:p.state==='synced'?'done':p.state==='paid'?'waiting':'attention',at:p.receivedAt,note:[p.plate,p.error].filter(Boolean).join(' · ')
+   state:p.state==='synced'?'done':p.state==='paid'?'waiting':'attention',at:p.receivedAt,note:[p.plate,p.endDate&&'目标日期 '+p.endDate,p.error].filter(Boolean).join(' · ')
   }))];
 }
 

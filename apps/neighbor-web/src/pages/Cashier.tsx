@@ -483,13 +483,27 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
 
   const billRequest = useRef(0);
   const [paidRevision,setPaidRevision] = useState(0);
-  const loadBills = (h: HouseHit, selectedIds?:string[]) => {
+  const loadBills = (h: HouseHit, selectedIds?:string[], generated=false) => {
     const revision = navigationRevision.current;
     const requestId = ++billRequest.current;
     setBills(null); setBillErr('');
     // 按具体房屋 id 实时查 MIS 未收账单（不再按房号模糊查本地导入表：那张表是一次性导入的历史数据，
     // 且同号房会把别的小区也带出来）
-    request<{ rows: MisRow[] }>({ url: '/fees/mis/bills', query: { houseId: h.id, status: 'unpaid', page: 1, pageSize: 300 }, timeout: 25000 })
+    const read=()=>request<{ rows: MisRow[] }>({ url: '/fees/mis/bills', query: { houseId: h.id, status: 'unpaid', page: 1, pageSize: 300 }, timeout: 25000 });
+    const reread=async()=>{
+      let result=await read();
+      if(generated&&selectedIds?.length){
+        for(const wait of [500,1500,3000]){
+          if(selectedIds.every(id=>result.rows.some(b=>b.id===id)))return result;
+          await new Promise(resolve=>setTimeout(resolve,wait));
+          if(revision!==navigationRevision.current||requestId!==billRequest.current)return result;
+          result=await read();
+        }
+        if(!selectedIds.every(id=>result.rows.some(b=>b.id===id)))throw new Error('应收已生成，但未查齐对应未缴账单。请刷新核对，不要重复生成或收款。');
+      }
+      return result;
+    };
+    reread()
       .then((r) => {
         if (revision !== navigationRevision.current) return;
         if (requestId !== billRequest.current) return;
@@ -983,7 +997,7 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
 
             {isBillTab && house ? (
               <div key={house.id+':'+tab} className="cashier-bill-list" style={{ marginTop: 16 }}>
-                {(tab === 'bw' || tab === 'garage') && <ParkingMonthInventory onGenerated={(ids,plate)=>{setParkingBillPlates(Object.fromEntries(ids.map(id=>[id,plate])));loadBills(house,ids)}} key={house.id+'-'+tab} houseId={house.id} feeCode={tab === 'bw' ? '04' : '14'} vehicles={housePlates?.houseId === house.id ? housePlates.plates : []} />}
+                {(tab === 'bw' || tab === 'garage') && <ParkingMonthInventory onGenerated={(ids,plate)=>{setParkingBillPlates(Object.fromEntries(ids.map(id=>[id,plate])));loadBills(house,ids,true)}} key={house.id+'-'+tab} houseId={house.id} feeCode={tab === 'bw' ? '04' : '14'} vehicles={housePlates?.houseId === house.id ? housePlates.plates : []} />}
                 <section className="counter-bills" aria-label={billLabel+'待缴账单'}>
                 <div className="panelHd counter-bill-heading"><Icon name="receipt" size={20}/><b>未缴{billLabel}</b>{bills === null || billErr ? null : tabBills.length ? <span className="tag dang">待缴 {tabBills.length} 笔 · {money(tabArrears / 100)}</span> : <span className="tag ok"><Icon name="check" />无待缴</span>}
                   <button type="button" className="btn g sm" disabled={bills===null} onClick={()=>{invalidatePaid(house.id);setPaidRevision(v=>v+1);loadBills(house,selBills)}}>刷新 MIS 账单</button>

@@ -37,7 +37,7 @@ export class ParkingRequestService {
     const scope=scopeCommunityIds(access);
     if(id && !/^[1-9]\d{0,17}$/.test(id))throw new BadRequestException('无效办理单号');
     const rows=await this.db.query(`SELECT posting_id,operation_id,created_by,id,house_id,community_id,registration_id,fee_code,plate,first_month,last_month,state,
-      command->'decision' AS pricing,command->>'spaceNo' AS space_no,command->>'garageCode' AS garage_code,command->>'amountCents' AS amount_cents,decision_note,decision_at,created_at,updated_at,bills,last_error,
+      command->'renewal' AS renewal,command->'decision' AS pricing,command->>'spaceNo' AS space_no,command->>'garageCode' AS garage_code,command->>'amountCents' AS amount_cents,decision_note,decision_at,created_at,updated_at,bills,last_error,
       CASE WHEN state='ready' THEN EXISTS(SELECT 1 FROM business_transactions t WHERE t.tenant_id=r.tenant_id AND t.house_id=r.house_id
         AND t.community_id=r.community_id AND t.service_type='parking_monthly' AND t.status='paid' AND t.amount_cents>0
         AND NOT (t.snapshot ? 'reversedByTxnNo') AND t.snapshot#>>'{parking,plate}'=r.plate
@@ -152,7 +152,7 @@ export class ParkingRequestService {
           p.id===b.billId&&p.period===b.period&&p.feeCode===row.fee_code&&p.amountCents===b.collectCents))||
           expected.reduce((sum:number,b:any)=>sum+b.collectCents,0)!==row.amount_cents)
           throw new Error('PMS 实收与 MIS 原凭证账单不一致');
-        const target=misParkingPeriod(row.first_month,row.command.months,row.command.decision).endDate;
+        const target=row.command.renewal?.endDate??misParkingPeriod(row.first_month,row.command.months,row.command.decision).endDate;
         if(row.operation_id){
           const op=await this.parking.getParkingOperation(row.operation_id,user);
           if(op.status==='pending'||op.status==='running')return;
@@ -210,6 +210,13 @@ export class ParkingRequestService {
         const sourceId=parkingExactFieldValue(vehicles[0].fields,['P_id']);
         if(!sourceId||!/^\d+$/.test(sourceId))throw new Error('旧停车系统车辆档案编号无效');
         const previous=parkingExactFieldValue(vehicles[0].fields,['End_Time','EndDate','ExpireDate']);
+        if(row.command.renewal){
+          const [binding]=await m.query('SELECT plate FROM mis_parking_bindings WHERE tenant_id=$1 AND house_id=$2 AND registration_id=$3 FOR UPDATE',[row.tenant_id,row.house_id,row.registration_id]);
+          if(binding?.plate!==row.plate)throw new Error('车牌绑定已变化，请核对原收费记录');
+          const actual=previous?.slice(0,10);
+          if(!actual||!/^\d{4}-\d{2}-\d{2}$/.test(actual)||actual>=target)
+            throw new Error('现场到期日 '+(actual||'未知')+'，未重复续期或缩短有效期，请核对目标 '+target);
+        }
         const operation=await this.parking.createParkingOperation({database:row.command.database,kind:'renew_vehicle',sourceRecordId:sourceId,
           idempotencyKey:'mis-parking:'+row.tenant_id+':'+id,payload:{plate:row.plate,endDate:target,previousEndDate:previous?.slice(0,10)||'',
           amount:row.amount_cents/100,businessTxnNo:row.txn_no}},user,undefined,false,m);

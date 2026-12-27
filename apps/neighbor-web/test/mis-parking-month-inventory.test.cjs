@@ -9,7 +9,7 @@ test('车位及车牌选择后按跨年月份核账，两个费项独立', async
   const app = path.resolve(__dirname, '..');
   const fixture = `import {createRoot} from 'react-dom/client';
     import Panel from './src/components/cashier/ParkingMonthInventory';
-    createRoot(document.body.appendChild(document.createElement('main'))).render(<Panel houseId={1}
+    createRoot(document.body.appendChild(document.createElement('main'))).render(<Panel onGenerated={(ids,plate)=>window.generated={ids,plate}} houseId={1}
       feeCode={window.fee} vehicles={[{plateNo:'示例A',validUntil:'2026-12-31'}]}/>);`;
   const mock = `export async function request({url,query,data}) {
     if (url.endsWith('/bindings/1') && data.feeCode===window.fee && data.registrationId==='1') return {plate:data.plate};
@@ -32,7 +32,7 @@ test('车位及车牌选择后按跨年月份核账，两个费项独立', async
       await page.evaluate(f=>window.fee=f,fee);
       await page.addStyleTag({content:build.outputFiles.find(f=>f.path.endsWith('.css')).text});
       await page.addScriptTag({content:build.outputFiles.find(f=>f.path.endsWith('.js')).text});
-      await page.getByRole('button',{name:'生成应收并收款'}).click();
+      await page.getByRole('button',{name:'生成应收'}).click();
       assert.ok(await page.getByLabel('调整实收月数').isVisible());
       if(fee==='14')await page.getByLabel('调整实收月数').check();
       await page.getByLabel('本户车牌').selectOption('示例A');
@@ -62,8 +62,9 @@ test('车位及车牌选择后按跨年月份核账，两个费项独立', async
         await page.getByText(/预览后已缴费/).waitFor({timeout:5000});
         await page.getByRole('button',{name:'生成应收',exact:true}).click();
         assert.ok(await page.evaluate(()=>window.expiredKey!==window.submitted.requestKey));
-        await page.getByText(/应收已生成，请核对清单后收款/).waitFor();
+        await page.getByText(/应收已生成，尚未收款/).waitFor();
       }
+      assert.deepEqual(await page.evaluate(()=>window.generated),{ids:['35'],plate:'示例A'});
       const submitted=await page.evaluate(()=>window.submitted);
       assert.equal(submitted.feeCode,fee);assert.equal(submitted.plate,'示例A');assert.equal(submitted.registrationId,'1');
       await page.close();

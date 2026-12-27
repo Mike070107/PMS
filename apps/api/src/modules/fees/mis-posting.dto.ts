@@ -1,4 +1,4 @@
-import {ArrayMaxSize,ArrayMinSize,ArrayUnique,Equals,IsArray,IsIn,IsInt,IsUUID,Matches,Max,Min} from 'class-validator';
+import {IsOptional,ArrayMaxSize,ArrayMinSize,ArrayUnique,Equals,IsArray,IsIn,IsInt,IsUUID,Matches,Max,Min} from 'class-validator';
 /** Deliberately no tenant, MIS owner, collector or external method id in the browser contract. */
 export class CheckMisPostingDto{
  @IsInt() @Min(1) @Max(2147483647) houseId:number;
@@ -7,6 +7,8 @@ export class CheckMisPostingDto{
  @IsIn(['cash','wechat','alipay','bank','card','other']) paymentMethod:string;
 }
 export class CreateMisPostingDto extends CheckMisPostingDto{
+ @IsOptional() @Matches(/^[a-f0-9]{64}$/) renewalKey?:string;
+ @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) renewalEndDate?:string;
  @Equals(true) confirmed:boolean;
  @IsUUID() idempotencyKey:string;
 }

@@ -1,3 +1,5 @@
+import {parkingDatabase} from './mis-parking-target';
+import {misParkingPeriod} from './mis-parking-period';
 import {MisMirrorService} from './mis-mirror.service';
 import {compareParkingBills,checkSettlement,findSettlement,settleReceipt} from './parking-settlement';
 import { parkingReceiptSql } from './parking-receipts';
@@ -7,11 +9,11 @@ import {InjectRepository} from '@nestjs/typeorm';import {Equal,Repository} from 
 import {BusinessTransaction} from '../../entities/business-transaction.entity';import {BusinessServiceType,BusinessTransactionStatus} from '../../common/enums';
 import {AuthUser} from '../../common/current-user.decorator';import {ResolvedAccess} from '../access/access.service';import {scopeCommunityIds} from '../access/scope.util';
 import {MisFeesService} from './mis-fees.service';import {resolveMisCollector} from './mis-collector.util';import {MisPostingCommand,MisPostingError,validateMisPosting} from './mis-posting.util';
-export interface MisPostingContext {houseId:number;communityId:number;address:string;ownerId:string;ownerName?:string;officeCodes:string[];bills:MisPostingCommand['bills'];}
-export interface CreateMisPosting {houseId:number;billIds:string[];amountCents:number;paymentMethod:string;confirmed:boolean;idempotencyKey:string;}
+export interface MisPostingContext {registrationId?:string;houseId:number;communityId:number;address:string;ownerId:string;ownerName?:string;officeCodes:string[];bills:MisPostingCommand['bills'];}
+export interface CreateMisPosting {renewalKey?:string;renewalEndDate?:string;houseId:number;billIds:string[];amountCents:number;paymentMethod:string;confirmed:boolean;idempotencyKey:string;}
 @Injectable()
 export class MisPostingService{
- constructor(@InjectRepository(BusinessTransaction) private readonly repo:Repository<BusinessTransaction>,@Inject(MisFeesService) private readonly reader:{postingContext(houseId:number,billIds:string[],user:AuthUser,access?:ResolvedAccess):Promise<MisPostingContext>},@Inject('MIS_POSTING_CONNECTOR') private readonly connector:any,private readonly mirror?:MisMirrorService){}
+ constructor(@InjectRepository(BusinessTransaction) private readonly repo:Repository<BusinessTransaction>,@Inject(MisFeesService) private readonly reader:{parkingRegistrations?:MisFeesService["parkingRegistrations"];postingContext(houseId:number,billIds:string[],user:AuthUser,access?:ResolvedAccess):Promise<MisPostingContext>},@Inject('MIS_POSTING_CONNECTOR') private readonly connector:any,private readonly mirror?:MisMirrorService){}
  private async refreshMirror(tenant:number,command:MisPostingCommand){
   try{await this.mirror?.refreshPostedBills(tenant,command)}
   catch{new Logger(MisPostingService.name).warn('原凭证已核实，账单镜像即时刷新未完成，交由增量同步追赶')}
@@ -123,19 +125,57 @@ export class MisPostingService{
        [user.tenantId,dto.houseId,dto.billIds]);
      if(requests.length){
        const request=requests[0];
-       const expected=request.bills.filter((b:{action:string})=>b.action==='reuse');
+       const partial=!settlement&&request.registration_id&&request.command?.database;
+       const expected=request.bills.filter((b:{action:string;billId:string})=>b.action==='reuse'&&(!partial||dto.billIds.includes(b.billId)));
        if(requests.length!==1||expected.length!==dto.billIds.length||expected.some((b:{billId:string;collectCents:number})=>
-           !command.bills.some(row=>row.id===b.billId && row.amountCents===b.collectCents && row.feeCode===request.fee_code)))
+           !command.bills.some(row=>row.id===b.billId && row.amountCents===b.collectCents && row.feeCode===request.fee_code && (!partial||row.period===(b as any).period))))
          throw new ConflictException('请按同一停车续费申请核对并收齐对应的月账单');
        const [binding]=await manager.query(`SELECT plate FROM mis_parking_bindings WHERE tenant_id=$1 AND house_id=$2 AND registration_id=$3${lock?' FOR UPDATE':''}`,
          [user.tenantId,dto.houseId,request.registration_id]);
        if(binding?.plate!==request.plate)throw new ConflictException('车牌绑定已变化，请核对原申请');
        if(!settlement&&(request.posting_id||await findSettlement(manager,user.tenantId!,dto.houseId,dto.billIds)))
          throw new ConflictException('已有停车收款，请刷新并核对原单补销账，禁止重复收款和续期');
-       return request.id;
+       const remaining=request.bills.filter((b:{action:string;billId:string})=>b.action==='reuse'&&!dto.billIds.includes(b.billId));
+       return {...request,remaining};
      }
    }
    return null;
+ }
+ // 续期只取已核实的登记及车牌。日期不参与 MIS 账单金额、账期和凭证计算。
+ private async renewalPlan(manager:Repository<BusinessTransaction>['manager'],dto:Pick<CreateMisPosting,'houseId'|'billIds'>,
+   context:MisPostingContext,command:MisPostingCommand,user:AuthUser,lock:boolean,registration?:any){
+   const ready=await this.checkParking(manager,dto,command,user,lock);
+   const fee=command.bills[0].feeCode;
+   if(process.env.MIS_PARKING_GENERATION_MODE!=='on'||!['04','14'].includes(fee))return;
+   if(command.bills.some(b=>b.feeCode!==fee))throw new ConflictException('不同停车费项请分别核对，未登记收款');
+   const periods=command.bills.map(b=>b.period).sort();
+   const first=periods[0],last=periods[periods.length-1];
+   const registrationId=ready?.registration_id??context.registrationId;
+   let plate=ready?.plate,database=ready?.command?.database;
+   if(ready){
+     if(context.registrationId!==undefined&&context.registrationId!==registrationId)
+       throw new ConflictException('账单车位登记发生变化，未登记收款');
+   }else{
+     if(!registration?.boundPlate||!registrationId)return;
+     try{database=parkingDatabase(registration.officeCode,registration.garageCode,fee)}catch{return}
+     const [binding]=await manager.query('SELECT plate FROM mis_parking_bindings WHERE tenant_id=$1 AND house_id=$2 AND registration_id=$3'+(lock?' FOR UPDATE':''),
+       [user.tenantId,dto.houseId,registrationId]);
+     if(binding?.plate!==registration.boundPlate)throw new ConflictException('车牌绑定已变化，未登记收款');
+     plate=binding.plate;
+     const prior=await manager.query(`SELECT id FROM business_transactions WHERE tenant_id=$1 AND house_id=$2 AND service_type='parking_monthly'
+       AND status='paid' AND amount_cents>0 AND NOT (snapshot ? 'reversedByTxnNo') AND snapshot#>>'{parking,plate}'=$3
+       AND to_char(start_date,'YYYYMM')<=$4 AND to_char(end_date,'YYYYMM')>=$5 LIMIT 1`,[user.tenantId,dto.houseId,plate,last,first]);
+     if(prior.length)throw new ConflictException('相同车牌和账期已有停车收款，请核对原单，未登记收款');
+   }
+   const endDate=misParkingPeriod(last,1,{kind:'ordinary',firstCar:false}).endDate;
+   const key=createHash('sha256').update(JSON.stringify([user.tenantId,dto.houseId,fee,registrationId,plate,database,endDate,ready?.id,[...dto.billIds].sort()])).digest('hex');
+   return {ready,registrationId,plate,database,first,last,view:{key,plate,endDate}};
+ }
+ private async registration(context:MisPostingContext,user:AuthUser,access?:ResolvedAccess){
+   const fee=context.bills[0].feeCode;
+   if(!context.registrationId||!['04','14'].includes(fee)||process.env.MIS_PARKING_GENERATION_MODE!=='on')return;
+   const data=await this.reader.parkingRegistrations?.(context.houseId,fee,user,access);
+   return data?.registrations.find((r:any)=>r.registrationId===context.registrationId&&r.ownerId===context.ownerId);
  }
  private async prepare(dto:Omit<CreateMisPosting,'confirmed'|'idempotencyKey'>,user:AuthUser,access:ResolvedAccess|undefined,receiptNo:string){
   const scope=this.scope(user,access);
@@ -229,7 +269,7 @@ export class MisPostingService{
       throw new ConflictException('原单状态变化，请刷新核对，不要重复收款');
     checkSettlement(current,dto.billIds,dto.amountCents);
     await this.checkOverlap(m.getRepository(BusinessTransaction),user,dto.billIds);
-    if(String(await this.checkParking(m,dto,command,user,true,true))!==row.id)throw new ConflictException('车位申请发生变化');
+    if(String((await this.checkParking(m,dto,command,user,true,true))?.id)!==row.id)throw new ConflictException('车位申请发生变化');
     return current;
   };
   await this.repo.manager.transaction(async m=>{
@@ -271,18 +311,23 @@ export class MisPostingService{
       parking:{original:r.original,requestId:r.id,txnNo:r.txn_no,plate:r.plate,method:r.method,paidDate:r.collected,
         periods:r.bills.filter(b=>b.action==='reuse').map(b=>b.period),pending:!!r.snapshot.parkingMis}};
   }
-  const {command,collectorPrefilled,collectorChanged}=await this.prepare(dto,user,access,'PMS:CHECK-ONLY');
+  const {context,command,collectorPrefilled,collectorChanged}=await this.prepare(dto,user,access,'PMS:CHECK-ONLY');
   await this.checkOverlap(this.repo,user,dto.billIds);
-  await this.checkParking(this.repo.manager,dto,command,user,false);
-  return {ok:true,collectorName:command.collectorName,collectorPrefilled,collectorChanged};
+  const plan=await this.renewalPlan(this.repo.manager,dto,context,command,user,false,await this.registration(context,user,access));
+  return {ok:true,renewal:plan?.view,...(!plan&&['04','14'].includes(command.bills[0].feeCode)?{parkingNotice:'未匹配唯一可续期车牌。本次只收款并销账，如需续期请按车位分别选账并核对绑定。'}:{}),collectorName:command.collectorName,collectorPrefilled,collectorChanged};
  }
  async create(dto:CreateMisPosting,user:AuthUser,access?:ResolvedAccess):Promise<BusinessTransaction>{
   const scope=this.scope(user,access);
   if(process.env.MIS_POSTING_MODE!=='on')throw new ServiceUnavailableException('MIS正式收款尚未启用，请勿在PMS收款；源库未修改');
-  if(Object.keys(dto).some(k=>!['houseId','billIds','amountCents','paymentMethod','confirmed','idempotencyKey'].includes(k)))throw new BadRequestException('收款人和MIS内部字段只能由服务端确定');
+  if(Object.keys(dto).some(k=>!['houseId','billIds','amountCents','paymentMethod','confirmed','idempotencyKey','renewalKey','renewalEndDate'].includes(k)))throw new BadRequestException('收款人和MIS内部字段只能由服务端确定');
   if(dto.confirmed!==true||!Number.isSafeInteger(dto.houseId)||dto.houseId<1||!/^[-a-f0-9]{36}$/i.test(dto.idempotencyKey)||!/^\w{8}-\w{4}-\w{4}-\w{4}-\w{12}$/i.test(dto.idempotencyKey)||!Number.isSafeInteger(dto.amountCents)||dto.amountCents<0)throw new BadRequestException('请核对住户、金额并确认收款');
   if(!Array.isArray(dto.billIds)||!dto.billIds.length||dto.billIds.length>120||dto.billIds.some(id=>typeof id!=='string'||!/^[1-9]\d{0,17}$/.test(id))||new Set(dto.billIds).size!==dto.billIds.length)throw new BadRequestException('请选择1至120条不重复的MIS账单');
-  const fingerprint=createHash('sha256').update(JSON.stringify([user.id,dto.houseId,[...dto.billIds].sort(),dto.amountCents,dto.paymentMethod])).digest('hex');
+  if(dto.renewalEndDate!==undefined){
+    const d=dto.renewalEndDate;
+    if(!dto.renewalKey||typeof d!=='string'||!/^20\d{2}-\d{2}-\d{2}$/.test(d)||!Number.isFinite(Date.parse(d))||new Date(d).toISOString().slice(0,10)!==d)
+      throw new BadRequestException('车牌续期日期无效，未登记收款');
+  }
+  const fingerprint=createHash('sha256').update(JSON.stringify([user.id,dto.houseId,[...dto.billIds].sort(),dto.amountCents,dto.paymentMethod,...(dto.renewalKey?[dto.renewalKey,dto.renewalEndDate]:[])])).digest('hex');
   const txnNo='MIS-'+dto.idempotencyKey.toLowerCase();
   const match=(row:BusinessTransaction)=>{if(row.createdBy!==user.id||(row.snapshot.mis as any)?.fingerprint!==fingerprint)throw new ConflictException('同一幂等标识已用于不同收款，请在原办理记录核对');if(scope&&(!row.communityId||!scope.includes(row.communityId)))throw new ForbiddenException('原收款单不在当前数据范围');return row;};
   const previous=await this.repo.findOne({where:{tenantId:user.tenantId!,txnNo}});if(previous)return match(previous);
@@ -290,6 +335,7 @@ export class MisPostingService{
   const receiptSequence=Number(reserved.id);
   if(!Number.isSafeInteger(receiptSequence)||receiptSequence<1)throw new Error('无法分配办理单号');
   const {context,command,amount}=await this.prepare(dto,user,access,'PMS:'+receiptSequence.toString(36).toUpperCase());
+  const registration=await this.registration(context,user,access);
   const row=this.repo.create({tenantId:user.tenantId!,txnNo,serviceType:(context.bills[0].feeCode==='01'?'mis_property':'mis_berth') as BusinessServiceType,status:BusinessTransactionStatus.PAID,ruleId:null,communityId:context.communityId,houseId:context.houseId,ownerId:null,targetType:'mis_owner',targetId:null,quantity:context.bills.length,startDate:null,endDate:null,amountCents:amount,paymentMethod:dto.paymentMethod,externalSyncStatus:'mis_queued',invoiceStatus:'not_required',remark:null,snapshot:{house:{id:context.houseId,address:context.address,...(context.ownerName&&{ownerName:context.ownerName})},mis:{fingerprint,command,attempts:0}},createdBy:user.id,updatedBy:user.id});
   try{return await this.repo.manager.transaction(async manager=>{
    // Sorted, transaction-scoped database locks serialize competing receipts across API processes.
@@ -297,9 +343,33 @@ export class MisPostingService{
    const durable=manager.getRepository(BusinessTransaction);
    const concurrent=await durable.findOne({where:{tenantId:user.tenantId!,txnNo}});if(concurrent)return match(concurrent);
    await this.checkOverlap(durable,user,dto.billIds);
+   const plan=await this.renewalPlan(manager,dto,context,command,user,true,registration);
+   if(dto.renewalKey!==undefined&&dto.renewalKey!==plan?.view.key)
+     throw new ConflictException('续期车牌或账期发生变化，请刷新核对，未登记收款');
+   if(!dto.renewalKey&&plan&&!plan.ready)throw new ConflictException('请刷新并核对续期车牌，未登记收款');
+   const renewal=plan&&{plate:plan.plate,billEndDate:plan.view.endDate,endDate:dto.renewalEndDate??plan.view.endDate,
+     custom:!!dto.renewalEndDate,operator:user.id,recordedAt:new Date().toISOString()};
+   if(renewal)row.snapshot.renewal=renewal;
    const saved=await durable.save(row);
-   const requestId=await this.checkParking(manager,dto,command,user,true);
-   if(requestId!=null)await manager.query("UPDATE mis_parking_requests SET posting_id=$1,state='paid',updated_at=now() WHERE id=$2",[saved.id,requestId]);
+   if(plan?.ready&&!plan.ready.remaining.length){
+     await manager.query("UPDATE mis_parking_requests SET posting_id=$1,state='paid',updated_at=now(),command=command || $3::jsonb WHERE id=$2",
+       [saved.id,plan.ready.id,JSON.stringify({renewal})]);
+   }else if(plan){
+     if(plan.ready){
+       // 原申请保留未缴明细和生成时的快照。本次收款另关联唯一的续期任务。
+       const r=plan.ready,remaining=r.remaining;
+       const amountCents=remaining.reduce((sum:number,b:{collectCents:number})=>sum+b.collectCents,0);
+       const original=r.command.generatedSnapshot??{bills:r.bills,amountCents:r.command.amountCents};
+       await manager.query(`UPDATE mis_parking_requests SET bills=$1,command=command || $2::jsonb,updated_at=now() WHERE id=$3`,
+         [JSON.stringify(remaining),JSON.stringify({amountCents,generatedSnapshot:original}),r.id]);
+     }
+     const bills=command.bills.map(b=>({action:'reuse',period:b.period,billId:b.id,collectCents:b.amountCents}));
+     const detail={renewal,database:plan.database,decision:{kind:'ordinary',firstCar:false},amountCents:amount,sourceRequest:plan.ready?.id,spaceNo:plan.ready?.command.spaceNo??registration?.spaceNo,garageCode:plan.ready?.command.garageCode??registration?.garageCode};
+     await manager.query(`INSERT INTO mis_parking_requests(tenant_id,house_id,community_id,registration_id,fee_code,plate,first_month,last_month,
+       request_key,created_by,state,command,bills,posting_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'paid',$11,$12,$13)`,
+       [user.tenantId,dto.houseId,context.communityId,plan.registrationId,command.bills[0].feeCode,plan.plate,plan.first,plan.last,
+        randomUUID(),user.id,JSON.stringify(detail),JSON.stringify(bills),saved.id]);
+   }
    return saved;
   });}catch(e){if((e as any)?.code!=='23505')throw e;const race=await this.repo.findOne({where:{tenantId:user.tenantId!,txnNo}});if(!race)throw new ConflictException('原收款正在保存，请按原单核对，勿重新收款');return match(race);}
  }

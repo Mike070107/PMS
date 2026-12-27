@@ -5,7 +5,7 @@ import { request } from '@pms/api-client';
 import { can } from '@/lib/perm';
 import { useLocation } from 'react-router-dom';
 
-interface Row {parking_paid?:boolean;created_at?:string;updated_at?:string;space_no:string;garage_code:string;amount_cents:string;posting_id?:number;operation_id?:number;id:string;plate:string;fee_code:string;state:string;first_month:string;last_month:string;pricing:{kind:string;paidMonths?:number};decision_note?:string;last_error?:string}
+interface Row {renewal?:{custom:boolean;endDate:string;billEndDate:string};parking_paid?:boolean;created_at?:string;updated_at?:string;space_no:string;garage_code:string;amount_cents:string;posting_id?:number;operation_id?:number;id:string;plate:string;fee_code:string;state:string;first_month:string;last_month:string;pricing:{kind:string;paidMonths?:number};decision_note?:string;last_error?:string}
 const states:Record<string,string>={review:'待审批',queued:'正在生成应收',ready:'待收款',rejected:'已驳回并撤销',quote_changed:'账单已变更，需重新核对',generation_failed:'生成待核对',payment_review:'实收后待核对',paid:'已收款 · 核对续期中',synced:'对账一致'};
 export default function ParkingRequestRows({pending,onVisible}:{pending:boolean;onVisible?:(visible:boolean)=>void}){
   const search=useLocation().search;
@@ -33,8 +33,9 @@ export default function ParkingRequestRows({pending,onVisible}:{pending:boolean;
     <summary className="desk-tasks-title"><Icon name="car"/><b>{pending?'停车续费待处理':'停车续费办理记录'}</b><span className="tag mute">{rows.length} 笔</span><Icon name="chev" size={15}/></summary>
     {error&&<p role="alert">{error} <button className="btn sm" onClick={()=>setRevision(n=>n+1)}>重新读取</button></p>}
     {rows.slice((page-1)*size,page*size).map(r=><details key={r.id} open={String(r.id)===id||undefined}><summary><b>{r.plate}</b> <span>{r.fee_code==='14'?'停车管理费':'泊位费'}</span> <span className="tag mute">{r.state==='ready'&&(r.posting_id||r.parking_paid)?'有停车收款 · MIS 待核对':states[r.state]||'待核对'}</span>{r.updated_at&&<small>更新于 {formatBeijingDateTime(r.updated_at,'YYYY-MM-DD HH:mm:ss')}</small>} <Icon name="chev" size={14}/></summary>
-      <p>{r.garage_code} 车库 · {r.space_no} 号车位 · 拟收 ¥{(Number(r.amount_cents)/100).toFixed(2)}</p>
+      <p>{r.garage_code} 车库 · {r.space_no} 号车位 · {r.posting_id?'实收':'拟收'} ¥{(Number(r.amount_cents)/100).toFixed(2)}</p>
       <p>{r.first_month} 至 {r.last_month}{r.pricing.kind==='approved'?' · 特批实收 '+r.pricing.paidMonths+' 个月':r.pricing.kind==='adjusted'?' · 实收月数调整为 '+r.pricing.paidMonths+' 个月':''}</p>
+      {r.renewal&&<p>账单到期日 {r.renewal.billEndDate} · 车牌目标日期 {r.renewal.endDate}{r.renewal.custom?'（自定义）':''}</p>}
       {r.decision_note&&<p>{r.decision_note}</p>}{r.last_error&&<p role="alert">{r.last_error}</p>}
       {r.posting_id&&<p>PMS 收费记录 #{r.posting_id}{r.operation_id?' · 旧停车系统续期任务 #'+r.operation_id:''}</p>}
       {['queued','paid','payment_review','generation_failed'].includes(r.state)&&<p>{r.state==='queued'?'正在生成原申请的应收，请刷新查看生成结果。':r.state==='generation_failed'?'应收生成未确认，请核对车位、收费月份和上方原因，再核对原申请。':'款项已收，请核对原收费记录及停车系统内的有效期。'} <a href={'/vehicles?plate='+encodeURIComponent(r.plate)}>核对车辆</a> <button className="btn sm" onClick={()=>setRevision(n=>n+1)}>刷新原申请</button></p>}

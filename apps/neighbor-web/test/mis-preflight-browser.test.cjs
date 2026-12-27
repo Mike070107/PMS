@@ -256,3 +256,36 @@ test('已收停车费只显示补销账，现场确认一次，不再收款或�
   }
  }finally{await browser.close()}
 });
+
+test('两类月账单自定义日期直接按原金额收款，只提交一次',{timeout:65000},async()=>{
+ const browser=await chromium.launch({channel:'chrome',headless:true});
+ try{
+  for(const [label,width,height] of [['泊位费',390,570],['停车管理费',1440,720]]){
+   const page=await browser.newPage({viewport:{width,height}});
+   page.setDefaultTimeout(8000);
+   const writes=[],key='a'.repeat(64);
+   await page.route('**/*',route=>{
+    const req=route.request(),u=new URL(req.url());
+    if(u.origin!==origin)return route.abort();
+    if(u.pathname.endsWith('/postings/preflight'))return route.fulfill({json:{ok:true,collectorName:'隔离收款员',renewal:{key,plate:'测试车牌',endDate:'2026-12-31'}}});
+    if(u.pathname.endsWith('/mis/postings')){writes.push(req.postDataJSON());return route.fulfill({json:{id:93,status:'paid',txnNo:'TEST-93',amountCents:3760,paymentMethod:'cash',externalSyncStatus:'mis_queued'}})}
+    if(u.pathname.endsWith('/postings/93'))return route.fulfill({json:{id:93,status:'paid',externalSyncStatus:'mis_queued'}});
+    if(u.pathname.endsWith('/baiwang/availability'))return route.fulfill({json:{enabled:false}});
+    return route.continue();
+   });
+   await page.goto(origin);await page.locator('.projTab').filter({hasText:label}).click();
+   const panel=page.locator('.mis-collection-panel:visible');
+   await panel.locator('input[inputmode="decimal"]').fill('37.60');
+   await panel.getByLabel('自定义车牌续期日期').check();
+   const button=panel.getByRole('button',{name:/^确认实收/});
+   assert.ok(await button.isDisabled());
+   await panel.getByLabel('车牌实际到期日').fill('2028-02-29');
+   await panel.getByText(/一通 MIS 销账核实后续至 2028-02-29/).waitFor();
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+   await button.click();await page.waitForTimeout(300);
+   assert.equal(writes.length,1);assert.equal(writes[0].amountCents,3760);assert.equal(writes[0].renewalEndDate,'2028-02-29');
+   assert.equal(writes[0].renewalKey,key);assert.equal(writes[0].billIds.length,12);
+   await page.close();
+  }
+ }finally{await browser.close()}
+});
