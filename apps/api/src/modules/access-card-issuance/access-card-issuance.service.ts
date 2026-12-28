@@ -677,6 +677,45 @@ export class AccessCardIssuanceService {
     });
   }
 
+  private async cardOperationHistory(tenant:number,uid:string,personId:number,sourceId:number,personNo:string){
+    const rows=await this.itemRepo.manager.query(`
+      SELECT e.created_at AS at,e.step,e.status,e.detail->'controllerResults' AS results,e.message,
+        NULL::text AS old_name,NULL::text AS new_name
+      FROM access_card_issue_items i JOIN access_card_issue_events e ON e.tenant_id=i.tenant_id AND e.item_id=i.id
+      WHERE i.tenant_id=$1 AND i.ic_card_no=$2 AND (i.legacy_person_id=$3
+        OR (i.legacy_person_id IS NULL AND i.legacy_person_no::text=NULLIF($6,'')))
+        AND e.step IN ('access_db','access_grant') AND e.status IN ('succeeded','failed')
+      UNION ALL
+      SELECT (v->>'at')::timestamptz,v->>'stage',CASE WHEN (v->>'ok')::boolean THEN 'succeeded' ELSE 'failed' END,
+        NULL::jsonb,v->>'message',d.card->>'personName',coalesce(d.card->>'newName',d.card->>'target')
+      FROM access_card_desk d CROSS JOIN LATERAL jsonb_array_elements(d.events) v
+      WHERE d.tenant_id=$1 AND d.uid=$2 AND d.card->>'sourceId'=$4 AND d.card->>'personId'=$5 AND d.card ? 'target'
+        AND (v->>'stage'='move' OR (v->>'stage' IN ('moveProfile','moveRevoke','moveGrant') AND v->>'ok'='false'))
+        AND v->>'ok' IN ('true','false')
+      ORDER BY at DESC LIMIT 100`,[tenant,uid,personId,String(sourceId),String(personId),personNo.trim()]);
+    const history:Array<Record<string,unknown>>=[];
+    for(const row of rows){
+      const results:any[]=Array.isArray(row.results)?row.results:[];
+      const base={requestedAt:row.at,status:row.status,error:row.status==='failed'?row.message:null};
+      if(row.step==='move'){
+        history.push({...base,operation:'room_change',oldName:row.old_name,newName:row.new_name});
+      }else if(row.step.startsWith('move')){
+        const operation=row.step==='moveGrant'?'controller_upload':row.step==='moveRevoke'?'controller_revoke':'room_sync';
+        const buildingNo=(row.step==='moveRevoke'?row.old_name:row.new_name)?.split('/')[1];
+        history.push({...base,operation,targetBuildings:operation==='room_sync'?[]:[{buildingNo}]});
+      }else{
+        const written=results.some(r=>r.accessDatabaseWritten===true||r.status==='access_db_written');
+        if(row.step==='access_grant'&&results.some(r=>r.status!=='access_db_written'))
+          history.push({...base,operation:'controller_upload',controllerResults:results.filter(r=>r.status!=='access_db_written')});
+        if(row.step==='access_db'||written||results.some(r=>r.status==='access_db_failed')){
+          history.push({...base,operation:'access_database_only',status:written?'succeeded':row.status,
+            error:written?null:results.find(r=>r.error)?.error||base.error});
+        }else if(!results.length)history.push({...base,operation:'controller_upload'});
+      }
+    }
+    return history;
+  }
+
   /** 单卡详情 + 已写入 Access 库/已授权楼栋聚合。 */
   async getLegacyCard(id: number, user: AuthUser, access?: ResolvedAccess) {
     const tenantId = this.requireTenant(user);
@@ -768,7 +807,12 @@ export class AccessCardIssuanceService {
       permissionCheckedAt,
       permissionSource: ACCESS_PERMISSION_SOURCE,
       grantedBuildingDetails,
-      latestTasks: tasks.slice(0, 10).map((task) => this.historyAuthorizationResponse(task)),
+      operationHistory: mapped.icCardNo && (found.row.personId || found.row.personNo)
+        ? await this.cardOperationHistory(tenantId,mapped.icCardNo,found.row.personId,id,found.row.personNo||''):[],
+      latestTasks: tasks.filter(task=>!task.icCardNo||task.icCardNo===mapped.icCardNo).map(task=>({
+        ...this.historyAuthorizationResponse(task),
+        operation:task.operation==='access_database_only'&&task.idempotencyKey?.startsWith('room:')?'room_sync':task.operation,
+      })),
     };
   }
 
@@ -4821,12 +4865,14 @@ export class AccessCardIssuanceService {
             }));
           }
         }
-      } else if (dto.result === 'retry' && task.attempt < 3) {
+      } else if (dto.result === 'retry' && task.attempt < 3 &&
+        !(['controller_upload','controller_revoke'].includes(task.operation) &&
+          dto.controllerResults?.some(r=>r.deviceOffline===true && ['controller_failed','controller_remove_failed'].includes(String(r.status))))) {
         task.status = 'pending';
         task.lastError = dto.errorMessage?.trim() || '部分楼栋操作失败，正在只重试失败楼栋';
       } else {
         task.status = 'failed';
-        task.lastError = dto.errorMessage?.trim() || '历史卡片门栋权限操作失败';
+        task.lastError = dto.errorMessage?.trim() || (dto.controllerResults?.some(r=>r.deviceOffline===true)?'控制器未响应':'历史卡片门栋权限操作失败');
         task.completedAt = now;
       }
       task.leaseAgentKey = null;

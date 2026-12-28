@@ -360,3 +360,9 @@ table.ac-history-table { width: max-content; min-width: 100%; table-layout: auto
   white-space: nowrap;
 }
 .ac-history-table .ac-actions .btn + .btn { margin-inline-start: 6px; }
+
+.ac-card-detail .ac-log-line { flex-wrap:wrap;gap:6px 14px;line-height:1.55;font-size:14px;padding:8px 12px;white-space:normal;overflow-wrap:anywhere }
+.ac-card-detail .ac-log-time {min-width:150px}
+.ac-card-detail .ac-log-list {margin:0;gap:6px}
+.ac-card-detail .ac-permission-head {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+@media(max-width:600px){.ac-card-detail .ac-log-time {width:100%;font-size:12px}}

@@ -1154,6 +1154,10 @@ namespace Pms.DataSyncAssistant
 
         private static void VerifyLegacyRoomMatching()
         {
+            var manual=new AgentTask {taskId=345,action="authorize_existing_card",operation="controller_upload"};
+            if(!AccessControllerUploader.FastManualCheck(manual,"IP") || AccessControllerUploader.FastManualCheck(manual,"COM1")
+                ||AccessControllerUploader.FastManualCheck(new AgentTask {action="authorize_existing_card",operation="controller_upload"},"IP"))
+                throw new Exception("离线快速检查只适用于手动 IP 门栋任务");
             var moveTarget=new AccessTargetBuilding {id=10};
             var ack=new AccessControllerUploadResult {buildingId=10,status="controller_uploaded"};
             if(!AgentLoop.TransferConfirmed(moveTarget,false,new object[]{ack}) ||

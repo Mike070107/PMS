@@ -1,7 +1,7 @@
 import '@/styles/counter-fields.css';
 import CardDesk from '@/components/access/CardDesk';
 import { formatBeijingDateTime } from '@pms/shared-types';
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { accessCardIssuance, address, request } from '@pms/api-client';
 import type { AccessCardIssueBatch, AccessCardReadiness } from '@pms/api-client/src/endpoints/access-card-issuance';
 import type { AddressCommunity } from '@pms/shared-types';
@@ -106,6 +106,7 @@ function recentRoomParts(row: CardRecent) {
 }
 
 interface LatestTask {
+  oldName?:string;newName?:string;
   id?: number | string;
   operation?: string | null;
   status?: string | null;
@@ -120,6 +121,7 @@ interface LatestTask {
 }
 interface PermissionBuildingDetail { buildingNo: string; granted?: boolean; source?: string | null }
 interface CardDetail {
+  operationHistory?:LatestTask[];
   id: number; appliedSystems?: string[]; grantedBuildings?: string[]; latestTasks?: LatestTask[];
   icCardNo?: string | null; wgCardNo?: string | null; roomLabel?: string | null; status?: string | null;
   communityId?: number | null; homeBuildingNo?: string | null; accessSystem?: 'iccard' | 'mjsystem' | null;
@@ -190,20 +192,6 @@ const cardActionResults = (raw: any): Array<{ name: string; ok: boolean; detail:
     return { name, ok, detail: actionText(item?.message ?? item?.error ?? item?.reason ?? item?.detail ?? item?.result) || (ok ? '成功' : '失败') };
   });
 };
-const grantResultRows = (raw: any): Array<{ buildingNo: string; status: string; ok: boolean; detail: string }> => {
-  const source = raw?.results ?? raw?.buildings ?? raw;
-  const entries: Array<[string, any]> = Array.isArray(source)
-    ? source.map((item: any, index: number) => [String(item?.buildingNo ?? item?.building ?? item?.no ?? index + 1), item])
-    : source && typeof source === 'object' ? Object.entries(source) : [];
-  return entries.map(([buildingNo, item]) => {
-    const status = String(item?.status ?? item?.result ?? (item?.offline ? 'offline' : item?.success === false ? 'failed' : item?.success === true ? 'succeeded' : ''));
-    const ok = item?.success === true || status === 'succeeded' || status === 'success' || status === 'ok';
-    const label = ['offline', '待连', '未连接', 'unreachable'].includes(status) ? '离线' : ok ? '成功' : status === 'failed' || status === 'error' ? '失败' : status ? status : (ok ? '成功' : '失败');
-    return { buildingNo, status: label, ok, detail: actionText(item?.message ?? item?.error ?? item?.reason ?? item?.detail) || (ok ? '成功' : label) };
-  });
-};
-
-/** 授权任务：后端 history-authorizations/:id 的对外形态（additive 字段可选）。 */
 interface GrantTask {
   id: number | string;
   operation?: string | null;
@@ -218,116 +206,83 @@ interface GrantTask {
   groupName?: string | null;
 }
 
-const TASK_STATUS_CN: Record<string, string> = {
-  pending: '待处理', running: '执行中', sent: '执行中', completed: '已完成', succeeded: '已完成', failed: '失败', cancelled: '已取消',
-};
-const TASK_OPERATION_CN: Record<string, string> = {
-  access_database_only: '写入 Access 库', controller_upload: '授权楼栋', controller_revoke: '撤销楼栋',
-  remote_open: '远程开门', temporary_open: '常开', restore_normal: '恢复常开', controller_detect: '控制器检测',
-  apply_mdb: '写入 Access 库', grant_boards: '授权楼栋', revoke_boards: '撤销楼栋',
-};
-const TASK_STATUS_TONE: Record<string, string> = { pending: 'warn', running: 'blue', sent: 'blue', completed: 'ok', succeeded: 'ok', failed: 'dang', cancelled: 'mute' };
-const taskStatusCN = (status?: string | null) => (status ? TASK_STATUS_CN[status] || '未知状态' : '—');
-const taskOperationCN = (operation?: string | null) => (operation ? TASK_OPERATION_CN[operation] || '其他门禁任务' : '—');
-const taskStatusTone = (status?: string | null) => TASK_STATUS_TONE[status || ''] || 'mute';
-/** 后端真实成功状态（不能只认 success/ok，生产用 controller_uploaded/access_db_written 等）。 */
-const RESULT_OK = new Set([
-  'success', 'succeeded', 'ok', 'completed', 'done', 'applied',
-  'controller_uploaded', 'access_db_written', 'controller_removed', 'controller_detected',
-  'door_opened', 'door_held_open', 'door_restored', 'access_db_updated',
-]);
-const RESULT_OFFLINE = new Set(['offline', 'controller_offline', 'unreachable', 'not_connected', '待连', '未连接']);
-const RESULT_FAILED = new Set(['controller_failed', 'access_db_failed', 'failed', 'error', 'timeout', 'door_failed']);
-function resultState(rawStatus: string): { ok: boolean; label: string } {
-  if (RESULT_OK.has(rawStatus)) return { ok: true, label: '成功' };
-  if (RESULT_OFFLINE.has(rawStatus)) return { ok: false, label: '离线' };
-  if (RESULT_FAILED.has(rawStatus)) return { ok: false, label: '失败' };
-  return { ok: false, label: rawStatus ? '处理中' : '处理中' };
+type GrantRow={buildingNo:string;ok:boolean;status:string;detail:string};
+type Watch={ids:number[];numbers:string[];mode:'add'|'remove';initial:GrantRow[]};
+const watchKey=(id:number)=>'pms:door-progress:'+id;
+function savedWatch(id:number):Watch|null{
+  try{return JSON.parse(sessionStorage.getItem(watchKey(id))||'null')}catch{return null}
 }
-const DB_OPERATIONS = new Set(['access_database_only', 'apply_mdb']);
-interface TaskLogRow { time: string; sortAt: number; operation: string; buildingNo: string; status: string; ok: boolean; detail: string }
-/** 简短日志流水：每个动作一行，Access 库写入与控制器回执严格分开；倒序由调用方保证。 */
-function taskLogRows(tasks: LatestTask[]): TaskLogRow[] {
-  const rows: TaskLogRow[] = [];
-  for (const task of tasks) {
-    const operation = taskOperationCN(task.operation);
-    const isDb = DB_OPERATIONS.has(String(task.operation || ''));
-    const at = task.completedAt || task.requestedAt || '';
-    const time = fmtCardTime(at);
-    const sortAt = at ? new Date(at).getTime() || 0 : 0;
-    const results = Array.isArray(task.controllerResults) ? task.controllerResults : [];
-    if (results.length) {
-      results.forEach((item, index) => {
-        const rawStatus = String(item?.status ?? item?.result ?? '');
-        const state = resultState(rawStatus);
-        const detailRaw = isDb
-          ? (item?.databaseRecord ?? item?.groupName ?? item?.error ?? task.error ?? '')
-          : (item?.acknowledgement ?? item?.error ?? item?.reason ?? task.error ?? '');
-        rows.push({
-          time, sortAt, operation, buildingNo: String(item?.buildingNo ?? item?.building ?? task.targetBuildings?.[index]?.buildingNo ?? '—'),
-          status: state.label, ok: state.ok, detail: actionText(detailRaw) || state.label,
-        });
-      });
-      continue;
+function saveWatch(id:number,value:Watch|null){
+  try{if(value)sessionStorage.setItem(watchKey(id),JSON.stringify(value));else sessionStorage.removeItem(watchKey(id))}catch{}
+}
+function failureReason(value:unknown){
+  const text=typeof value==='string'?value.trim():'';
+  if(/未收到控制器回包|控制器未响应|未收到设备回包/.test(text))return '控制器未响应';
+  if(/控制器离线|设备离线|门禁控制板离线/.test(text))return '门禁控制板离线';
+  if(/超时|timeout/i.test(text))return '设备响应超时';
+  if(/网关离线/.test(text))return '门禁网关离线';
+  if(!text||/CardNO=|ConsumerID=|SELECT |Exception|0x[0-9A-F]+|\d+\.\d+\.\d+\.\d+/i.test(text))return '未提供具体原因';
+  return text.replace(/^\d+\s*号楼[：:]\s*/,'').split(/[；\n]/)[0].slice(0,70);
+}
+const normNo=(n:unknown)=>String(n||'').replace(/^0+(?=\d)/,'');
+function outcome(task:LatestTask,no:string):GrantRow{
+  const revoke=['controller_revoke','revoke_boards'].includes(task.operation||'');
+  const expected=revoke?'controller_removed':'controller_uploaded';
+  const matches=(task.controllerResults||[]).filter(r=>normNo(r.buildingNo)===normNo(no));
+  const failed=matches.find(r=>/fail|offline|error|timeout/.test(String(r.status)));
+  const pending=task.status==='pending'||task.status==='running'||task.status==='sent';
+  const ok=!pending && !!matches.length && matches.every(r=>r.status===expected);
+  if(ok)return {buildingNo:no,ok,status:'成功',detail:''};
+  if(failed||(!pending&&['failed','cancelled'].includes(task.status||'')))
+    return {buildingNo:no,ok:false,status:'失败',detail:failed?.deviceOffline===true?'门禁控制板离线':failureReason(failed?.error||failed?.reason||task.error)};
+  return {buildingNo:no,ok:false,status:task.status==='pending'?'等待网关接收':pending?'等待设备确认':'未确认',detail:''};
+}
+function taskLogRows(tasks:LatestTask[]){
+  const rows:Array<GrantRow&{time:string;sortAt:number;operation:string}>=[];
+  for(const task of tasks){
+    const at=task.completedAt||task.requestedAt;
+    const time=at&&dayjs(at).isValid()?formatBeijingDateTime(at,'YYYY-MM-DD HH:mm:ss'):'时间未知';
+    const sortAt=at?new Date(at).getTime():0;
+    const op=task.operation||'';
+    const operation=({access_database_only:'添加二期门禁系统',apply_mdb:'添加二期门禁系统',room_change:'修改房号',
+      room_sync:'同步二期房号',controller_upload:'授权',grant_boards:'授权',controller_revoke:'撤销授权',revoke_boards:'撤销授权'} as Record<string,string>)[op];
+    if(!operation)continue;
+    if(['授权','撤销授权'].includes(operation)){
+      const numbers=new Set([...(task.targetBuildings||[]),...(task.controllerResults||[])].map(r=>normNo(r.buildingNo)).filter(Boolean));
+      if(!numbers.size)numbers.add('');
+      for(const no of numbers)rows.push({time,sortAt,operation,...outcome(task,no)});
+    }else{
+      const ok=task.status==='completed'||task.status==='succeeded';
+      const failed=task.status==='failed'||task.status==='cancelled';
+      rows.push({time,sortAt,operation,buildingNo:op==='room_change'?task.oldName+' → '+task.newName:'',
+        ok,status:ok?'成功':failed?'失败':'处理中',detail:failed?failureReason(task.error||task.controllerResults?.find(r=>r.error)?.error):''});
     }
-    const taskCompleted = task.status === 'completed' || task.status === 'succeeded';
-    const detailRaw = isDb ? (task.databaseRecord ?? task.groupName ?? task.error ?? '') : (task.acknowledgement ?? task.error ?? '');
-    rows.push({
-      time, sortAt, operation,
-      buildingNo: (task.targetBuildings ?? []).map((item) => item.buildingNo).filter(Boolean).join('、') || '—',
-      status: task.status === 'failed' ? '失败' : task.status === 'cancelled' ? '已取消' : taskCompleted ? '成功' : taskStatusCN(task.status),
-      ok: taskCompleted, detail: actionText(detailRaw) || (taskCompleted ? '成功' : task.status === 'failed' ? '失败' : '处理中'),
-    });
   }
-  return rows.sort((a, b) => b.sortAt - a.sortAt);
+  return rows.sort((a,b)=>b.sortAt-a.sortAt);
 }
-const SYSTEM_CN: Record<string, string> = { iccard: 'IC 卡门禁', mjsystem: 'MjSystem 门禁' };
-const systemCN = (value?: string | null) => (value ? SYSTEM_CN[value] || '门禁系统' : '—');
-/** 权限来源/表名尽量中文化，未知值原样保留（避免伪造）。 */
-function permissionSourceCN(source?: string | null): string {
-  if (!source) return '—';
-  if (/access_permission|t_d_Privilege|^t88$|\.88/i.test(source)) return 'Access 权限表';
-  if (/legacy|80/.test(source)) return '.80 捷顺库';
-  return source;
-}
-
-/** 逐栋控制器回执 -> 中文结果行。 */
-function taskBuildingResults(task: LatestTask | GrantTask): Array<{ buildingNo: string; ok: boolean; status: string; detail: string }> {
-  const results = Array.isArray(task.controllerResults) ? task.controllerResults : [];
-  if (results.length) {
-    return results.map((item, index) => {
-      const rawStatus = String(item?.status ?? item?.result ?? '');
-      const state = resultState(rawStatus);
-      const ok = state.ok;
-      const statusCn = state.label;
-      const detail = actionText(item?.acknowledgement ?? item?.message ?? item?.error ?? item?.reason ?? '') || statusCn;
-      return { buildingNo: String(item?.buildingNo ?? item?.building ?? index + 1), ok, status: statusCn, detail };
-    });
-  }
-  if (Array.isArray(task.targetBuildings) && task.targetBuildings.length) {
-    const taskStatus = task.status || '';
-    const ok = taskStatus === 'completed' || taskStatus === 'succeeded';
-    return task.targetBuildings.map((building) => ({
-      buildingNo: String(building?.buildingNo ?? '—'),
-      ok,
-      status: ok ? '成功' : taskStatusCN(taskStatus),
-      detail: taskStatusCN(taskStatus),
-    }));
-  }
-  return [];
-}
-
-/** 任务列表 + 提交返回 results -> 逐栋中文结果（无控制器回执时回退提交结果）。 */
-function grantRowsFromTasks(tasks: GrantTask[], fallback: Array<{ buildingNo: string; status: string; ok: boolean; detail: string }>) {
-  const rows = tasks.flatMap((task) => taskBuildingResults(task));
-  const source = rows.length ? rows : fallback;
-  // 多任务可能包含同一楼栋（旧后端每个系统一条任务），逐栋结果去重；失败/离线优先展示。
-  const byBuilding = new Map<string, { buildingNo: string; ok: boolean; status: string; detail: string }>();
-  for (const row of source) {
-    const existing = byBuilding.get(row.buildingNo);
-    if (!existing || (existing.ok && !row.ok)) byBuilding.set(row.buildingNo, row);
-  }
-  return [...byBuilding.values()];
+function CardLog({detail}:{detail:CardDetail}){
+  const logs=taskLogRows([...(detail.operationHistory||[]),...(detail.latestTasks||[])]);
+  const [limit,change]=useState(10);
+  const [page,jump]=useState(0);
+  const current=Math.min(page,Math.max(0,Math.ceil(logs.length/limit)-1));
+  return <div className="ac-log-list" data-testid="task-log">
+    <b>操作日志</b>
+    {logs.slice(current*limit,(current+1)*limit).map((log,i)=><div key={i} data-testid="task-log-line"
+      className={'ac-log-line '+(log.ok?'ok':log.status==='失败'?'dang':'warn')}>
+      <time className="ac-log-time">{log.time}</time>
+      <span>{log.operation}{log.buildingNo?' '+log.buildingNo+(log.operation==='修改房号'?'':' 号楼'):''}</span>
+      <strong className="ac-log-status">{log.status}</strong>
+      {log.detail&&<span>{log.detail}</span>}
+    </div>)}
+    {!logs.length&&<span className="muted">暂无操作记录</span>}
+    {logs.length>10&&<div style={{display:'flex',flexWrap:'wrap',gap:8}}>
+      <select aria-label="每页日志条数" value={limit} onChange={e=>{change(+e.target.value);jump(0)}}>
+        {[10,50,100].map(n=><option key={n} value={n}>{n} 条/页</option>)}</select>
+      <button className="btn sm" disabled={!current} onClick={()=>jump(current-1)}>上一页</button>
+      <span>{current+1} / {Math.ceil(logs.length/limit)}</span>
+      <button className="btn sm" disabled={(current+1)*limit>=logs.length} onClick={()=>jump(current+1)}>下一页</button>
+    </div>}
+  </div>
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
@@ -425,52 +380,13 @@ export function CardRecordsTable({
                     <td colSpan={8}>
                       {detail ? (
                       <div className="ac-card-detail">
-                        <span><b>已应用系统：</b>{(detail.appliedSystems ?? []).length ? (detail.appliedSystems ?? []).map(systemCN).join('、') : '—'}</span>
-                        <span><b>已授权楼栋：</b>{(detail.grantedBuildings ?? []).length ? (detail.grantedBuildings ?? []).join('、') : '—'}</span>
-                        <div className="ac-detail-note">
-                          说明：「成功」= 控制器回执确认（不是仅入队）；「已验证」= 读回 .88 门禁权限表成功后才算。
-                        </div>
-                        <div className="ac-log-list" data-testid="task-log">
-                          <b>操作日志（最新在上）</b>
-                          {taskLogRows(detail.latestTasks ?? []).length ? (
-                            taskLogRows(detail.latestTasks ?? []).map((log, index) => (
-                              <div key={`${log.time}-${log.operation}-${log.buildingNo}-${index}`} className={`ac-log-line ${log.ok ? 'ok' : log.status === '离线' ? 'warn' : 'dang'}`} data-testid="task-log-line" data-ok={log.ok ? 'true' : 'false'} data-operation={log.operation}>
-                                <span className="ac-log-time">{log.time}</span>
-                                <span className="ac-log-sep">·</span>
-                                <span className="ac-log-op">{log.operation}</span>
-                                <span className="ac-log-sep">·</span>
-                                <span className="ac-log-building">{log.buildingNo} 号楼</span>
-                                <span className="ac-log-sep">·</span>
-                                <span className="ac-log-status">{log.status}</span>
-                                <span className="ac-log-sep">·</span>
-                                <span className="ac-log-detail" title={log.detail}>{log.detail}</span>
-                              </div>
-                            ))
-                          ) : <small className="muted">暂无日志</small>}
-                        </div>
-                        <div className="ac-permission" data-testid="permission-block">
-                          <div className="ac-permission-head">
-                            <b>权限读回</b>
-                            <span className="muted">核验时间：{fmtCardTime(verifyState[row.id]?.checkedAt ?? detail.permissionCheckedAt)}</span>
-                            <span className="muted">来源：{permissionSourceCN(verifyState[row.id]?.message ? 'access_permission' : detail.permissionSource)}</span>
-                            <button type="button" className="btn sm" data-testid="verify-grant-btn" disabled={!canEdit || verifyState[row.id]?.busy} onClick={(event) => { event.stopPropagation(); onVerify(row.id); }}>
-                              {verifyState[row.id]?.busy ? '核验中…' : '重新核验权限'}
-                            </button>
-                          </div>
-                          {(detail.grantedBuildingDetails ?? []).length ? (
-                            <div className="ac-permission-buildings">
-                              {(detail.grantedBuildingDetails ?? []).map((item) => (
-                                <span key={item.buildingNo} className={item.granted ? 'ok' : 'dang'} data-building-no={item.buildingNo}>
-                                  {item.buildingNo} 号楼：{item.granted === false ? '未授权' : '已授权'}{item.source ? ` · 来源 ${permissionSourceCN(item.source)}` : ''}
-                                </span>
-                              ))}
-                            </div>
-                          ) : <div className="muted">暂无逐栋权限读回明细，可点「重新核验权限」。</div>}
-                          {verifyState[row.id]?.grantedBuildings?.length ? (
-                            <div className="ac-permission-result ok">核验读回楼栋：{verifyState[row.id]!.grantedBuildings!.join('、')}</div>
-                          ) : null}
-                          {verifyState[row.id]?.message ? <div className={'ac-permission-result ' + (verifyState[row.id]?.grantedBuildings?.length ? 'ok' : 'dang')} role="status">{verifyState[row.id]!.message}</div> : null}
-                          {verifyState[row.id]?.error ? <div className="ac-permission-result dang">{verifyState[row.id]!.error}</div> : null}
+                        <CardLog detail={detail}/>
+                        <div data-testid="permission-block" className="ac-permission-head">
+                          <button type="button" className="btn sm" data-testid="verify-grant-btn" disabled={!canEdit||verifyState[row.id]?.busy}
+                            onClick={e=>{e.stopPropagation();onVerify(row.id)}}>{verifyState[row.id]?.busy?'核验中…':'重新核验权限'}</button>
+                          {verifyState[row.id]?.grantedBuildings&&<span className={'ac-permission-result '+(verifyState[row.id]!.grantedBuildings!.length?'ok':'dang')}>
+                            {verifyState[row.id]!.grantedBuildings!.length?'门禁系统登记楼栋：'+verifyState[row.id]!.grantedBuildings!.join('、'):'未查到登记楼栋'}</span>}
+                          {verifyState[row.id]?.error&&<span role="alert">{failureReason(verifyState[row.id]?.error)}</span>}
                         </div>
                       </div>
                       ) : detailErrors?.[row.id] ? <div role="alert">{detailErrors[row.id]}
@@ -778,15 +694,32 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
     }
   };
 
+  const grantToken=useRef(0);
+  const [elapsed,setElapsed]=useState(0);
+  const [watching,setWatching]=useState(false);
+  const [uncertain,setUncertain]=useState(false);
+  const closeGrant=()=>{
+    grantToken.current++;setGrantCard(null);setGrantBusy(false);setGrantPolling(false);
+  };
+  useEffect(()=>()=>{grantToken.current++},[]);
   const openGrant = async (card: CardRecordView) => {
+    const token=++grantToken.current;
+    const watch=savedWatch(card.id);
+    setUncertain(false);setWatching(!!watch);setGrantBusy(false);
     setGrantCard({ ...card } as unknown as CardHistoryRow);
     setGrantMode('add'); setGrantSearch(''); setGrantSelected([]); setGrantResults(null);
     setGrantOptions([]); setGrantOptionsLoading(true); setGrantOptionsError('');
     setGrantPolling(false); setGrantFailed(false); setGrantError('');
+    if(watch){
+      setGrantMode(watch.mode);setGrantSelected(watch.numbers);setGrantResults(watch.initial);
+      setGrantError('上次操作未确认，请查询进度。');setGrantOptionsLoading(false);
+      return;
+    }
     const parsedHome = buildingNoFromRoomLabel(card.roomLabel);
     setGrantHomeBuilding(card.homeBuildingNo || parsedHome);
     let detail: CardDetail | null = null;
     try { detail = await refreshCardDetail(card.id); } catch { /* 详情失败不影响授权面板 */ }
+    if(token!==grantToken.current)return;
     const communityId = card.communityId ?? detail?.communityId ?? null;
     try {
       // 优先用后端 grant-options：已按该小区二期联网门禁收敛，并给出本房所在楼栋。
@@ -795,6 +728,7 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
       });
       const options = Array.isArray(res?.options) ? res.options : [];
       const home = res?.homeBuildingNo || card.homeBuildingNo || parsedHome;
+      if(token!==grantToken.current)return;
       setGrantOptions(options);
       setGrantHomeBuilding(home);
       setGrantSelected(home && options.some((item) => item.buildingNo === home) ? [home] : []);
@@ -814,7 +748,8 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
           }
           const options = [...map.values()].sort((a, b) => a.buildingNo.localeCompare(b.buildingNo, 'zh-CN', { numeric: true }));
           const home = card.homeBuildingNo || parsedHome;
-          setGrantOptions(options);
+          if(token!==grantToken.current)return;
+      setGrantOptions(options);
           setGrantHomeBuilding(home);
           setGrantSelected(home && options.some((item) => item.buildingNo === home) ? [home] : []);
         } catch (e) {
@@ -822,7 +757,9 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
         }
       }
     } finally {
-      setGrantOptionsLoading(false);
+      if(token===grantToken.current){
+        setGrantOptionsLoading(false);
+      }
     }
   };
 
@@ -840,55 +777,88 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
     return 'timeout' as const;
   };
 
-  const submitGrant = async () => {
-    if (!grantCard || grantBusy) return;
-    if (!grantSelected.length) { setGrantResults([{ buildingNo: '—', status: '失败', ok: false, detail: '请至少选择一栋楼' }]); return; }
-    setGrantBusy(true); setGrantFailed(false); setGrantError(''); setGrantPolling(false);
-    try {
-      const raw = await request<{ taskIds?: number[]; results?: unknown[] }>({
-        method: 'POST', url: '/access-card-issuance/cards/' + grantCard.id + '/grant-boards',
-        data: { buildingNos: grantSelected, mode: grantMode },
-      });
-      const fallback = grantResultRows(raw);
-      setGrantResults(fallback);
-      const taskIds = Array.isArray(raw?.taskIds) ? raw.taskIds.filter((id): id is number => Number.isFinite(Number(id))) : [];
-      if (!taskIds.length) {
-        // 旧后端只返回入队结果：保持弹窗，提示以控制器回执为准。
-        setGrantFailed(true);
-        setGrantError('提交已入队，但后端未返回任务编号，无法确认控制器回执；请稍后刷新详情查看最新任务。');
-        return;
+  const submitGrant=async()=>{
+    if(!grantCard||grantBusy)return;
+    const id=grantCard.id;
+    const token=++grantToken.current;
+    const start=Date.now(),deadline=start+15000;
+    const active=()=>token===grantToken.current;
+    const numbers=grantFailed?grantResults?.filter(r=>r.status==='失败').map(r=>r.buildingNo)||[]:grantSelected;
+    let watch=savedWatch(id);
+    if(!numbers.length&&!watch)return;
+    setGrantBusy(true);setGrantFailed(false);setGrantError('');setElapsed(0);
+    setGrantResults(watch?.initial??numbers.map(buildingNo=>({buildingNo,status:'正在提交',ok:false,detail:''})));
+    const timer=window.setInterval(()=>{if(active())setElapsed(Math.min(15,Math.floor((Date.now()-start)/1000)))},250);
+    try{
+      if(!watch){
+        saveWatch(id,{ids:[],numbers,mode:grantMode,initial:numbers.map(buildingNo=>({buildingNo,status:'正在提交',ok:false,detail:''}))});
+        const raw=await request<{taskIds?:number[];results?:{buildingNo:string;status:string;error?:string;taskId?:number}[]}>({
+          method:'POST',url:'/access-card-issuance/cards/'+id+'/grant-boards',
+          data:{buildingNos:numbers,mode:grantMode},timeout:10000,
+        });
+        const ids=Array.from(new Set([...(raw.taskIds||[]),...(raw.results||[]).map(r=>Number(r.taskId))].filter(n=>Number.isSafeInteger(n)&&n>0)));
+        const initial=numbers.map(buildingNo=>{
+          const r=raw.results?.find(x=>normNo(x.buildingNo)===normNo(buildingNo));
+          const failed=r&&['failed','offline','error'].includes(r.status);
+          return {buildingNo,ok:false,status:failed?'失败':'等待网关接收',detail:failed?failureReason(r?.error||(r?.status==='offline'?'门禁网关离线':'')):''};
+        });
+        watch={ids,numbers,initial,mode:grantMode};
+        if(!ids.length&&initial.every(r=>r.status==='失败')){
+          saveWatch(id,null);
+          if(active()){setGrantResults(initial);setGrantFailed(true);setGrantError('未能提交，请查看下方原因。')}
+          return;
+        }
+        saveWatch(id,watch);
       }
-      setGrantPolling(true);
-      const tasks = await pollGrantTasks(taskIds);
-      if (tasks === 'timeout') {
-        setGrantFailed(true);
-        setGrantError('等待控制器回执超时（已轮询 90 秒），任务可能仍在执行；请稍后刷新详情或重新提交。');
-        return;
+      if(!active())return;
+      setWatching(true);setGrantResults(watch.initial);setGrantPolling(true);
+      if(!watch.ids.length){setGrantError('未取得任务编号，请关闭后查看操作日志，勿重复提交。');return}
+      while(active()&&Date.now()<deadline){
+        const tasks=await Promise.all(watch.ids.map(taskId=>request<GrantTask>({
+          url:'/access-card-issuance/history-authorizations/'+taskId,timeout:Math.min(4500,Math.max(1,deadline-Date.now())),
+        })));
+        if(!active())return;
+        const rows=watch.initial.map(initial=>{
+          if(initial.status==='失败')return initial;
+          const match=tasks.filter(t=>[...(t.targetBuildings||[]),...(t.controllerResults||[])].some(r=>normNo(r.buildingNo)===normNo(initial.buildingNo)));
+          if(!match.length)return {...initial,status:'未确认'};
+          const results=match.map(t=>outcome({...t,operation:watch!.mode==='remove'?'controller_revoke':'controller_upload'},initial.buildingNo));
+          return results.find(r=>r.status==='失败')||results.find(r=>!r.ok)||results[0];
+        });
+        setGrantResults(rows);
+        watch.initial=rows.map((r,i)=>r.ok?r:watch!.initial[i]);
+        saveWatch(id,watch);
+        const done=tasks.every(t=>['completed','cancelled','failed'].includes(t.status||''));
+        if(done){
+          void refreshCardDetail(id).catch(()=>{});
+          if(rows.some(r=>!r.ok&&r.status!=='失败')){
+            setGrantError('未收到对应楼栋的设备确认，请查进度，勿重复提交。');return;
+          }
+          saveWatch(id,null);setWatching(false);
+          const failures=rows.filter(r=>!r.ok);
+          if(failures.length){
+            setGrantFailed(true);setGrantSelected(failures.map(r=>r.buildingNo));
+            setGrantError((rows.length>1?'成功 '+(rows.length-failures.length)+' 栋，失败 '+failures.length+' 栋。':'')+
+              (failures.some(r=>r.detail==='门禁控制板离线')?'请检查门禁控制板电源和网络，恢复后重试。':'请核对失败原因后重试。'));
+          }else{
+            toast((watch.mode==='remove'?'撤销成功':'授权成功')+'：'+rows.map(r=>r.buildingNo).join('、')+' 号楼');
+            setGrantCard(null);setGrantResults(null);
+          }
+          return;
+        }
+        await sleep(Math.min(1000,Math.max(0,deadline-Date.now())));
       }
-      const rows = grantRowsFromTasks(tasks, fallback);
-      setGrantResults(rows);
-      const allCompleted = tasks.every((task) => task.status === 'completed');
-      const refreshed = await refreshCardDetail(grantCard.id);
-      const granted = (refreshed?.grantedBuildings ?? []).map(String);
-      const allGranted = grantSelected.every((buildingNo) => granted.includes(String(buildingNo)));
-      if (allCompleted && allGranted) {
-        toast(`授权完成：${grantSelected.length} 栋已生效（已读回 .88 门禁权限表）`);
-        setGrantCard(null);
-        setGrantResults(null);
-        setGrantFailed(false);
-        setGrantPolling(false);
-        return;
+      if(active())setGrantError('已等待 15 秒，设备尚未确认。可关闭窗口，稍后查询原任务。');
+    }catch(e){
+      if(!active())return;
+      setGrantError(watch?'未收到授权结果，请查询原任务。':'提交结果未确认，请先查看操作日志，勿重复提交。');
+      if(!watch){
+        saveWatch(id,null);setUncertain(true);
+        setGrantResults(numbers.map(buildingNo=>({buildingNo,ok:false,status:'未确认',detail:''})));
       }
-      setGrantFailed(true);
-      setGrantError(allCompleted
-        ? '控制器已回执，但 .88 权限表未读回全部所选楼栋；请点「重新核验权限」或重新提交。'
-        : '部分楼栋执行失败/离线，请查看逐栋中文结果后重新提交。');
-    } catch (e) {
-      setGrantResults([{ buildingNo: '—', status: '失败', ok: false, detail: e instanceof Error ? e.message : '楼栋授权失败' }]);
-      setGrantFailed(true);
-      setGrantError(e instanceof Error && e.message ? e.message : '楼栋授权失败');
-    } finally {
-      setGrantBusy(false); setGrantPolling(false);
+    }finally{
+      window.clearInterval(timer);
+      if(active()){setGrantBusy(false);setGrantPolling(false)}
     }
   };
 
@@ -1109,14 +1079,28 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
           setDeskRevision(v=>v+1); setCardDetails({}); setVerifyState({}); setExpandedCardId(null);
           setHistoryRetry(v=>v+1); setRecentRetry(v=>v+1);
         }}/>}
-      <Sheet open={!!grantCard} onClose={() => { if (!grantBusy) setGrantCard(null); }} width={640} title="授权楼栋" subtitle={grantCard ? '卡 ' + (grantCard.icCardNo || grantCard.wgCardNo || '—') + ' · ' + cardRegistrationName(grantCard) : ''}>
+      <Sheet open={!!grantCard} onClose={closeGrant} width={640} title="授权楼栋" subtitle={grantCard ? '卡 ' + (grantCard.icCardNo || grantCard.wgCardNo || '—') + ' · ' + cardRegistrationName(grantCard) : ''}>
         {grantCard ? (
           <>
-            <div className="ac-grant-tools">
+            {grantBusy&&<div className="note2" role="status" data-testid="grant-polling" style={{display:'grid',gap:6}}>
+              <span>{!grantPolling?'正在提交':grantResults?.some(r=>r.status==='等待设备确认')?'等待设备确认':'正在查询授权进度'}
+                {' · 已等待 '+elapsed+' 秒 · 已处理 '+(grantResults?.filter(r=>r.ok||r.status==='失败').length||0)+' / '+grantSelected.length+' 栋'}</span>
+              <progress aria-label="本次等待时间" style={{width:'100%',height:10}} max={15} value={elapsed}/>
+              <small>最多等待 15 秒，关闭不影响处理。</small>
+            </div>}
+            {grantError ? <div className="note2" role="alert" style={{background:watching?'var(--warn-w)':'var(--dang-w)',color:watching?'var(--ink)':'var(--dang)'}} data-testid="grant-error"><Icon name="alert" />{grantError}</div> : null}
+            {grantResults ? (
+              <div className="ac-results">
+                {grantResults.map((result, index) => <div key={result.buildingNo + index} className={result.ok ? 'ok' : result.status === '失败' ? 'dang' : 'warn'}><b>{result.buildingNo} 号楼</b><span>{result.status==='失败'?
+                  (grantMode==='add'?'上传门栋权限失败':'撤销门栋权限失败')+'，'+result.detail:
+                  result.ok?(grantMode==='add'?'授权成功':'撤销成功'):result.status}</span></div>)}
+              </div>
+            ) : null}
+            {!grantBusy&&!watching&&!uncertain&&!grantFailed&&<><div className="ac-grant-tools">
               <input className="in" placeholder="搜索楼栋 / 门名" value={grantSearch} onChange={(event) => setGrantSearch(event.target.value)} />
               <div className="chips">
-                <button className={'chip ' + (grantMode === 'add' ? 'on' : '')} onClick={() => setGrantMode('add')}>添加权限</button>
-                <button className={'chip ' + (grantMode === 'remove' ? 'on' : '')} onClick={() => setGrantMode('remove')}>撤销权限</button>
+                <button className={'chip ' + (grantMode === 'add' ? 'on' : '')} disabled={grantBusy||watching||uncertain} onClick={() => {setGrantMode('add');setGrantResults(null);setGrantFailed(false);setGrantError('')}}>添加权限</button>
+                <button className={'chip ' + (grantMode === 'remove' ? 'on' : '')} disabled={grantBusy||watching||uncertain} onClick={() => {setGrantMode('remove');setGrantResults(null);setGrantFailed(false);setGrantError('')}}>撤销权限</button>
               </div>
             </div>
             {grantOptionsLoading ? <Loading text="读取该小区二期联网门禁门栋…" /> : grantOptionsError ? (
@@ -1126,7 +1110,7 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
                 {grantHomeBuilding ? (
                   <div className="note" style={{ marginBottom: 8 }}>
                     本房所在楼栋：<b>{grantHomeBuilding} 号楼</b>
-                    {grantSelected.includes(grantHomeBuilding) ? ' · 已默认勾选' : ' · 不在该小区二期联网门禁范围'}
+                    {grantSelected.includes(grantHomeBuilding) ? ' · 已默认勾选' : ' · 未勾选'}
                   </div>
                 ) : null}
                 <div className="ac-building-list">
@@ -1134,9 +1118,9 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
                     <label key={building.buildingNo} className="ac-building-item">
                       <input
                         type="checkbox"
-                        data-grant-building={building.buildingNo}
+                        data-grant-building={building.buildingNo} disabled={grantBusy||watching||uncertain}
                         checked={grantSelected.includes(building.buildingNo)}
-                        onChange={(event) => setGrantSelected((prev) => event.target.checked ? [...prev, building.buildingNo] : prev.filter((no) => no !== building.buildingNo))}
+                        onChange={(event) => {setGrantResults(null);setGrantFailed(false);setGrantError('');setGrantSelected((prev) => event.target.checked ? [...prev, building.buildingNo] : prev.filter((no) => no !== building.buildingNo))}}
                       />
                       <span>{building.buildingNo} 号楼{building.doorName ? ' · ' + building.doorName : ''}</span>
                     </label>
@@ -1145,18 +1129,17 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
                 </div>
               </>
             )}
-            {grantPolling ? <div className="note2" data-testid="grant-polling"><Icon name="refresh" size={14} />正在轮询控制器回执（间隔 1.8 秒，最长 90 秒）…「已完成」以后端控制器回执为准。</div> : null}
-            {grantError ? <div className="note2" role="alert" style={{ background: 'var(--dang-w)', color: 'var(--dang)' }} data-testid="grant-error"><Icon name="alert" />{grantError}</div> : null}
-            {grantResults ? (
-              <div className="ac-results">
-                {grantResults.map((result, index) => <div key={result.buildingNo + index} className={result.ok ? 'ok' : result.status === '离线' ? 'warn' : 'dang'}><b>{result.buildingNo} 号</b><span>{result.status}{result.detail && result.detail !== result.status ? ' · ' + result.detail : ''}</span></div>)}
-              </div>
-            ) : null}
+            </>}
             <div className="ac-dialog-foot">
-              <button className="btn" disabled={grantBusy} onClick={() => setGrantCard(null)}>取消</button>
-              <button className="btn p" disabled={grantBusy || grantOptionsLoading || !grantSelected.length} onClick={() => void submitGrant()}>
-                {grantBusy ? (grantPolling ? '等待控制器回执…' : '提交中…') : grantFailed ? '重新提交' : (grantMode === 'add' ? '确认授权' : '确认撤销')}
-              </button>
+              <button className="btn" onClick={closeGrant}>{grantBusy||watching?'关闭，稍后查看':'关闭'}</button>
+              {uncertain?<button className="btn p" onClick={()=>{
+                const id=grantCard.id;
+                closeGrant();setExpandedCardId(id);
+                setDetailErrors(prev=>({...prev,[id]:''}));
+                void refreshCardDetail(id).catch(()=>setDetailErrors(prev=>({...prev,[id]:'操作记录读取失败，请重试'})));
+              }}>查看操作日志</button>:<button className="btn p" disabled={grantBusy||grantOptionsLoading||(!grantSelected.length&&!watching)} onClick={()=>void submitGrant()}>
+                {grantBusy?(grantPolling?'查询中…':'提交中…'):watching?'查询进度':grantFailed?'重试失败楼栋':grantMode==='add'?'确认授权':'确认撤销'}
+              </button>}
             </div>
           </>
         ) : null}

@@ -86,6 +86,49 @@ namespace Pms.AccessCardAgent
             return TryFindWgComm(config, out ignoredWg) && TryFindMjSystemSdk(config, out ignoredMj);
         }
 
+        // Only check the configured, directly attached IPv4 controller. A blocked ICMP echo
+        // or a routed address must not be mistaken for an offline controller.
+        [DllImport("iphlpapi.dll",ExactSpelling=true)]
+        private static extern int SendARP(uint destination,uint source,byte[] mac,ref int size);
+
+        internal static bool FastManualCheck(AgentTask task,string mode)
+        {
+            return task!=null && task.taskId>0 && task.action=="authorize_existing_card" && mode=="IP" &&
+                (task.operation=="controller_upload" || task.operation=="controller_revoke");
+        }
+
+        private static void CheckLocalController(AgentTask task,ControllerUploadRecord record)
+        {
+            System.Net.IPAddress ip;
+            if(!FastManualCheck(task,record.CommMode)||!System.Net.IPAddress.TryParse(record.IpAddress,out ip))return;
+            var dest=ip.GetAddressBytes();
+            if(dest.Length!=4 || dest[0]>=224 || dest[0]==127 || dest[0]==0)return;
+            try
+            {
+                foreach(var adapter in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if(adapter.OperationalStatus!=System.Net.NetworkInformation.OperationalStatus.Up ||
+                       adapter.NetworkInterfaceType!=System.Net.NetworkInformation.NetworkInterfaceType.Ethernet)continue;
+                    foreach(var entry in adapter.GetIPProperties().UnicastAddresses)
+                    {
+                        var src=entry.Address.GetAddressBytes();
+                        if(src.Length!=4 || entry.IPv4Mask==null)continue;
+                        var mask=entry.IPv4Mask.GetAddressBytes();
+                        if(mask[0]!=255 || !Enumerable.Range(0,4).All(i=>(src[i]&mask[i])==(dest[i]&mask[i])))continue;
+                        var mac=new byte[8];int size=mac.Length;
+                        int code=SendARP(BitConverter.ToUInt32(dest,0),BitConverter.ToUInt32(src,0),mac,ref size);
+                        if(code==67 || code==1231 || code==1232)
+                            throw new TimeoutException("控制器离线，局域网内无响应");
+                        return;
+                    }
+                }
+            }
+            catch(System.Net.NetworkInformation.NetworkInformationException) { }
+            catch(PlatformNotSupportedException) { }
+            catch(DllNotFoundException) { }
+            catch(EntryPointNotFoundException) { }
+        }
+
         public static object[] Upload(AgentConfig config, string password, AgentTask task)
         {
             if (task == null) throw new ArgumentNullException("task");
@@ -497,10 +540,11 @@ namespace Pms.AccessCardAgent
                     {
                         var doorId = IcCardDoor(connection, target.buildingNo);
                         var record = ReadIcCardUploadRecord(connection, task.wgCardNo, doorId);
+                        CheckLocalController(task,record);
                         var frame = vendor.BuildOldAddFrame(record, 1);
                         string response;
                         bool noReply;
-                        var result = vendor.Send(record.CommMode, record.IpAddress, record.Port, frame, out response, out noReply);
+                        var result = vendor.Send(record.CommMode, record.IpAddress, record.Port, frame, out response, out noReply, FastManualCheck(task,record.CommMode));
                         if (noReply) throw new TimeoutException("未收到控制器回包");
                         if (result != 0) throw new InvalidOperationException(
                                 target.buildingNo + "号楼控制器未确认接收（" + record.IpAddress + ":" + record.Port +
@@ -576,9 +620,12 @@ namespace Pms.AccessCardAgent
                     {
                         var doorId = IcCardDoor(connection, target.buildingNo);
                         var record = ReadIcCardUploadRecord(connection, task.wgCardNo, doorId);
+                        CheckLocalController(task,record);
                         var frame = vendor.BuildOldDeleteFrame(record, 1);
                         string response;
-                        var result = vendor.Send(record.CommMode, record.IpAddress, record.Port, frame, out response);
+                        bool noReply;
+                        var result = vendor.Send(record.CommMode, record.IpAddress, record.Port, frame, out response,out noReply,FastManualCheck(task,record.CommMode));
+                        if(noReply)throw new TimeoutException("未收到控制器回包");
                         if (result != 0) throw new InvalidOperationException(
                             target.buildingNo + "号楼控制器撤销失败（" + record.IpAddress + ":" + record.Port +
                             "，返回码 " + result.ToString(CultureInfo.InvariantCulture) + "）");
@@ -608,7 +655,7 @@ namespace Pms.AccessCardAgent
             return new AccessControllerUploadResult
             {
                 buildingId = target.id, buildingNo = target.buildingNo, accessSystem = accessSystem,
-                status = "controller_remove_failed", error = exception.Message
+                status = "controller_remove_failed", deviceOffline=exception is TimeoutException, error = exception.Message
             };
         }
 
@@ -1447,7 +1494,7 @@ namespace Pms.AccessCardAgent
                 return Send(commMode, ipAddress, port, frame, out response, out ignored);
             }
 
-            public long Send(string commMode, string ipAddress, int port, string frame, out string response, out bool noReply)
+            public long Send(string commMode, string ipAddress, int port, string frame, out string response, out bool noReply, bool fast=false)
             {
                 noReply = false;
                 var ipMode = commMode == "IP";
@@ -1472,7 +1519,7 @@ namespace Pms.AccessCardAgent
                     }
 
                     var validPort = ipMode ? Convert.ToInt32(CallTool("getValidIPPort", port.ToString(CultureInfo.InvariantCulture)), CultureInfo.InvariantCulture) : 0;
-                    var getArguments = new object[] { commMode, ipAddress, frame, 5400, Convert.ToInt32(openArguments[4]), "", validPort };
+                    var getArguments = new object[] { commMode, ipAddress, frame, fast?1800:5400, Convert.ToInt32(openArguments[4]), "", validPort };
                     var result = Convert.ToInt64(InvokeInstance(operation, "comm_get", getArguments), CultureInfo.InvariantCulture);
                     response = Convert.ToString(getArguments[5], CultureInfo.InvariantCulture);
                     noReply = result != 0 && String.IsNullOrWhiteSpace(response);

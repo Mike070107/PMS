@@ -178,6 +178,8 @@ test('查实卡复用记录行，点击行读取详情，操作按钮独立响�
   row.props.onClick();
   assert.ok(h.requests.some(r=>r.url==='/access-card-issuance/cards/111'));
   const expanded = table.type({...table.props,expandedId:111,cardDetails:{111:{latestTasks:[]}}});
-  assert.match(text(expanded), /操作日志/);
+  const log = nodes(expanded).find(n=>n.props?.detail?.latestTasks);
+  assert.ok(log);
+  assert.match(text(log.type(log.props)), /操作日志/);
   assert.equal(nodes(expanded).find(n=>n.props?.colSpan).props.colSpan,8);
 });

@@ -527,3 +527,16 @@ test('Car_Out 进出记录保留停车出入口，不把出入口冒充住户', 
   assert.equal(result.movements[0]?.outGate, '二期出口');
   assert.equal(result.movements[0]?.resident, null);
 });
+
+test('手动授权首次离线立即结束，不再重复尝试三次',async()=>{
+  const service=Object.create(AccessCardIssuanceService.prototype);
+  const task={id:345,tenantId:3,operation:'controller_upload',status:'running',leaseAgentKey:'gateway',
+    attempt:1,targetBuildings:[{id:11,buildingNo:'11',accessSystem:'iccard'}],controllerResults:[]};
+  service.authenticateAgent=async()=>({tenantId:3,kind:'access_gateway',agentKey:'gateway'});
+  service.authorizationRepo={manager:{transaction:async(fn:any)=>fn({getRepository:()=>({
+    findOne:async()=>task,save:async(v:any)=>v})})}};
+  await service.reportHistoryAuthorization('gateway','token',{taskId:345,result:'retry',
+    controllerResults:[{buildingId:11,buildingNo:'11',status:'controller_failed',deviceOffline:true,error:'未收到控制器回包'}]});
+  assert.equal(task.status,'failed');
+  assert.equal(task.attempt,1);
+});

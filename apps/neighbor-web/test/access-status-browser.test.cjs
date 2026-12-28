@@ -390,7 +390,7 @@ test('门禁操作区：已添加变绿、授权轮询完成自动关弹窗、�
     assert.ok((await js("document.querySelector('[data-card-id=\"2\"]').children[0].textContent")).includes('▸'));
     await js("window.__applyFailed=true;document.querySelector('[data-card-id=\"3\"] [data-testid=apply-btn]').click()");
     await waitFor("document.querySelector('[data-card-id=\"3\"] .ac-apply-error')?.textContent.includes('未找到唯一实体门')", '写入回执失败');
-    assert.equal(await js("document.querySelector('[data-card-id=\"3\"] [data-testid=apply-btn]').textContent.trim()"), '重新添加');
+    await waitFor("document.querySelector('[data-card-id=\"3\"] [data-testid=apply-btn]')?.textContent.trim()==='重新添加'", '失败后可重新添加');
     await js("window.__applyFailed=false");
     // 已添加：绿色实心按钮、disabled、状态列不再挂重复 tag。
     const appliedBtn = await js("document.querySelector('[data-card-id=\"1\"] [data-testid=apply-btn]')?.outerHTML");
@@ -414,19 +414,12 @@ test('门禁操作区：已添加变绿、授权轮询完成自动关弹窗、�
     await waitFor("!!document.querySelector('[data-testid=task-log]')", '点行展开日志');
     await waitFor("window.__calls.some((item) => item.url === '/access-card-issuance/cards/2')", '首次展开加载详情');
     const logText = await js("document.querySelector('[data-testid=task-log]').textContent");
-    assert.ok(logText.includes('操作日志（最新在上）'));
-    assert.ok(logText.includes('控制器已确认，响应 7EE1A2B3C4D5E6F7') && logText.includes('CardNO=21663417;ConsumerID=15951;GroupID=39'), '两种回执都显示');
-    assert.ok(logText.includes('成功') && logText.includes('失败') && logText.includes('控制器未响应'), '中文成功/失败');
-    assert.equal(/controller_uploaded|access_db_written|controller_failed|completed|failed/.test(logText), false, '日志禁止英文状态');
-    const lines = await js("(async () => { const rows = [...document.querySelectorAll('[data-testid=task-log-line]')].map((el) => ({ text: el.textContent, ok: el.dataset.ok, op: el.dataset.operation })); return rows; })()");
-    assert.equal(lines.length, 3, '三条动作日志');
-    assert.match(lines[0].text, /授权楼栋.*50 号楼.*成功.*控制器已确认/, '最新在上：授权楼栋成功');
-    assert.match(lines[1].text, /写入 Access 库.*50 号楼.*成功.*CardNO=21663417/, '写入 Access 库成功（access_db_written）');
-    assert.equal(lines[1].text.includes('控制器已确认'), false, '写入 Access 库不得混入控制器回执');
-    assert.equal(lines[0].text.includes('CardNO='), false, '授权楼栋不得混入 DB 记录');
-    assert.equal(lines[2].ok, 'false');
-    assert.match(lines[2].text, /失败.*控制器未响应/, 'controller_failed 映射失败');
-    assert.ok((await js("document.querySelector('[data-testid=task-log-line] .ac-log-detail').getAttribute('title')")).includes('控制器已确认'));
+    assert.doesNotMatch(logText,/CardNO|ConsumerID|权限表|控制器已确认|permission_readback|access_db_written|说明：/);
+    const lines=await js("Array.from(document.querySelectorAll('[data-testid=task-log-line]'),e=>e.textContent)");
+    assert.match(lines[0],/修改房号.*228\/11\/801\/5.*→.*228\/50\/701\/5.*成功/);
+    assert.match(lines[1],/授权.*50 号楼.*成功/);
+    assert.match(lines[2],/添加二期门禁系统.*成功/);
+    assert.match(lines[3],/51 号楼.*失败.*控制器未响应/);
     await screenshot('access-card-log-expanded.png');
 
     // 再点行收起；授权成功轮询结束后保持折叠。
@@ -438,6 +431,9 @@ test('门禁操作区：已添加变绿、授权轮询完成自动关弹窗、�
     await js("document.querySelector('[data-grant-building=\"7\"]').click()");
     await js("document.querySelector('.ac-dialog-foot .btn.p').click()");
     await waitFor("!!document.querySelector('[data-testid=grant-polling]')", '开始轮询控制器回执', 5000);
+    assert.equal(await js("!!document.querySelector('.sheet .ac-results .ok')"),false,'已提交不能显示成功');
+    assert.match(await js("document.querySelector('[data-testid=grant-polling]').textContent"),/已等待/);
+    assert.ok(await js("!!document.querySelector('[data-testid=grant-polling] progress')"));
     await waitFor("window.__calls.filter((item) => item.url.startsWith('/access-card-issuance/history-authorizations/')).length >= 2", '轮询任务');
     await waitFor("!document.querySelector('.sheet')", '全部完成后自动关闭弹窗', 15000);
     assert.equal(await js("!!document.querySelector('.ac-detail-row')"), false, '授权完成后日志仍默认折叠');
@@ -446,11 +442,11 @@ test('门禁操作区：已添加变绿、授权轮询完成自动关弹窗、�
     await js("document.querySelector('[data-card-id=\"2\"] td:nth-child(2)').click()");
     await waitFor("!!document.querySelector('[data-testid=permission-block]')", '展开权限读回');
     const permissionText = await js("document.querySelector('[data-testid=permission-block]').textContent");
-    assert.ok(permissionText.includes('权限读回') && permissionText.includes('核验时间') && permissionText.includes('来源'));
-    assert.ok(permissionText.includes('已授权') && permissionText.includes('未授权'), '逐栋权限读回');
+    assert.doesNotMatch(permissionText,/来源|权限读回|权限表/);
+
     await js("document.querySelector('.ac-detail-row [data-testid=verify-grant-btn]').click()");
     await waitFor("window.__calls.some((item) => item.method === 'POST' && item.url === '/access-card-issuance/cards/2/verify-grant')", 'verify-grant 请求');
-    await waitFor("(document.querySelector('[data-testid=permission-block]')?.textContent || '').includes('已读回 .88 门禁权限表')", '核验结果');
+
     await waitFor("document.querySelector('.ac-permission-result.ok')?.textContent.includes('6、7')", '真实读回楼号');
     await screenshot('access-grant-permission-1440.png');
     await js("window.__noGrant = true; document.querySelector('.ac-detail-row [data-testid=verify-grant-btn]').click()");
@@ -465,9 +461,9 @@ test('门禁操作区：已添加变绿、授权轮询完成自动关弹窗、�
     await waitFor("!!document.querySelector('[data-testid=grant-error]')", '授权失败错误提示', 10000);
     assert.ok(await js("!!document.querySelector('.sheet')"), '有失败/离线时不自动关闭');
     const failText = await js("document.querySelector('.sheet').textContent");
-    assert.ok(failText.includes('失败') && failText.includes('控制器离线'), '逐栋中文失败结果');
+    assert.ok(failText.includes('上传门栋权限失败，门禁控制板离线'), '逐栋中文失败结果');
     assert.equal(failText.includes('controller_failed'), false, '结果中不能出现英文状态');
-    assert.ok((await js("document.querySelector('.ac-dialog-foot .btn.p').textContent")).includes('重新提交'));
+    assert.ok((await js("document.querySelector('.ac-dialog-foot .btn.p').textContent")).includes('重试失败楼栋'));
     await screenshot('access-grant-failed.png');
     await js("document.querySelector('.sheet .x').click()");
     await waitFor("!document.querySelector('.sheet')", '关闭失败弹窗');
@@ -665,4 +661,63 @@ test('跨楼栋改房号中断后仅重试原楼撤权',{timeout:90000},async()=
     assert.deepEqual(await js("window.__calls.filter(x=>x.url.endsWith('/desk/retryMove')).map(x=>x.data.id)"),['test-transfer']);
     assert.equal(await js("window.__calls.some(x=>/move$|cancel|batches|grant/.test(x.url))"),false);
   },'?card-desk&move-failure');
+});
+
+test('门禁授权关闭再查只查询原任务，缺设备回执不得成功',{timeout:90000},async()=>{
+  await withPage(async({js,waitFor,call})=>{
+    await waitFor("!!document.querySelector('[data-testid=recent-toggle]')",'最近记录');
+    await js("window.__grantMode='noack';document.querySelector('[data-testid=recent-toggle]').click()");
+    await waitFor("!!document.querySelector('[data-card-id] .ac-grant-btn')",'卡记录');
+    await js("document.querySelector('[data-card-id] .ac-grant-btn').click()");
+    await waitFor("!!document.querySelector('[data-grant-building]:checked')",'默认楼栋');
+    await js("document.querySelector('.ac-dialog-foot .btn.p').click()");
+    await waitFor("document.querySelector('[data-testid=grant-polling]')?.textContent.includes('等待设备确认')",'等待中');
+    assert.equal(await js("!!document.querySelector('.sheet .ac-results .ok')"),false);
+    await js("document.querySelector('.sheet .x').click()");
+    await waitFor("!document.querySelector('.sheet')",'关闭');
+    await js("document.querySelector('[data-card-id] .ac-grant-btn').click()");
+    await waitFor("!document.querySelector('.ac-dialog-foot .btn.p')?.disabled && document.querySelector('.ac-dialog-foot .btn.p')?.textContent.includes('查询进度')",'保留任务');
+    await js("document.querySelector('.ac-dialog-foot .btn.p').click()");
+    await waitFor("document.querySelector('[data-testid=grant-error]')?.textContent.includes('未收到')",'无回执');
+    assert.equal(await js("!!document.querySelector('.sheet .ac-results .ok')"),false);
+    assert.equal(await js("window.__calls.filter(x=>x.url.endsWith('/grant-boards')).length"),1);
+  },'?cards&card-ops');
+});
+
+test('授权逐栋反馈：离线只重试失败栋，超时停止等待',{timeout:90000},async()=>{
+  await withPage(async({js,waitFor,call,screenshot})=>{
+    await waitFor("!!document.querySelector('[data-testid=recent-toggle]')",'最近记录');
+    await js("window.__grantMode='mixed';document.querySelector('[data-testid=recent-toggle]').click()");
+    await waitFor("!!document.querySelector('[data-card-id] .ac-grant-btn')",'记录');
+    await js("document.querySelector('[data-card-id] .ac-grant-btn').click()");
+    await waitFor("!!document.querySelector('[data-grant-building]:checked')",'默认楼栋');
+    await call('Emulation.setDeviceMetricsOverride',{width:390,height:680,mobile:false,deviceScaleFactor:1});
+    await js("document.querySelectorAll('[data-grant-building]')[1].click();document.querySelector('.ac-dialog-foot .btn.p').click()");
+    await waitFor("document.querySelector('.sheet .ac-results .dang')?.textContent.includes('门禁控制板离线')",'离线提示');
+    assert.match(await js("document.querySelector('.sheet .ac-results .ok').textContent"),/6 号楼.*成功/);
+    assert.ok(await js("document.querySelector('.sheet').scrollWidth<=innerWidth+1"));
+    await screenshot('mixed-result-390.png');
+    await js("window.__grantMode='delay';document.querySelector('.ac-dialog-foot .btn.p').click()");
+    await waitFor("!!document.querySelector('[data-testid=grant-polling] progress')",'进度条');
+    assert.deepEqual(await js("window.__calls.filter(c=>c.url.endsWith('/grant-boards')).at(-1).data.buildingNos"),['7']);
+    await screenshot('waiting-390.png');
+    await waitFor("document.querySelector('[data-testid=grant-error]')?.textContent.includes('15 秒')",'15秒结束等待',21000);
+    assert.equal(await js("document.querySelector('.ac-dialog-foot .btn.p').textContent"),'查询进度');
+    assert.equal(await js("!!document.querySelector('.sheet .ac-results .ok')"),false);
+  });
+});
+
+test('提交断网后可以直接核对日志，不重复下发', {timeout:60000}, async()=>{
+  await withPage(async({js,waitFor})=>{
+    await waitFor("!!document.querySelector('[data-testid=recent-toggle]')",'最近记录');
+    await js("window.__grantMode='lost';document.querySelector('[data-testid=recent-toggle]').click()");
+    await waitFor("!!document.querySelector('[data-card-id] .ac-grant-btn')",'记录');
+    await js("document.querySelector('[data-card-id] .ac-grant-btn').click()");
+    await waitFor("!!document.querySelector('[data-grant-building]:checked')",'默认楼栋');
+    await js("document.querySelector('.ac-dialog-foot .btn.p').click()");
+    await waitFor("document.querySelector('.ac-dialog-foot .btn.p')?.textContent==='查看操作日志'",'转到日志',3000);
+    await js("document.querySelector('.ac-dialog-foot .btn.p').click()");
+    await waitFor("!!document.querySelector('.ac-detail-row [data-testid=task-log]')",'原卡日志');
+    assert.equal(await js("window.__calls.filter(x=>x.url.endsWith('/grant-boards')).length"),1);
+  },'?cards&card-ops');
 });

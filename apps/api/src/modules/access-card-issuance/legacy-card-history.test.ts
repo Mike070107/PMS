@@ -139,6 +139,7 @@ function makeService() {
     roomKey: '228/50/202',
     legacyStorageRoomKey: '228/50/202',
   };
+  state.itemRepo={manager:{query:async()=>[]}};
   state.requireTenant = () => 3;
   state.legacySnapshotRepo = {
     findOne: async () => snapshot,
@@ -649,10 +650,19 @@ test('本人刚查过且不在最近列表的实卡可以查看详情和添加�
     targets:[{buildingNo:'50',accessSystem:'iccard'}]};
   state.itemRepo={manager:{query:async(sql:string,args:unknown[])=>{
     assert.match(sql,/tenant_id=\$1/);
+    if(sql.includes('access_card_issue_events')){
+      assert.match(sql,/i\.legacy_person_id IS NULL AND i\.legacy_person_no::text=NULLIF\(\$6,''\)/);
+      assert.deepEqual(args,[3,'7070EE94',222,'111','222','']);
+      return [{at:'2026-12-28T06:07:33Z',step:'access_grant',status:'succeeded',
+        results:[{accessDatabaseWritten:true,status:'controller_uploaded',buildingNo:'50'}]},
+        {at:'2026-12-27T06:07:33Z',step:'move',status:'succeeded',old_name:'228/11/801/5',new_name:'228/50/202/10'}];
+    }
     assert.deepEqual(args,[3,'111']);
     return [scan];
   }}};
   const detail=await service.getLegacyCard(111,user,scopeAll);
+  assert.deepEqual(detail.operationHistory.map(row=>row.operation),['controller_upload','access_database_only','room_change']);
+  assert.equal(detail.operationHistory[2].oldName,'228/11/801/5');
   assert.equal(detail.icCardNo,scan.uid);
   assert.deepEqual(detail.grantedBuildings,['50']);
   await service.applyLegacyCardMdb(111,{},user,scopeAll);

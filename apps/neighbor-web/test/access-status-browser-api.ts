@@ -154,6 +154,8 @@ function cardDetail(id: number) {
       { buildingNo: '7', granted: grantedBuildings.includes('7'), source: 't_d_Privilege' },
       { buildingNo: '8', granted: false, source: 't_d_Privilege' },
     ],
+    operationHistory:[{operation:'room_change',status:'completed',requestedAt:'2026-11-10T08:52:10+08:00',
+      oldName:'228/11/801/5',newName:'228/50/701/5'}],
     latestTasks: [
       {
         id: 175, operation: 'controller_upload', status: 'completed',
@@ -261,6 +263,7 @@ export async function request<T>(options: any): Promise<T> {
     return { taskIds: [9000+id], results: [{status:'queued',taskId:9000+id}] } as T;
   }
   if (/^\/access-card-issuance\/cards\/\d+\/grant-boards$/.test(options.url)) {
+    if(w.__grantMode==='lost')throw new Error('network timeout');
     w.__lastGrantBuildings = Array.isArray(options.data?.buildingNos) ? options.data.buildingNos.map(String) : [];
     w.__grantDone = false;
     w.__grantPolls = {};
@@ -288,6 +291,10 @@ export async function request<T>(options: any): Promise<T> {
     const completedIds = [71, 72].filter((id) => (w.__grantPolls[id] ?? 0) >= 2);
     if (completedIds.length === 2) w.__grantDone = true;
     const firstPoll = w.__grantPolls[taskId] < 2;
+    if(w.__grantMode==='delay')return {id:taskId,status:'running',targetBuildings:[{buildingNo:'7'}]} as T;
+    if(w.__grantMode==='mixed')return {id:taskId,status:'failed',operation:'controller_upload',
+      targetBuildings:[{buildingNo:'6'},{buildingNo:'7'}],controllerResults:[
+        {buildingNo:'6',status:'controller_uploaded'},{buildingNo:'7',status:'controller_failed',deviceOffline:true,error:'未收到控制器回包'}]} as T;
     if (w.__grantMode === 'fail') {
       return {
         id: taskId, operation: 'controller_upload', status: 'failed',
@@ -301,7 +308,7 @@ export async function request<T>(options: any): Promise<T> {
       id: taskId, operation: 'controller_upload', status: firstPoll ? 'running' : 'completed',
       requestedAt: '2026-11-09T11:05:00+08:00', completedAt: firstPoll ? null : '2026-11-09T11:05:08+08:00',
       targetBuildings: w.__lastGrantBuildings.map((buildingNo: string) => ({ buildingNo, accessSystem: 'iccard' })),
-      controllerResults: firstPoll ? [] : w.__lastGrantBuildings.map((buildingNo: string) => ({ buildingNo, status: 'success', acknowledgement: '主板回执 OK' })),
+      controllerResults: firstPoll || w.__grantMode==='noack' ? [] : w.__lastGrantBuildings.map((buildingNo: string) => ({ buildingNo, status: 'controller_uploaded', acknowledgement: '主板回执 OK' })),
       error: null,
     } as T;
   }
