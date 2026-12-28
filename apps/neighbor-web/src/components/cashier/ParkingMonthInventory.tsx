@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { request } from '@pms/api-client';
 import { dayjs, money } from '@/lib/format';
 
-interface Registration { boundPlate?:string|null; registrationId:string; garageCode:string; spaceNo:string; officeCode:string }
+interface Registration { registeredPlate?:string|null; boundPlate?:string|null; registrationId:string; garageCode:string; spaceNo:string; officeCode:string }
 interface Month {period:string; action:'paid'|'reuse'|'create'; collectCents:number}
 interface Props { onGenerated?:(ids:string[],plate:string)=>void; houseId:number; feeCode:'04'|'14'; vehicles:{plateNo:string; validUntil:string|null}[] }
 function monthIndex(value:string) {
@@ -61,7 +61,19 @@ export default function ParkingMonthInventory({houseId,feeCode,vehicles,onGenera
   const months=Number(count);
   const valid=Number.isInteger(months)&&months>=1&&months<=60&&monthIndex(end)-monthIndex(first)+1===months;
   const inputsKey=JSON.stringify([houseId,feeCode,registration,plate,first,end,months,special,special?paid:null,revision]);
-  const vehicle=vehicles.find(v=>v.plateNo===plate);
+  // 车位登记与车牌不是一一对应。只补入所选登记的车牌，保留本户停车档案及已确认绑定。
+  const selected=rows.find(r=>r.registrationId===registration);
+  const misPlate=selected?.registeredPlate?.trim().toUpperCase()||'';
+  const bound=selected?.boundPlate||'';
+  const candidates=new Map<string,{plateNo:string;validUntil:string|null}>();
+  for(const raw of [bound,misPlate]){
+    if(raw&&!candidates.has(raw.trim().toUpperCase()))candidates.set(raw.trim().toUpperCase(),{plateNo:raw,validUntil:null});
+  }
+  for(const v of vehicles){
+    const key=v.plateNo.trim().toUpperCase();
+    if(key)candidates.set(key,{...v,plateNo:key===bound.trim().toUpperCase()?bound:key});
+  }
+  const vehicle=candidates.get(plate.trim().toUpperCase());
   useEffect(()=>{
     let active=true;
     setInventory(null);setError('');setPending(false);
@@ -110,7 +122,7 @@ export default function ParkingMonthInventory({houseId,feeCode,vehicles,onGenera
     setCount(value);setEnd(value&&Number(value)>=1?monthText(monthIndex(first)+Number(value)-1):'');
   }
   const [page,setPage]=useState(1),[size,setSize]=useState(10);
-  useEffect(()=>setPage(1),[inputsKey,size,open]);
+  useEffect(()=>setPage(1),[inputsKey,open]);
   return <section className="parking-ledger">
     <button type="button" className="btn counter-generate" disabled={binding||saving} aria-expanded={open} onClick={()=>{setOpen(!open);setSpecial(false);setPaid('');setMessage('')}}><Icon name="clipboard" size={18}/>{open?'收起车位账单':'生成应收'}<Icon name="chev" size={14}/></button>
     {!open&&message&&<p role="status">{message}</p>}
@@ -119,10 +131,18 @@ export default function ParkingMonthInventory({houseId,feeCode,vehicles,onGenera
         <label><input type="checkbox" disabled={saving} checked={special} onChange={e=>{setMessage('');setPaid('');setSpecial(e.target.checked)}}/>调整实收月数</label>
         <span>{special?'填写实际收费月数。按结束月倒推计费，生成应收时记录本次调整。':'需要减免月份时勾选。已收款请先核对原单。'}</span>
       </div><div className="pl-fields">
-      <label>MIS 车位 <select value={registration} disabled={binding} onChange={e=>{setMessage('');setPaid('');setRegistration(e.target.value);setPlate(rows.find(r=>r.registrationId===e.target.value)?.boundPlate||'');setBindingError('')}}><option value="">请选择车位</option>{rows.map(r=><option key={r.registrationId} value={r.registrationId}>{r.officeCode} 项目 · {r.garageCode} 车库 · {r.spaceNo} 号车位</option>)}</select></label>
+      <label>MIS 车位 <select value={registration} disabled={binding||saving} onChange={e=>{setMessage('');setPaid('');setRegistration(e.target.value);setPlate(rows.find(r=>r.registrationId===e.target.value)?.boundPlate||'');setBindingError('')}}><option value="">请选择车位</option>{rows.map(r=><option key={r.registrationId} value={r.registrationId}>{r.officeCode} 项目 · {r.garageCode} 车库 · {r.spaceNo} 号车位{r.registeredPlate?.trim()?' · '+r.registeredPlate.trim().toUpperCase():''}</option>)}</select></label>
       {lookupError&&<span role="alert">{lookupError}</span>}
-      <label>本户车牌 <select value={plate} disabled={!registration||binding} onChange={e=>void bindPlate(e.target.value)}><option value="">请选择车牌</option>{vehicles.map(v=><option key={v.plateNo} value={v.plateNo}>{v.plateNo} · 当前截止 {v.validUntil||'待核对'}</option>)}</select></label>
+      <label>本户车牌 <select value={plate} disabled={!registration||binding||saving} onChange={e=>void bindPlate(e.target.value)}>
+        <option value="">{registration?'请选择车牌':'请先选择车位'}</option>
+        {Array.from(candidates,([key,v])=><option key={key} value={v.plateNo}>
+          {v.plateNo}{key===misPlate?' · MIS 登记':''}{v.plateNo===bound?' · 已绑定':''}{v.validUntil?' · 当前截止 '+v.validUntil:''}
+        </option>)}
+      </select></label>
       </div>{binding&&<span role="status">正在保存车位绑定…</span>}{bindingError&&<span role="alert">{bindingError}</span>}
+      {selected&&misPlate&&bound&&bound.trim().toUpperCase()!==misPlate&&<span role="alert">MIS 登记 {misPlate}，PMS 已绑定 {bound}。请核对后再办理，选择其他车牌将更新绑定。</span>}
+      {selected&&!candidates.size&&<span role="status">此车位未登记车牌，也未查到本户车辆。请核对车位登记。</span>}
+      {selected&&misPlate&&!bound&&<span role="status">MIS 登记车牌 {misPlate}，选择车牌后保存本车位绑定。</span>}
       {vehicle&&registration&&<>
         <div className="pl-options">{!firstPlate&&<button type="button" className="btn sm" disabled={saving} onClick={()=>void designate()}>认定 {plate} 为本户第一辆车</button>}
         {firstPlate&&<span>本户首车 · {firstPlate}</span>}
@@ -135,7 +155,7 @@ export default function ParkingMonthInventory({houseId,feeCode,vehicles,onGenera
         <label>结束月份 <input inputMode="numeric" maxLength={6} value={end} onChange={e=>{setEnd(e.target.value);const n=monthIndex(e.target.value)-monthIndex(first)+1;setCount(Number.isFinite(n)?String(n):'')}}/></label>
         </div>{!valid&&<span role="alert">请用六位年月填写起止月份，范围为 1 至 60 个月。</span>}
         {pending&&<span role="status">正在核对 MIS 账单…</span>}{error&&<span role="alert">{error}</span>}
-        {inventory&&<><h4>逐月账单</h4><table className="pl-table"><thead><tr><th>年月</th><th>账单状态</th><th>待收金额</th></tr></thead><tbody>{inventory.slice((page-1)*size,page*size).map(row=><tr key={row.period}><td>{row.period}</td><td><span className={'pl-status pl-'+row.action}>{{paid:'已缴',reuse:'已有应收',create:'尚未生成'}[row.action]}</span></td><td>{money(row.collectCents/100)}</td></tr>)}</tbody></table>{inventory.length>10&&<nav className="pl-pager" aria-label="逐月账单分页"><label>每页 <select value={size} onChange={e=>setSize(Number(e.target.value))}>{[10,50,100].map(n=><option key={n}>{n}</option>)}</select> 条</label><button className="btn sm" disabled={page===1} onClick={()=>setPage(page-1)}>上一页</button><span>{page} / {Math.ceil(inventory.length/size)}</span><button className="btn sm" disabled={page*size>=inventory.length} onClick={()=>setPage(page+1)}>下一页</button></nav>}</>}
+        {inventory&&<><h4>逐月账单</h4><table className="pl-table"><thead><tr><th>年月</th><th>账单状态</th><th>待收金额</th></tr></thead><tbody>{inventory.slice((page-1)*size,page*size).map(row=><tr key={row.period}><td>{row.period}</td><td><span className={'pl-status pl-'+row.action}>{{paid:'已缴',reuse:'已有应收',create:'尚未生成'}[row.action]}</span></td><td>{money(row.collectCents/100)}</td></tr>)}</tbody></table>{inventory.length>10&&<nav className="pl-pager" aria-label="逐月账单分页"><label>每页 <select value={size} onChange={e=>{setPage(1);setSize(Number(e.target.value))}}>{[10,50,100].map(n=><option key={n}>{n}</option>)}</select> 条</label><button className="btn sm" disabled={page===1} onClick={()=>setPage(page-1)}>上一页</button><span>{page} / {Math.ceil(inventory.length/size)}</span><button className="btn sm" disabled={page*size>=inventory.length} onClick={()=>setPage(page+1)}>下一页</button></nav>}</>}
         {inventory&&inventory.every(b=>b.action==='paid')&&<p role="status">所选计费月份已缴清，不必再收款。</p>}
         {inventory&&special&&<p>续期 {months} 个月，按末尾 {paid} 个月核对应收。已缴月份不重复收费。</p>}
         {inventory&&<div className="pl-total"><div><small>本次待收</small><strong>{money(inventory.reduce((sum,b)=>sum+b.collectCents,0)/100)}</strong></div><div><small>车牌续至</small><b>{dayjs(end+'01').endOf('month').format('YYYY-MM-DD')}</b></div>

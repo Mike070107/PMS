@@ -10,8 +10,18 @@ test('车位及车牌选择后按跨年月份核账，两个费项独立', async
   const fixture = `import {createRoot} from 'react-dom/client';
     import Panel from './src/components/cashier/ParkingMonthInventory';
     createRoot(document.body.appendChild(document.createElement('main'))).render(<Panel onGenerated={(ids,plate)=>window.generated={ids,plate}} houseId={1}
-      feeCode={window.fee} vehicles={[{plateNo:'示例A',validUntil:'2026-12-31'}]}/>);`;
+      feeCode={window.fee} vehicles={window.shop?[]:[{plateNo:'示例A',validUntil:'2026-12-31'}]}/>);`;
   const mock = `export async function request({url,query,data}) {
+    if(window.shop){
+      if(url.endsWith('/registrations/1'))return {registrations:Array.from({length:34},(_,i)=>({
+        registrationId:String(i+1),officeCode:'01',garageCode:'001',spaceNo:String(509+i),
+        registeredPlate:i===1?' 沪TEST510 ':i===2?'沪TEST509':'沪TEST'+(509+i),
+        boundPlate:i===3?'沪PMS512':null
+      }))};
+      if(url.endsWith('/bindings/1')){window.binds.push(data);return {plate:data.plate}}
+      if(url.endsWith('/months/1'))return {inventory:[{period:query.first,action:'create',collectCents:15000}]};
+      throw Error('不应收款或创建账单');
+    }
     if (url.endsWith('/bindings/1') && data.feeCode===window.fee && data.registrationId==='1') return {plate:data.plate};
     if(url==='/fees/mis/parking/requests'){window.submitted=data;if(window.changed){window.changed=false;window.expiredKey=data.requestKey;return {id:'10',state:'quote_changed',last_error:'首月在预览后已缴费，请重新核对剩余月份和金额'}}return {id:'1',state:'ready',bills:[{action:'reuse',billId:'35'}]};}
     if (query.feeCode!==window.fee) throw Error('费项错误');
@@ -25,6 +35,35 @@ test('车位及车牌选择后按跨年月份核账，两个费项独立', async
       b.onLoad({filter:/.*/,namespace:'mock'},()=>({contents:mock}));}}]});
   const browser=await chromium.launch({executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
   try {
+    for(const width of [320,1440]){
+      const page=await browser.newPage({viewport:{width,height:540}});
+      page.setDefaultTimeout(4000);
+      await page.route('http://localhost/',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><body></body>'}));
+      await page.goto('http://localhost/');
+      await page.evaluate(()=>{window.shop=true;window.fee='04';window.binds=[]});
+      await page.addStyleTag({content:build.outputFiles.find(f=>f.path.endsWith('.css')).text});
+      await page.addScriptTag({content:build.outputFiles.find(f=>f.path.endsWith('.js')).text});
+      await page.getByRole('button',{name:'生成应收'}).click();
+      const space=page.getByLabel('MIS 车位'),plate=page.getByLabel('本户车牌');
+      await space.selectOption('2');
+      assert.equal(await space.locator('option').count(),35);
+      assert.equal(await plate.locator('option[value="沪TEST510"]').count(),1);
+      assert.equal(await plate.locator('option[value="沪TEST509"]').count(),0);
+      assert.match(await space.locator('option:checked').innerText(),/510.*沪TEST510/);
+      assert.deepEqual(await page.evaluate(()=>window.binds),[]);
+      await plate.selectOption('沪TEST510');
+      await page.getByText('尚未生成',{exact:true}).waitFor();
+      assert.deepEqual(await page.evaluate(()=>window.binds),[{registrationId:'2',plate:'沪TEST510',feeCode:'04',previous:null}]);
+      await space.selectOption('4');
+      assert.equal(await plate.inputValue(),'沪PMS512');
+      assert.equal(await plate.locator('option[value="沪TEST510"]').count(),0);
+      assert.equal(await plate.locator('option[value="沪TEST512"]').count(),1);
+      assert.equal(await page.evaluate(()=>window.binds.length),1);
+      await space.selectOption('34');
+      assert.equal(await plate.inputValue(),'');
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await page.close();
+    }
     for (const fee of ['04','14']) {
       const page=await browser.newPage({viewport:{width:390,height:680}});
       await page.route('http://localhost/',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><body></body>'}));
