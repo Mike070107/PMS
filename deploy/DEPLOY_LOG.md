@@ -9507,3 +9507,10 @@
 - 自上次（3da0acd1）以来上线的相关提交：
   - 788d4652 fix(cashier): show registered MIS plate for each parking space without a local vehicle
 
+## 2026-12-28 15:01 · api · c4cd1c2e
+
+- 包：`pms-api-fast-20261228-145825.tar.gz`
+- 提交：c4cd1c2e 门禁发卡支持修改捷顺人事房号、按户分配尾号并回读
+- 自上次（3da0acd1）以来上线的相关提交：
+  - c4cd1c2e 门禁发卡支持修改捷顺人事房号、按户分配尾号并回读
+
