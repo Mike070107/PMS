@@ -78,8 +78,8 @@ $Manifest = [ordered]@{
     url = "https://prsznh.cn/downloads/pms-data-sync-assistant/$ShortVersion/Pms.DataSyncAssistant.V2.exe"
     installerUrl = "https://prsznh.cn/downloads/pms-data-sync-assistant/$ShortVersion/Pms.DataSyncAssistant.Setup.exe"
     sha256 = $Hash
-    releaseNotes = "PMS 数据同步助手 ${ShortVersion}：修复按房号查车漏查。兼容旧停车库姓名栏和地址栏中的简写、不同分隔符和中文尾注，省略弄号时按一期 198 弄、二期 228 弄识别。"
-    notes = "PMS 数据同步助手 ${ShortVersion}：修复按房号查车漏查。兼容旧停车库姓名栏和地址栏中的简写、不同分隔符和中文尾注，省略弄号时按一期 198 弄、二期 228 弄识别。"
+    releaseNotes = "PMS 数据同步助手 ${ShortVersion}：门禁发卡支持修改捷顺人事资料房号，按新房号自动分配尾号并回读。原卡和楼栋权限保持不变。"
+    notes = "PMS 数据同步助手 ${ShortVersion}：门禁发卡支持修改捷顺人事资料房号，按新房号自动分配尾号并回读。原卡和楼栋权限保持不变。"
     publishedAt = (Get-Date).ToUniversalTime().ToString("o")
     sourceCommit = $SourceCommit
 } | ConvertTo-Json
