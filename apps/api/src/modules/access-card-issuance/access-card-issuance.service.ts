@@ -4295,7 +4295,14 @@ export class AccessCardIssuanceService {
       if(!from||!to||from.community.id!==to.community.id||to.house.id!==Number(body.houseId))
         throw new BadRequestException('请选择原小区内的有效房号');
       if(from.house.id===to.house.id)throw new BadRequestException('新旧房号相同，无需修改');
-      body={communityId:from.community.id,sourceId:String(id),personId:String(row.personId),
+      const phase=projectPhaseOf(from.community.name);
+      if(!phase)throw new BadRequestException('无法确定门禁分期，请核对小区');
+      const route=phase==='phase2'?[from,to].map(({building})=>{
+        const accessSystem=accessSystemOf(phase,building.buildingNo);
+        if(!accessSystem)throw new BadRequestException('原楼栋或新楼栋未配置门禁系统，未修改');
+        return {id:building.id,buildingNo:String(Number(building.buildingNo)),accessSystem};
+      }):undefined;
+      body={route,communityId:from.community.id,sourceId:String(id),personId:String(row.personId),
         personName:row.personName,uid:body.uid,originalRoom:from.legacyStorageRoomKey,target:to.legacyStorageRoomKey,houseId:to.house.id};
     }
     return this.desk(this.requireTenant(user)).command(op,body,user.id,scopeCommunityIds(access));
@@ -5560,7 +5567,7 @@ export class AccessCardIssuanceService {
       // Keep the receipt and issuance batch immutable. A transferred card now comes from the target's live history.
       .andWhere('batch.house_id = :houseId', { houseId })
       .andWhere(`COALESCE((SELECT (d.card->>'houseId')::int FROM access_card_desk d
-        WHERE d.tenant_id=item.tenant_id AND d.uid=item.ic_card_no AND d.stage='moved'
+        WHERE d.tenant_id=item.tenant_id AND d.uid=item.ic_card_no AND d.stage IN ('moved','moveProfile','moveRevoke','moveGrant')
           AND d.card->>'personId'=item.legacy_person_id::text AND d.changed_at>=item.card_completed_at
         ORDER BY d.changed_at DESC LIMIT 1),batch.house_id)=:houseId`)
       .andWhere('item.card_status = :status', { status: 'card_completed' })

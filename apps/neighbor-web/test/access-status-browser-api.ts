@@ -195,8 +195,11 @@ export async function request<T>(options: any): Promise<T> {
   if(options.url.startsWith('/access-card-issuance/desk/')){
     const op=options.url.split('/').pop();
     if(op==='offices')return [{id:1,name:'合成物业管理处',communityId:1,communities:[1,2]}] as T;
+    if(op==='pendingMoves')return (location.search.includes('move-failure')&&!w.__transferDone?
+      [{communityId:2,id:'test-transfer',uid:'7070EE94',newName:'228/03/502/8',stage:'moveRevoke',fault:'原楼栋离线'}]:[]) as T;
+    if(op==='retryMove'){w.__transferDone=true;return {stage:'moveRevoke'} as T}
     if(op==='move')return {id:'edit-room',stage:'move'} as T;
-    if(op==='status'&&call.data.id==='edit-room')return {id:'edit-room',stage:'moved',newName:'228/03/502/8'} as T;
+    if(op==='status'&&call.data.id==='edit-room')return {id:'edit-room',stage:'moved',newName:'228/03/502/8',route:[{id:26,buildingNo:'26'},{id:3,buildingNo:'3'}]} as T;
     if(op==='default')w.__savedStation=call.data.station;
     if(op==='default'||op==='settings')return {station:w.__savedStation??null,pending:[]} as T;
     const job={id:'test-desk',station:'desk',uid:'7070EE94',card:{record:{id:111,communityId:2,icCardNo:'7070EE94',wgCardNo:'112233',issuedAt:'2024-04-10T13:21:00',personName:'228/26/1103/10',roomLabel:'228/26/1103/10'},source:'PMS',personName:'228/26/1103/10',issuedAt:'2024-04-10T13:21:00',phase2:true,icNo:4386},targets:[{buildingNo:'26'}]};

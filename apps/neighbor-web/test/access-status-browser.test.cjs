@@ -649,7 +649,20 @@ test('修改房号只变更捷顺人事资料并回读尾号',{timeout:90000},as
     await clickText('.ant-cascader-menu-item','502');
     await clickText('.sheet button','确认修改并同步捷顺');
     await waitFor("document.querySelector('.sheet')?.textContent.includes('228/03/502/8')",'新尾号回读');
+    assert.match(await js("document.querySelector('.sheet').textContent"),/26 号楼撤权和 3 号楼授权均已确认/);
     assert.deepEqual(await js("window.__calls.filter(x=>x.url.endsWith('/desk/move')).map(x=>x.data.houseId)"),[211]);
     assert.equal(await js("window.__calls.some(x=>/cancel|batches|grant/.test(x.url))"),false);
   },'?card-desk');
+});
+
+test('跨楼栋改房号中断后仅重试原楼撤权',{timeout:90000},async()=>{
+  await withPage(async({js,call,clickText,waitFor})=>{
+    await call('Emulation.setDeviceMetricsOverride',{width:390,height:680,deviceScaleFactor:1,mobile:true});
+    await waitFor("document.body.textContent.includes('原楼栋离线')",'原楼栋失败提示');
+    assert.match(await js("document.body.textContent"),/原楼栋撤权待确认，新楼栋尚未授权/);
+    await clickText('button','重试当前步骤');
+    await waitFor("!document.body.textContent.includes('原楼栋离线')",'回查已处理');
+    assert.deepEqual(await js("window.__calls.filter(x=>x.url.endsWith('/desk/retryMove')).map(x=>x.data.id)"),['test-transfer']);
+    assert.equal(await js("window.__calls.some(x=>/move$|cancel|batches|grant/.test(x.url))"),false);
+  },'?card-desk&move-failure');
 });

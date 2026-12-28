@@ -13,6 +13,7 @@ namespace Pms.AccessCardAgent
         public string id { get; set; }
         public string lease { get; set; }
         public bool readBackOnly { get; set; }
+        public string newName { get; set; }
         public string target { get; set; }
         public string stage { get; set; }
         public string uid { get; set; }
@@ -43,6 +44,9 @@ namespace Pms.AccessCardAgent
             object record = null;
             AccessPermissionResult[] permissions = null;
             string error = null;
+            string profileName=null;
+            int? confirmedId=null;
+            object[] receipts=null;
             bool unchanged=false;
             var uid = task.uid;
             try
@@ -52,6 +56,39 @@ namespace Pms.AccessCardAgent
                     CardReader.Retire(CardProfiles.Load(_config.CardProfileFile()),uid,task.icNo);
                 else if (_config.Kind=="legacy_sync" && new[]{"lookup","verify","remove","move"}.Contains(task.stage))
                     record=LegacyDatabase.DeskCard(_config,LoadSecret("legacy-db-password.dat"),task);
+                else if(_config.Kind=="access_gateway" && new[]{"moveProfile","moveRevoke","moveGrant"}.Contains(task.stage))
+                {
+                    var password=LoadSecret("iccard-db-password.dat");
+                    var target=task.stage=="moveProfile"?task.targetBuildings.Last():task.targetBuildings.Single();
+                    var single=new AgentTask {action="authorize_existing_card",icCardNo=uid,wgCardNo=task.wgCardNo,
+                        displayName=task.newName,address=task.newName,targetBuildings=new[]{target},targetBuildingIds=new object[]{target.id}};
+                    if(task.stage=="moveProfile")
+                    {
+                        AccessGatewayDatabase.MoveProfile(_config,password,single);
+                        profileName=task.newName;
+                    }
+                    else
+                    {
+                        bool revoke=task.stage=="moveRevoke";
+                        single.operation=revoke?"controller_revoke":"controller_upload";
+                        object[] results;
+                        if(revoke)
+                        {
+                            var removed=AccessControllerUploader.Revoke(_config,password,single);
+                            results=AccessGatewayDatabase.RemovePermissions(_config,password,single,removed);
+                        }
+                        else
+                        {
+                            AccessGatewayDatabase.Activate(_config,password,single);
+                            results=AccessControllerUploader.Upload(_config,password,single);
+                        }
+                        if(!TransferConfirmed(target,revoke,results))
+                            error=revoke?"原楼栋撤权未确认，请检查原楼栋控制器":"新楼栋授权未确认，请检查新楼栋控制器";
+                        else {confirmedId=target.id;receipts=results;}
+                        permissions=AccessGatewayDatabase.FindPermissions(_config,password,
+                            new[]{new AccessPermissionTaskCard {icCardNo=uid,wgCardNo=task.wgCardNo}});
+                    }
+                }
                 else if (_config.Kind=="access_gateway" && (task.stage=="permissions" || task.stage=="revoke"))
                 {
                     var password = LoadSecret("iccard-db-password.dat");
@@ -83,13 +120,24 @@ namespace Pms.AccessCardAgent
             catch (Exception ex)
             {
                 error = ex is InvalidOperationException && ex.Message.StartsWith("注销：") ? ex.Message.Substring(3) :
+                    task.stage=="moveProfile" ? "二期门禁房号同步未确认，请核对人员绑定和楼栋分组" :
+                    task.stage=="moveRevoke" || task.stage=="moveGrant" ? "控制器或权限回读未确认，请检查二期门禁网关" :
                     task.stage=="scan" ? "未读到卡号，请放稳卡片后重新查询" :
                     task.stage=="reset" ? "实卡恢复未通过回读，请保持原卡在读卡器上核对后重试" :
                     task.stage=="revoke" || task.stage=="permissions" ? "楼栋门禁核对未完成，请检查门禁网关后重试" :
                     "捷顺登记核对未通过，请核对原卡记录";
             }
             // A lost HTTP response must never be reported as a failed physical write.
-            _api.ReportDesk(new {task.id,task.lease,task.stage,uid,ok=error==null,error,unchanged,record,permissions});
+            _api.ReportDesk(new {task.id,task.lease,task.stage,uid,ok=error==null,error,unchanged,record,permissions,profileName,confirmedId,receipts});
+        }
+
+        internal static bool TransferConfirmed(AccessTargetBuilding target,bool revoke,object[] results)
+        {
+            string status=revoke?"controller_removed":"controller_uploaded";
+            return results!=null && results.Length>0 && results.All(r=>{
+                var item=r as AccessControllerUploadResult;
+                return item!=null && item.buildingId==target.id && item.status==status;
+            });
         }
 
         internal static AccessTargetBuilding[] RemainingTargets(AccessTargetBuilding[] original,AccessPermissionResult[] live)

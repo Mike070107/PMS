@@ -103,6 +103,7 @@ namespace Pms.AccessCardAgent
                     var capabilities = BuildCapabilities(_config, hasReader, false, accessWrite,
                         controllerUpload, accessRead, legacyWrite, legacyRead, accessCardQuery);
 #if PMS_SITE_ASSISTANT
+                    capabilities["roomTransfer"] = _config.Kind=="access_gateway" && accessWrite && controllerUpload;
                     capabilities["roomEdit"] = _config.Kind=="legacy_sync" && legacyWrite;
                     capabilities["cardDesk"] = (_config.Kind=="issuer" && hasReader) || _config.Kind=="legacy_sync" || _config.Kind=="access_gateway";
 #endif

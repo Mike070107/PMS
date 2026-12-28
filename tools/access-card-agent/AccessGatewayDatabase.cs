@@ -67,6 +67,48 @@ namespace Pms.AccessCardAgent
                 new[] { "t_b_Consumer", "t_b_IDCard", "t_d_Privilege" });
         }
 
+        // Update the home directory and any existing secondary record, without touching door rows.
+        internal static void MoveProfile(AgentConfig config,string password,AgentTask task)
+        {
+            var home=task.targetBuildings.Single();
+            using(var db=Open(config.MjSystemDatabasePath,null,"MjSystem"))
+            using(var tx=db.BeginTransaction())
+            {
+                var count=ScalarInt(db,tx,"SELECT COUNT(*) FROM Employee WHERE vCardNo=?",task.wgCardNo);
+                if(count>1)throw new InvalidOperationException("MjSystem 卡号有多条人员记录");
+                if(count==1 && home.accessSystem!="mjsystem")
+                {
+                    string dept=BuildMjSystemDepartment(task.displayName);
+                    Execute(db,tx,"UPDATE Employee SET vEmp_name=?,vDepart=? WHERE vCardNo=?",task.displayName,dept,task.wgCardNo);
+                    if(ScalarInt(db,tx,"SELECT COUNT(*) FROM Employee WHERE vCardNo=? AND vEmp_name=? AND vDepart=?",task.wgCardNo,task.displayName,dept)!=1)
+                        throw new InvalidOperationException("MjSystem 房号回读失败");
+                }
+                tx.Commit();
+            }
+            using(var db=Open(config.IcCardDatabasePath,password,"iCCard"))
+            using(var tx=db.BeginTransaction())
+            {
+                var id=FindIcCardConsumerId(db,tx,task.wgCardNo);
+                if(id.HasValue)
+                {
+                    if(ScalarInt(db,tx,"SELECT COUNT(*) FROM t_b_IDCard WHERE f_ConsumerID=?",id.Value)!=1 ||
+                       IcCardNumber.QueryVariants(task.wgCardNo).Any(v=>ScalarInt(db,tx,
+                       "SELECT COUNT(*) FROM t_b_IDCard WHERE f_CardNO=? AND f_ConsumerID<>?",v,id.Value)>0))
+                        throw new InvalidOperationException("iCCard 人员或卡号存在多重绑定");
+                    if(home.accessSystem!="iccard")
+                    {
+                        // A MjSystem home may not have an iCCard group. Keep existing unrelated grants.
+                        Execute(db,tx,"UPDATE t_b_Consumer SET f_ConsumerName=? WHERE f_ConsumerID=?",task.displayName,id.Value);
+                        if(ScalarString(db,tx,"SELECT f_ConsumerName FROM t_b_Consumer WHERE f_ConsumerID=?",id.Value)!=task.displayName)
+                            throw new InvalidOperationException("iCCard 房号回读失败");
+                    }
+                }
+                tx.Commit();
+            }
+            task.operation="room_profile";
+            Activate(config,password,task);
+        }
+
         public static object[] Activate(AgentConfig config, string password, AgentTask task)
         {
             if (task == null) throw new ArgumentNullException("task");
@@ -399,6 +441,12 @@ namespace Pms.AccessCardAgent
                             MjSystemEmployeeNumber(employeeId.Value), employeeId.Value);
                     }
 
+                    if(task.operation=="room_profile")
+                    {
+                        if(ScalarInt(connection,transaction,"SELECT COUNT(*) FROM Employee WHERE vCardNo=? AND vEmp_name=? AND vDepart=?",
+                            task.wgCardNo,displayName,department)!=1)throw new InvalidOperationException("MjSystem 房号回读失败");
+                        transaction.Commit();return new object[]{displayName};
+                    }
                     var output = new List<object>();
                     foreach (var target in targets)
                     {
@@ -471,6 +519,13 @@ namespace Pms.AccessCardAgent
                             normalizedCardNo.value, "0", consumerId.Value);
                     }
 
+                    if(task.operation=="room_profile")
+                    {
+                        if(FindIcCardConsumerId(connection,transaction,task.wgCardNo)!=consumerId ||
+                            ScalarInt(connection,transaction,"SELECT COUNT(*) FROM t_b_Consumer WHERE f_ConsumerID=? AND f_ConsumerName=? AND f_GroupID=?",
+                            consumerId.Value,task.displayName,group.Id)!=1)throw new InvalidOperationException("iCCard 房号回读失败");
+                        transaction.Commit();return new object[]{task.displayName};
+                    }
                     var output = new List<object>();
                     foreach (var target in targets)
                     {

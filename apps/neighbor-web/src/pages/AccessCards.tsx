@@ -957,6 +957,7 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
       displayNo: safeRecentPage * RECENT_PAGE_SIZE + index + 1,
     }));
   const [moving,setMoving]=useState<CardRecordView|null>(null);
+  const [moveRefresh,setMoveRefresh]=useState(0);
   const [deskRevision,setDeskRevision]=useState(0);
   const renderRecords = (rows: CardRecordView[]) => (
     <CardRecordsTable
@@ -1011,6 +1012,7 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
           onIncomplete={() => { setPicked(null); setPickedShop(null); toast('请选择具体室号或商铺'); }} />
       </div>
 
+      {canEdit&&<PendingTransfers refresh={deskRevision+moveRefresh} changed={()=>setRecentRetry(v=>v+1)}/>}
       {!pickedShop && <CardDesk key={deskRevision} renderRecord={row => renderRecords([{ ...row, displayNo: 1 }])} communityId={picked?.communityId} readiness={readiness} error={readinessError}
         editable={canEdit} refresh={()=>setReadinessRetry(v=>v+1)}
         changed={()=>{setHistoryRetry(v=>v+1);setRecentRetry(v=>v+1)}}/>}
@@ -1102,9 +1104,9 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
         ) : <div className="muted" style={{ fontSize: 12 }}>最近做卡记录默认折叠，点「展开」后加载。</div>}
       </div>}
 
-      {moving && <RoomEdit row={moving} communities={communities} close={()=>setMoving(null)}
+      {moving && <RoomEdit row={moving} communities={communities} close={()=>{setMoving(null);setMoveRefresh(v=>v+1)}}
         saved={()=>{
-          setDeskRevision(v=>v+1); setCardDetails({}); setExpandedCardId(null);
+          setDeskRevision(v=>v+1); setCardDetails({}); setVerifyState({}); setExpandedCardId(null);
           setHistoryRetry(v=>v+1); setRecentRetry(v=>v+1);
         }}/>}
       <Sheet open={!!grantCard} onClose={() => { if (!grantBusy) setGrantCard(null); }} width={640} title="授权楼栋" subtitle={grantCard ? '卡 ' + (grantCard.icCardNo || grantCard.wgCardNo || '—') + ' · ' + cardRegistrationName(grantCard) : ''}>
@@ -1164,7 +1166,53 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
   );
 }
 
-type RoomEditReply={id:string;stage:string;fault?:string;newName?:string};
+type RoomEditReply={id:string;stage:string;fault?:string;newName?:string;uid?:string;communityId:number;
+  route?:Array<{id:number;buildingNo:string}>};
+const transferLabels:Record<string,string>={
+  move:'正在修改捷顺房号',moveProfile:'捷顺已修改，待同步二期门禁资料',
+  moveRevoke:'二期房号已同步，原楼栋撤权待确认，新楼栋尚未授权',
+  moveGrant:'原楼栋已撤权，新楼栋授权待确认',
+};
+function PendingTransfers({refresh,changed}:{refresh:number;changed:()=>void}){
+  const [rows,setRows]=useState<RoomEditReply[]>([]);
+  const [error,setError]=useState('');
+  const [busy,setBusy]=useState('');
+  const [revision,bump]=useState(0);
+  useEffect(()=>{
+    let active=true;
+    let timer=0;
+    const update=async()=>{
+      try{
+        const current=await request<RoomEditReply[]>({method:'POST',url:'/access-card-issuance/desk/pendingMoves',data:{}});
+        if(!active||!Array.isArray(current))return;
+        setRows(current);setError('');
+        if(current.length)timer=window.setTimeout(update,5000);
+      }catch(e){if(active)setError(e instanceof Error?e.message:'门禁同步进度读取失败')}
+    };
+    void update();
+    return ()=>{active=false;clearTimeout(timer)};
+  },[refresh,revision]);
+  const retry=async(row:RoomEditReply)=>{
+    if(busy)return;
+    setBusy(row.id);
+    try{
+      await request({method:'POST',url:'/access-card-issuance/desk/retryMove',data:{id:row.id,communityId:row.communityId}});
+      bump(v=>v+1);changed();
+    }catch(e){setError(e instanceof Error?e.message:'请重新查询进度')}
+    finally{setBusy('')}
+  };
+  if(!rows.length&&!error)return null;
+  return <section className="card" style={{padding:16,marginBottom:14}}>
+    <b>房号修改 · 待确认</b>
+    {rows.map(row=><div key={row.id} style={{display:'flex',alignItems:'center',gap:10,flexWrap:'wrap',marginTop:10}}>
+      <b>{row.uid} · {row.newName}</b>{row.route&&<span>{row.route[0].buildingNo} 号楼 → {row.route[1].buildingNo} 号楼</span>}<span>{transferLabels[row.stage]}</span>
+      {row.fault&&<><span role="alert">{row.fault}</span><button className="btn sm" disabled={!!busy}
+        onClick={()=>void retry(row)}>{busy===row.id?'提交中…':'重试当前步骤'}</button></>}
+    </div>)}
+    {error&&<div role="alert">{error}</div>}
+    <button className="btn sm" onClick={()=>bump(v=>v+1)}>刷新进度</button>
+  </section>;
+}
 function RoomEdit({row,communities,close,saved}:{
   row:CardRecordView; communities:React.ComponentProps<typeof HousePicker>['communities'];
   close:()=>void;saved:()=>void;
@@ -1173,6 +1221,7 @@ function RoomEdit({row,communities,close,saved}:{
   const [busy,setBusy]=useState(false);
   const [error,fail]=useState('');
   const [result,finish]=useState('');
+  const [progress,show]=useState<RoomEditReply|null>(null);
   const [pending,setPending]=useState('');
   const submit=async()=>{
     if(!house||busy)return;
@@ -1184,15 +1233,17 @@ function RoomEdit({row,communities,close,saved}:{
         data:{sourceId:row.id,uid:row.icCardNo?.trim().toUpperCase(),personName:row.personName,
           houseId:house.houseId,target:[house.lane,house.buildingNo,house.roomNo].filter(Boolean).join('/')}});
       setPending(job.id);
-      for(let n=0;n<30&&!job.fault&&job.stage==='move';n++){
+      show(job);
+      for(let n=0;n<40&&!job.fault&&transferLabels[job.stage];n++){
         await new Promise(resolve=>setTimeout(resolve,750));
-        job=await status(job.id);
+        job=await status(job.id);show(job);
       }
       if(job.stage==='moved'&&job.newName){
         finish(job.newName);saved();
       }else if(job.fault){
-        setPending('');fail(job.fault);
-      }else fail('捷顺尚未回传结果，请查询进度。');
+        if(job.newName){saved();fail(job.fault+'。请关闭后在「房号修改 · 待确认」重试当前步骤。')}
+        else{setPending('');fail(job.fault)}
+      }else{if(job.newName)saved();fail('尚未收到全部回执，请查询进度。')}
     }catch(e){fail(e instanceof Error?e.message:'修改结果未确认，请核对原登记');}
     finally{setBusy(false)}
   };
@@ -1201,7 +1252,9 @@ function RoomEdit({row,communities,close,saved}:{
       <div>IC 卡号　<b>{row.icCardNo}</b></div>
       <div>原登记　<b>{row.personName}</b></div>
       {result?<><div role="status">捷顺已回读，新登记为 <b>{result}</b></div>
-        <div>原卡和楼栋权限未变。如需调整，请使用「授权楼栋」。</div>
+        <div>{!progress?.route?'一期登记已修改，原卡不变。':progress.route[0].id===progress.route[1].id?
+          '二期门禁房号已同步，同楼栋权限不变。':
+          '二期门禁房号已同步，'+progress.route[0].buildingNo+' 号楼撤权和 '+progress.route[1].buildingNo+' 号楼授权均已确认。'}</div>
         <button className="btn p" onClick={close}>完成</button></>:<>
         <div role="group" aria-label="新房号"><div style={{marginBottom:8}}>新房号</div>
           <HousePicker communities={communities.filter(c=>!row.communityId||c.id===row.communityId)}
@@ -1209,10 +1262,13 @@ function RoomEdit({row,communities,close,saved}:{
             onPick={h=>{pick(h);fail('')}} onClear={()=>pick(null)} onIncomplete={()=>pick(null)}/>
         </div>
         {house&&<b>{house.text}</b>}
+        {house&&/二期/.test(house.communityName)&&Number(row.personName?.split('/')[1])!==Number(house.buildingNo)&&
+          <div className="note2">确认后将撤销 {row.personName?.split('/')[1]} 号楼权限，再授权 {house.buildingNo} 号楼。</div>}
         <div className="muted">保存时按新房号在捷顺的最大尾号加 1，首次登记从 1 开始。</div>
-        <div>只修改这张卡的人事资料，原卡及楼栋权限保持不变。跨楼栋请另行核对原楼栋和新楼栋权限。</div>
+        <div>二期同步门禁房号。同楼栋保留权限，跨楼栋先撤销原楼栋权限，再下发新楼栋权限。其他楼栋权限不变。</div>
+        {progress&&transferLabels[progress.stage]&&<div role="status">{transferLabels[progress.stage]}</div>}
         {error&&<div role="alert" style={{color:'var(--dang)'}}>{error}</div>}
-        <button className="btn p" disabled={!house||busy} onClick={submit}>{busy?'正在核对捷顺登记…':pending?'查询修改结果':'确认修改并同步捷顺'}</button>
+        <button className="btn p" disabled={!house||busy} onClick={submit}>{busy?'正在等待回执…':pending?'查询修改结果':'确认修改并同步捷顺'}</button>
       </>}
     </div>
   </Sheet>;

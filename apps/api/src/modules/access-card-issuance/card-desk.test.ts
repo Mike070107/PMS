@@ -23,7 +23,10 @@ test('物业处默认工作站、查卡、换卡拒绝、分步注销、离线�
       insert into access_card_issue_items values(7,1,8,'7070EE94','23828784','card_completed','synced','controller_uploaded',222);
       create table access_card_issue_batches(id int,tenant_id int,community_id int,status text);
       insert into access_card_issue_batches values(8,1,2,'completed');
-      create table access_card_authorizations(tenant_id int,ic_card_no text,wg_card_no text,status text);
+      create table access_card_authorizations(tenant_id int,ic_card_no text,wg_card_no text,status text,
+        house_id int,history_row_id int,room_key text,card_sequence int,operation text,target_buildings jsonb,
+        controller_results jsonb,idempotency_key text unique,attempt int,requested_at timestamptz,completed_at timestamptz,
+        created_by int,updated_by int);
       create table access_card_issue_events(tenant_id int,batch_id int,item_id int,step text,status text,message text,detail jsonb);
       create table access_card_legacy_card_checks(tenant_id int,item_id int,ic_card_no text,allocated_ic_no int);
       insert into access_card_legacy_card_checks values(1,7,'7070EE94',60000);
@@ -42,7 +45,7 @@ test('物业处默认工作站、查卡、换卡拒绝、分步注销、离线�
         (1,'228/12/802','[]',now()),(1,'__recent_js_cards__','[{"icCardNo":"7070EE94"}]',now());
       update access_card_legacy_index set person_name='228/11/801/5';
       insert into access_card_agents values(1,'sync',true,'legacy_sync','{"cardDesk":true,"roomEdit":true}',now());`);
-    const move={communityId:2,uid:'7070EE94',sourceId:'111',personId:'222',personName:'228/11/801/5',target:'228/12/802'};
+    const move={houseId:45,communityId:2,uid:'7070EE94',sourceId:'111',personId:'222',personName:'228/11/801/5',target:'228/12/802'};
     const job=await call('move',move);
     assert.equal(job.stage,'move');
     assert.equal((await call('move',move)).id,job.id);
@@ -62,6 +65,41 @@ test('物业处默认工作站、查卡、换卡拒绝、分步注销、离线�
     assert.deepEqual(snapshots.find((r:any)=>r.room_key==='228/11/801').history,[{icCardNo:'AABBCCDD'}]);
     assert.equal(snapshots.find((r:any)=>r.room_key==='__recent_js_cards__').history[0].personName,'228/12/802/8');
     await pg.exec("delete from access_card_legacy_snapshots where room_key<>'228/11/801'; update access_card_legacy_snapshots set history='[{\"icCardNo\":\"7070EE94\"},{\"icCardNo\":\"AABBCCDD\"}]'");
+    await pg.exec(`insert into access_card_agents values(1,'gateway',true,'access_gateway','{"cardDesk":true,"roomTransfer":true}',now())`);
+    const old={id:11,buildingNo:'11',accessSystem:'iccard'};
+    const next={id:10,buildingNo:'10',accessSystem:'mjsystem'};
+    const transfer=await call('move',{...move,target:'228/10/502',route:[old,next]});
+    const reply=async(kind:string,stage:string,extra:any={})=>{
+      const key=kind==='legacy_sync'?'sync':'gateway';
+      const {task}=await desk.claim(kind,key);
+      assert.equal(task.stage,stage);
+      await desk.report(kind,key,{...task,ok:true,...extra});
+      return task;
+    };
+    await reply('legacy_sync','move',{record:{sourceId:'111',personId:'222',personName:'228/10/502/9'}});
+    await assert.rejects(guardCardGrant(em,1,move.uid),/房号/);
+    assert.equal((await desk.claim('access_gateway','other')).task,null);
+    const profile=await reply('access_gateway','moveProfile',{profileName:'228/10/502/9'});
+    assert.equal(profile.newName,'228/10/502/9');
+    const revoked=await reply('access_gateway','moveRevoke',{ok:false,error:'原楼离线'});
+    assert.deepEqual(revoked.targetBuildings,[old]);
+    assert.equal((await desk.claim('access_gateway','gateway')).task,null);
+    await call('retryMove',{id:transfer.id});
+    await reply('access_gateway','moveRevoke',{confirmedId:11,receipts:[{...old,buildingId:11,status:'controller_removed'}],permissions:[{buildingNo:'26'}]});
+    await reply('access_gateway','moveGrant',{confirmedId:10,permissions:[next],receipts:[]});
+    assert.equal((await call('status',{id:transfer.id})).stage,'moveGrant');
+    await call('retryMove',{id:transfer.id});
+    const granted=await reply('access_gateway','moveGrant',{confirmedId:10,receipts:[{...next,buildingId:10,status:'controller_uploaded'}],permissions:[next,{buildingNo:'26'}]});
+    assert.deepEqual(granted.targetBuildings,[next]);
+    assert.equal((await call('status',{id:transfer.id})).stage,'moved');
+    assert.deepEqual((await em.query('select operation from access_card_authorizations order by completed_at')).map((x:any)=>x.operation),
+      ['access_database_only','controller_revoke','controller_upload']);
+    const same=await call('move',{...move,target:'228/11/802',route:[old,old]});
+    await reply('legacy_sync','move',{record:{sourceId:'111',personId:'222',personName:'228/11/802/6'}});
+    await reply('access_gateway','moveProfile',{profileName:'228/11/802/6'});
+    assert.equal((await call('status',{id:same.id})).stage,'moved');
+    assert.equal((await desk.claim('access_gateway','gateway')).task,null);
+    await pg.exec(`update access_card_legacy_snapshots set history='[{"icCardNo":"7070EE94"},{"icCardNo":"AABBCCDD"}]'`);
     await call('default');
     assert.equal((await call('settings',{communityId:1})).station,'desk');
     assert.notEqual((await call('settings',{communityId:3})).station,'desk');

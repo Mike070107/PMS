@@ -1154,6 +1154,13 @@ namespace Pms.DataSyncAssistant
 
         private static void VerifyLegacyRoomMatching()
         {
+            var moveTarget=new AccessTargetBuilding {id=10};
+            var ack=new AccessControllerUploadResult {buildingId=10,status="controller_uploaded"};
+            if(!AgentLoop.TransferConfirmed(moveTarget,false,new object[]{ack}) ||
+                AgentLoop.TransferConfirmed(moveTarget,true,new object[]{ack}) ||
+                AgentLoop.TransferConfirmed(moveTarget,false,new object[0]) ||
+                AgentLoop.TransferConfirmed(new AccessTargetBuilding {id=11},false,new object[]{ack}))
+                throw new Exception("跨楼栋控制器回执校验失败");
             if(LegacyDatabase.NextRoomName("228/02/102",new[]{"228/2/102/1","已隐藏228/02/102/5","228/02/103/9"})!="228/02/102/6"
                 || LegacyDatabase.NextRoomName("228/02/102",new string[0])!="228/02/102/1")
                 throw new Exception("修改房号尾号分配错误");

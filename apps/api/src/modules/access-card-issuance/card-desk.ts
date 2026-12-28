@@ -4,8 +4,9 @@ import { EntityManager } from 'typeorm';
 import { icToWg } from './access-card-routing';
 
 type Room = {communityId:number; phase2:boolean};
-type AgentStage = 'move'|'scan'|'lookup'|'permissions'|'verify'|'reset'|'revoke'|'remove';
+type AgentStage = 'moveProfile'|'moveRevoke'|'moveGrant'|'move'|'scan'|'lookup'|'permissions'|'verify'|'reset'|'revoke'|'remove';
 const steps:Record<AgentStage,string> = {
+  moveProfile:'access_gateway',moveRevoke:'access_gateway',moveGrant:'access_gateway',
   move:'legacy_sync',scan:'issuer',lookup:'legacy_sync',permissions:'access_gateway',verify:'legacy_sync',
   reset:'issuer',revoke:'access_gateway',remove:'legacy_sync',
 };
@@ -14,7 +15,8 @@ const validUid = (uid:unknown)=>typeof uid==='string' && /^[0-9A-F]{8}$/.test(ui
 const active = "stage NOT IN ('ready','done','unknown')";
 // A lost commit receipt can only trigger a read-back, never another allocation.
 const claimable = "(lease IS NULL OR (stage='move' AND until_at<=now()))";
-const sameStation = "(stage<>'move' OR station=$3) AND (stage NOT IN ('scan','reset') OR station=$3)";
+const transferStages=['moveProfile','moveRevoke','moveGrant'];
+const sameStation = "(stage NOT IN ('moveProfile','moveRevoke','moveGrant') OR card->>'gateway'=$3) AND (stage<>'move' OR station=$3) AND (stage NOT IN ('scan','reset') OR station=$3)";
 const scopeCheck=(id:number,scope:number[]|null)=>{
   if(scope && !scope.includes(id)) throw new ForbiddenException('该卡不在当前管理范围内');
 };
@@ -38,6 +40,12 @@ export class CardDesk {
 
   async command(op:string,b:any,user:number,scope:number[]|null):Promise<any>{
     const t=this.tenant,c=Number(b?.communityId),station=String(b?.station??'');
+    if(op==='pendingMoves'){
+      const rows=await this.db.query(`SELECT *,until_at<=now() expired,changed_at<now()-interval '45 seconds' delayed
+        FROM access_card_desk WHERE tenant_id=$1 AND stage=ANY($2::text[])
+        AND ($3::int[] IS NULL OR community_id=ANY($3)) ORDER BY changed_at DESC`,[t,transferStages,scope]);
+      return rows.map((j:any)=>this.view(j));
+    }
     if(op==='offices')return this.db.query(`SELECT o.id,o.name,min(c.id) AS "communityId",
       array_agg(c.id) AS communities FROM communities c LEFT JOIN communities p ON p.tenant_id=c.tenant_id AND p.id=c.parent_id
       JOIN management_offices o ON o.tenant_id=c.tenant_id AND o.id=coalesce(c.office_id,p.office_id)
@@ -65,13 +73,14 @@ export class CardDesk {
         await em.query('SELECT pg_advisory_xact_lock($1,hashtext($2))',[t,b.uid]);
         await em.query('SELECT tenant_id FROM access_card_index_sync WHERE tenant_id=$1 FOR UPDATE',[t]);
         const [prev]=await em.query(`SELECT *,until_at<=now() expired FROM access_card_desk WHERE tenant_id=$1 AND uid=$2
-          AND (stage='move' OR (cancelling AND stage<>'done')) FOR UPDATE`,[t,b.uid]);
+          AND (stage IN ('move','moveProfile','moveRevoke','moveGrant') OR (cancelling AND stage<>'done')) FOR UPDATE`,[t,b.uid]);
         if(prev){
           if(prev.stage!=='move'||prev.card.target!==b.target||prev.card.sourceId!==b.sourceId||prev.card.personId!==b.personId||prev.operator_id!==user)
             throw new ConflictException('此卡正在修改房号或注销，请先核对原操作');
           if(!prev.fault&&(prev.lease||Date.now()-new Date(prev.changed_at).getTime()<45000))return this.view(prev);
         }
-        await this.assertIdle(em,b.uid,false);
+        await this.assertIdle(em,b.uid,!!b.route);
+        if(b.route)b.gateway=await this.transferGateway(em);
         const [agent]=await em.query(`SELECT agent_key FROM access_card_agents WHERE tenant_id=$1 AND enabled
           AND kind='legacy_sync' AND capabilities->>'roomEdit'='true' AND last_seen_at>now()-interval '30 seconds'
           ORDER BY last_seen_at DESC LIMIT 1`,[t]);
@@ -95,10 +104,18 @@ export class CardDesk {
       if(!/^[\da-f-]{36}$/i.test(String(b.id)))throw new BadRequestException('查询编号无效');
       const [j]=await em.query(`SELECT *, (lease IS NOT NULL AND until_at<=now()) expired,
         changed_at < now()-interval '45 seconds' delayed FROM access_card_desk
-        WHERE id=$1 AND tenant_id=$2 AND office_id=$3 AND operator_id=$4 FOR UPDATE`,[b.id,t,office,user]);
+        WHERE id=$1 AND tenant_id=$2 AND office_id=$3 AND (operator_id=$4 OR stage IN ('moveProfile','moveRevoke','moveGrant','moved')) FOR UPDATE`,[b.id,t,office,user]);
       if(!j)throw new NotFoundException('查询记录不存在');
       scopeCheck(j.community_id,scope);
-      if(op==='cancel'){
+      if(op==='retryMove'){
+        if(!transferStages.includes(j.stage))return this.view(j);
+        if(!j.fault&&!j.expired&&(!j.delayed||j.lease))return this.view(j);
+        await this.assertIdle(em,j.uid,true);
+        j.card.gateway=await this.transferGateway(em);
+        j.events.unshift({stage:j.stage,at:new Date().toISOString(),operatorId:user,retry:true});
+        await this.advance(em,j,j.stage);
+      }else if(op==='cancel'){
+        if(j.card?.route)throw new ConflictException('请重新查卡再注销');
         if(j.uid!==b.uid || station!==j.station || !validUid(j.uid))throw new ConflictException('卡号或工作站已改变，请重新查询');
         if(j.cancelling)return this.view(j);
         if(j.stage!=='ready'||!j.card?.icNo||j.fault||Date.now()-new Date(j.changed_at).getTime()>120000)
@@ -106,7 +123,7 @@ export class CardDesk {
         await this.available(em,j.station,true);
         await em.query('SELECT pg_advisory_xact_lock($1,hashtext($2))',[t,j.uid]);
         await em.query('SELECT tenant_id FROM access_card_index_sync WHERE tenant_id=$1 FOR UPDATE',[t]);
-        const [moving]=await em.query("SELECT 1 FROM access_card_desk WHERE tenant_id=$1 AND uid=$2 AND stage='move'",[t,j.uid]);
+        const [moving]=await em.query("SELECT 1 FROM access_card_desk WHERE tenant_id=$1 AND uid=$2 AND stage IN ('move','moveProfile','moveRevoke','moveGrant')",[t,j.uid]);
         if(moving)throw new ConflictException('正在修改房号，请稍后重新查卡');
         await this.assertIdle(em,j.uid,j.card.phase2);
         const [other]=await em.query("SELECT 1 FROM access_card_desk WHERE tenant_id=$1 AND uid=$2 AND cancelling AND stage<>'done'",[t,j.uid]);
@@ -123,6 +140,13 @@ export class CardDesk {
     });
   }
 
+  private async transferGateway(em:EntityManager){
+    const agents=await em.query(`SELECT agent_key FROM access_card_agents WHERE tenant_id=$1 AND enabled
+      AND kind='access_gateway' AND capabilities->>'roomTransfer'='true' AND last_seen_at>now()-interval '30 seconds'`,[this.tenant]);
+    if(agents.length!==1)throw new ConflictException('请核对二期门禁网关在线状态，需唯一启用的 2.6.33 或更高版本网关');
+    return agents[0].agent_key;
+  }
+
   private view(j:any){
     const fault=j.fault||(j.expired?'工作站未返回结果，请核对后重试':j.delayed && !j.lease && steps[j.stage as AgentStage]?'助手未接单，请检查对应电脑是否在线并已升级':'');
     const id=Number(j.card?.sourceId);
@@ -131,7 +155,7 @@ export class CardDesk {
         roomLabel:j.card.personName,issuedAt:j.card.issuedAt} : undefined;
     const card=j.card && {record,personName:j.card.personName,issuedAt:j.card.issuedAt,icNo:j.card.icNo,
       phase2:j.card.phase2,source:j.card.source};
-    return {newName:j.card?.newName,id:j.id,stage:j.stage,station:j.station,uid:j.uid,card,targets:j.targets,
+    return {communityId:j.community_id,route:j.card?.route,newName:j.card?.newName,id:j.id,stage:j.stage,station:j.station,uid:j.uid,card,targets:j.targets,
       cancelling:j.cancelling,fault,events:j.events};
   }
 
@@ -142,7 +166,7 @@ export class CardDesk {
         WHERE tenant_id=$1 AND uid<>$2 AND left(uid,6)=left($2,6)
         UNION ALL SELECT 1 FROM access_card_issue_items WHERE tenant_id=$1 AND ic_card_no<>$2
           AND wg_card_no=$3 LIMIT 1`,[this.tenant,uid,icToWg(uid)]);
-      if(shared)throw new ConflictException('此卡与其他 IC 卡共用楼栋卡号，已停止注销，请核对原登记');
+      if(shared)throw new ConflictException('此卡与其他 IC 卡共用楼栋卡号，已停止操作，请核对原登记');
     }
     const [busy]=await em.query(`SELECT 1 FROM access_card_issue_items i JOIN access_card_issue_batches b
       ON b.id=i.batch_id AND b.tenant_id=i.tenant_id WHERE i.tenant_id=$1 AND i.ic_card_no=$2
@@ -172,9 +196,11 @@ export class CardDesk {
       if(!j)return {task:null};
       const lease=randomUUID();
       await em.query("UPDATE access_card_desk SET lease=$2,agent=$3,until_at=now()+interval '120 seconds' WHERE id=$1",[j.id,lease,key]);
-      return {task:{readBackOnly:j.stage==='move'&&!!j.lease,target:j.card?.target,id:j.id,stage:j.stage,lease,uid:j.uid,wgCardNo:j.uid?icToWg(j.uid):null,
+      const route=j.card?.route;
+      const buildings=j.stage==='moveRevoke'?[route[0]]:j.stage==='moveGrant'?[route[1]]:j.stage==='moveProfile'?route:j.targets;
+      return {task:{newName:j.card?.newName,readBackOnly:j.stage==='move'&&!!j.lease,target:j.card?.target,id:j.id,stage:j.stage,lease,uid:j.uid,wgCardNo:j.uid?icToWg(j.uid):null,
         sourceId:kind==='legacy_sync'?j.card?.sourceId:undefined,personId:kind==='legacy_sync'?j.card?.personId:undefined,
-        icNo:j.card?.icNo,phase2:j.card?.phase2,targetBuildings:j.targets,
+        icNo:j.card?.icNo,phase2:j.card?.phase2,targetBuildings:buildings,
         personName:kind==='legacy_sync'?j.card?.personName:undefined,issuedAt:kind==='legacy_sync'?j.card?.issuedAt:undefined}};
     });
   }
@@ -186,6 +212,17 @@ export class CardDesk {
       events=$8,lease=NULL,agent=NULL,until_at=NULL,changed_at=now(),community_id=$9 WHERE id=$1`,
       [j.id,j.uid,stage,j.card?JSON.stringify(j.card):null,JSON.stringify(j.targets),j.cancelling,fault,JSON.stringify(j.events),j.community_id]);
   }
+  // Mirror only confirmed steps in the existing authorization history; no queued command is created.
+  private async recordTransfer(em:EntityManager,j:any,operation:string,target:any,results:any[]){
+    const {houseId,target:room,newName}=j.card;
+    await em.query(`INSERT INTO access_card_authorizations(tenant_id,house_id,history_row_id,room_key,card_sequence,
+      operation,ic_card_no,wg_card_no,target_buildings,controller_results,idempotency_key,status,attempt,
+      requested_at,completed_at,created_by,updated_by)
+      VALUES($1,$2,0,$3,$4,$5,$6,$7,$8,$9,$10,'completed',1,$11,now(),$12,$12)`,
+      [this.tenant,houseId,room,Number(newName.split('/').pop()),operation,j.uid,icToWg(j.uid),
+       JSON.stringify([target]),JSON.stringify(results),'room:'+j.id+':'+operation,j.changed_at,j.operator_id]);
+  }
+
   async report(kind:string,key:string,b:any){
     return this.db.transaction(async em=>{
       const [j]=await em.query(`SELECT * FROM access_card_desk WHERE id=$1 AND tenant_id=$2 AND agent=$3
@@ -222,7 +259,31 @@ export class CardDesk {
             WHERE tenant_id=$1 AND (room_key IN ($5,$6,'__recent_js_cards__') OR EXISTS(
               SELECT 1 FROM jsonb_array_elements(s.history) r WHERE upper(r->>'icCardNo')=$2))`,
             [this.tenant,j.uid,r.personName,Number(r.personName.slice(prefix.length)),j.card.target,j.card.originalRoom]);
-          await this.advance(em,j,'moved');break;
+          await this.advance(em,j,j.card.route?'moveProfile':'moved');break;
+        }
+        case 'moveProfile': {
+          if(b.profileName!==j.card.newName)return fail('二期门禁房号回读不一致，请核对');
+          const [old,next]=j.card.route;
+          await this.recordTransfer(em,j,'access_database_only',next,[{buildingId:next.id,buildingNo:next.buildingNo,
+            accessSystem:next.accessSystem,status:'access_db_written',acknowledgement:'二期人事房号已回读 '+b.profileName}]);
+          await this.advance(em,j,old.id===next.id?'moved':'moveRevoke');break;
+        }
+        case 'moveRevoke':
+        case 'moveGrant': {
+          const [old,next]=j.card.route;
+          const revoke=j.stage==='moveRevoke';
+          const has=(target:any)=>b.permissions.some((p:any)=>p?.accessSystem===target.accessSystem&&Number(p.buildingNo)===Number(target.buildingNo));
+          if(b.confirmedId!==(revoke?old:next).id||!Array.isArray(b.permissions)||has(old)||(!revoke&&!has(next)))
+            return fail('控制器确认或权限回读不一致，请核对当前楼栋');
+          const target=revoke?old:next;
+          if(!Array.isArray(b.receipts)||!b.receipts.length||b.receipts.some((r:any)=>r?.buildingId!==target.id||
+             r.accessSystem!==target.accessSystem||Number(r.buildingNo)!==Number(target.buildingNo)||
+             r.status!==(revoke?'controller_removed':'controller_uploaded')))return fail('未取得对应楼栋的控制器回执');
+          await this.recordTransfer(em,j,revoke?'controller_revoke':'controller_upload',target,b.receipts);
+          j.targets=b.permissions;
+          await em.query(`UPDATE access_card_legacy_snapshots SET permission_refreshed_at=NULL
+            WHERE tenant_id=$1 AND room_key IN ($2,$3,'__recent_js_cards__')`,[this.tenant,j.card.originalRoom,j.card.target]);
+          await this.advance(em,j,revoke?'moveGrant':'moved');break;
         }
         case 'scan':
           if(!validUid(b.uid))return fail('未读取到有效卡号，请放稳卡片后重试');
@@ -300,9 +361,14 @@ export class CardDesk {
 export async function guardCardGrant(em:EntityManager,tenant:number,uid:string,created?:Date){
   if(!validUid(uid))return;
   await em.query('SELECT tenant_id FROM access_card_index_sync WHERE tenant_id=$1 FOR UPDATE',[tenant]);
+  const [moving]=await em.query(`SELECT 1 FROM access_card_desk WHERE tenant_id=$1 AND uid=$2
+    AND (stage IN ('move','moveProfile','moveRevoke','moveGrant') OR (stage='moved' AND changed_at>$3::timestamptz)) LIMIT 1`,
+    [tenant,uid,created??new Date()]);
+
   const [blocked]=await em.query(`SELECT 1 FROM access_card_desk d WHERE tenant_id=$1 AND uid=$2 AND cancelling
     AND (stage<>'done' OR changed_at>=$3::timestamptz OR NOT EXISTS (
       SELECT 1 FROM access_card_legacy_index i WHERE i.tenant_id=d.tenant_id AND i.uid=d.uid))
     LIMIT 1`,[tenant,uid,created??new Date()]);
   if(blocked)throw new ConflictException('此卡正在注销或原登记已注销，请先刷新发卡历史');
+  if(moving)throw new ConflictException('房号正在变更或已变更，请核对最新权限');
 }
