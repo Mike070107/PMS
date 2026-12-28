@@ -9500,3 +9500,10 @@
 - 自上次（0d2160c8）以来上线的相关提交：
   - 3da0acd1 fix(cashier): separate parking receipts and guard retries by failure stage and version
 
+## 2026-12-28 12:45 · web · 788d4652
+
+- 包：`pms-web-20261228-124226.tar.gz`
+- 提交：788d4652 fix(cashier): show registered MIS plate for each parking space without a local vehicle
+- 自上次（3da0acd1）以来上线的相关提交：
+  - 788d4652 fix(cashier): show registered MIS plate for each parking space without a local vehicle
+
