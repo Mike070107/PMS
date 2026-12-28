@@ -12,6 +12,8 @@ namespace Pms.AccessCardAgent
     {
         public string id { get; set; }
         public string lease { get; set; }
+        public bool readBackOnly { get; set; }
+        public string target { get; set; }
         public string stage { get; set; }
         public string uid { get; set; }
         public string wgCardNo { get; set; }
@@ -41,13 +43,14 @@ namespace Pms.AccessCardAgent
             object record = null;
             AccessPermissionResult[] permissions = null;
             string error = null;
+            bool unchanged=false;
             var uid = task.uid;
             try
             {
                 if (_config.Kind=="issuer" && task.stage=="scan") uid = CardReader.ReadUid().ToUpperInvariant();
                 else if (_config.Kind=="issuer" && task.stage=="reset")
                     CardReader.Retire(CardProfiles.Load(_config.CardProfileFile()),uid,task.icNo);
-                else if (_config.Kind=="legacy_sync" && new[]{"lookup","verify","remove"}.Contains(task.stage))
+                else if (_config.Kind=="legacy_sync" && new[]{"lookup","verify","remove","move"}.Contains(task.stage))
                     record=LegacyDatabase.DeskCard(_config,LoadSecret("legacy-db-password.dat"),task);
                 else if (_config.Kind=="access_gateway" && (task.stage=="permissions" || task.stage=="revoke"))
                 {
@@ -75,6 +78,7 @@ namespace Pms.AccessCardAgent
                 }
                 else throw new InvalidOperationException("工作站或任务类型不符");
             }
+            catch (RoomEditRejected ex) { error=ex.Message;unchanged=true; }
             catch (SqlException ex) { error = "捷顺数据库操作未确认（"+ex.Number+"），请检查数据库和操作权限后重试"; }
             catch (Exception ex)
             {
@@ -85,7 +89,7 @@ namespace Pms.AccessCardAgent
                     "捷顺登记核对未通过，请核对原卡记录";
             }
             // A lost HTTP response must never be reported as a failed physical write.
-            _api.ReportDesk(new {task.id,task.lease,task.stage,uid,ok=error==null,error,record,permissions});
+            _api.ReportDesk(new {task.id,task.lease,task.stage,uid,ok=error==null,error,unchanged,record,permissions});
         }
 
         internal static AccessTargetBuilding[] RemainingTargets(AccessTargetBuilding[] original,AccessPermissionResult[] live)
@@ -125,8 +129,57 @@ namespace Pms.AccessCardAgent
         }
     }
 
+    internal sealed class RoomEditRejected : Exception
+    {
+        public RoomEditRejected(string message) : base(message) {}
+    }
+
     internal static partial class LegacyDatabase
     {
+        internal static string NextRoomName(string target,IEnumerable<string> names)
+        {
+            int max=0;
+            foreach(var name in names)
+            {
+                int value;
+                if(TrySequence(target,name,out value))max=Math.Max(value,max);
+            }
+            string result=target+"/"+checked(max+1).ToString(CultureInfo.InvariantCulture);
+            if(result.Length>20)throw new RoomEditRejected("新房号超过捷顺姓名长度，请核对");
+            return result;
+        }
+
+        private static string MoveRoom(SqlCommand cmd,CardDeskTask task,string sourceId,string personId,string name)
+        {
+            if(sourceId==null || sourceId!=task.sourceId || personId!=task.personId ||
+                !Regex.IsMatch(task.target??"", @"^\d+/\d+/\d+$"))
+                throw new RoomEditRejected("捷顺原卡或房号不匹配，请重新查询");
+            cmd.Parameters.Add("@person",SqlDbType.BigInt).Value=Int64.Parse(personId);
+            cmd.CommandText="SELECT COUNT(*) FROM MC.CardInfo WITH (UPDLOCK,HOLDLOCK) WHERE PersonID=@person";
+            if(Convert.ToInt32(cmd.ExecuteScalar())!=1)
+                throw new RoomEditRejected("该人事资料关联多张卡，请先核对，未修改");
+            // A committed write may have lost its HTTP receipt. Return the existing allocation.
+            if(Regex.IsMatch(name, "^"+Regex.Escape(task.target)+@"/[1-9]\d*$"))return name;
+            if(task.readBackOnly)throw new RoomEditRejected("未查到本次房号变更，请重新查询后确认");
+            if(name!=task.personName || name.StartsWith("已隐藏"))
+                throw new RoomEditRejected("捷顺原房号已经变化，请刷新后核对");
+            cmd.CommandText=@"SELECT Name FROM HR.Person WITH (UPDLOCK,HOLDLOCK) WHERE Name LIKE @candidate ESCAPE '\'";
+            cmd.Parameters.Add("@candidate",SqlDbType.NVarChar,120).Value=CandidateLike(task.target);
+            var names=new List<string>();
+            using(var rows=cmd.ExecuteReader())while(rows.Read())names.Add(Convert.ToString(rows[0]));
+            var next=NextRoomName(task.target,names);
+            cmd.Parameters.Add("@old",SqlDbType.NVarChar,100).Value=name;
+            cmd.Parameters.Add("@next",SqlDbType.NVarChar,20).Value=next;
+            cmd.CommandText=@"SET XACT_ABORT ON;
+                UPDATE HR.Person SET Name=@next WHERE ID=@person AND Name=@old;
+                IF @@ROWCOUNT<>1 RAISERROR('Person changed',16,1);
+                SELECT p.Name FROM HR.Person p JOIN MC.CardInfo c ON c.PersonID=p.ID
+                WHERE p.ID=@person AND c.IDNO=@uid";
+            if(Convert.ToString(cmd.ExecuteScalar()).Trim()!=next)
+                throw new RoomEditRejected("捷顺人事资料回读不符，修改已回滚");
+            return next;
+        }
+
         internal static object DeskCard(AgentConfig config,string password,CardDeskTask task)
         {
             if (!Regex.IsMatch(task.uid??"","^[0-9A-F]{8}$")) throw new InvalidOperationException("注销：无效卡号");
@@ -151,8 +204,14 @@ namespace Pms.AccessCardAgent
                             personId=Convert.ToString(r[1],CultureInfo.InvariantCulture);
                             Int32.TryParse(Convert.ToString(r[2],CultureInfo.InvariantCulture),out icNo);
                             personName=Convert.ToString(r[3]).Trim();issuedAt=ReadDateText(r,4);
-                            if(r.Read())throw new InvalidOperationException("注销：该卡存在多条捷顺登记，请先核对");
+                            if(r.Read())throw new RoomEditRejected("该卡存在多条捷顺登记，请先核对");
                         }
+                    }
+                    if(task.stage=="move")
+                    {
+                        personName=MoveRoom(cmd,task,sourceId,personId,personName);
+                        tx.Commit();
+                        return new {sourceId,personId,personName};
                     }
                     if(task.stage=="lookup")
                     {

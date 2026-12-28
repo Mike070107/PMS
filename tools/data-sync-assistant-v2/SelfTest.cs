@@ -1154,6 +1154,9 @@ namespace Pms.DataSyncAssistant
 
         private static void VerifyLegacyRoomMatching()
         {
+            if(LegacyDatabase.NextRoomName("228/02/102",new[]{"228/2/102/1","已隐藏228/02/102/5","228/02/103/9"})!="228/02/102/6"
+                || LegacyDatabase.NextRoomName("228/02/102",new string[0])!="228/02/102/1")
+                throw new Exception("修改房号尾号分配错误");
             int sequence;
             if (!LegacyDatabase.TrySequence("228/2/102", "已隐藏228/02/102/5", out sequence) || sequence != 5)
                 throw new InvalidOperationException("已隐藏的旧库房号未被识别");

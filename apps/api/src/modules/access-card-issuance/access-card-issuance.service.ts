@@ -4280,7 +4280,24 @@ export class AccessCardIssuanceService {
       return phase?{communityId:room.community.id,phase2:phase==='phase2'}:null;
     });
   }
-  deskCommand(op:string,body:Record<string,unknown>,user:AuthUser,access:ResolvedAccess){
+  async deskCommand(op:string,body:Record<string,unknown>,user:AuthUser,access:ResolvedAccess){
+    if(op==='move'){
+      const tenant=this.requireTenant(user);
+      const id=Number(body.sourceId);
+      if(!Number.isSafeInteger(id)||id<=0)throw new BadRequestException('请选择有效门禁卡');
+      const found=await this.findLegacyCardById(tenant,id,user.id);
+      const row=found?.row;
+      if(!row||row.cardInfoId!==id||!row.personId||!row.personName||row.personName.startsWith('已隐藏')
+        ||row.personName!==body.personName||row.icCardNo?.trim().toUpperCase()!==body.uid)
+        throw new ConflictException('原登记已变化或不可修改，请刷新后核对');
+      const from=await this.resolveLegacyCardRoom(tenant,row,access);
+      const to=await this.resolveLegacyCardRoom(tenant,{personName:String(body.target)+'/1'},access);
+      if(!from||!to||from.community.id!==to.community.id||to.house.id!==Number(body.houseId))
+        throw new BadRequestException('请选择原小区内的有效房号');
+      if(from.house.id===to.house.id)throw new BadRequestException('新旧房号相同，无需修改');
+      body={communityId:from.community.id,sourceId:String(id),personId:String(row.personId),
+        personName:row.personName,uid:body.uid,originalRoom:from.legacyStorageRoomKey,target:to.legacyStorageRoomKey,houseId:to.house.id};
+    }
     return this.desk(this.requireTenant(user)).command(op,body,user.id,scopeCommunityIds(access));
   }
   async deskAgent(key:string,token:string,body?:Record<string,unknown>){
@@ -5540,7 +5557,12 @@ export class AccessCardIssuanceService {
       .createQueryBuilder('item')
       .innerJoinAndSelect('item.batch', 'batch')
       .where('item.tenant_id = :tenantId', { tenantId })
+      // Keep the receipt and issuance batch immutable. A transferred card now comes from the target's live history.
       .andWhere('batch.house_id = :houseId', { houseId })
+      .andWhere(`COALESCE((SELECT (d.card->>'houseId')::int FROM access_card_desk d
+        WHERE d.tenant_id=item.tenant_id AND d.uid=item.ic_card_no AND d.stage='moved'
+          AND d.card->>'personId'=item.legacy_person_id::text AND d.changed_at>=item.card_completed_at
+        ORDER BY d.changed_at DESC LIMIT 1),batch.house_id)=:houseId`)
       .andWhere('item.card_status = :status', { status: 'card_completed' })
       .orderBy('item.card_completed_at', 'ASC', 'NULLS LAST')
       .addOrderBy('item.id', 'ASC')
@@ -5750,7 +5772,7 @@ export class AccessCardIssuanceService {
     // 实卡未必在最近 30 笔或房号缓存中。只接受本人在本租户刚核验的登记。
     const [scan] = await this.itemRepo.manager.query(`
       SELECT uid,card,stage,cancelling,fault,operator_id,targets,changed_at FROM access_card_desk
-      WHERE tenant_id=$1 AND card->>'sourceId'=$2 AND changed_at>now()-interval '10 minutes'
+      WHERE tenant_id=$1 AND card->>'sourceId'=$2 AND NOT (card ? 'target') AND changed_at>now()-interval '10 minutes'
       ORDER BY changed_at DESC LIMIT 1`, [tenantId, String(id)]);
     if (scan?.cancelling || scan?.stage === 'done') return null;
     if (scan?.operator_id === operatorId && scan.stage === 'ready' && !scan.fault) {

@@ -349,7 +349,7 @@ function Pager({ page, pageCount, total, onChange, testId }: {
 
 /** 发卡历史 / 最近 30 笔共用 8 列表格；空字段按 fieldsIncomplete 提示升级或显示 —，操作行内反馈。 */
 export function CardRecordsTable({
-  rows, canEdit, detailErrors, cardDetails, applyBusyIds, applyState, verifyState, expandedId, onToggle, onApply, onGrant, onVerify,
+  rows, canEdit, detailErrors, cardDetails, applyBusyIds, applyState, verifyState, expandedId, onToggle, onApply, onGrant, onMove, onVerify,
 }: {
   rows: CardRecordView[];
   detailErrors?: Record<number,string>;
@@ -361,6 +361,7 @@ export function CardRecordsTable({
   expandedId: number | null;
   onToggle: (row: CardRecordView) => void;
   onApply: (row: CardRecordView) => void;
+  onMove?: (row: CardRecordView) => void;
   onGrant: (row: CardRecordView) => void;
   onVerify: (cardId: number) => void;
 }) {
@@ -413,6 +414,8 @@ export function CardRecordsTable({
                         </button>
                       )}
                       <button className="btn sm ac-grant-btn" onClick={(event) => { event.stopPropagation(); onGrant(row); }}>授权楼栋</button>
+                      {onMove && row.icCardNo && row.personName && !row.hidden && <button type="button" className="btn sm"
+                        onClick={event=>{event.stopPropagation();onMove(row)}}>修改房号</button>}
                       {appliedError ? <small className="ac-apply-error" title={appliedError}>{appliedError}</small> : null}
                     </> : '—'}
                   </td>
@@ -953,6 +956,8 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
       fieldsIncomplete: row.fieldsIncomplete === true || !!recent?.fieldsIncomplete,
       displayNo: safeRecentPage * RECENT_PAGE_SIZE + index + 1,
     }));
+  const [moving,setMoving]=useState<CardRecordView|null>(null);
+  const [deskRevision,setDeskRevision]=useState(0);
   const renderRecords = (rows: CardRecordView[]) => (
     <CardRecordsTable
       rows={rows}
@@ -965,6 +970,7 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
       expandedId={expandedCardId}
       onToggle={toggleCardDetail}
       onApply={(row) => void applyCardToAccess(row)}
+      onMove={setMoving}
       onGrant={(row) => void openGrant(row)}
       onVerify={(cardId) => void verifyGrant(cardId)}
     />
@@ -1005,7 +1011,7 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
           onIncomplete={() => { setPicked(null); setPickedShop(null); toast('请选择具体室号或商铺'); }} />
       </div>
 
-      {!pickedShop && <CardDesk renderRecord={row => renderRecords([{ ...row, displayNo: 1 }])} communityId={picked?.communityId} readiness={readiness} error={readinessError}
+      {!pickedShop && <CardDesk key={deskRevision} renderRecord={row => renderRecords([{ ...row, displayNo: 1 }])} communityId={picked?.communityId} readiness={readiness} error={readinessError}
         editable={canEdit} refresh={()=>setReadinessRetry(v=>v+1)}
         changed={()=>{setHistoryRetry(v=>v+1);setRecentRetry(v=>v+1)}}/>}
       </>}
@@ -1096,6 +1102,11 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
         ) : <div className="muted" style={{ fontSize: 12 }}>最近做卡记录默认折叠，点「展开」后加载。</div>}
       </div>}
 
+      {moving && <RoomEdit row={moving} communities={communities} close={()=>setMoving(null)}
+        saved={()=>{
+          setDeskRevision(v=>v+1); setCardDetails({}); setExpandedCardId(null);
+          setHistoryRetry(v=>v+1); setRecentRetry(v=>v+1);
+        }}/>}
       <Sheet open={!!grantCard} onClose={() => { if (!grantBusy) setGrantCard(null); }} width={640} title="授权楼栋" subtitle={grantCard ? '卡 ' + (grantCard.icCardNo || grantCard.wgCardNo || '—') + ' · ' + cardRegistrationName(grantCard) : ''}>
         {grantCard ? (
           <>
@@ -1151,4 +1162,58 @@ function CardWorkspace({ historyHouse }: { historyHouse?: HistoryHouse }) {
 
     </>
   );
+}
+
+type RoomEditReply={id:string;stage:string;fault?:string;newName?:string};
+function RoomEdit({row,communities,close,saved}:{
+  row:CardRecordView; communities:React.ComponentProps<typeof HousePicker>['communities'];
+  close:()=>void;saved:()=>void;
+}){
+  const [house,pick]=useState<PickedHouse|null>(null);
+  const [busy,setBusy]=useState(false);
+  const [error,fail]=useState('');
+  const [result,finish]=useState('');
+  const [pending,setPending]=useState('');
+  const submit=async()=>{
+    if(!house||busy)return;
+    setBusy(true);fail('');
+    const communityId=house.communityId;
+    const status=(id:string)=>request<RoomEditReply>({method:'POST',url:'/access-card-issuance/desk/status',data:{id,communityId}});
+    try{
+      let job=pending?await status(pending):await request<RoomEditReply>({method:'POST',url:'/access-card-issuance/desk/move',
+        data:{sourceId:row.id,uid:row.icCardNo?.trim().toUpperCase(),personName:row.personName,
+          houseId:house.houseId,target:[house.lane,house.buildingNo,house.roomNo].filter(Boolean).join('/')}});
+      setPending(job.id);
+      for(let n=0;n<30&&!job.fault&&job.stage==='move';n++){
+        await new Promise(resolve=>setTimeout(resolve,750));
+        job=await status(job.id);
+      }
+      if(job.stage==='moved'&&job.newName){
+        finish(job.newName);saved();
+      }else if(job.fault){
+        setPending('');fail(job.fault);
+      }else fail('捷顺尚未回传结果，请查询进度。');
+    }catch(e){fail(e instanceof Error?e.message:'修改结果未确认，请核对原登记');}
+    finally{setBusy(false)}
+  };
+  return <Sheet open width={510} title="修改房号" subtitle="捷顺人事资料" onClose={()=>{if(!busy)close()}}>
+    <div style={{display:'grid',gap:16,padding:20,overflowY:'auto'}}>
+      <div>IC 卡号　<b>{row.icCardNo}</b></div>
+      <div>原登记　<b>{row.personName}</b></div>
+      {result?<><div role="status">捷顺已回读，新登记为 <b>{result}</b></div>
+        <div>原卡和楼栋权限未变。如需调整，请使用「授权楼栋」。</div>
+        <button className="btn p" onClick={close}>完成</button></>:<>
+        <div role="group" aria-label="新房号"><div style={{marginBottom:8}}>新房号</div>
+          <HousePicker communities={communities.filter(c=>!row.communityId||c.id===row.communityId)}
+            value={house} disabled={busy||!!pending} placeholder="请选择同一小区的楼栋和室号"
+            onPick={h=>{pick(h);fail('')}} onClear={()=>pick(null)} onIncomplete={()=>pick(null)}/>
+        </div>
+        {house&&<b>{house.text}</b>}
+        <div className="muted">保存时按新房号在捷顺的最大尾号加 1，首次登记从 1 开始。</div>
+        <div>只修改这张卡的人事资料，原卡及楼栋权限保持不变。跨楼栋请另行核对原楼栋和新楼栋权限。</div>
+        {error&&<div role="alert" style={{color:'var(--dang)'}}>{error}</div>}
+        <button className="btn p" disabled={!house||busy} onClick={submit}>{busy?'正在核对捷顺登记…':pending?'查询修改结果':'确认修改并同步捷顺'}</button>
+      </>}
+    </div>
+  </Sheet>;
 }

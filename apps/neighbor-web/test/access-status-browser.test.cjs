@@ -630,3 +630,26 @@ test('旧批次链接保留实卡进度，读取故障后继续到捷顺与楼�
     assert.equal(await js('window.__batchReads'),3);
   },'?standard-route&batchId=905');
 });
+
+test('修改房号只变更捷顺人事资料并回读尾号',{timeout:90000},async()=>{
+  await withPage(async({js,call,click,clickText,waitFor})=>{
+    await waitFor("document.querySelector('.card-desk option[value=\"desk|\"]')!=null",'工作站');
+    await js("(()=>{const e=document.querySelector('[aria-label=写卡工作站]');e.value='desk|';e.dispatchEvent(new Event('change',{bubbles:true}))})()");
+    await clickText('.card-desk button','查询');
+    await waitFor("document.querySelector('.card-desk tr[data-card-id]')?.textContent.includes('修改房号')",'行操作');
+    await clickText('.card-desk button','修改房号');
+    for(const [width,height] of [[1440,850],[390,740],[960,480]]){
+      await call('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<500});
+      await pause(300);
+      assert.ok(await js("document.querySelector('.sheet').scrollWidth<=document.querySelector('.sheet').clientWidth+1"));
+    }
+    await click('.sheet .ant-select');
+    await call('Input.insertText',{text:'502'});
+    await waitFor("document.querySelector('.ant-cascader-menu-item')?.textContent.includes('502')",'目标室号');
+    await clickText('.ant-cascader-menu-item','502');
+    await clickText('.sheet button','确认修改并同步捷顺');
+    await waitFor("document.querySelector('.sheet')?.textContent.includes('228/03/502/8')",'新尾号回读');
+    assert.deepEqual(await js("window.__calls.filter(x=>x.url.endsWith('/desk/move')).map(x=>x.data.houseId)"),[211]);
+    assert.equal(await js("window.__calls.some(x=>/cancel|batches|grant/.test(x.url))"),false);
+  },'?card-desk');
+});

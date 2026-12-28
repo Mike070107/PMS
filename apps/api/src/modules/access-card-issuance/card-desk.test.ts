@@ -35,6 +35,33 @@ test('物业处默认工作站、查卡、换卡拒绝、分步注销、离线�
     `);
     const desk=new CardDesk(em,1,async()=>({communityId:2,phase2:true}));
     const call=(op:string,extra:any={})=>desk.command(op,{communityId:2,station:'desk',...extra},4,[1,2,3]);
+    await pg.exec(`alter table access_card_legacy_index add column person_name text;
+      alter table access_card_legacy_snapshots add column room_key text default '228/11/801',
+        add column lease_agent_key text, add column lease_expires_at timestamptz;
+      insert into access_card_legacy_snapshots(tenant_id,room_key,history,refreshed_at) values
+        (1,'228/12/802','[]',now()),(1,'__recent_js_cards__','[{"icCardNo":"7070EE94"}]',now());
+      update access_card_legacy_index set person_name='228/11/801/5';
+      insert into access_card_agents values(1,'sync',true,'legacy_sync','{"cardDesk":true,"roomEdit":true}',now());`);
+    const move={communityId:2,uid:'7070EE94',sourceId:'111',personId:'222',personName:'228/11/801/5',target:'228/12/802'};
+    const job=await call('move',move);
+    assert.equal(job.stage,'move');
+    assert.equal((await call('move',move)).id,job.id);
+    await assert.rejects(call('move',{...move,target:'228/12/803'}));
+    assert.equal((await desk.claim('legacy_sync','old')).task,null);
+    const first=await desk.claim('legacy_sync','sync');
+    assert.equal(first.task.readBackOnly,false);
+    await pg.exec("update access_card_desk set until_at=now()-interval '1 second' where stage='move'");
+    const {task}=await desk.claim('legacy_sync','sync');
+    assert.equal(task.readBackOnly,true);
+    assert.equal(task.target,'228/12/802');
+    await desk.report('legacy_sync','sync',{...task,ok:true,record:{sourceId:'111',personId:'222',personName:'228/12/802/8'}});
+    assert.equal((await call('status',{id:job.id})).newName,'228/12/802/8');
+    assert.equal((await em.query('select person_name from access_card_legacy_index'))[0].person_name,'228/12/802/8');
+    const snapshots=await em.query('select * from access_card_legacy_snapshots order by room_key');
+    assert.ok(snapshots.every((r:any)=>r.refreshed_at===null));
+    assert.deepEqual(snapshots.find((r:any)=>r.room_key==='228/11/801').history,[{icCardNo:'AABBCCDD'}]);
+    assert.equal(snapshots.find((r:any)=>r.room_key==='__recent_js_cards__').history[0].personName,'228/12/802/8');
+    await pg.exec("delete from access_card_legacy_snapshots where room_key<>'228/11/801'; update access_card_legacy_snapshots set history='[{\"icCardNo\":\"7070EE94\"},{\"icCardNo\":\"AABBCCDD\"}]'");
     await call('default');
     assert.equal((await call('settings',{communityId:1})).station,'desk');
     assert.notEqual((await call('settings',{communityId:3})).station,'desk');
