@@ -174,7 +174,8 @@ for (const duplicateOnly of ['property', true, false]) test(duplicateOnly==='pro
    for(const name of ['物业费','泊位费','停车管理费','物业费','停车管理费','泊位费','物业费']){
      await tabs.getByRole('button',{name:new RegExp(name)}).click();
      const form=page.locator('.parking-ledger');
-     assert.equal(await form.count(),name==='物业费'?0:1);
+     assert.equal(await form.count(),1);
+     if(name==='物业费')assert.equal(await form.getByRole('button',{name:'生成应收'}).count(),1);
      if(name!=='物业费'){await form.getByRole('button',{name:'生成应收'}).click();await form.getByRole('heading',{name:name+'续费'}).waitFor();}
      assert.equal(await page.getByRole('button',{name:'收起车位账单'}).count(),name==='物业费'?0:1);
    }
