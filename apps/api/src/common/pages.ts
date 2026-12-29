@@ -16,6 +16,7 @@ export const ADMIN_PAGE_KEYS = [
   'experience-notes', // 维修经验总结（按管理处 + 报修类型共享）
   'business', // 前台收费
   'invoice-account', // 开票账号配置
+  'hmpay', // 河马付账号配置
   'fees', // 物业费（账单 / 收费标准 / 欠费）
   'bills', // 账单与待缴（查询 / 跟进提醒 / 催缴通知）；独立页面权限，不再借用 fees
   'meters', // 抄表管理（仪表档案 / 抄表记录 / 水电费记账）
@@ -53,7 +54,7 @@ export interface PageGroupDef {
 
 export const PAGE_GROUPS: PageGroupDef[] = [
   { title: '总览', pageKeys: ['dashboard'] },
-  { title: '收费办理', pageKeys: ['business', 'invoice-account', 'meters', 'apartment-cashier', 'bills', 'fees'] },
+  { title: '收费办理', pageKeys: ['business', 'invoice-account', 'hmpay', 'meters', 'apartment-cashier', 'bills', 'fees'] },
   { title: '车辆管理', pageKeys: ['family-cars', 'family-cars-approve'] },
   { title: '门禁管理', pageKeys: [] },
   { title: '报修养护', pageKeys: ['work-orders', 'maintenance-orders', 'maintenance-inspect', 'experience-notes'] },
@@ -106,7 +107,7 @@ export type StaffAppPageKey = (typeof STAFF_APP_PAGE_KEYS)[number];
  * 不受 tenants.enabled_pages 裁剪的后台页面：公司自己的配置项（订阅消息模板、
  * 自动验收时限），平台「可用页面」勾不勾都得能进 —— 勾漏了整家公司就配不了通知。
  */
-export const ALWAYS_ENABLED_PAGES: string[] = ['settings', 'invoice-account', 'logs', 'experience-notes'];
+export const ALWAYS_ENABLED_PAGES: string[] = ['settings', 'invoice-account', 'hmpay', 'logs', 'experience-notes'];
 
 export const ALL_PAGE_KEYS = [...ADMIN_PAGE_KEYS, ...STAFF_APP_PAGE_KEYS] as const;
 

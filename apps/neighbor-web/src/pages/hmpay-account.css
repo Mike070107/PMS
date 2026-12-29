@@ -1,122 +1,238 @@
 .hm-account {
-  max-width: 680px;
-  margin: 0 auto;
-  padding: 12px 0 36px;
-  color: #192c42;
-  line-height: 1.6;
+  max-width: 568px;
+  margin: clamp(8px, 5vh, 58px) auto 36px;
+  line-height: 1.55;
+  color: var(--ink, #172b40);
   overflow-wrap: anywhere;
+  container-type: inline-size;
 }
-.hm-account header,
-.hm-account .hm-line,
-.hm-account .hm-code {
+.hm-account .hm-panel {
+  padding: 0;
+  border-radius: 16px;
+  box-shadow: 0 8px 30px #203e5a0a;
+}
+.hm-top,
+.hm-body {
+  padding: 24px 30px;
+}
+.hm-top,
+.hm-line,
+.hm-actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
   gap: 12px;
+  flex-wrap: wrap;
+}
+.hm-top {
+  border-bottom: 1px solid var(--line);
+  padding-block: 22px;
+}
+.hm-symbol {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 13px;
+  color: var(--acc-t);
+  background: var(--acc-w);
+}
+.hm-account h1,
+.hm-account h2,
+.hm-account p,
+.hm-account dl,
+.hm-account dd {
+  margin: 0;
 }
 .hm-account h1 {
-  font-size: 23px;
-  margin: 0;
+  font-size: 20px;
+  letter-spacing: 0.02em;
+  font-weight: 650;
 }
 .hm-account h2 {
   font-size: 17px;
-  margin: 0;
 }
-.hm-account a {
-  color: #135ca9;
-}
-.hm-account .card {
-  padding: clamp(14px, 3vw, 24px);
-  margin-top: 16px;
-  display: grid;
-  gap: 14px;
-  grid-template-columns: minmax(0, 1fr);
-}
-.hm-account p {
-  color: #50647a;
+.hm-account p,
+.hm-account dt {
   font-size: 14px;
-  margin: 10px 0;
+  color: var(--ink2, #51647a);
 }
-.hm-account .card p {
-  margin: 0;
+.hm-top p,
+.hm-account .hm-help {
+  font-size: 13px;
 }
-.hm-account .hm-ok {
-  color: #08734f;
+.hm-state {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: #506378;
 }
-.hm-account [role='alert'],
-.hm-account small {
-  color: #b42318;
+.hm-state:before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.hm-state.good,
+.hm-account .hm-note {
+  color: #067550;
+}
+.hm-state.warn {
+  color: #a8540a;
+}
+.hm-body,
+.hm-account fieldset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
 }
 .hm-account fieldset {
-  border: 0;
   min-width: 0;
-  margin: 0;
   padding: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 15px;
+  margin: 0;
+  border: 0;
 }
 .hm-account label,
 .hm-field {
   display: grid;
-  gap: 5px;
+  min-width: 0;
+  gap: 6px;
   font-size: 14px;
+  font-weight: 500;
+}
+.hm-identity,
+.hm-code {
+  display: grid;
+  grid-template-columns: 144px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+.hm-code {
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 .hm-account input,
 .hm-account select {
-  box-sizing: border-box;
+  font: inherit;
+  font-weight: 400;
   min-width: 0;
   width: 100%;
-  height: 40px;
-  border: 1px solid #bdcad7;
-  border-radius: 6px;
-  padding: 0 10px;
-  font: inherit;
-  background: white;
+  height: 42px;
+  background: var(--surface);
   color: inherit;
-}
-.hm-account [aria-invalid='true'] {
-  border-color: #b42318;
-}
-.hm-account .btn {
-  min-height: 40px;
-  justify-self: start;
-}
-.hm-account .hm-code {
-  align-items: flex-start;
-}
-.hm-code .hm-field {
-  flex: 1 1 140px;
-  min-width: 0;
+  border: 1px solid #bdcad6;
+  border-radius: 8px;
+  padding: 0 12px;
+  box-sizing: border-box;
 }
 .hm-code button {
-  margin-top: 27px;
+  margin-top: 28px;
 }
 .hm-picture {
   cursor: pointer;
   display: flex;
-  gap: 8px;
+  gap: 10px;
   align-items: center;
   border: 0;
   background: none;
-  color: #135ca9;
+  color: var(--acc-t);
   padding: 0;
-  min-height: 40px;
+  min-height: 42px;
+  font-size: 14px;
 }
 .hm-picture img {
-  max-width: 125px;
-  max-height: 48px;
+  width: 106px;
+  height: 40px;
+  object-fit: contain;
+  border-radius: 6px;
+  background: #f5f7fa;
+}
+.hm-account .btn {
+  min-height: 42px;
+  justify-content: center;
+}
+.hm-account .hm-actions {
+  justify-content: flex-end;
+  margin-top: 3px;
+}
+.hm-actions .btn.p {
+  flex: 1;
+  font-size: 15px;
+}
+.hm-account .hm-help {
+  text-align: center;
+}
+.hm-account dl > div,
+.hm-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+}
+.hm-account dt {
+  flex-shrink: 0;
+}
+.hm-account dd {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.hm-account [aria-invalid='true'] {
+  border-color: #b42318;
+}
+.hm-account [role='alert'],
+.hm-account small {
+  color: #b42318;
+  font-size: 13px;
 }
 .hm-account :focus-visible {
-  outline: 2px solid #2871d0;
+  outline: 2px solid var(--acc);
   outline-offset: 2px;
 }
-@media (max-width: 500px) {
-  .hm-code .hm-field {
-    flex-basis: 100%;
+@container (max-width:460px) {
+  .hm-top,
+  .hm-body {
+    padding: 17px;
   }
-  .hm-code button {
+  .hm-symbol {
+    display: none;
+  }
+  .hm-account h1 {
+    font-size: 18px;
+  }
+  .hm-identity {
+    grid-template-columns: 1fr;
+  }
+  .hm-code {
+    gap: 8px;
+  }
+  .hm-picture {
+    gap: 4px;
+    font-size: 12px;
+  }
+  .hm-picture img {
+    width: 82px;
+  }
+  .hm-account input {
+    padding: 0 8px;
+  }
+  .hm-state {
+    font-size: 12px;
+  }
+}
+@media (max-height: 640px) {
+  .hm-account {
     margin-top: 0;
+  }
+  .hm-top,
+  .hm-body {
+    padding-block: 14px;
+  }
+  .hm-body,
+  .hm-account fieldset {
+    gap: 12px;
   }
 }

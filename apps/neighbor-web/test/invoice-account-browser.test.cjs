@@ -15,9 +15,10 @@ test('收费办理菜单内保存草稿、回读、认证和启停；并发更�
     const login=page.getByRole('group',{name:'百旺短信登录',exact:true});
     assert.ok(await login.isVisible(),'账号未保存时也应显示短信登录入口');
     assert.ok(await login.getByRole('button',{name:'获取登录验证码'}).isDisabled());
-    assert.ok(await login.getByLabel('短信验证码',{exact:true}).isDisabled());
+    assert.equal(await login.getByLabel('短信验证码',{exact:true}).count(),0);
+    assert.ok(!await page.locator('#ia-products').isVisible());
     await enable.check();await save();
-    assert.equal(await page.locator('[aria-invalid="true"]').count(),6);
+    assert.equal(await page.locator('[aria-invalid="true"]').count(),2);
     assert.equal(await page.locator(':focus').getAttribute('id'),'ia-phone');
     await enable.uncheck();
     await page.getByLabel('百旺登录手机号').fill('13000000000');await save();
@@ -25,6 +26,7 @@ test('收费办理菜单内保存草稿、回读、认证和启停；并发更�
     await page.reload();await settings();assert.equal(await page.getByLabel('百旺登录手机号').inputValue(),'13000000000');
     const read=await page.request.get(origin+'/api/v1/fees/baiwang/account'),old=await read.json();
     await page.getByLabel('销售方纳税人识别号').fill('913100000000000001');
+    await page.getByRole('button',{name:/开票项目/}).click();
     assert.ok(await page.getByRole('button',{name:'物业管理费对应的百旺商品'}).isDisabled());
     await save();await page.getByText('配置已保存，正式开票已关闭').waitFor();
     const stale=await page.request.put(origin+'/api/v1/fees/baiwang/account',{headers:{Origin:origin},data:{...old.account,revision:old.revision}});
@@ -38,6 +40,7 @@ test('收费办理菜单内保存草稿、回读、认证和启停；并发更�
     assert.equal(await login.getByLabel('短信验证码',{exact:true}).inputValue(),'111111');
     await page.getByLabel('短信验证码').fill('000000');
     await page.getByRole('button',{name:'连接百旺',exact:true}).click();await page.getByText('PMS 后台已连接百旺').waitFor();
+    await page.getByRole('button',{name:/开票项目/}).click();
     for(const [project,name] of [['物业管理费','物业费'],['车辆管理费','车库管理费'],['泊位费','泊位费'],['IC卡','IC卡']]){
       const group=page.getByRole('group',{name:project,exact:true});
       await group.getByRole('button',{name:project+'对应的百旺商品'}).click();
@@ -68,6 +71,7 @@ test('收费办理菜单内保存草稿、回读、认证和启停；并发更�
     await page.getByText('PMS 后台已连接百旺',{exact:true}).waitFor();
     await page.reload();await settings();
     assert.ok(await login.getByRole('button',{name:'重新登录'}).isEnabled());
+    await page.getByRole('button',{name:/开票项目/}).click();
     assert.ok(await page.getByRole('button',{name:'物业管理费对应的百旺商品'}).isEnabled());
     assert.deepEqual(errors,[]);
   }catch(e){console.error(errors,(await page.locator('body').innerText()).slice(-1100));throw e}

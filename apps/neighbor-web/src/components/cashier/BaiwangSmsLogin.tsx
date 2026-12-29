@@ -3,13 +3,14 @@ import {request} from '@pms/api-client';
 import './baiwang-sms-login.css';
 
 interface Props {
+  compact?:boolean;
   connected?:boolean;
   disabledReason?:string;
   disabled?:boolean;
   onConnected:()=>void;
 }
 
-export default function BaiwangSmsLogin({connected,disabledReason,disabled,onConnected}:Props){
+export default function BaiwangSmsLogin({compact,connected,disabledReason,disabled,onConnected}:Props){
   const [sent,setSent]=useState(false),[code,setCode]=useState(''),[busy,setBusy]=useState(false);
   const [message,setMessage]=useState(''),[error,setError]=useState(false);
   const input=useRef<HTMLInputElement>(null),pending=useRef(false),mounted=useRef(false);
@@ -33,13 +34,13 @@ export default function BaiwangSmsLogin({connected,disabledReason,disabled,onCon
     }finally{pending.current=false;if(mounted.current)setBusy(false)}
   }
   return <div className="bw-sms">
-    {disabledReason?<p>{disabledReason}</p>:connected&&!sent&&<p>点击「重新登录」会向百旺登录手机号发送验证码。</p>}
+    {disabledReason?<p>{disabledReason}</p>:!compact&&connected&&!sent&&<p>点击「重新登录」会向百旺登录手机号发送验证码。</p>}
     <div className="bw-sms-controls">
       <button type="button" className="btn" disabled={blocked} onClick={()=>void connect(false)}>{sent?'重新获取验证码':connected?'重新登录':'获取登录验证码'}</button>
-      <label>短信验证码<input ref={input} autoComplete="one-time-code" inputMode="numeric" maxLength={8}
+      {(!compact||sent)&&<><label>短信验证码<input ref={input} autoComplete="one-time-code" inputMode="numeric" maxLength={8}
         disabled={blocked||!sent} value={code} onChange={e=>setCode(e.target.value)}
         onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();if(valid)void connect(true)}}}/></label>
-      <button type="button" className="btn p" disabled={blocked||!sent||!valid} onClick={()=>void connect(true)}>连接百旺</button>
+      <button type="button" className="btn p" disabled={blocked||!sent||!valid} onClick={()=>void connect(true)}>连接百旺</button></>}
     </div>
     {message&&<p role={error?'alert':'status'}>{message}</p>}
   </div>;

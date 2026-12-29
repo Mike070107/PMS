@@ -87,10 +87,18 @@ export class MerchantClient {
       JSON.stringify(Array.from(body, ([name, value]) => ({ name, value }))),
       true,
     );
-    const data: any = await r.json().catch(() => {
+    const text = await r.text();
+    if (
+      /id=["']passwordInput["']|\/merchant\/login\b/i.test(text.slice(0, 32000)) &&
+      text.trimStart().startsWith('<')
+    )
       throw new LoginExpired();
-    });
-    if (!Array.isArray(data?.aaData)) throw new LoginExpired();
+    const data = JSON.parse(text);
+    if (!Array.isArray(data?.aaData)) {
+      if (String(data?.code) === '401' || /请重新登录|登录超时|登录失效|未登录/.test(String(data?.msg)))
+        throw new LoginExpired();
+      throw new Error('河马付流水响应暂不可用');
+    }
     return { list: data.aaData as any[], total: Number(data.iTotalDisplayRecords) };
   }
   async verify(c: Source) {

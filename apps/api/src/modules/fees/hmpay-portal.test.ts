@@ -28,6 +28,7 @@ test('独立认证、短信、终端核验、重启续查及失效保护', async
   process.env.HMPAY_SOURCE = JSON.stringify(c);
   process.env.SETTINGS_ENCRYPTION_KEY = 'fixture';
   let terminal = 'wrong',
+    transient = false,
     expired = false,
     queries = 0;
   global.fetch = async (url, init) => {
@@ -43,12 +44,14 @@ test('独立认证、短信、终端核验、重启续查及失效保护', async
     if (path === 'sendSMS') return Response.json({ code: '200' });
     if (path === 'doLogin') {
       const data = new URLSearchParams(String(init!.body));
-      if (data.get('mobile') === 'sms') return Response.json({ loginMessageFlg: 1, userMobile: '****1234' });
+      if (data.get('mobile') === 'fixture-9876')
+        return Response.json({ loginMessageFlg: 1, userMobile: '****1234' });
       return Response.json({ code: '200', msg: 'fixture' });
     }
     if (path.startsWith('index?')) return new Response('index');
     assert.equal(path, 'merchant/trade/ajaxPaymentList');
     queries++;
+    if (transient) return new Response('<html>网关维护</html>');
     if (expired) return new Response('login', { status: 302 });
     return Response.json({
       iTotalDisplayRecords: 1,
@@ -86,13 +89,20 @@ test('独立认证、短信、终端核验、重启续查及失效保护', async
     assert.equal((await api.demand('Bearer fixture', { merchant: 'm' })).active, false);
     terminal = 't';
     const next: any = await portal.login(c, 2, { action: 'start' });
-    const sms = await portal.login(c, 2, { ...login, id: next.id, mobile: 'sms' });
+    const sms = await portal.login(c, 2, { ...login, id: next.id, role: 'operator', mobile: 'fixture-9876' });
     assert.deepEqual(sms, { sms: true, tail: '1234' });
     await portal.login(c, 2, { action: 'send', id: next.id });
     await assert.rejects(portal.login(c, 2, { action: 'send', id: next.id }), /频繁/);
     await new Promise((r) => setTimeout(r, 2010));
     await portal.login(c, 2, { action: 'login', id: next.id, smsCode: '123456' });
     assert.equal(queries, 3);
+    assert.deepEqual(((await portal.status(c)) as any).account, { role: 'operator', tail: '9876' });
+    assert.ok(!JSON.stringify(await db.query('select * from tenant_configs')).includes('fixture-9876'));
+    const reuse: any = await portal.login(c, 3, { action: 'start' });
+    assert.deepEqual(await portal.login(c, 3, { ...login, id: reuse.id, reuse: true }), {
+      sms: true,
+      tail: '1234',
+    });
     assert.equal((await portal.status(c)).state, 'ok');
     assert.deepEqual((await db.query('select rows from hmpay_feed'))[0].rows, []);
     assert.ok(!JSON.stringify(await db.query('select * from tenant_configs')).includes('fixture-session'));
@@ -109,12 +119,22 @@ test('独立认证、短信、终端核验、重启续查及失效保护', async
     assert.equal(queries, 4);
     await restart.tick();
     assert.equal(queries, 4);
-    expired = true;
+    transient = true;
     await db.query('update hmpay_feed set checked=0');
     await restart.tick();
-    assert.equal((await restart.status(c)).state, 'login');
-    await restart.tick();
-    assert.equal(queries, 5);
+    assert.equal((await restart.status(c)).state, 'error');
+    transient = false;
+    const recovered = new HmpayPortal(db, store);
+    await db.query('update hmpay_feed set checked=$1', [Date.now() - 31000]);
+    await recovered.tick();
+    assert.equal((await recovered.status(c)).state, 'ok');
+    assert.deepEqual((await recovered.status(c)).account, { role: 'operator', tail: '9876' });
+    expired = true;
+    await db.query('update hmpay_feed set checked=0');
+    await recovered.tick();
+    assert.equal((await recovered.status(c)).state, 'login');
+    await recovered.tick();
+    assert.equal(queries, 7);
   } finally {
     global.fetch = old;
     process.env = env;

@@ -17,13 +17,13 @@ export class HmpayAccountController {
   constructor(private portal: HmpayPortal) {}
   @Get()
   @Header('Cache-Control', 'no-store')
-  @RequirePermission('invoice-account', 'edit')
+  @RequirePermission('hmpay', 'edit')
   status(@CurrentUser() user: AuthUser) {
     return this.portal.status(scope(user));
   }
   @Post()
   @Header('Cache-Control', 'no-store')
-  @RequirePermission('invoice-account', 'edit')
+  @RequirePermission('hmpay', 'edit')
   login(@CurrentUser() user: AuthUser, @Body() body: any) {
     return this.portal.login(scope(user), user.id, body);
   }

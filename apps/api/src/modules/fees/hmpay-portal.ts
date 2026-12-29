@@ -3,12 +3,13 @@ import { DataSource, EntityManager } from 'typeorm';
 import { randomUUID } from 'node:crypto';
 import { config, Source, sourceKey } from './hmpay';
 import { MerchantClient, LoginExpired } from './hmpay-client';
-import { HmpaySessionStore } from './hmpay-session.store';
+import { HmpaySessionStore, SavedAccount } from './hmpay-session.store';
 
 type Step = {
   client: MerchantClient;
   id: string;
   expires: number;
+  account?: SavedAccount;
   sms: boolean;
   attempts: number;
   busy: boolean;
@@ -43,8 +44,12 @@ export class HmpayPortal {
   }
   async status(c: Source) {
     const server = await this.store.enabled(c.tenant);
+    const account = (await this.store.load(c.tenant, sourceKey(c)))?.account;
     const [f] = await this.db.query('SELECT state,checked FROM hmpay_feed WHERE source=$1', [sourceKey(c)]);
     return {
+      account: account
+        ? { role: account.role, tail: account.mobile.length > 4 ? account.mobile.slice(-4) : '••••' }
+        : undefined,
       merchantTail: c.merchant.slice(-4),
       server,
       state: server
@@ -94,6 +99,11 @@ export class HmpayPortal {
             throw new BadRequestException('请填写短信验证码');
           Object.assign(params, { loginStep: '2', smsCode: b.smsCode });
         } else {
+          if (b.reuse === true) {
+            const saved = (await this.store.load(c.tenant, sourceKey(c)))?.account;
+            if (!saved) throw new BadRequestException('未找到已保存的账号，请重新填写');
+            b = { ...b, role: saved.role, mobile: saved.mobile };
+          }
           if (
             typeof b.password !== 'string' ||
             !/^[a-f0-9]{194,1024}$/i.test(b.password) ||
@@ -105,6 +115,7 @@ export class HmpayPortal {
             (!b.mobile && b.role === 'operator')
           )
             throw new BadRequestException('请核对登录信息');
+          s.account = { role: b.role, mobile: b.mobile || c.merchant };
           Object.assign(params, {
             loginStep: '1',
             merchantNo: b.role === 'operator' ? c.merchant : '',
@@ -127,6 +138,8 @@ export class HmpayPortal {
             s.sms ? '短信验证失败，请核对验证码' : '登录失败，请核对账号、密码并更换图形验证码',
           );
         }
+        const account = s.account;
+        if (!account) throw new BadRequestException('请重新登录');
         await s.client.enter(result.msg);
         const verified = await s.client.verify(c);
         const restored = new MerchantClient(new Map(s.client.jar));
@@ -139,7 +152,7 @@ export class HmpayPortal {
         )
           throw new BadRequestException('实时查询未通过，请稍后重新登录');
         await this.db.transaction(async (m) => {
-          await this.store.save(c.tenant, sourceKey(c), restored.jar, m);
+          await this.store.save(c.tenant, sourceKey(c), restored.jar, m, account);
           await this.publish(m, c, fresh);
         });
         this.challenges.delete(key);
@@ -176,10 +189,10 @@ export class HmpayPortal {
         return;
       }
       const [f] = await this.db.query(
-        'SELECT checked,EXISTS(SELECT 1 FROM hmpay_sessions WHERE source=$1 AND touched>$2) AS active FROM hmpay_feed WHERE source=$1',
+        'SELECT checked,state,EXISTS(SELECT 1 FROM hmpay_sessions WHERE source=$1 AND touched>$2) AS active FROM hmpay_feed WHERE source=$1',
         [source, Date.now() - 12000],
       );
-      if (f && !f.active && Date.now() - Number(f.checked) < 180000) return;
+      if (f && !f.active && Date.now() - Number(f.checked) < (f.state === 'error' ? 30000 : 180000)) return;
       const client = new MerchantClient(session.jar);
       const before = JSON.stringify([...session.jar]);
       let snapshot;
@@ -204,7 +217,7 @@ export class HmpayPortal {
           ]);
       });
       if (snapshot.state === 'ok' && JSON.stringify([...session.jar]) !== before)
-        await this.store.rotate(session.binding, session.jar);
+        await this.store.rotate(session.binding, session.jar, session.account);
     } finally {
       this.running = false;
     }
