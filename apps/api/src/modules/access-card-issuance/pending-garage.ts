@@ -10,7 +10,7 @@ WITH manual AS (
 ), current_batch AS (
  SELECT DISTINCT ON(plate) plate,batch FROM batches ORDER BY plate,latest DESC
 )
-SELECT coalesce(c.id,l.id) id,x.plate, x.batch, l.payload->>'pendingBillingClass' "billingClass",b.db "billingDb",b.id "billingId",b.status "billingStatus",b.last_error "billingError", l.id "legacyId",l.status "legacyStatus",
+SELECT (SELECT name FROM users WHERE tenant_id=$1 AND id=coalesce(l.created_by,c.created_by)) "operatorName",coalesce(c.id,l.id) id,x.plate, x.batch, l.payload->>'pendingBillingClass' "billingClass",b.db "billingDb",b.id "billingId",b.status "billingStatus",b.last_error "billingError", l.id "legacyId",l.status "legacyStatus",
  l.source_record_id "sourceId",l.database "sourceDb",c.id "civilId",c.status "civilStatus",
  l.payload->>'ownerRoom' "legacyRoom", coalesce(c.payload->>'ownerRoom',l.payload->>'ownerRoom') room,
  coalesce(c.payload->>'parkingSpace',l.payload->'garageNumbers'->>'civil') space,
@@ -44,7 +44,7 @@ WITH last_renewal AS (
  WHERE tenant_id=$1 AND kind='renew_vehicle'
  ORDER BY database,payload->>'plate',id DESC
 )
-SELECT t.id,t.database,t.payload->>'plate' plate,t.payload->>'endDate' AS "endDate",
+SELECT (SELECT name FROM users WHERE tenant_id=$1 AND id=t.created_by) "operatorName",t.id,t.database,t.payload->>'plate' plate,t.payload->>'endDate' AS "endDate",
  t.status,coalesce(t.last_error,t.result->>'deviceError') error,d.id "downloadId",d.status "downloadStatus",d.last_error "downloadError"
 FROM last_renewal t LEFT JOIN parking_operations d ON d.tenant_id=t.tenant_id AND d.id=(t.expected->>'resumeDownloadId')::int
 WHERE t.idempotency_key LIKE 'pms-renew-v1-%' AND (t.status IN ('failed','pending','running') OR t.result->>'deviceVerification'='unconfirmed'

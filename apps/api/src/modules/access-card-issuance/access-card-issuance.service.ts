@@ -1,3 +1,4 @@
+import {pendingOperators} from '../pending-operators';
 import {CardDesk, guardCardGrant} from './card-desk';
 import {cardPool, prepareCardCheck} from './local-card-pool';
 import {acceptIndexPage,claimIndexPage,indexedCard} from './legacy-card-index';
@@ -1975,7 +1976,7 @@ export class AccessCardIssuanceService {
     const scope=scopeCommunityIds(access);
     const qb=this.parkingOperationRepo.createQueryBuilder('t').where("t.tenant_id=:tenantId AND t.database='plate-review' AND t.status IN ('review','approved','failed')",{tenantId:this.requireTenant(user)});
     if(scope) qb.andWhere("t.expected->'communityIds' <@ CAST(:scope AS jsonb)",{scope:JSON.stringify(scope)});
-    return qb.orderBy('t.updated_at','DESC').addOrderBy('t.id','DESC').getMany();
+    return pendingOperators(this.parkingOperationRepo.manager,this.requireTenant(user),await qb.orderBy('t.updated_at','DESC').addOrderBy('t.id','DESC').getMany(),row=>row.createdBy);
   }
 
   async plateReviewSteps(id:number,user:AuthUser,access:ResolvedAccess) {
@@ -5563,7 +5564,8 @@ export class AccessCardIssuanceService {
         lastAutoRetryAt,
       };
     });
-    return { rows, count: rows.length };
+    const actors=new Map(items.map(item=>[item.id,item.batch.createdBy]));
+    return { rows:await pendingOperators(this.itemRepo.manager,this.requireTenant(user),rows,row=>actors.get(row.itemId)), count: rows.length };
   }
 
   /** 开发/验收环境模拟实体卡、二期数据库和控制器全部成功。生产环境不可调用。 */

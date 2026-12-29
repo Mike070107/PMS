@@ -8,8 +8,9 @@ const {chromium}=require('playwright-core');
 const app=path.resolve(__dirname,'..');
 const esbuild=createRequire(require.resolve('vite'))('esbuild');
 const evidence=path.resolve(app,'../../outputs/pending-plate-review-20261115');
+let bundle;
 async function fixture(query=''){
- const built=await esbuild.build({stdin:{contents:`import React from 'react';import{createRoot}from'react-dom/client';import{BrowserRouter,Routes,Route,Link}from'react-router-dom';import Pending from '@/pages/Pending';import FamilyCars from '@/pages/FamilyCars';import Plates from '@/pages/Plates';import{CarRenewal}from '@/components/cashier/ParkingTab';import{IconSprite}from'@/components/Icon';import '@/styles/design.css';import '@/styles/app.css';import '@/styles/large.css';import '@/styles/guards.css';import '@/styles/erp-reference.css';createRoot(document.getElementById('root')).render(<BrowserRouter><main style={{padding:16,maxWidth:1200,margin:'auto'}}><IconSprite/><p>显式示例，非生产住户资料</p><Link to="/pending">返回待处理</Link><Routes><Route path="/family-cars" element={<FamilyCars/>}/><Route path="/plates" element={<Plates/>}/><Route path="/test-renewal" element={<CarRenewal car={{plate:'沪ATEST01',lots:[{key:'main',label:'大车库',targetKey:'local:phase2_main_garage',system:'local',propertySpace:'A021',ref:{kind:'local'},garages:[]}]}} house={{id:1,communityId:1}} rules={[{id:1,enabled:true,serviceType:'parking_monthly',communityId:1,config:{vehicleClass:'产权车位'}}]} vehicleClass="产权车位" onCart={()=>{}}/>}/><Route path="*" element={<Pending/>}/></Routes></main></BrowserRouter>);`,loader:'tsx',resolveDir:app},bundle:true,write:false,format:'iife',jsx:'automatic',outfile:'fixture.js',alias:{'@':path.join(app,'src')},plugins:[{name:'transport-only',setup(b){b.onResolve({filter:/^(@pms\/api-client|@\/lib\/auth|@\/lib\/perm)$/},a=>({path:a.path,namespace:'fixture'}));b.onLoad({filter:/.*/,namespace:'fixture'},a=>{
+ const built=bundle??=await esbuild.build({stdin:{contents:`import React from 'react';import{createRoot}from'react-dom/client';import{BrowserRouter,Routes,Route,Link}from'react-router-dom';import Pending from '@/pages/Pending';import FamilyCars from '@/pages/FamilyCars';import Plates from '@/pages/Plates';import{CarRenewal}from '@/components/cashier/ParkingTab';import{IconSprite}from'@/components/Icon';import '@/styles/design.css';import '@/styles/app.css';import '@/styles/large.css';import '@/styles/guards.css';import '@/styles/erp-reference.css';createRoot(document.getElementById('root')).render(<BrowserRouter><main style={{padding:16,maxWidth:1200,margin:'auto'}}><IconSprite/><p>显式示例，非生产住户资料</p><Link to="/pending">返回待处理</Link><Routes><Route path="/family-cars" element={<FamilyCars/>}/><Route path="/plates" element={<Plates/>}/><Route path="/test-renewal" element={<CarRenewal car={{plate:'沪ATEST01',lots:[{key:'main',label:'大车库',targetKey:'local:phase2_main_garage',system:'local',propertySpace:'A021',ref:{kind:'local'},garages:[]}]}} house={{id:1,communityId:1}} rules={[{id:1,enabled:true,serviceType:'parking_monthly',communityId:1,config:{vehicleClass:'产权车位'}}]} vehicleClass="产权车位" onCart={()=>{}}/>}/><Route path="*" element={<Pending/>}/></Routes></main></BrowserRouter>);`,loader:'tsx',resolveDir:app},bundle:true,write:false,format:'iife',jsx:'automatic',outfile:'fixture.js',alias:{'@':path.join(app,'src')},plugins:[{name:'transport-only',setup(b){b.onResolve({filter:/^(@pms\/api-client|@\/lib\/auth|@\/lib\/perm)$/},a=>({path:a.path,namespace:'fixture'}));b.onLoad({filter:/.*/,namespace:'fixture'},a=>{
  if(a.path.endsWith('/auth'))return{contents:'export const useSession=()=>({user:{id:1}});',loader:'js'};
  if(a.path.endsWith('/perm'))return{contents:`const p=new URLSearchParams(location.search);window.__readonly=p.has('readonly');window.__denied=p.has('denied');export const can=(key,action='view')=>!window.__denied&&!(window.__readonly&&action!=='view')&&(!p.has('manager')||key==='app:approve-business-manager');`,loader:'js'};
  return{loader:'js',contents:`const p=new URLSearchParams(location.search);window.__calls=[];window.__fail=p.has('error');window.__delay=p.has('slow')?500:0;window.__status='submitted';
@@ -33,6 +34,7 @@ async function fixture(query=''){
  if(url==='/access-card-issuance/plate-reviews/987/decision' && method==='POST'){window.__plateApproved=true;return {};}
  if(url==='/access-card-issuance/parking/pending-garages/94/continue'){window.__garageDone=true;return {message:'原人防步骤已核对'};}
  if(url==='/access-card-issuance/parking/pending-garages')return p.has('garage')&&!window.__garageDone?[{id:94,plate:'沪TEST01',legacyId:93,legacyStatus:'completed',civilId:94,civilStatus:'failed',civilError:'到期日期回读不一致',room:'228/1/201',space:'MF12',endDate:'2026-12-31',authorized:'true'}]:[];
+ if(url==='/fees/mis/parking/requests'&&p.has('cashier'))return [{id:'12',plate:'沪TEST12',state:'payment_review',fee_code:'04',posting_id:66,amount_cents:15000,first_month:'202701',last_month:'202701',cashierName:'示例收银员',applicantName:'示例申请人'}];
  if(url==='/fees/mis/parking/requests'||url==='/access-card-issuance/parking/pending-renewals')return [];
  if(url==='/business/execution/pending'&&p.has('autoDevice'))return [1,2].map(id=>({id,txnNo:'EXAMPLE'+id,createdAt:seed.createdAt,endDate:'2027-12-31',externalSyncStatus:'queued',snapshot:{vehicle:{plateNo:'示例'+id},execution:{steps:[{key:'local',kind:'local',label:'二期大车库',status:'waiting',deviceWait:true,...(id===1?{deviceTimeoutAt:'2026-12-21T08:50:00Z',deviceNext:Date.parse('2026-12-21T09:50:00Z'),note:'待确认通道 15、17、19、21'}:{note:'有效期已回读，正在等待各授权通道的下载回执。'}),operationId:id,downloadOperationId:id+10}]}}}));
  if(url==='/business/execution/pending')return p.has('noTxn')?[]:[{id:9,txnNo:'EXAMPLE',serviceType:'parking',amountCents:100,createdAt:seed.createdAt,endDate:null,externalSyncStatus:'awaiting_docs',snapshot:{intake:{id:61}}}];
@@ -61,6 +63,7 @@ async function fixture(query=''){
 test('亲情车经理从待处理打开原单，核对时间线与审核操作',async()=>{
  const f=await fixture('?familyReview=1');try {
   await f.page.setViewportSize({width:375,height:640});
+   await f.page.locator('#tab-manager').click();
   await f.page.getByRole('region',{name:'待经理审核'}).waitFor();
   assert.equal(await f.page.locator('.stat').filter({hasText:'待经理审核'}).locator('.v').innerText(), '1');
   await f.page.getByRole('region',{name:'待经理审核'}).getByRole('button',{name:/沪F12345/}).click();
@@ -108,15 +111,18 @@ test('续费及新登记的产权车类别后显示对应车库与车位号',asy
 test('待处理中先见待提交，点原单继续，提交后移入审核',async()=>{
  const f=await fixture('?draft=1');
  try {
+   await f.page.locator('#tab-docs').click();
   const pending=f.page.getByRole('region',{name:'待提交资料',exact:true});
   await pending.getByText('亲情车办理申请单 #65').waitFor();
   await pending.getByRole('button',{name:'继续办理'}).click();
   await f.page.waitForURL('**/plates?intakeId=65');
   await f.page.getByRole('heading',{name:'亲情车办理申请单 #65'}).waitFor();
   await f.page.goto(new URL('/pending?draft=1',f.page.url()).href);
+   await f.page.locator('#tab-docs').click();
   await pending.getByText('亲情车办理申请单 #65').waitFor();
   await f.page.evaluate(()=>{window.__draftStatus='submitted';window.dispatchEvent(new Event('focus'))});
   await pending.getByText('暂无待提交资料').waitFor();
+   await f.page.locator('#tab-office').click();
   await f.page.getByRole('region',{name:'新办车牌待审核资料'}).getByRole('button',{name:'查看并审核登记 #65'}).waitFor();
  } finally {await f.close();}
 });
@@ -124,6 +130,7 @@ test('待处理中先见待提交，点原单继续，提交后移入审核',asy
 test('开通等待与授权失败分别留在执行中和需人工处理',async()=>{
  const f=await fixture('?openingQueue=1&noTxn=1');try {
   for(const [plate,label] of [['沪TEST88','执行中 / 排队'],['沪TEST89','需人工处理']]){
+   await f.page.getByRole('tab',{name:new RegExp(label)}).click();
    await f.page.getByRole('button',{name:'查看亲情车申请 '+plate}).waitFor();
    assert.equal(await f.page.locator('.stat').filter({hasText:label}).locator('.v').innerText(),'1');
   }
@@ -133,6 +140,7 @@ test('开通等待与授权失败分别留在执行中和需人工处理',async(
 
 test('换牌使用统一经理审核入口，核对新旧车牌并审核原申请',async()=>{
  const f=await fixture('?plateReview=1');try{
+   await f.page.locator('#tab-manager').click();
   const row=f.page.getByRole('region',{name:'待经理审核'}).locator('.pendRow').filter({hasText:'沪APP2086'});
   await row.getByText(/鲁P1750F/).waitFor();
   await row.getByRole('button',{name:'审核通过'}).click();
@@ -144,6 +152,7 @@ test('换牌使用统一经理审核入口，核对新旧车牌并审核原申�
 test('回执延迟的换牌单留在执行中并显示自动核对进度', async () => {
   const f = await fixture('?readback=1');
   try {
+   await f.page.locator('#tab-running').click();
     for (const size of [{width:1440,height:900},{width:375,height:600}]) {
       await f.page.setViewportSize(size);
       await f.page.getByText('系统正在核对人防回执（第 1 次）',{exact:true}).waitFor();
@@ -158,6 +167,7 @@ test('回执延迟的换牌单留在执行中并显示自动核对进度', async
 test('人工核对有说明才可办结并从待办消失',async()=>{
  const f=await fixture('?manualPlate=1');
  try {
+   await f.page.locator('#tab-manual').click();
   await f.page.getByRole('button',{name:'人工确认',exact:true}).click();
   const submit=f.page.getByRole('button',{name:'已核对，确认办结'});
   assert.equal(await submit.isDisabled(),true);
@@ -177,6 +187,7 @@ test('待处理自动弹出收费类别，暂缓可重开并按原单继续',asy
    assert.ok(await dialog.getByRole('button',{name:'确认并继续换牌'}).isDisabled());
    await dialog.getByRole('button',{name:'稍后处理'}).click();
    await f.page.setViewportSize({width:375,height:600});
+   await f.page.locator('#tab-running').click();
    await f.page.getByRole('button',{name:'选择收费类别'}).click();
    await dialog.getByRole('combobox').selectOption('租户车');
    await dialog.getByRole('button',{name:'确认并继续换牌'}).click();
@@ -189,6 +200,7 @@ test('待处理自动弹出收费类别，暂缓可重开并按原单继续',asy
 test('待审单可修改，执行中的原单能逐库核对及定位车辆',async()=>{
  const f=await fixture('?plateReview=1');
  try{
+   await f.page.locator('#tab-manager').click();
    await f.page.getByRole('button',{name:'修改 / 处理'}).click();
    const dialog=f.page.getByRole('dialog');
    await dialog.getByLabel('更正新车牌').fill('沪A12345');
@@ -196,6 +208,7 @@ test('待审单可修改，执行中的原单能逐库核对及定位车辆',asy
    await f.page.getByText('变更车牌 鲁P1750F → 沪A12345').waitFor();
    await f.page.goto(new URL('/pending?readback=1',f.page.url()).href);
    await f.page.setViewportSize({width:375,height:600});
+   await f.page.locator('#tab-running').click();
    await f.page.getByRole('button',{name:'修改 / 处理'}).click();
    await dialog.getByText('一期旧库 #73').waitFor();
    assert.match(await dialog.innerText(),/已收到换牌成功回执/);
@@ -210,6 +223,7 @@ test('授权原单显示两套回执，宽屏和窄屏均可核对人防并修�
   try {
     for(const size of [{width:1440,height:900},{width:390,height:640}]){
       await f.page.setViewportSize(size);
+   await f.page.locator('#tab-garage').click();
       const section=f.page.getByRole('region',{name:'车库授权待办'});
       await section.getByText(/旧库 #93/).waitFor();
       await section.getByRole('button',{name:'查看 / 继续授权'}).click();
@@ -233,6 +247,7 @@ test('续费已生效的设备待确认单按车库集中展示，不要求收�
  const f=await fixture('?autoDevice');try{
   for(const size of [{width:1440,height:900},{width:375,height:610},{width:900,height:440}]){
    await f.page.setViewportSize(size);
+   await f.page.locator('#tab-running').click();
    await f.page.getByText('二期大车库 · 2 笔续费等待设备确认').waitFor();
    const rows=f.page.locator('.pendRow').filter({hasText:'无需重复续费'});
    assert.equal(await rows.count(),2);
@@ -255,9 +270,28 @@ test('续费已生效的设备待确认单按车库集中展示，不要求收�
 test('离线门禁显示服务端下发时间，重新排队后显示等待回执', async()=>{
  const f=await fixture('?offlineCard=1');
  try{
+   await f.page.locator('#tab-access-cards').click();
    const region=f.page.getByRole('region',{name:'门禁发卡待处理'});
    await region.getByText(/下次自动重试 12-21 10:34:57/).waitFor();
    await region.getByText(/下发已重新排队，等待助手回执/).waitFor();
    assert.equal(await region.getByText(/下次自动重试/).count(),1);
  }finally{await f.close();}
+});
+
+test('分类角标、操作人及标签键盘切换',async()=>{
+ const f=await fixture('?cashier=1&garage=1');
+ try{
+  for(const size of [{width:1440,height:900},{width:375,height:600},{width:900,height:440}]){
+   await f.page.setViewportSize(size);
+   const tab=f.page.getByRole('tab',{name:/停车收费.*1/});
+   await tab.click();
+   await f.page.getByText('收款人 示例收银员',{exact:false}).first().waitFor();
+   await f.page.getByText('申请人 示例申请人').waitFor();
+   assert.equal(await f.page.getByRole('tabpanel').count(),1);
+   await tab.press('ArrowRight');
+   await f.page.getByRole('region',{name:'车库授权待办'}).waitFor();
+   assert.equal(await f.page.getByRole('tabpanel').count(),1);
+   assert.equal(await f.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+  }
+ }finally{await f.close()}
 });

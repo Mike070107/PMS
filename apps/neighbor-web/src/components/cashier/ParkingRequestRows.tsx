@@ -7,7 +7,7 @@ import { request } from '@pms/api-client';
 import { can } from '@/lib/perm';
 import { useLocation } from 'react-router-dom';
 
-interface Row extends ParkingProof {paidAt?:string;misFinishedAt?:string;legacyReconciled?:boolean;paidStatus?:string;misStatus?:string;renewal?:{custom:boolean;endDate:string;billEndDate:string};parking_paid?:boolean;created_at?:string;updated_at?:string;space_no:string;garage_code:string;amount_cents:string;posting_id?:number;operation_id?:number;id:string;plate:string;fee_code:string;state:string;first_month:string;last_month:string;pricing:{kind:string;paidMonths?:number};decision_note?:string;last_error?:string}
+interface Row extends ParkingProof {applicantName?:string;cashierName?:string;paidAt?:string;misFinishedAt?:string;legacyReconciled?:boolean;paidStatus?:string;misStatus?:string;renewal?:{custom:boolean;endDate:string;billEndDate:string};parking_paid?:boolean;created_at?:string;updated_at?:string;space_no:string;garage_code:string;amount_cents:string;posting_id?:number;operation_id?:number;id:string;plate:string;fee_code:string;state:string;first_month:string;last_month:string;pricing:{kind:string;paidMonths?:number};decision_note?:string;last_error?:string}
 const states:Record<string,string>={review:'待审批',queued:'正在生成应收',ready:'待收款',rejected:'已驳回并撤销',quote_changed:'账单已变更，需重新核对',generation_failed:'生成待核对',payment_review:'实收后待核对',paid:'已收款 · 核对续期中',synced:'对账一致'};
 function summary(r:Row){
   if(r.externalRenewal)return ['续期已完成','停车系统日期已在其他地方更新'];
@@ -20,7 +20,7 @@ function summary(r:Row){
   if(r.state==='ready'&&(r.posting_id||r.parking_paid))return ['已有停车收款','核对一通已缴账单，勿重复收款'];
   return [states[r.state]||'待核对',r.state==='ready'?'核对账单后收款':r.state==='review'?'核对特批月数':r.state==='generation_failed'?'核对车位和账期':r.state==='synced'?'已办结':'等待系统回执'];
 }
-export default function ParkingRequestRows({pending,onVisible}:{pending:boolean;onVisible?:(visible:boolean)=>void}){
+export default function ParkingRequestRows({pending,onVisible}:{pending:boolean;onVisible?:(visible:number|null)=>void}){
   const search=useLocation().search;
   const id=new URLSearchParams(search).get('parkingRequest');
   const [expanded,setExpanded]=useState<string|null>(id);
@@ -32,7 +32,7 @@ export default function ParkingRequestRows({pending,onVisible}:{pending:boolean;
   useEffect(()=>{
     let active=true;
     request<Row[]>({url:'/fees/mis/parking/requests',query:{...(id?{id}:{}),...(pending?{pending:'1'}:{})}})
-      .then(value=>{if(active){setRows(value);setPage(p=>Math.min(p,Math.max(1,Math.ceil(value.length/size))));setError('');onVisible?.(!!value.length)}}).catch(e=>{if(active){setError(e.message);onVisible?.(true)}});
+      .then(value=>{if(active){setRows(value);setPage(p=>Math.min(p,Math.max(1,Math.ceil(value.length/size))));setError('');onVisible?.(value.length)}}).catch(e=>{if(active){setError(e.message);onVisible?.(null)}});
     return ()=>{active=false};
   },[pending,id,revision,onVisible,size]);
   useEffect(()=>{
@@ -54,7 +54,7 @@ export default function ParkingRequestRows({pending,onVisible}:{pending:boolean;
     {error&&<p role="alert">{error} <button className="btn sm" onClick={()=>setRevision(n=>n+1)}>重新读取</button></p>}
     {rows.length>0&&<div className="parking-table-scroll" role="region" aria-label="停车续费明细" tabIndex={0}>
       <table className="parking-request-table" aria-label={pending?'停车续费待处理':'停车续费办理记录'}>
-        <thead><tr>{['车牌 / 费项','车库 / 车位','账期','金额（元）','当前状态 / 下一步','更新时间','操作'].map(h=><th key={h} scope="col">{h}</th>)}</tr></thead>
+        <thead><tr>{['车牌 / 费项','车库 / 车位','账期','金额（元）','当前状态 / 下一步','操作人','更新时间','操作'].map(h=><th key={h} scope="col">{h}</th>)}</tr></thead>
         <tbody>{rows.slice((page-1)*size,page*size).map(r=>{
           const open=expanded===String(r.id),[label,hint]=summary(r);
           const toggle=()=>setExpanded(open?null:String(r.id));
@@ -66,10 +66,11 @@ export default function ParkingRequestRows({pending,onVisible}:{pending:boolean;
             <td>{month(r.first_month)}<small>至 {month(r.last_month)}</small></td>
             <td className="parking-money">{(Number(r.amount_cents)/100).toFixed(2)}<small>{r.posting_id?'实收':r.parking_paid?'原单金额':'拟收'}</small></td>
             <td className="parking-status"><strong data-tone={r.state==='synced'?'ok':r.failureStage||r.parking_paid||r.state==='generation_failed'?'warn':'normal'}>{label}</strong><small>{hint}</small></td>
+            <td>{r.posting_id?'收款人 '+(r.cashierName||'未记录'):'申请人 '+(r.applicantName||'未记录')}{r.posting_id&&r.applicantName&&r.cashierName!==r.applicantName&&<small>申请人 {r.applicantName}</small>}</td>
             <td>{r.updated_at?formatBeijingDateTime(r.updated_at,'YYYY-MM-DD'):'—'}<small>{r.updated_at&&formatBeijingDateTime(r.updated_at,'HH:mm:ss')}</small></td>
             <td><button type="button" className="btn sm" aria-expanded={open} aria-controls={open?panel:undefined} onClick={toggle}>{open?'收起':'详情'}<Icon name="chev" size={13}/></button></td>
           </tr>
-          {open&&<tr className="parking-detail"><td colSpan={7}><div id={panel}>
+          {open&&<tr className="parking-detail"><td colSpan={8}><div id={panel}>
       <p>{r.garage_code} 车库 · {r.space_no} 号车位 · {r.posting_id?'实收':'拟收'} ¥{(Number(r.amount_cents)/100).toFixed(2)}</p>
       <p>{r.first_month} 至 {r.last_month}{r.pricing?.kind==='approved'?' · 特批实收 '+r.pricing.paidMonths+' 个月':r.pricing?.kind==='adjusted'?' · 实收月数调整为 '+r.pricing.paidMonths+' 个月':''}</p>
       {r.renewal&&<p>账单到期日 {r.renewal.billEndDate} · 车牌目标日期 {r.renewal.endDate}{r.renewal.custom?'（自定义）':''}</p>}

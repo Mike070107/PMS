@@ -1,3 +1,4 @@
+import './pending-tabs.css';
 import { startVisiblePolling } from '@/lib/visible-polling';
 import '@/styles/fee-desk.css';
 import ToneIcon from '@/components/ToneIcon';
@@ -26,7 +27,7 @@ const INTAKE_PERMISSIONS = ['business', 'family-cars', 'app:approve-business-man
 
 type ActionSummary = { at: string; action: string; userName?: string | null };
 function RecentAction({ entry }: { entry?: ActionSummary }) {
-  return entry ? <small>最近操作 · {formatBeijingDateTime(entry.at, 'MM-DD HH:mm')} · {entry.userName ? entry.userName + ' · ' : ''}{entry.action}</small> : null;
+  return entry ? <small>最近操作 · {formatBeijingDateTime(entry.at, 'MM-DD HH:mm')} · {entry.userName ? '操作人 '+entry.userName + ' · ' : ''}{entry.action}</small> : null;
 }
 const nextStep: Record<string, string> = {
   office: '办公室核对资料并提交经理', manager: '经理核对申请后通过或退回', returned: '办公室按退回原因补正资料',
@@ -52,7 +53,7 @@ interface Txn {
   endDate: string | null; externalSyncStatus: string;
   snapshot?: { vehicle?: { plateNo?: string }; intake?: { id: number }; execution?: Execution; parking?: { systems?: Array<{ label: string }> };
     review?: { reason?: string; startDate?: string; endDate?: string; manualAmountCents?: number; standardAmountCents?: number; decisionReason?: string | null } } | null;
-  startDate?: string | null; createdBy?: number | null;
+  operatorName?:string; startDate?: string | null; createdBy?: number | null;
 }
 type Mode = 'off' | 'dry-run' | 'on';
 
@@ -182,7 +183,7 @@ function PendingQueues() {
     const stop = startVisiblePolling(refresh, 15000);
     return () => { ++revision; stop(); };
   }, [canViewFamily, intakeRefresh]);
-  type PlateReview = {id:number;status:string;payload:{plate:string;newPlate:string};createdAt:string;lastError?:string;result?:{reviewedAt?:string;checkedAt?:string;revisedAt?:string;billingChoicePending?:boolean}};
+  type PlateReview = {operatorName?:string;id:number;status:string;payload:{plate:string;newPlate:string};createdAt:string;lastError?:string;result?:{reviewedAt?:string;checkedAt?:string;revisedAt?:string;billingChoicePending?:boolean}};
   const [plateReviews,setPlateReviews]=useState<PlateReview[]>([]);
   const [plateError,setPlateError]=useState('');
   const canReadPlates=['business','app:approve-manager','app:approve-business-manager'].some(key=>can(key,'view'));
@@ -209,7 +210,7 @@ function PendingQueues() {
   const plateRows=(status:string)=>plateReviews.filter(r=>r.status===status).map(r=><div className="pendRow" key={'plate-'+r.id}>
     <div className="pm"><b>变更车牌 {r.payload.plate} → {r.payload.newPlate}</b>
     <div className="pending-next">{status==='review'?'下一步 · 经理核对新旧车牌后审核':status==='approved'?(r.lastError || '已通过 · 等待车库回读'):(r.lastError?'需核对 · '+r.lastError:'缺少具体回执，请打开处理详情查看各车库执行情况')}</div>
-    <RecentAction entry={{at:r.result?.checkedAt || r.result?.reviewedAt || r.result?.revisedAt || r.createdAt,action:r.result?.checkedAt?'系统核对换牌回执':r.result?.reviewedAt?'经理审核通过':r.result?.revisedAt?'已更正新车牌':'提交换牌申请'}} /></div>
+    <RecentAction entry={{userName:r.operatorName,at:r.result?.checkedAt || r.result?.reviewedAt || r.result?.revisedAt || r.createdAt,action:r.result?.checkedAt?'系统核对换牌回执':r.result?.reviewedAt?'经理审核通过':r.result?.revisedAt?'已更正新车牌':'提交换牌申请'}} /></div>
     <button className="btn sm" onClick={()=>setHandlingId(r.id)}>{canReview?'修改 / 处理':'查看处理详情'}</button>
     {needsClass(r) && canReview && <button className="btn sm p" onClick={()=>setChoice(r)}>选择收费类别</button>}
     {status==='failed' && !needsClass(r) && canReview && (confirmPlate!==r.id
@@ -293,9 +294,10 @@ function PendingQueues() {
   };
 
   // 自动执行转人工的单：在停车系统里人工办好后登记，留审计
-  const [renewalVisible,setRenewalVisible]=useState(canViewBusiness);
-  const [garageVisible,setGarageVisible]=useState(canViewBusiness);
-  const [misVisible,setMisVisible]=useState(true);
+  const [renewalVisible,setRenewalVisible]=useState<number|null>(null);
+  const [garageVisible,setGarageVisible]=useState<number|null>(null);
+  const [misVisible,setMisVisible]=useState<number|null>(null);
+  const [selected,setSelected]=useState(()=>new URLSearchParams(location.search).has('parkingRequest')?'mis':location.hash.replace(/^#pending-/,''));
   const [doneFor, setDoneFor] = useState<{ id: number; note: string } | null>(null);
   const markDone = async (t: Txn, note: string) => {
     setBusy(t.id);
@@ -324,10 +326,12 @@ function PendingQueues() {
     </>;
   };
   const stats = [
+    ...(canViewMis?[{section:'mis',k:'停车收费',v:misVisible===null?'…':misVisible}]:[]),
+    ...(canViewBusiness?[{section:'renewal',k:'单独续期',v:renewalVisible??'…'},{section:'garage',k:'车库授权',v:garageVisible??'…'}]:[]),
     {icon:'key' as IconName,tone:'red',v:cardIssues?.length??0,section:'access-cards',k:'门禁发卡'},
     { icon: 'wallet' as IconName, tone: 'blue', v: awaitingPayment.length, section: 'payment', k: '待收款' },
     ...(familyGroup('returned')?.total ? [{icon: 'file' as IconName, tone: 'amber', v: familyGroup('returned')!.total, section: 'returned', k: '待补正'}] : []),
-    ...(canViewIntakes ? [{ icon: 'car' as IconName, tone: 'amber', v: intakeError ? '—' : intakes === null ? '…' : intakes.length + (familyGroup('office')?.rows.length ?? 0), section: 'office', k: '当前显示待审车牌' }] : []),
+    ...(canViewIntakes || familyGroup('office')?.total ? [{ icon: 'car' as IconName, tone: 'amber', v: intakeError ? '—' : canViewIntakes && intakes === null ? '…' : (intakes?.length??0) + (familyGroup('office')?.total ?? 0), section: 'office', k: '待审车牌' }] : []),
     { icon: 'clock' as IconName, tone: 'amber', v: canViewFamily && (familyError || !familyLoaded) ? '—' : managerCount, section: 'manager', k: '待经理审核' },
     { icon: 'file' as IconName, tone: 'amber', v: groups.docs.length + awaitingSubmission.length + (familyGroup('upload')?.total ?? 0), section: 'docs', k: '待提交资料' },
     { icon: 'alert' as IconName, tone: 'red', v: plateReviews.filter(r=>r.status==='failed').length + groups.needHand.length + (familyGroup('blocked')?.total ?? 0), section: 'manual', k: '需人工处理' },
@@ -335,7 +339,9 @@ function PendingQueues() {
     { icon: 'check' as IconName, tone: 'amber', v: groups.dry.length, section: 'dry', k: '演练待正式写入' },
     { icon: 'cpu' as IconName, tone: 'red', v: badAgents.length + (deliyunDown ? 1 : 0), section: 'devices', k: '设备 / 助手异常' },
   ];
-  const hasAny = (canViewBusiness && (garageVisible || renewalVisible)) || (canViewMis && misVisible) || plateReviews.length || plateError || executionError || reviewError || deviceError || (canViewBusiness && (txns === null || ready === null || cardIssues === null)) || (canViewFamily && (!familyLoaded || familyError || familyGroups.some(group => group.total))) || (canViewIntakes && (intakeLoading || intakeError || intakes?.length || awaitingPayment.length || awaitingSubmission.length)) || groups.review.length || groups.docs.length || groups.needHand.length || groups.inFlight.length || groups.dry.length || badAgents.length || deliyunDown || (cardIssues?.length ?? 0) || cardIssuesError;
+  const tabs=stats.filter(t=>t.v!==0 || (selected===t.section&&['garage','renewal'].includes(selected)) || (t.section==='office'&&canViewIntakes) || (t.section==='docs'&&canViewIntakes&&selected==='docs'));
+  const active=tabs.find(t=>t.section===selected)?.section??tabs.find(t=>t.section==='office'&&t.v!==0)?.section??tabs.find(t=>typeof t.v==='number'&&t.v>0)?.section??tabs.find(t=>t.section==='office')?.section??tabs[0]?.section;
+  const hasAny = (canViewBusiness && (garageVisible!==0 || renewalVisible!==0)) || (canViewMis && misVisible!==0) || plateReviews.length || plateError || executionError || reviewError || deviceError || (canViewBusiness && (txns === null || ready === null || cardIssues === null)) || (canViewFamily && (!familyLoaded || familyError || familyGroups.some(group => group.total))) || (canViewIntakes && (intakeLoading || intakeError || intakes?.length || awaitingPayment.length || awaitingSubmission.length)) || groups.review.length || groups.docs.length || groups.needHand.length || groups.inFlight.length || groups.dry.length || badAgents.length || deliyunDown || (cardIssues?.length ?? 0) || cardIssuesError;
 
   const garageWait = new Map<string, number>();
   const garageChecks = new Set<string>();
@@ -395,7 +401,7 @@ function PendingQueues() {
             <Link className="btn sm" to={'/vehicles?receipts=1&plate='+encodeURIComponent(plate)}><Icon name="search" size={15}/>只查设备回执</Link>}
           {plate && canViewBusiness && <Link className="btn sm" to={'/vehicles?plate='+encodeURIComponent(plate)}>核对 / 修改车辆档案</Link>}
           {t.externalSyncStatus==='rejected' && <Link className="btn sm" to={'/records?q='+encodeURIComponent(t.txnNo)}>核对原收款与退款</Link>}
-          <RecentAction entry={ex?.finishedAt ? { at: ex.finishedAt, action: ex.lastError || s.t } : { at: t.createdAt, action: '登记收款' }} />
+          <small>收款人 {t.operatorName||'未记录'}</small><RecentAction entry={ex?.finishedAt ? { at: ex.finishedAt, action: ex.lastError || s.t } : { at: t.createdAt, action: '登记收款' }} />
         </div>
         {t.externalSyncStatus === 'review' && canReview ? (
           rejecting?.id === t.id ? (
@@ -452,25 +458,43 @@ function PendingQueues() {
         {choiceError && <p role="alert">{choiceError} <button className="btn sm" onClick={()=>setReloadChoices(n=>n+1)}>重新读取</button></p>}
       </Modal>
       <div className="ph" style={{ marginBottom: 14 }}>
-        <div><div className="h1row"><ToneIcon kind="tasks"/><h1>待处理</h1></div><p>按状态定位原单，核对已完成步骤和下一步操作。</p></div>
+        <div><div className="h1row"><ToneIcon kind="tasks"/><h1>待处理</h1></div><p>选择待办类别，查看原单和下一步操作。</p></div>
         {canViewBusiness&&<button className="btn" onClick={()=>nav('/records')}><Icon name="receipt"/>办理记录</button>}
       </div>
 
-      <nav aria-label="按待办状态定位" className="pending-shortcuts">
-        {stats.filter(s => s.v !== 0).map((s) => (
-          <a key={s.k} className={`stat pending-shortcut ${s.tone}`} href={`#pending-${s.section}`}>
-            <span className="desk-stat-icon"><Icon name={s.icon} size={21} /></span><span className="k">{s.k}</span><b className="v">{s.v}</b>
-          </a>
-        ))}
+      <nav role="tablist" aria-label="待办类别" className="queue-tabs">
+        {tabs.map(t=><button key={t.section} id={'tab-'+t.section} type="button" role="tab" className="stat" aria-controls={'queue-'+t.section}
+          aria-selected={active===t.section} tabIndex={active===t.section?0:-1} onClick={()=>setSelected(t.section)}
+          onKeyDown={e=>{
+            const i=tabs.indexOf(t);
+            const next=({ArrowRight:i+1,ArrowLeft:i-1,Home:0,End:tabs.length-1} as Record<string,number>)[e.key];
+            if(next===undefined)return;
+            e.preventDefault();
+            const id=tabs[(next+tabs.length)%tabs.length].section;
+            setSelected(id);document.getElementById('tab-'+id)?.focus();
+          }}>{t.k}<span className="v">{t.v}</span></button>)}
       </nav>
 
+
+
+
+
+
+
+      <div role="tabpanel" id="queue-renewal" aria-labelledby="tab-renewal" hidden={active!=='renewal'}>
       {canViewBusiness && <PendingStandaloneRenewals onVisible={setRenewalVisible}/>}
+      </div>
+      <div role="tabpanel" id="queue-garage" aria-labelledby="tab-garage" hidden={active!=='garage'}>
       {canViewBusiness && <PendingGarageAdjustments onVisible={setGarageVisible}/>}
+      </div>
+      <div role="tabpanel" id="queue-mis" aria-labelledby="tab-mis" hidden={active!=='mis'}>
       {canViewMis && <ParkingRequestRows pending onVisible={setMisVisible} />}
+      </div>
 
       {(executionError || reviewError || deviceError) && <p role="alert">部分待办读取失败：{[executionError && '收款执行', reviewError && '经理审核', deviceError && '设备状态'].filter(Boolean).join('、')}。<button className="btn sm" onClick={load}>重新读取</button></p>}
       {plateError && <p role="alert">换牌待办：{plateError}</p>}
       {cardIssuesError && <p role="alert">门禁发卡待办：{cardIssuesError}<button className="btn sm" style={{ marginLeft: 10 }} onClick={() => nav('/access-cards')}>去发卡页查看</button></p>}
+      <div role="tabpanel" id="queue-access-cards" aria-labelledby="tab-access-cards" hidden={active!=='access-cards'}>
       {cardIssues?.length ? <section id="pending-access-cards" aria-label="门禁发卡待处理">
         <div className="secTitle"><Icon name="key" size={18} style={{ color: 'var(--warn)' }} />门禁发卡待处理</div>
         <p className="muted">门禁主板离线时卡片已写入并登记，权限下发会每小时自动重试；已成功的步骤不会重做。</p>
@@ -484,7 +508,7 @@ function PendingQueues() {
                 <div className="pending-next">下一步 · {issue.offlineBuildings.length
                   ? `门禁主板离线（${issue.offlineBuildings.join('、')} 号楼），${issue.nextRetryAt ? '请现场检查主板，系统将按下列时间重试' : issue.accessStatus==='pending' ? '下发已重新排队，等待助手回执' : '请在原批次核对处理进度'}`
                   : issue.legacySyncStatus==='conflict'?'请核对捷顺中的 IC 卡号和房号，进入原批次后点「仅继续捷顺归档」':issue.legacySyncStatus==='waiting_retry'?'捷顺归档已排队，请在原批次核对归档回执':'核对失败原因，在发卡页只重试未完成步骤'}</div>
-                <small>IC {issue.icCardNo || '—'}{issue.wgCardNo ? ` · WG ${issue.wgCardNo}` : ''} · 捷顺 {legacy.text} · 尝试 {issue.attempts} 次{issue.lastAutoRetryAt ? ` · 上次自动重试 ${formatBeijingDateTime(issue.lastAutoRetryAt, 'MM-DD HH:mm')}` : ''}{issue.nextRetryAt ? ` · 下次自动重试 ${formatBeijingDateTime(issue.nextRetryAt, 'MM-DD HH:mm:ss')}` : ''}</small>
+                <small>操作人 {(issue as AccessCardPendingIssue & {operatorName?:string}).operatorName||'未记录'}</small><small>IC {issue.icCardNo || '—'}{issue.wgCardNo ? ` · WG ${issue.wgCardNo}` : ''} · 捷顺 {legacy.text} · 尝试 {issue.attempts} 次{issue.lastAutoRetryAt ? ` · 上次自动重试 ${formatBeijingDateTime(issue.lastAutoRetryAt, 'MM-DD HH:mm')}` : ''}{issue.nextRetryAt ? ` · 下次自动重试 ${formatBeijingDateTime(issue.nextRetryAt, 'MM-DD HH:mm:ss')}` : ''}</small>
                 {issue.lastError ? <small style={{ color: 'var(--dang)' }}>{issue.lastError}</small> : null}
               </div>
               <button className="btn sm" style={{ marginLeft: 'auto' }} onClick={() => nav('/access-cards?batchId='+issue.batchId)}>处理原发卡批次</button>
@@ -492,9 +516,13 @@ function PendingQueues() {
           );
         })}
       </section> : null}
+      </div>
       {canViewFamily && familyError && <p role="alert">{familyError} <button className="btn sm" onClick={() => setIntakeRefresh(n => n + 1)}>重试</button></p>}
       {canViewFamily && !familyLoaded && !familyError && <Loading />}
+      <div role="tabpanel" id="queue-manual" aria-labelledby="tab-manual" hidden={active!=='manual'}>
       {plateReviews.some(r=>r.status==='failed') || groups.needHand.length || familyGroup('blocked')?.total ? <><div id="pending-manual" className="secTitle"><Icon name="alert" size={18} style={{ color: 'var(--dang)' }} />需人工处理</div>{groups.needHand.map(row)}{familyRows('blocked')}{plateRows('failed')}</> : null}
+      </div>
+      <div role="tabpanel" id="queue-payment" aria-labelledby="tab-payment" hidden={active!=='payment'}>
       {awaitingPayment.length > 0 && <section id="pending-payment" aria-label="待收款"><h2 className="secTitle"><Icon name="wallet"/>待收款</h2>
         {awaitingPayment.map(i => <div className="pendRow" key={i.id}>
           <div className="pi ic blue"><Icon name="wallet"/></div><div className="pm"><b>{i.plate} <span className="tag warn">资料已通过 · 待收款</span></b>
@@ -502,7 +530,11 @@ function PendingQueues() {
             <small>{i.houseLabel} · 登记 #{i.id}</small><RecentAction entry={i.log?.slice(-1)[0]} /></div>
           <button className="btn sm" onClick={() => nav('/cashier?intakeId=' + i.id)}>查看原登记</button>
         </div>)}</section>}
+      </div>
+      <div role="tabpanel" id="queue-returned" aria-labelledby="tab-returned" hidden={active!=='returned'}>
       {familyGroup('returned')?.total ? <section id="pending-returned" aria-label="待补正"><h2 className="secTitle"><Icon name="edit"/>待补正</h2>{familyRows('returned')}</section> : null}
+      </div>
+      <div role="tabpanel" id="queue-docs" aria-labelledby="tab-docs" hidden={active!=='docs'}>
       {(canViewIntakes || groups.docs.length > 0 || !!familyGroup('upload')?.total) && <section id="pending-docs" aria-label="待提交资料" style={{ marginBottom: 18 }}>
         <h2 className="secTitle"><Icon name="file" size={18}/>待提交资料</h2>
         {familyRows('upload')}{groups.docs.map(row)}
@@ -516,6 +548,8 @@ function PendingQueues() {
         </div>)}
         {!groups.docs.length && !familyGroup('upload')?.total && !awaitingSubmission.length && <div className="muted">{intakeError ? '待提交资料读取失败，请刷新重试' : intakeLoading ? '正在读取待提交资料…' : '暂无待提交资料'}</div>}
       </section>}
+      </div>
+      <div role="tabpanel" id="queue-office" aria-labelledby="tab-office" hidden={active!=='office'}>
       {canViewIntakes || familyGroup('office')?.total ? (
         <section id="pending-office" aria-label="新办车牌待审核资料" style={{ marginBottom: 18 }}>
           <div className="secTitle" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
@@ -542,6 +576,7 @@ function PendingQueues() {
           {!intakeLoading && !intakeError && intakes?.length === 0 && !familyGroup('office')?.total ? <p className="muted">暂无待审核的车牌资料</p> : null}
         </section>
       ) : null}
+      </div>
 
       {!hasAny ? (
         <div className="card" style={{ padding: '56px 20px', textAlign: 'center' }}>
@@ -550,9 +585,12 @@ function PendingQueues() {
         </div>
       ) : null}
 
+      <div role="tabpanel" id="queue-manager" aria-labelledby="tab-manager" hidden={active!=='manager'}>
       {managerCount ? <section id="pending-manager" aria-label="待经理审核"><div className="secTitle"><Icon name="clock" size={18} style={{ color: 'var(--warn)' }} />待经理审核</div>{groups.review.map(row)}{familyRows('manager')}{plateRows('review')}</section> : null}
+      </div>
 
 
+      <div role="tabpanel" id="queue-running" aria-labelledby="tab-running" hidden={active!=='running'}>
       {plateReviews.some(r=>r.status==='approved') || groups.inFlight.length || familyGroup('opening')?.total ? <><div id="pending-running" className="secTitle"><Icon name="refresh" size={18} style={{ color: 'var(--acc)' }} />执行中</div>{Array.from(garageWait, ([label, count]) => <div key={label} className="pendRow">
         <div className="pm"><b>{label} · {count} 笔{registrationWait.has(label)?'业务':'续费'}等待设备确认</b>
           {garageChecks.has(label) ? <div className="garage-check" role="status">
@@ -564,8 +602,12 @@ function PendingQueues() {
           </div> : <div className="pending-next">车辆有效期已写入停车库，正在等待通道回执。</div>}
         </div>
       </div>)}{groups.inFlight.map(row)}{familyRows('opening')}{plateRows('approved')}</> : null}
+      </div>
+      <div role="tabpanel" id="queue-dry" aria-labelledby="tab-dry" hidden={active!=='dry'}>
       {groups.dry.length ? <><div id="pending-dry" className="secTitle"><Icon name="check" size={18} style={{ color: 'var(--warn)' }} />演练记录（未写入德立云）</div>{groups.dry.map(row)}</> : null}
+      </div>
 
+      <div role="tabpanel" id="queue-devices" aria-labelledby="tab-devices" hidden={active!=='devices'}>
       {badAgents.length || deliyunDown ? (
         <>
           <div id="pending-devices" className="secTitle"><Icon name="cpu" size={18} style={{ color: 'var(--dang)' }} />设备与现场助手</div>
@@ -587,8 +629,9 @@ function PendingQueues() {
           ) : null}
         </>
       ) : null}
+      </div>
 
-      {mode ? (
+      {mode && active==='devices' ? (
         <div className="note2" style={{ marginBottom: 14, ...(mode === 'on' ? {} : { color: 'var(--warn)' }) }}>
           <Icon name={mode === 'on' ? 'check' : 'alert'} />德立云自动同步 · {MODE[mode]}
         </div>

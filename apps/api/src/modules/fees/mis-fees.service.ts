@@ -1,3 +1,5 @@
+import {legacyIdentity} from '../access-card-issuance/family-car.util';
+import {AccessCardIssuanceService} from '../access-card-issuance/access-card-issuance.service';
 import { parkingSnapshotValues } from '../access-card-issuance/parking-query-history';
 import {parkingRoomAddress,parkingPlateFromFields} from '../access-card-issuance/parking-query.util';
 import {parkingDatabase} from './mis-parking-target';
@@ -78,7 +80,7 @@ export const MIS_PROPERTY_OFFICES:Record<string,string[]>={
 export class MisFeesService implements OnModuleDestroy {
  private poolPromise:Promise<any>|null=null;
  private responseCache:Map<string,{expiresAt:number;value:any}>|undefined=new Map();
- constructor(@InjectRepository(Community) private readonly communities:Repository<Community>,@InjectRepository(House) private readonly houses:Repository<House>,@InjectRepository(MisCollectionBatch) private readonly batches?:Repository<MisCollectionBatch>, private readonly smsSettings?:CollectionSmsService, private readonly dataSource?:DataSource){}
+ constructor(@InjectRepository(Community) private readonly communities:Repository<Community>,@InjectRepository(House) private readonly houses:Repository<House>,@InjectRepository(MisCollectionBatch) private readonly batches?:Repository<MisCollectionBatch>, private readonly smsSettings?:CollectionSmsService, private readonly dataSource?:DataSource, private readonly parking?:AccessCardIssuanceService){}
  /** 缓存键包含租户、数据范围与完整参数签名，避免不同权限/筛选串数据。 */
  private cacheKey(kind:string,q:unknown,user:AuthUser,access?:ResolvedAccess){
   const normalize=(value:any):any=>{
@@ -648,6 +650,30 @@ export class MisFeesService implements OnModuleDestroy {
   const house:MisHouseFilter={road:h.road||h.buildingRoad,lane:h.lane||'',buildingNo:h.buildingNo,roomNo:h.roomNo,shop:h.roomNo==='商铺'};if(!house.road)throw new BadRequestException('房号缺少路名，无法安全匹配MIS住户');
   return {community,house};
  }
+ // 收费前直接核对目标停车库。PMS 亲情车名册不包含所有现场旧车。
+ private async assertChargeableVehicle(registration:any,feeCode:string,user:AuthUser){
+  const plate=String(registration.boundPlate||registration.registeredPlate||'').trim().toUpperCase();
+  if(!plate)throw new ConflictException('车位未绑定车牌，请先核对车牌号码并绑定后再办理收费');
+  const blocked=()=>new ConflictException(plate+' 是亲情车，免费，只办理续期。请到亲情车管理办理续期。如需收费，请先将车辆改为月租车，或重新核对车牌号码。');
+  const unknown=()=>new ConflictException(plate+' 的车辆身份未核实，已停止收费。请核对车牌号码和停车系统车辆类型后重试。');
+  let database:'parking1'|'parking2';
+  try{database=parkingDatabase(registration.officeCode,registration.garageCode,feeCode)}catch{throw unknown()}
+  const local=await this.houses.manager.query(`SELECT id FROM family_cars WHERE tenant_id=$1 AND database=$2 AND plate=$3 AND status IN ('opening','active') LIMIT 1`,[user.tenantId,database,plate]);
+  if(local.length)throw blocked();
+  if(!this.parking)throw unknown();
+  let query;
+  try{
+   query=await this.parking.createParkingQuery({term:plate,database},user);
+   for(let i=0;i<16&&(query.status==='pending'||query.status==='running');i++){
+    await new Promise(resolve=>setTimeout(resolve,500));
+    query=await this.parking.getParkingQuery(query.id,user);
+   }
+  }catch{throw unknown()}
+  if(query.status!=='completed'||query.term!==plate)throw unknown();
+  const matches=query.rows.filter(row=>row.database===database&&parkingPlateFromFields(row.fields)===plate);
+  if(matches.some(row=>legacyIdentity(row).includes('亲情')))throw blocked();
+  if(matches.length!==1||!legacyIdentity(matches[0]))throw unknown();
+ }
  async previewParkingMonths(houseId:number, registrationId:string, feeCode:string, first:string, months:number, user:AuthUser, access?:ResolvedAccess, specialPaidMonths?:number){
   if(!/^[1-9]\d{0,17}$/.test(registrationId))throw new BadRequestException('请选择有效车位登记');
   let period;
@@ -656,6 +682,7 @@ export class MisFeesService implements OnModuleDestroy {
   const registrations=await this.parkingRegistrations(houseId,feeCode,user,access);
   const rates=registrations.registrations.filter((r:any)=>r.registrationId===registrationId);
   if(!rates.length)throw new ForbiddenException('该房号没有所选费项及车位登记');
+  if(rates[0].boundPlate||rates[0].registeredPlate)await this.assertChargeableVehicle(rates[0],feeCode,user);
   const firstPlate=registrations.firstPlate;
   const firstCar=!!firstPlate && rates[0].boundPlate===firstPlate;
   period=misParkingPeriod(first,months,specialPaidMonths===undefined?{kind:'ordinary',firstCar}:{kind:'adjusted',paidMonths:specialPaidMonths});
@@ -751,6 +778,16 @@ export class MisFeesService implements OnModuleDestroy {
   if(refunded)throw new ConflictException(refunded.period+' 账单已退款，请核实原退款记录，不能收款');
   if(paid)throw new ConflictException(paid.period+' 账单已在一通 MIS 销账，请刷新应收列表，不要重复收款');
   const bills=rows.map((r:any)=>{if(!/^\d+\.\d{2}00$/.test(r.amount))throw new BadRequestException('源库金额不是可收整分金额，请先在MIS核实');return{id:String(r.id),feeCode:r.feeCode,period:r.period,amountCents:misMoneyToCents(r.amount)}});
+  const parkingRows=rows.filter((r:any)=>['04','14'].includes(r.feeCode));
+  if(parkingRows.length){
+   const first=parkingRows[0];
+   if(!first.registrationId||parkingRows.some((r:any)=>r.registrationId!==first.registrationId||r.feeCode!==first.feeCode))
+    throw new ConflictException('请按车位分别选择停车账单，核对车牌号码后再收费');
+   const source=await this.parkingRegistrations(houseId,first.feeCode,user,access);
+   const registration=source.registrations.find((r:any)=>r.registrationId===first.registrationId&&r.ownerId===first.ownerId);
+   if(!registration)throw new ConflictException('未找到有效车位登记，请核对车牌号码后再收费');
+   await this.assertChargeableVehicle(registration,first.feeCode,user);
+  }
   const registrations=new Set(rows.map((r:any)=>String(r.registrationId||'')));
   const registrationId=registrations.size===1?String(rows[0].registrationId||''):'';
   return {registrationId,houseId,communityId:community.id,address:`${community.name}/${house.lane?house.lane+'弄':''}${house.buildingNo}号${house.roomNo}`,ownerId:String(rows[0].ownerId),ownerName:String(rows[0].ownerName??'').trim(),officeCodes:community.offices,bills};

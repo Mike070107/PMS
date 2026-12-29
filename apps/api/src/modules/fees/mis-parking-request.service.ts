@@ -40,6 +40,9 @@ export class ParkingRequestService {
     const scope=scopeCommunityIds(access);
     if(id && !/^[1-9]\d{0,17}$/.test(id))throw new BadRequestException('无效办理单号');
     const rows=await this.db.query(`SELECT ${parkingStageFields},
+      (SELECT u.name FROM users u WHERE u.tenant_id=r.tenant_id AND u.id=r.created_by) AS "applicantName",
+      (SELECT COALESCE(NULLIF(t.snapshot#>>'{mis,command,collectorName}',''),u.name) FROM business_transactions t
+        LEFT JOIN users u ON u.tenant_id=t.tenant_id AND u.id=t.created_by WHERE t.tenant_id=r.tenant_id AND t.id=r.posting_id) AS "cashierName",
       (SELECT t.created_at FROM business_transactions t WHERE t.tenant_id=r.tenant_id AND t.id=r.posting_id) AS "paidAt",
       (SELECT COALESCE(t.snapshot#>>'{mis,finishedAt}',t.snapshot#>>'{mis,writeFinishedAt}') FROM business_transactions t WHERE t.tenant_id=r.tenant_id AND t.id=r.posting_id) AS "misFinishedAt",
       (SELECT t.status FROM business_transactions t WHERE t.tenant_id=r.tenant_id AND t.id=r.posting_id AND t.service_type='mis_berth') AS "paidStatus",

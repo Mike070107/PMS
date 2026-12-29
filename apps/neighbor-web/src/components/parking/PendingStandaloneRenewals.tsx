@@ -5,18 +5,19 @@ import { freshParkingQuery } from '@/lib/parking-ops';
 import { can } from '@/lib/perm';
 
 interface Renewal {
+  operatorName?:string;
   id:number; database:'parking1'|'parking2'|'deliyun'; plate:string; endDate:string; status:string;
   error:string|null;downloadId:number|null;downloadStatus:string|null;downloadError:string|null;
 }
 const names={parking1:'一期旧库',parking2:'二期旧库',deliyun:'人防车库'};
-export default function PendingStandaloneRenewals({onVisible}:{onVisible:(visible:boolean)=>void}){
+export default function PendingStandaloneRenewals({onVisible}:{onVisible:(visible:number|null)=>void}){
   const [rows,setRows]=useState<Renewal[]>([]),[rev,refresh]=useState(0),[busy,setBusy]=useState(0);
   const [error,setError]=useState(''),[message,setMessage]=useState(''),[page,setPage]=useState(1),[size,setSize]=useState(10);
   useEffect(()=>{
     let active=true;
     request<Renewal[]>({url:'/access-card-issuance/parking/pending-renewals'}).then(data=>{
-      if(active){setRows(data);onVisible(!!data.length);setError('');setPage(p=>Math.min(p,Math.max(1,Math.ceil(data.length/size))));}
-    }).catch(e=>{if(active){setError(e.message || '续期原单读取失败');onVisible(true);}});
+      if(active){setRows(data);onVisible(data.length);setError('');setPage(p=>Math.min(p,Math.max(1,Math.ceil(data.length/size))));}
+    }).catch(e=>{if(active){setError(e.message || '续期原单读取失败');onVisible(null);}});
     const timer=setTimeout(()=>refresh(n=>n+1),15000);
     return ()=>{active=false;clearTimeout(timer);};
   },[rev,onVisible,size]);
@@ -33,7 +34,7 @@ export default function PendingStandaloneRenewals({onVisible}:{onVisible:(visibl
     <h2 className="secTitle">车辆档案续期</h2>
     {error&&<p role="alert">{error} <button className="btn sm" onClick={()=>refresh(n=>n+1)}>重新读取</button></p>}
     {rows.slice((page-1)*size,page*size).map(row=><div className="pendRow" key={row.id}><div className="pm">
-      <b>{row.plate} · {names[row.database]}</b><p>原续期任务 #{row.id} · 目标到期日 {row.endDate}</p>
+      <b>{row.plate} · {names[row.database]}</b><small>操作人 {row.operatorName||'未记录'}</small><p>原续期任务 #{row.id} · 目标到期日 {row.endDate}</p>
       {row.downloadId&&<p>设备任务 #{row.downloadId} · {row.downloadStatus==='completed'?'等待核对回执':row.downloadStatus==='failed'?'需要核对通道':'等待逐机回执'}</p>}
       <small>{row.downloadError||row.error||(row.status==='running'?'现场正在执行，等待回执。':'请刷新原任务，核对车辆的到期日。')}</small>
       <Link to={'/vehicles?plate='+encodeURIComponent(row.plate)}>核对 / 修改车辆档案</Link>

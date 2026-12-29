@@ -1,0 +1,9 @@
+.pending-desk .queue-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 16px;padding:5px;border:1px solid var(--line2);border-radius:12px;background:#f1f5f9}
+.pending-desk .queue-tabs button.stat{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:42px;padding:8px 13px;min-width:0;width:auto;height:auto;border:1px solid transparent;border-radius:8px;font:inherit;font-weight:600;cursor:pointer;background:transparent;color:#425771;box-shadow:none}
+.pending-desk .queue-tabs button:hover{background:#e4edf6}
+.pending-desk .queue-tabs button[aria-selected=true]{color:#fff;background:#20558d}
+.pending-desk .queue-tabs button:focus-visible{outline:3px solid #d78b28;outline-offset:2px}
+.pending-desk .queue-tabs .stat .v{display:inline-block;min-width:23px;padding:1px 6px;border-radius:12px;background:#e1e8f0;font-size:13px;line-height:21px;color:#314967;font-variant-numeric:tabular-nums}
+.pending-desk .queue-tabs [aria-selected=true] .v{background:white;color:#174771}
+.pending-desk [role=tabpanel][hidden]{display:none}
+@media(max-width:600px){.pending-desk .queue-tabs{flex-wrap:nowrap;overflow-x:auto}.pending-desk .queue-tabs button.stat{flex:none;white-space:nowrap}}

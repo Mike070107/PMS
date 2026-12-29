@@ -1,3 +1,4 @@
+import {pendingOperators} from '../pending-operators';
 import {bindHmpay} from '../fees/hmpay';
 import { BERTH_TARGETS, isBerthPair } from './parking-targets';
 import { resolveAddressForTenant } from '../../common/address-lookup';
@@ -141,10 +142,10 @@ export class BusinessService {
     const tenantId = this.requireTenant(user);
     const scope = scopeCommunityIds(access);
     if (scope && !scope.length) return [];
-    return this.txnRepo.find({
+    return pendingOperators(this.txnRepo.manager,tenantId,await this.txnRepo.find({
       where: { tenantId, serviceType: BusinessServiceType.PARKING_MONTHLY, externalSyncStatus: 'review', ...(scope ? { communityId: In(scope) } : {}) },
       order: { id: 'ASC' }, take: 200,
-    });
+    }),row=>row.createdBy);
   }
 
   /** 审核非标准续期：通过 → 进执行队列；驳回 → 不执行，留驳回原因给前台处理 */

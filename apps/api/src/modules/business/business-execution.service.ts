@@ -1,3 +1,4 @@
+import {pendingOperators} from '../pending-operators';
 import { expiredDraftSql } from './vehicle-draft-expiry';
 import { isBerthPair } from './parking-targets';
 import { pendingParkingOperationCountSql } from '../access-card-issuance/pending-garage';
@@ -954,6 +955,6 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
       ...(beforeId && Number.isSafeInteger(beforeId) && beforeId > 0 ? { id: LessThan(beforeId) } : {}),
       ...(scope ? { communityId: In(scope) } : {}),
     };
-    return this.txnRepo.find({ where, order: { id: 'DESC' }, take: 200 });
+    return pendingOperators(this.txnRepo.manager,tenantId,await this.txnRepo.find({ where, order: { id: 'DESC' }, take: 200 }),row=>row.createdBy);
   }
 }

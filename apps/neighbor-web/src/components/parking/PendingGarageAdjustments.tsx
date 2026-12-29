@@ -6,7 +6,7 @@ import { freshParkingQuery } from '@/lib/parking-ops';
 import { can } from '@/lib/perm';
 
 interface GarageCase {
-  id:number;plate:string;legacyId:number|null;legacyStatus:string|null;civilId:number|null;civilStatus:string|null;
+  operatorName?:string;id:number;plate:string;legacyId:number|null;legacyStatus:string|null;civilId:number|null;civilStatus:string|null;
   billingDb?:string;billingId?:number;billingStatus?:string;billingError?:string;billingClass?:string;
   legacyError:string|null;civilError:string|null;room:string|null;space:string|null;endDate:string|null;authorized:string|null;
 }
@@ -24,7 +24,7 @@ function instruction(row:GarageCase) {
   if(row.legacyStatus==='completed'&&!row.civilId)return '原单选择了人防，旧库已完成。请核对房号、车位后继续人防步骤。';
   return '任务已发出，请刷新原任务回执。现场助手长时间没有响应时，到设备管理检查网关。';
 }
-export default function PendingGarageAdjustments({onVisible}:{onVisible:(visible:boolean)=>void}){
+export default function PendingGarageAdjustments({onVisible}:{onVisible:(visible:number|null)=>void}){
   const [rows,setRows]=useState<GarageCase[]>([]),[id,setId]=useState<number|null>(null),[rev,setRev]=useState(0);
   const [room,setRoom]=useState(''),[space,setSpace]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[msg,setMsg]=useState('');
   const [loadError,setLoadError]=useState(''),[page,setPage]=useState(1),[size,setSize]=useState(10);
@@ -32,8 +32,8 @@ export default function PendingGarageAdjustments({onVisible}:{onVisible:(visible
   const [cloudMissing,setCloudMissing]=useState(false);
   const row=rows.find(x=>x.id===id);
   useEffect(()=>{let yes=true;
-    request<GarageCase[]>({url:'/access-card-issuance/parking/pending-garages'}).then(r=>{if(!Array.isArray(r))throw new Error('授权待办返回格式错误，请刷新');if(yes){onVisible(!!r.length);setRows(r);setLoadError('');setPage(p=>Math.min(p,Math.max(1,Math.ceil(r.length/size))));}})
-      .catch(e=>{if(yes){onVisible(true);setLoadError(e.message || '授权任务读取失败');}});
+    request<GarageCase[]>({url:'/access-card-issuance/parking/pending-garages'}).then(r=>{if(!Array.isArray(r))throw new Error('授权待办返回格式错误，请刷新');if(yes){onVisible(r.length);setRows(r);setLoadError('');setPage(p=>Math.min(p,Math.max(1,Math.ceil(r.length/size))));}})
+      .catch(e=>{if(yes){onVisible(null);setLoadError(e.message || '授权任务读取失败');}});
     const timer=setTimeout(()=>setRev(n=>n+1),15000);
     return()=>{yes=false;clearTimeout(timer);};
   },[rev,size,onVisible]);
@@ -53,7 +53,7 @@ export default function PendingGarageAdjustments({onVisible}:{onVisible:(visible
   return <section className="card" style={{padding:16,marginBottom:12}} aria-label="车库授权待办"><h2 className="secTitle">调整车库授权</h2>
     {loadError && <p role="alert">{loadError} <button className="btn sm" onClick={()=>setRev(n=>n+1)}>重新读取</button></p>}
     {msg && <p role="status">{msg}</p>}
-    {rows.slice((page-1)*size,page*size).map(r=><div className="pendRow" key={r.id}><div className="pm"><b>{r.plate}</b>
+    {rows.slice((page-1)*size,page*size).map(r=><div className="pendRow" key={r.id}><div className="pm"><b>{r.plate}</b><small>操作人 {r.operatorName||'未记录'}</small>
       {r.legacyId && <p>旧库 #{r.legacyId} · {stages[r.legacyStatus!]||r.legacyStatus}</p>}
       {(r.civilId || r.legacyStatus==='completed') && <p>人防{r.civilId?' #'+r.civilId:''} · {stages[r.civilStatus!]||'待办理'}</p>}
       {r.billingDb && <p>{r.billingDb==='parking1'?'一期':'二期'}收费档位 {r.billingId?'#'+r.billingId:''} · {stages[r.billingStatus!]||'待同步'} {r.billingError}</p>}
