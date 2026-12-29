@@ -4,6 +4,9 @@ import { request } from '@pms/api-client';
 type Reply = { state: string; amount?: number; paid?: number; method?: string; tail?: string };
 const labels: Record<string, string> = {
   waiting: '等待扫码付款，正在核对河马付新交易',
+  server_login: '河马付登录已失效，请管理员在 PMS 河马付配置中重新登录',
+  server_offline: '正在连接河马付服务端，请稍候。持续无结果请人工核对流水',
+  server_error: '河马付服务端查询失败，请人工核对流水',
   login: '请在同步助手所在电脑登录河马付商户后台',
   offline: '同步助手未更新，请检查助手及网络连接',
   error: '查询失败，请检查浏览器连接和商户登录状态',

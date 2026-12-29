@@ -3,7 +3,7 @@ import { EntityManager } from 'typeorm';
 import { AuthUser } from '../../common/current-user.decorator';
 import { hashAgentToken } from '../access-card-issuance/agent-auth';
 
-type Source = {
+export type Source = {
   tenant: number;
   office: number;
   users: number[];
@@ -12,7 +12,7 @@ type Source = {
   terminal: string;
   tokenHash: string;
 };
-function config(): Source | undefined {
+export function config(): Source | undefined {
   const raw = process.env.HMPAY_SOURCE;
   if (!raw) return;
   const c = JSON.parse(raw);
@@ -78,6 +78,7 @@ export function normalize(c: Source, rows: any[], now: number): Payment[] {
     .sort((a, b) => b.paid - a.paid);
 }
 export function decide(feed: any, s: any, now: number) {
+  if(feed?.state==='login')return {state:'login'};
   if (!feed || now - Number(feed.checked) > 10000) return { state: 'offline' };
   if (feed.state !== 'ok') return { state: feed.state as string };
   const rows: Payment[] = feed.rows.filter(

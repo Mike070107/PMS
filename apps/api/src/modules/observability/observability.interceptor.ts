@@ -24,6 +24,7 @@ export class ObservabilityInterceptor implements NestInterceptor {
       const source = sourceFromRequest(req);
       const tenantId = req.user?.tenantId ?? numberOrNull(result?.user?.tenantId);
       const actorUserId = req.user?.id ?? numberOrNull(result?.user?.id);
+      const privateLogin = /\/fees\/hmpay\/account/i.test(req.path || req.url);
       const capture = {
         tenantId,
         source,
@@ -35,8 +36,8 @@ export class ObservabilityInterceptor implements NestInterceptor {
         ipAddress: clientIp(req),
         userAgent: req.headers['user-agent'] || null,
         errorMessage: safeErrorMessage(error),
-        body: req.body,
-        result,
+        body: privateLogin ? undefined : req.body,
+        result: privateLogin ? undefined : result,
       };
       void this.observability.captureRequest(capture);
       if (req.method === 'POST' && /\/(receipt-print-agent|access-card-agent)\//.test(capture.path)) {

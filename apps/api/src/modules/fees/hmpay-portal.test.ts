@@ -1,0 +1,123 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { PGlite } from '@electric-sql/pglite';
+import { Hmpay1798400000000 } from '../../migrations/1798400000000-Hmpay';
+import { HmpayPortal } from './hmpay-portal';
+import { HmpayController } from './hmpay.controller';
+import { HmpaySessionStore } from './hmpay-session.store';
+import { sourceKey } from './hmpay';
+import { hashAgentToken } from '../access-card-issuance/agent-auth';
+
+test('独立认证、短信、终端核验、重启续查及失效保护', async () => {
+  const pg = new PGlite();
+  const adapter = (p: any) => ({
+    query: async (sql: string, args: any[]) => (await p.query(sql, args)).rows,
+  });
+  const db: any = { ...adapter(pg), transaction: (f: any) => pg.transaction((tx) => f(adapter(tx))) };
+  const c = {
+    tenant: 1,
+    office: 1,
+    merchant: 'm',
+    store: 's',
+    terminal: 't',
+    users: [1],
+    tokenHash: hashAgentToken('fixture'),
+  };
+  const old = global.fetch,
+    env = { ...process.env };
+  process.env.HMPAY_SOURCE = JSON.stringify(c);
+  process.env.SETTINGS_ENCRYPTION_KEY = 'fixture';
+  let terminal = 'wrong',
+    expired = false,
+    queries = 0;
+  global.fetch = async (url, init) => {
+    const path = String(url).split('/merchant/').slice(1).join('/');
+    if (path === 'login')
+      return new Response('login', {
+        headers: { 'Set-Cookie': 'JSESSIONID=fixture-session; Path=/; HttpOnly' },
+      });
+    assert.equal((init!.headers as any).Cookie, 'JSESSIONID=fixture-session');
+    if (path.includes('Sm2Pwd')) return new Response("var PUBLIC_KEY = '04" + '1'.repeat(128) + "';");
+    if (path.startsWith('randomCode.jpg'))
+      return new Response('image', { headers: { 'content-type': 'image/jpeg' } });
+    if (path === 'sendSMS') return Response.json({ code: '200' });
+    if (path === 'doLogin') {
+      const data = new URLSearchParams(String(init!.body));
+      if (data.get('mobile') === 'sms') return Response.json({ loginMessageFlg: 1, userMobile: '****1234' });
+      return Response.json({ code: '200', msg: 'fixture' });
+    }
+    if (path.startsWith('index?')) return new Response('index');
+    assert.equal(path, 'merchant/trade/ajaxPaymentList');
+    queries++;
+    if (expired) return new Response('login', { status: 302 });
+    return Response.json({
+      iTotalDisplayRecords: 1,
+      aaData: [
+        {
+          merchantNo: 'm',
+          branchStoreNo: 's',
+          termNo: terminal,
+          status: 'SUCCESS',
+          paySuccessTime: Date.now() - 600000,
+        },
+      ],
+    });
+  };
+  try {
+    await new Hmpay1798400000000().up({ query: (sql: string) => pg.exec(sql) } as any);
+    await pg.exec(
+      'CREATE TABLE tenant_configs(tenant_id int,key text,value jsonb,updated_at timestamptz,PRIMARY KEY(tenant_id,key))',
+    );
+    const store = new HmpaySessionStore(db),
+      portal = new HmpayPortal(db, store),
+      api = new HmpayController(db, store);
+    const challenge: any = await portal.login(c, 1, { action: 'start' });
+    const login = {
+      action: 'login',
+      id: challenge.id,
+      mobile: '',
+      password: 'a'.repeat(210),
+      code: 'a',
+      role: 'admin',
+    };
+    await assert.rejects(portal.login(c, 2, login), /失效/);
+    await assert.rejects(portal.login(c, 1, login), /未查到/);
+    assert.equal(await store.enabled(1), false);
+    assert.equal((await api.demand('Bearer fixture', { merchant: 'm' })).active, false);
+    terminal = 't';
+    const next: any = await portal.login(c, 2, { action: 'start' });
+    const sms = await portal.login(c, 2, { ...login, id: next.id, mobile: 'sms' });
+    assert.deepEqual(sms, { sms: true, tail: '1234' });
+    await portal.login(c, 2, { action: 'send', id: next.id });
+    await assert.rejects(portal.login(c, 2, { action: 'send', id: next.id }), /频繁/);
+    await new Promise((r) => setTimeout(r, 2010));
+    await portal.login(c, 2, { action: 'login', id: next.id, smsCode: '123456' });
+    assert.equal(queries, 3);
+    assert.equal((await portal.status(c)).state, 'ok');
+    assert.deepEqual((await db.query('select rows from hmpay_feed'))[0].rows, []);
+    assert.ok(!JSON.stringify(await db.query('select * from tenant_configs')).includes('fixture-session'));
+    assert.equal(await store.load(1, 'other'), undefined);
+    assert.ok(await store.load(1, sourceKey(c)));
+    await assert.rejects(api.demand('Bearer fixture', { merchant: 'm' }), /已由/);
+    await assert.rejects(
+      api.feed('Bearer fixture', { state: 'ok', checked: Date.now(), rows: [] }),
+      /已切换/,
+    );
+    const restart = new HmpayPortal(db, store);
+    await db.query('update hmpay_feed set checked=0');
+    await restart.tick();
+    assert.equal(queries, 4);
+    await restart.tick();
+    assert.equal(queries, 4);
+    expired = true;
+    await db.query('update hmpay_feed set checked=0');
+    await restart.tick();
+    assert.equal((await restart.status(c)).state, 'login');
+    await restart.tick();
+    assert.equal(queries, 5);
+  } finally {
+    global.fetch = old;
+    process.env = env;
+    await pg.close();
+  }
+});

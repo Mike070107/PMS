@@ -3,6 +3,9 @@ import { AccessModule } from '../access/access.module';
 import { ParkingRequestService } from './mis-parking-request.service';
 import { PropertyGenerationController } from './mis-property.controller';
 import { ParkingRequestController } from './mis-parking-request.controller';
+import { HmpaySessionStore } from './hmpay-session.store';
+import { HmpayPortal } from './hmpay-portal';
+import { HmpayAccountController } from './hmpay-account.controller';
 import { HmpayController } from './hmpay.controller';
 import { ReceiptPrintersController, ReceiptPrintAgentController } from './receipt-printers.controller';
 import { MisCollectionPromise, MisCollectionHold, MisCollectionEvent, MisCollectionPrint } from '../../entities/mis-collection-followup.entity';
@@ -37,8 +40,8 @@ import { MisCollectionBatch } from '../../entities/mis-collection-batch.entity';
   imports: [AccessCardIssuanceModule, AccessModule, SettingsModule,
     TypeOrmModule.forFeature([MisCollectionPromise, MisCollectionHold, MisCollectionEvent, MisCollectionPrint, BusinessTransaction, MisCollectionBatch, FeeBill, FeeStandard, House, Building, Community, User, TenantConfig]),
   ],
-  controllers: [PropertyGenerationController, HmpayController, InvoicePickupController, BaiwangAccountController, BaiwangInvoiceController, ParkingRequestController, ReceiptPrintersController, ReceiptPrintAgentController, ScreenSettingsController, FeesController, FeeTemplatesController, MisPostingController],
-  providers: [BaiwangSessionStore, BaiwangAccounts, BaiwangInvoiceService, BaiwangClient, ParkingRequestService, FeesService, FeeTemplatesService, MisFeesService, MisCollectionSmsService, MisPostingService, MisPostingConnector, MisMirrorService, CollectionTargetsService, ScreenSettingsService, { provide: 'MIS_POSTING_CONNECTOR', useExisting: MisPostingConnector }],
+  controllers: [HmpayAccountController, PropertyGenerationController, HmpayController, InvoicePickupController, BaiwangAccountController, BaiwangInvoiceController, ParkingRequestController, ReceiptPrintersController, ReceiptPrintAgentController, ScreenSettingsController, FeesController, FeeTemplatesController, MisPostingController],
+  providers: [HmpayPortal, HmpaySessionStore, BaiwangSessionStore, BaiwangAccounts, BaiwangInvoiceService, BaiwangClient, ParkingRequestService, FeesService, FeeTemplatesService, MisFeesService, MisCollectionSmsService, MisPostingService, MisPostingConnector, MisMirrorService, CollectionTargetsService, ScreenSettingsService, { provide: 'MIS_POSTING_CONNECTOR', useExisting: MisPostingConnector }],
   exports: [MisMirrorService, BaiwangInvoiceService],
 })
 export class FeesModule {}
