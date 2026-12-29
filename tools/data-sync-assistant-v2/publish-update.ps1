@@ -1,4 +1,4 @@
-﻿param(
+param(
     [switch] $Upload,
     [string] $SourceCommit = '',
     [string] $WindowsRunId = ''
@@ -78,8 +78,8 @@ $Manifest = [ordered]@{
     url = "https://prsznh.cn/downloads/pms-data-sync-assistant/$ShortVersion/Pms.DataSyncAssistant.V2.exe"
     installerUrl = "https://prsznh.cn/downloads/pms-data-sync-assistant/$ShortVersion/Pms.DataSyncAssistant.Setup.exe"
     sha256 = $Hash
-    releaseNotes = "PMS 数据同步助手 ${ShortVersion}：手动授权和撤权时快速检查本地 iCCard 控制器，缩短设备离线等待时间。"
-    notes = "PMS 数据同步助手 ${ShortVersion}：手动授权和撤权时快速检查本地 iCCard 控制器，缩短设备离线等待时间。"
+    releaseNotes = "PMS 数据同步助手 ${ShortVersion}：新增杉德河马付到账核对，沿用原收款码。请保持助手托盘和已登录的商户后台运行。"
+    notes = "PMS 数据同步助手 ${ShortVersion}：新增杉德河马付到账核对，沿用原收款码。请保持助手托盘和已登录的商户后台运行。"
     publishedAt = (Get-Date).ToUniversalTime().ToString("o")
     sourceCommit = $SourceCommit
 } | ConvertTo-Json
