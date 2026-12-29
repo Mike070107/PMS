@@ -1,4 +1,4 @@
-param(
+﻿param(
     [switch] $Upload,
     [string] $SourceCommit = '',
     [string] $WindowsRunId = ''
