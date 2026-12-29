@@ -42,10 +42,19 @@ test('办理记录按单查看原票；重试保留同一作业，成功回执�
       if(url.pathname.endsWith('/mis/parking/requests/31/retry')){
         attempts.push(request.postDataJSON());return route.fulfill({json:{state:'paid'}});
       }
-      if(url.pathname.endsWith('/mis/parking/requests'))return route.fulfill({json:[{
+      if(url.pathname.endsWith('/mis/parking/requests'))return route.fulfill({json:[
+        ...(url.searchParams.get('pending')==='1'?Array.from({length:8},(_,i)=>({
+          id:String(100+i),plate:'测试车'+i,garage_code:'001',space_no:'656',state:'payment_review',failureStage:'renewal',
+          paidStatus:'paid',misStatus:'synced',posting_id:685+i,last_error:'现场到期日 2027-12-31，未重复续期或缩短有效期',
+          first_month:'202703',last_month:'202712',fee_code:'04',amount_cents:150000,pricing:{kind:'ordinary'}
+        })):[]),{
         requestId:'31',id:'31',plate:'隔离车牌',fee_code:'14',state:attempts.length?'synced':'payment_review',
         paidStatus:'paid',misStatus:'synced',posting_id:855,operation_id:100,downloadId:'101',renewedAt:'2026-12-01T00:00:00Z',
         failureStage:attempts.length?null:'download',retryToken:'rev1',pricing:{kind:'ordinary'},first_month:'202701',last_month:'202706',amount_cents:90000
+      },{
+        id:'68',plate:'重叠车牌',fee_code:'04',state:'payment_review',failureStage:'renewal',posting_id:715,
+        overlapTxnId:713,paidStatus:'paid',misStatus:'synced',retryToken:'r',requestId:'68',
+        first_month:'202703',last_month:'202712',amount_cents:150000,pricing:{kind:'ordinary'}
       },{
         id:'20',plate:'模拟车辆',fee_code:'04',state:'ready',parking_paid:true,pricing:{kind:'ordinary'},first_month:'202701',last_month:'202706',amount_cents:90000
       }]});
@@ -87,8 +96,32 @@ test('办理记录按单查看原票；重试保留同一作业，成功回执�
     await page.getByPlaceholder('密码',{exact:true}).fill('test');
     await page.getByPlaceholder('密码',{exact:true}).press('Enter');
     await page.getByRole('heading',{name:'办理记录',exact:true}).waitFor();
+    await page.goto(origin+base+'/pending');
+    const pending=page.getByRole('table',{name:'停车续费待处理'});
+    await pending.waitFor({timeout:10000});
+    assert.equal(await pending.locator('tbody tr:not(.parking-detail)').count(),10);
+    await pending.getByText('测试车0',{exact:true}).click();
+    await pending.getByText(/缺少本单完整回执/).waitFor({timeout:3000});
+    assert.equal(await pending.getByText('设备尚未下发').count(),0);
+    const pagination=page.locator('.parking-pages');
+    await pagination.getByText('下一页').click();
+    assert.equal(await pending.locator('tbody tr:not(.parking-detail)').count(),1);
+    await pagination.locator('select').selectOption('50');
+    assert.equal(await pending.locator('tbody tr:not(.parking-detail)').count(),11);
+    await page.goto(origin+base+'/records');
+    await page.getByRole('heading',{name:'办理记录',exact:true}).waitFor();
     const requests=page.locator('.desk-requests');
     await requests.locator('summary').first().click();
+    const table=requests.getByRole('table',{name:'停车续费办理记录'});
+    assert.equal(await table.locator('tbody tr').count(),3);
+    await table.getByText(/#715 与 #713/).waitFor();
+    await table.getByText('重叠车牌',{exact:true}).click();
+    await table.getByText(/请在办理记录核对两笔支付流水/).waitFor();
+    assert.equal(await table.getByRole('button',{name:'仅重试停车续期'}).count(),0);
+    for(const [width,height] of [[390,700],[1024,530],[1440,900]]){
+      await page.setViewportSize({width,height});
+      assert.ok(await table.evaluate(el=>el.parentElement.clientWidth<=window.innerWidth && el.querySelector('.parking-detail td>div').offsetWidth<=el.parentElement.clientWidth+2));
+    }
     await requests.getByText('模拟车辆',{exact:true}).click();
     await requests.getByRole('button',{name:'核对一通 MIS（只读）'}).click();
     await requests.getByText(/已缴 6 . 6 笔/).waitFor({timeout:5000});

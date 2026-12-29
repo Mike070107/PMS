@@ -8,7 +8,7 @@ import './receipt-progress.css';
 type Stage='mis'|'renewal'|'download';
 type Retry={stage:Stage;token:string;requestId:string;txnId:number};
 export type Step={label:string;state:'waiting'|'done'|'attention'|'idle';at?:string|null;note?:string;retry?:Retry};
-export type ParkingProof={plate:string;endDate?:string;state:string;receivedAt?:string;error?:string;
+export type ParkingProof={overlapTxnId?:number;receiptReuse?:{operationId:number;downloadId:number};plate:string;endDate?:string;state:string;receivedAt?:string;error?:string;
  requestId?:string;retryToken?:string;failureStage?:Stage;renewedAt?:string;downloadId?:string};
 export type PaymentProof={id:number;externalSyncStatus:string;status?:string;createdAt?:string;execution?:{finishedAt?:string|null;lastError?:string|null};parking?:ParkingProof[]};
 
@@ -24,6 +24,12 @@ export function paymentSteps(row:PaymentProof):Step[]{
    const failed=p.state==='payment_review',done=p.state==='synced';
    const renewed=!!(done||p.renewedAt||p.downloadId);
    const stage=failed?p.failureStage:undefined;
+   if(stage==='renewal' && (p.overlapTxnId || /现场到期日.*未重复续期|现场已到期至|现场有效期已/.test(p.error||''))){
+     steps.push({label:p.overlapTxnId?'收款记录待核对':'现场有效期已覆盖目标日期',state:'attention',at:p.receivedAt,
+       note:p.overlapTxnId?`本单 #${row.id} 与停车收款 #${p.overlapTxnId} 的账期重叠。请在办理记录核对两笔支付流水，勿重复收款或续期。`:
+         '现场到期日已达到或超过目标，缺少本单完整回执。请核对停车系统的续期记录和设备下发结果，勿重复续期。'});
+     continue;
+   }
    const retry=ok&&stage&&p.retryToken&&p.requestId?{stage,token:p.retryToken,requestId:p.requestId,txnId:row.id}:undefined;
    if(stage==='mis'){
      mis.label='一通 MIS 原凭证待核对';mis.state='attention';mis.note=p.error;mis.retry=retry;
@@ -35,7 +41,7 @@ export function paymentSteps(row:PaymentProof):Step[]{
      note:[p.plate,p.endDate&&'目标日期 '+p.endDate,renewalError&&p.error].filter(Boolean).join(' · '),retry:stage==='renewal'?retry:undefined});
    steps.push({label:done?'设备下发成功':stage==='download'?'设备下发失败或未确认':waiting&&renewed?'等待设备下发回执':'设备尚未下发',
      state:done?'done':stage==='download'?'attention':waiting&&renewed?'waiting':'idle',at:done||stage==='download'?p.receivedAt:null,
-     note:[p.downloadId&&'设备任务 #'+p.downloadId,stage==='download'&&p.error].filter(Boolean).join(' · '),retry:stage==='download'?retry:undefined});
+     note:[p.receiptReuse&&'已核对原续期任务 #'+p.receiptReuse.operationId+'，未重复办理',p.downloadId&&'设备任务 #'+p.downloadId,stage==='download'&&p.error].filter(Boolean).join(' · '),retry:stage==='download'?retry:undefined});
  }
  return steps;
 }

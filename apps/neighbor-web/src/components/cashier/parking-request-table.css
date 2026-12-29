@@ -1,0 +1,23 @@
+.desk-requests {min-width:0;max-width:100%}
+.desk-requests>.parking-table-scroll {overflow:auto;margin:0;max-width:100%;container-type:inline-size}
+.desk-requests .parking-request-table {width:100%;min-width:850px;border-spacing:0;border-collapse:separate;font-size:14px;color:var(--ink);line-height:1.45}
+.parking-request-table :is(td,th) {text-align:left;padding:12px 14px;vertical-align:middle;border-top:1px solid var(--line2);white-space:nowrap;background:var(--card,#fff);font-weight:400}
+.parking-request-table thead th {background:#f4f7fa;color:#425771;font-weight:600}
+.parking-request-table small {display:block;color:#51657c;font-size:13px;margin-top:3px}
+.parking-request-table .parking-money,.parking-request-table thead th:nth-child(4) {text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
+.parking-request-table .parking-status {white-space:normal;min-width:170px;max-width:260px}
+.parking-request-table .parking-status strong {color:#155795}
+.parking-request-table [data-tone=warn][data-tone] {color:#974500}
+.parking-request-table [data-tone=ok][data-tone] {color:#116443}
+.parking-request-table .parking-plate {font:inherit;font-size:15px;font-weight:700;color:var(--desk-blue,#165692);padding:4px 0;background:none;border:0;cursor:pointer}
+.parking-request-table .is-expanded>:is(th,td),.parking-request-table .parking-detail td {background:#f5f9fe}
+.parking-request-table .is-expanded .icon {transform:rotate(180deg)}
+.parking-request-table .parking-detail td {padding:0;white-space:normal}
+.parking-request-table .parking-detail td>div {box-sizing:border-box;position:sticky;left:0;width:min(100%,100cqi);padding:12px 16px;overflow-wrap:anywhere}
+.parking-request-table .parking-detail p {margin:6px 0}
+.parking-request-table .parking-detail :is(button,a) {margin:4px}
+.desk-requests>.parking-pages {display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:10px;padding:10px 0}
+@container (max-width:850px){
+  .parking-request-table tbody th,.parking-request-table thead th:first-child {position:sticky;left:0;z-index:1;box-shadow:1px 0 var(--line2)}
+  .parking-request-table :is(td,th){padding:10px}
+}

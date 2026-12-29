@@ -1,5 +1,6 @@
 // 同一申请的回执和重试依据由服务端提供。旧单有设备任务才可推断已核实过续期。
 export const parkingStageFields = `
+  command->'receiptReuse' AS "receiptReuse",
   id::text AS "requestId",command->>'downloadId' AS "downloadId",
   command#>>'{renewed,at}' AS "renewedAt",
   CASE WHEN state='payment_review' THEN COALESCE(command->>'failureStage',

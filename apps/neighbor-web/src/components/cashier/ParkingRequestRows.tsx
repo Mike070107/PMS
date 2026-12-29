@@ -1,16 +1,28 @@
+import './parking-request-table.css';
 import {paymentSteps,ReceiptSteps,type ParkingProof} from './ReceiptProgress';
 import Icon from '@/components/Icon';
 import {formatBeijingDateTime} from '@pms/shared-types';
-import { useEffect,useState } from 'react';
+import { Fragment,useEffect,useState } from 'react';
 import { request } from '@pms/api-client';
 import { can } from '@/lib/perm';
 import { useLocation } from 'react-router-dom';
 
 interface Row extends ParkingProof {paidStatus?:string;misStatus?:string;renewal?:{custom:boolean;endDate:string;billEndDate:string};parking_paid?:boolean;created_at?:string;updated_at?:string;space_no:string;garage_code:string;amount_cents:string;posting_id?:number;operation_id?:number;id:string;plate:string;fee_code:string;state:string;first_month:string;last_month:string;pricing:{kind:string;paidMonths?:number};decision_note?:string;last_error?:string}
 const states:Record<string,string>={review:'待审批',queued:'正在生成应收',ready:'待收款',rejected:'已驳回并撤销',quote_changed:'账单已变更，需重新核对',generation_failed:'生成待核对',payment_review:'实收后待核对',paid:'已收款 · 核对续期中',synced:'对账一致'};
+function summary(r:Row){
+  if(r.overlapTxnId)return ['收款待核对',`#${r.posting_id} 与 #${r.overlapTxnId} 账期重叠，核对支付流水`];
+  if(r.failureStage==='renewal'&&/现场到期日.*未重复续期|现场已到期至|现场有效期已/.test(r.last_error||''))return ['有效期已覆盖','核对原单及设备回执，勿重复续期'];
+  if(r.failureStage==='download')return ['设备待核对','续期已确认，核对下发回执'];
+  if(r.failureStage==='renewal')return ['续期待核对','查看停车系统回执'];
+  if(r.failureStage==='mis')return ['销账待核对','核对一通原凭证'];
+  if(r.state==='ready'&&(r.posting_id||r.parking_paid))return ['已有停车收款','核对一通已缴账单，勿重复收款'];
+  return [states[r.state]||'待核对',r.state==='ready'?'核对账单后收款':r.state==='review'?'核对特批月数':r.state==='generation_failed'?'核对车位和账期':r.state==='synced'?'已办结':'等待系统回执'];
+}
 export default function ParkingRequestRows({pending,onVisible}:{pending:boolean;onVisible?:(visible:boolean)=>void}){
   const search=useLocation().search;
   const id=new URLSearchParams(search).get('parkingRequest');
+  const [expanded,setExpanded]=useState<string|null>(id);
+  useEffect(()=>setExpanded(id),[id,pending]);
   const [rows,setRows]=useState<Row[]>([]),[error,setError]=useState(''),[busy,setBusy]=useState(''),[revision,setRevision]=useState(0);
   const [audit,setAudit]=useState<{id:string;original:number;bills:{period:string;paidAt:string|null;amountCents:number;refunded:boolean;differences:string[]}[]}|null>(null);
   const [page,setPage]=useState(1),[size,setSize]=useState(10);
@@ -38,9 +50,26 @@ export default function ParkingRequestRows({pending,onVisible}:{pending:boolean;
   return <details className="card desk-requests" open={pending||!!id||!!error||undefined}>
     <summary className="desk-tasks-title"><Icon name="car"/><b>{pending?'停车续费待处理':'停车续费办理记录'}</b><span className="tag mute">{rows.length} 笔</span><Icon name="chev" size={15}/></summary>
     {error&&<p role="alert">{error} <button className="btn sm" onClick={()=>setRevision(n=>n+1)}>重新读取</button></p>}
-    {rows.slice((page-1)*size,page*size).map(r=><details key={r.id} open={String(r.id)===id||undefined}><summary><b>{r.plate}</b> <span>{r.fee_code==='14'?'停车管理费':'泊位费'}</span> <span className="tag mute">{r.failureStage==='download'?'设备下发待核对':r.failureStage==='renewal'?'停车续期待核对':r.failureStage==='mis'?'一通原凭证待核对':r.state==='ready'&&(r.posting_id||r.parking_paid)?'有停车收款 · MIS 待核对':states[r.state]||'待核对'}</span>{r.updated_at&&<small>更新于 {formatBeijingDateTime(r.updated_at,'YYYY-MM-DD HH:mm:ss')}</small>} <Icon name="chev" size={14}/></summary>
+    {rows.length>0&&<div className="parking-table-scroll" role="region" aria-label="停车续费明细" tabIndex={0}>
+      <table className="parking-request-table" aria-label={pending?'停车续费待处理':'停车续费办理记录'}>
+        <thead><tr>{['车牌 / 费项','车库 / 车位','账期','金额（元）','当前状态 / 下一步','更新时间','操作'].map(h=><th key={h} scope="col">{h}</th>)}</tr></thead>
+        <tbody>{rows.slice((page-1)*size,page*size).map(r=>{
+          const open=expanded===String(r.id),[label,hint]=summary(r);
+          const toggle=()=>setExpanded(open?null:String(r.id));
+          const panel='parking-proof-'+r.id;
+          const month=(v:string)=>v?.replace(/^(\d{4})(\d{2})$/,'$1-$2');
+          return <Fragment key={r.id}><tr className={open?'is-expanded':''}>
+            <th scope="row"><button type="button" className="parking-plate" aria-expanded={open} onClick={toggle}>{r.plate}</button><small>{r.fee_code==='14'?'停车管理费':'泊位费'} · 申请 #{r.id}</small></th>
+            <td>{r.garage_code||'—'} 车库<small>{r.space_no||'—'} 号车位</small></td>
+            <td>{month(r.first_month)}<small>至 {month(r.last_month)}</small></td>
+            <td className="parking-money">{(Number(r.amount_cents)/100).toFixed(2)}<small>{r.posting_id?'实收':r.parking_paid?'原单金额':'拟收'}</small></td>
+            <td className="parking-status"><strong data-tone={r.state==='synced'?'ok':r.failureStage||r.parking_paid||r.state==='generation_failed'?'warn':'normal'}>{label}</strong><small>{hint}</small></td>
+            <td>{r.updated_at?formatBeijingDateTime(r.updated_at,'YYYY-MM-DD'):'—'}<small>{r.updated_at&&formatBeijingDateTime(r.updated_at,'HH:mm:ss')}</small></td>
+            <td><button type="button" className="btn sm" aria-expanded={open} aria-controls={open?panel:undefined} onClick={toggle}>{open?'收起':'详情'}<Icon name="chev" size={13}/></button></td>
+          </tr>
+          {open&&<tr className="parking-detail"><td colSpan={7}><div id={panel}>
       <p>{r.garage_code} 车库 · {r.space_no} 号车位 · {r.posting_id?'实收':'拟收'} ¥{(Number(r.amount_cents)/100).toFixed(2)}</p>
-      <p>{r.first_month} 至 {r.last_month}{r.pricing.kind==='approved'?' · 特批实收 '+r.pricing.paidMonths+' 个月':r.pricing.kind==='adjusted'?' · 实收月数调整为 '+r.pricing.paidMonths+' 个月':''}</p>
+      <p>{r.first_month} 至 {r.last_month}{r.pricing?.kind==='approved'?' · 特批实收 '+r.pricing.paidMonths+' 个月':r.pricing?.kind==='adjusted'?' · 实收月数调整为 '+r.pricing.paidMonths+' 个月':''}</p>
       {r.renewal&&<p>账单到期日 {r.renewal.billEndDate} · 车牌目标日期 {r.renewal.endDate}{r.renewal.custom?'（自定义）':''}</p>}
       {r.posting_id&&r.paidStatus&&<ReceiptSteps onRefresh={()=>setRevision(n=>n+1)} steps={paymentSteps({
         id:r.posting_id,status:r.paidStatus,externalSyncStatus:r.misStatus||'',parking:[{...r,endDate:r.renewal?.endDate,error:r.last_error,receivedAt:r.updated_at}]
@@ -75,5 +104,8 @@ export default function ParkingRequestRows({pending,onVisible}:{pending:boolean;
       {r.state==='ready'&&!(audit?.id===r.id&&audit.bills.some(b=>b.paidAt||b.refunded))&&<a href={'/cashier?parkingRequest='+r.id}>{r.parking_paid?'核对已收原单与 MIS 账单':'前往收银台'}</a>}
       {can('fees','edit')&&r.state==='generation_failed'&&<button className="btn sm" disabled={!!busy} onClick={async()=>{setBusy(r.id);try{await request({method:'POST',url:'/fees/mis/parking/requests/'+r.id+'/retry'});setRevision(n=>n+1);}catch(e){setError(e instanceof Error?e.message:'重试失败');}finally{setBusy('');}}}>仅重试生成应收</button>}
       {pending&&(can('app:approve-business-manager','edit')||can('app:approve-manager','edit'))&&r.state==='review'&&<div><button className="btn p" disabled={!!busy} onClick={()=>void decide(r,true)}>审批通过并生成应收</button> <button className="btn" disabled={!!busy} onClick={()=>void decide(r,false)}>驳回并撤销</button></div>}
-    </details>)}{rows.length>10&&<div><button className="btn sm" disabled={page===1} onClick={()=>setPage(page-1)}>上一页</button> {page} / {Math.ceil(rows.length/size)} <button className="btn sm" disabled={page*size>=rows.length} onClick={()=>setPage(page+1)}>下一页</button> <label>每页 <select value={size} onChange={e=>setSize(Number(e.target.value))}>{[10,50,100].map(n=><option key={n}>{n}</option>)}</select> 条</label></div>}</details>
+          </div></td></tr>}</Fragment>;
+        })}</tbody>
+      </table></div>}
+    {rows.length>10&&<div className="parking-pages"><button className="btn sm" disabled={page===1} onClick={()=>setPage(page-1)}>上一页</button> {page} / {Math.ceil(rows.length/size)} <button className="btn sm" disabled={page*size>=rows.length} onClick={()=>setPage(page+1)}>下一页</button> <label>每页 <select value={size} onChange={e=>setSize(Number(e.target.value))}>{[10,50,100].map(n=><option key={n}>{n}</option>)}</select> 条</label></div>}</details>
 }
