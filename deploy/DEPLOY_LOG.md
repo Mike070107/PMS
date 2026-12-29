@@ -9583,3 +9583,11 @@
   - 354e790b test(cashier): 按应收账单校验河马付查询，继续禁止自动收款和设备操作
   - f1030945 feat(cashier): 核对杉德河马付静态码交易并在收款事务中关联流水
 
+## 2026-12-29 11:01 · assistant · 354e790b
+
+- 提交：354e790b test(cashier): 按应收账单校验河马付查询，继续禁止自动收款和设备操作
+- 自上次（f3ac402e）以来上线的相关提交：
+  - 37795863 fix(release): 保留 Windows PowerShell 助手脚本 UTF-8 签名
+  - de048dcd docs(assistant): 更新 2.6.35 河马付发布说明
+  - f1030945 feat(cashier): 核对杉德河马付静态码交易并在收款事务中关联流水
+
