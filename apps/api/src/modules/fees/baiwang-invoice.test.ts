@@ -156,3 +156,18 @@ test('发票传递百旺销方地址、已核对的推送手机和用户备注�
   assert.equal(doc.xsfDz,'示例路1号');assert.equal(doc.gmfMobile,'13800000000');assert.equal(doc.bz,'自定义备注');
   assert.equal(buildOrdinaryInvoice(bills,{...buyer,note:''},seller,catalog).bz,undefined);
 });
+
+test('百旺分开查询销方信息时限定同企业和登录身份，多条地址必须指定唯一默认项',async()=>{
+  const client=Object.create(BaiwangClient.prototype);
+  const company={...seller,xsfDz:undefined,loginid:'A'};
+  const entry={qyid:company.qyId,loginid:'A',xsfDz:'测试地址'};
+  let rows:any[]=[{...entry,qyid:'wrong',mrbs:1},{...entry,loginid:'other',mrbs:1}];
+  client.settings=async()=>({sellerTaxId:company.xsfNsrsbh});
+  client.json=async(_:unknown,path:string)=>({code:0,data:path.endsWith('Qyxx.do')?company:rows});
+  const resolve=()=>client.seller(1,new Map(),true);
+  await assert.rejects(resolve(),/唯一默认地址/);
+  rows.push(entry);assert.equal((await resolve()).xsfDz,entry.xsfDz);
+  rows.push({...entry,xsfDz:'另一个地址'});await assert.rejects(resolve(),/唯一默认地址/);
+  rows[3].mrbs='1';assert.equal((await resolve()).xsfDz,'另一个地址');
+  rows[2].mrbs=1;await assert.rejects(resolve(),/唯一默认地址/);
+});

@@ -133,17 +133,31 @@ export class BaiwangClient {
     }
     return {connected:true,sessionSaved:this.sessions ? true : undefined};
   }
-  async seller(tenant:number,jar?:Session):Promise<Seller> {
+  async seller(tenant:number,jar?:Session,forInvoice=false):Promise<Seller> {
     if(!jar){
       const session=await this.resolveSession(tenant);
-      if(session.verified)return session.verified;
+      if(session.verified&&!forInvoice)return session.verified;
       jar=session.jar;
     }
     const {code,data} = await this.json(jar,'/ykp/elec/queryElecQyxx.do');
     if (code !== 0 || !data?.xsfMc || data.xsfNsrsbh !== (await this.settings(tenant)).sellerTaxId ||
         !data.qyId || !data.sksbh) throw new BadGatewayException('百旺当前销方与本租户配置不匹配');
     if (String(data.openMac) === '1') throw new ServiceUnavailableException('百旺要求使用已绑定设备');
-    return {...(data.tbkp!=null && {tbkp:Number(data.tbkp),zdsh:Number(data.zdsh)}),xsfMc:data.xsfMc,...(typeof data.xsfDz==='string'&&{xsfDz:data.xsfDz.trim()}),xsfNsrsbh:data.xsfNsrsbh,qyId:String(data.qyId),sksbh:String(data.sksbh)};
+    let details:Partial<Seller>={};
+    if(forInvoice&&!String(data.xsfDz??'').trim()){
+      // 百旺正式开票页将企业身份和销方地址簿分开查询，必须使用同一会话。
+      const response=await this.json(jar,'/ykp/elec/queryElecXhdw.do');
+      if(response.code!==0||!Array.isArray(response.data))throw new BadGatewayException('百旺销方资料读取失败，请重新预览');
+      const rows=response.data.filter(row=>row&&String(row.qyid)===String(data.qyId)&&
+        data.loginid!=null&&String(data.loginid).trim()&&String(row.loginid)===String(data.loginid));
+      const defaults=rows.filter(row=>String(row.mrbs)==='1');
+      const selected=defaults.length===1?defaults[0]:rows.length===1?rows[0]:undefined;
+      if(!selected||typeof selected.xsfDz!=='string'||!selected.xsfDz.trim())
+        throw new BadRequestException('请在百旺核对本企业销方资料，设置唯一默认地址后重新预览，尚未提交开票');
+      const field=(value:unknown)=>typeof value==='string'?value.trim():'';
+      details={xsfDz:selected.xsfDz.trim(),xsfDh:field(selected.xsfDh),xsfYh:field(selected.xsfYh),xsfZh:field(selected.xsfZh)};
+    }
+    return {...details,...(data.tbkp!=null && {tbkp:Number(data.tbkp),zdsh:Number(data.zdsh)}),xsfMc:data.xsfMc,...(typeof data.xsfDz==='string'&&data.xsfDz.trim()&&{xsfDz:data.xsfDz.trim()}),xsfNsrsbh:data.xsfNsrsbh,qyId:String(data.qyId),sksbh:String(data.sksbh)};
   }
   async orderId(tenant: number) {
     // 调用方已核对销方。仅申请业务标识，提交开票时再次核对当前租户账号。

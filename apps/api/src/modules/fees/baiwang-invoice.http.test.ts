@@ -76,11 +76,15 @@ test('PMS HTTP 短信登录、收费预览、并发确认、断线回查、原�
     if (u.pathname.endsWith('/login.do')) return ok({code:1,data:{USERID:'test'}});
     assert.match(cookie,/QX_USER=/);
     switch (u.pathname) {
-      case '/ykp/elec/queryElecQyxx.do': return ok({code:0,data:seller});
+      case '/ykp/elec/queryElecQyxx.do': return ok({code:0,data:{...seller,xsfDz:undefined,loginid:'test'}});
+      case '/ykp/elec/queryElecXhdw.do': return ok({code:0,data:[{qyid:seller.qyId,loginid:'test',mrbs:null,xsfDz:seller.xsfDz,xsfDh:'02100000000',xsfYh:'测试行',xsfZh:'TEST-ACCOUNT'}]});
       case '/ykp/elec/getFpkjid.do': return ok({code:0,data:'id-'+(++orders)});
       case '/ykp/elec/applyElecInvoice.do':
         writes++;
         const doc=JSON.parse(String(options?.body));
+        assert.equal(doc.xsfDz,seller.xsfDz);
+        assert.equal(doc.xsfDh,'02100000000');
+        assert.equal(doc.xsfZh,'TEST-ACCOUNT');
         if(doc.id==='id-4')return ok(doc.tsqrkj!=='1'?{code:-5}:doc.qrkj!=='1'?{code:-4,message:'请核对税率'}:{code:0});
         if(JSON.parse(String(options?.body)).id==='id-3')return ok({code:-1,reason:'商品编码无效',debug:'private'});
         if (JSON.parse(String(options?.body)).id === 'id-2') return ok({code:0});
@@ -121,6 +125,8 @@ test('PMS HTTP 短信登录、收费预览、并发确认、断线回查、原�
     assert.equal((await post(base+'preview',buyer,{'x-tenant':'2'})).status,404);
     const preview = await (await post(base+'preview',{...buyer,amountCents:1})).json() as any;
     assert.equal(preview.invoice.jshj,'30.00');
+    assert.equal(preview.invoice.xsfDz,seller.xsfDz);
+    assert.equal(preview.invoice.xsfZh,undefined);
     const body = {...buyer,hash:preview.hash};
     assert.equal((await post(base+'confirm',body,{'x-edit':'no'})).status,403);
     assert.equal((await post(base+'confirm',{...body,hash:'0'.repeat(64)})).status,409);

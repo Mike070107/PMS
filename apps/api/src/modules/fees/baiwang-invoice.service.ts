@@ -149,13 +149,15 @@ export class BaiwangInvoiceService {
   async preview(receipt: Source,buyer: InvoiceBuyer,user: AuthUser,access: ResolvedAccess) {
     const tenant = invoiceTenant(user);
     await this.accessSource(receipt,tenant,access);
-    const seller = await this.client.seller(tenant);
+    const seller = await this.client.seller(tenant,undefined,true);
     const catalog=await this.verifiedCatalog(receipt,buyer,tenant,access,(await this.client.settings(tenant)).catalog);
     const draft=await this.draft(receipt,buyer,tenant,access,seller,catalog);
     if(typeof receipt==='number')await this.db.query(`INSERT INTO baiwang_cashier_previews(tenant_id,txn_id,prepared_at) VALUES($1,$2,now())
       ON CONFLICT(tenant_id,txn_id) DO UPDATE SET prepared_at=COALESCE(baiwang_cashier_previews.prepared_at,now()),failed_at=NULL
       WHERE baiwang_cashier_previews.prepared_at IS NULL`,[tenant,receipt]);
-    return draft;
+    // 票面哈希绑定完整提交数据，预览和预览缓存不暴露销方银行账号、电话。
+    const {xsfZh,xsfYh,xsfDh,...invoice}=draft.invoice;
+    return {hash:draft.hash,invoice};
   }
   private async row(tenant: number,receipt: string,em = this.db.manager): Promise<Order | undefined> {
     return (await em.query(`SELECT to_char(created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD') created_day,confirm_code,confirm_data,(original_pdf IS NOT NULL) AS archived,submit_outcome,submit_reason,receipt_no,vendor_id,draft_hash,state,invoice_no,issue_day,amount_cents,buyer,buyer_tax_id,seller_tax_id FROM baiwang_invoice_orders WHERE tenant_id=$1 AND receipt_no=$2`,[tenant,receipt]))[0];
@@ -172,7 +174,7 @@ export class BaiwangInvoiceService {
     if (prior) return existing(prior);
     const settings=await this.client.settings(tenant);
     if (settings.issuingEnabled !== true) throw new ServiceUnavailableException('本租户未启用正式开具');
-    const seller = await this.client.seller(tenant);
+    const seller = await this.client.seller(tenant,undefined,true);
     // 百旺可能数秒后才返回取号结果。收银单只在本地复核和保存时加锁。
     // 并发请求可取得未使用的申请号，只有成功占用原单的一方可以提交开票。
     const catalog=await this.verifiedCatalog(source,buyer,tenant,access,settings.catalog);

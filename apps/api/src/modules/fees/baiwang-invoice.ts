@@ -16,6 +16,9 @@ export interface InvoiceBuyer {
 }
 export interface Seller {
   xsfDz?: string;
+  xsfDh?: string;
+  xsfYh?: string;
+  xsfZh?: string;
   tbkp?: number;
   zdsh?: number;
   xsfMc: string;
@@ -77,7 +80,9 @@ export function buildOrdinaryInvoice(items: InvoiceItem[], buyer: InvoiceBuyer, 
       sl:String(qty), dj:money(price), je:money(line.amountCents), se:money(line.amountCents-netCents),
       slv:String(item.rateBps / 10000), hsbz:1, fphxz:0 };
   });
-  return { xsfDz:seller.xsfDz.trim(), xsfMc:seller.xsfMc, xsfNsrsbh:seller.xsfNsrsbh, qyId:seller.qyId, sksbh:seller.sksbh,
+  return { ...(seller.xsfDh&&{xsfDh:seller.xsfDh}),
+    ...(seller.xsfYh&&seller.xsfZh&&{xsfYh:seller.xsfYh,xsfZh:seller.xsfZh}),
+    xsfDz:seller.xsfDz.trim(), xsfMc:seller.xsfMc, xsfNsrsbh:seller.xsfNsrsbh, qyId:seller.qyId, sksbh:seller.sksbh,
     fplxdm:'02', sfwzzfp:'N', zsfs:0, gmfzrrbs:buyer.kind === 'person' ? 'Y' : 'N',
     gmfMc:name, gmfNsrsbh:taxId, gmfEmail:email, gmfMobile:phone, hjje:money(net), hjse:money(gross-net),
     ...(buyer.address?.trim() ? {gmfDz:buyer.address.trim()} : {}),
