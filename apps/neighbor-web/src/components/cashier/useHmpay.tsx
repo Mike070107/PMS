@@ -4,12 +4,11 @@ import { request } from '@pms/api-client';
 type Reply = { state: string; amount?: number; paid?: number; method?: string; tail?: string };
 const labels: Record<string, string> = {
   waiting: '等待扫码付款，正在核对河马付新交易',
-  server_login: '河马付登录已失效，请管理员在 PMS 河马付配置中重新登录',
+  server_login: '河马付登录已失效，请管理员在「河马付账号配置」重新登录',
   server_offline: '正在连接河马付服务端，请稍候。持续无结果请人工核对流水',
   server_error: '河马付服务端查询失败，请人工核对流水',
-  login: '请在同步助手所在电脑登录河马付商户后台',
-  offline: '同步助手未更新，请检查助手及网络连接',
-  error: '查询失败，请检查浏览器连接和商户登录状态',
+  server_pending: '河马付待登录，自动查账已暂停。请在「收费办理 → 河马付账号配置」登录，或人工核对流水。',
+  error: '暂时无法核对到账，请检查网络或人工核对流水',
   overflow: '近期订单较多，请到商户后台核对流水',
   ambiguous: '存在多笔同额交易或多个收费窗口，请人工核对流水',
   used: '这笔流水已用于收款，请核对原办理记录',

@@ -6,7 +6,6 @@ import { HmpayPortal } from './hmpay-portal';
 import { HmpayController } from './hmpay.controller';
 import { HmpaySessionStore } from './hmpay-session.store';
 import { sourceKey } from './hmpay';
-import { hashAgentToken } from '../access-card-issuance/agent-auth';
 
 test('独立认证、短信、终端核验、重启续查及失效保护', async () => {
   const pg = new PGlite();
@@ -21,7 +20,6 @@ test('独立认证、短信、终端核验、重启续查及失效保护', async
     store: 's',
     terminal: 't',
     users: [1],
-    tokenHash: hashAgentToken('fixture'),
   };
   const old = global.fetch,
     env = { ...process.env };
@@ -86,7 +84,18 @@ test('独立认证、短信、终端核验、重启续查及失效保护', async
     await assert.rejects(portal.login(c, 2, login), /失效/);
     await assert.rejects(portal.login(c, 1, login), /未查到/);
     assert.equal(await store.enabled(1), false);
-    assert.equal((await api.demand('Bearer fixture', { merchant: 'm' })).active, false);
+    assert.equal('demand' in api, false);
+    assert.equal('feed' in api, false);
+    assert.equal((await portal.status(c)).state, 'pending');
+    assert.equal(
+      (
+        await api.check(
+          { tenantId: 1, actingOfficeId: 1, id: 1, role: 'user' },
+          { id: '8449770a-3853-4f41-a2b7-bcf40fb26a32', amount: 1234, target: 'test' },
+        )
+      ).state,
+      'server_pending',
+    );
     terminal = 't';
     const next: any = await portal.login(c, 2, { action: 'start' });
     const sms = await portal.login(c, 2, { ...login, id: next.id, role: 'operator', mobile: 'fixture-9876' });
@@ -108,11 +117,6 @@ test('独立认证、短信、终端核验、重启续查及失效保护', async
     assert.ok(!JSON.stringify(await db.query('select * from tenant_configs')).includes('fixture-session'));
     assert.equal(await store.load(1, 'other'), undefined);
     assert.ok(await store.load(1, sourceKey(c)));
-    await assert.rejects(api.demand('Bearer fixture', { merchant: 'm' }), /已由/);
-    await assert.rejects(
-      api.feed('Bearer fixture', { state: 'ok', checked: Date.now(), rows: [] }),
-      /已切换/,
-    );
     const restart = new HmpayPortal(db, store);
     await db.query('update hmpay_feed set checked=0');
     await restart.tick();

@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { EntityManager } from 'typeorm';
 import { AuthUser } from '../../common/current-user.decorator';
 import { hashAgentToken } from '../access-card-issuance/agent-auth';
@@ -10,7 +10,6 @@ export type Source = {
   merchant: string;
   store: string;
   terminal: string;
-  tokenHash: string;
 };
 export function config(): Source | undefined {
   const raw = process.env.HMPAY_SOURCE;
@@ -23,8 +22,7 @@ export function config(): Source | undefined {
     c.office < 0 ||
     !Array.isArray(c.users) ||
     !c.users.every(Number.isSafeInteger) ||
-    ![c.merchant, c.store, c.terminal].every((x) => typeof x === 'string' && /^[\w-]{1,64}$/.test(x)) ||
-    !/^[0-9a-f]{64}$/.test(c.tokenHash)
+    ![c.merchant, c.store, c.terminal].every((x) => typeof x === 'string' && /^[\w-]{1,64}$/.test(x))
   )
     throw new BadRequestException('河马付绑定配置无效');
   return c;
@@ -37,11 +35,6 @@ export function sourceFor(user: AuthUser) {
     c.users.includes(user.id)
     ? c
     : undefined;
-}
-export function agentSource(token: string) {
-  const c = config();
-  if (!c || !token || hashAgentToken(token) !== c.tokenHash) throw new UnauthorizedException();
-  return c;
 }
 export const sourceKey = (c: Source) => JSON.stringify([c.tenant, c.office, c.merchant, c.store, c.terminal]);
 export type Payment = { trx: string; amount: number; method: 'wechat' | 'alipay'; paid: number };

@@ -114,7 +114,7 @@ export class MerchantClient {
         r.paySuccessTime <= Date.now(),
     );
     if (!row)
-      throw new BadRequestException('近 7 天最新 10 笔未查到绑定商户、门店和终端的成功交易，未切换查询通道');
+      throw new BadRequestException('近 7 天最新 10 笔未查到绑定商户、门店和终端的成功交易，未启用新会话');
     return row.paySuccessTime as number;
   }
   async snapshot(c: Source) {

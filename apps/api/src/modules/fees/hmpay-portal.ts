@@ -58,7 +58,7 @@ export class HmpayPortal {
           : !f || Date.now() - Number(f.checked) > 210000
             ? 'offline'
             : f.state
-        : 'assistant',
+        : 'pending',
       checked: server && f ? Number(f.checked) : null,
     };
   }
@@ -164,7 +164,7 @@ export class HmpayPortal {
       }
     } catch (e) {
       if (e instanceof BadRequestException) throw e;
-      throw new ServiceUnavailableException('河马付连接或查询失败，未切换通道。请刷新验证码重试');
+      throw new ServiceUnavailableException('河马付连接或查询失败，未启用新会话。请刷新验证码重试');
     }
   }
   private async publish(m: EntityManager, c: Source, f: { state: string; checked: number; rows: unknown[] }) {
