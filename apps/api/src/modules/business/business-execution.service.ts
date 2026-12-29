@@ -1,3 +1,4 @@
+import { expiredDraftSql } from './vehicle-draft-expiry';
 import { isBerthPair } from './parking-targets';
 import { pendingParkingOperationCountSql } from '../access-card-issuance/pending-garage';
 import { parkingDownloadsCovered, phaseTwoReceipts } from '../access-card-issuance/parking-history.util';
@@ -925,7 +926,7 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
     const [row] = await this.txnRepo.query(`
       WITH visible_intakes AS (
         SELECT i.id FROM vehicle_intakes i WHERE i.tenant_id = $1 AND ($2::int[] IS NULL OR i.community_id = ANY($2))
-          AND $4 AND (i.status IN ('waiting','reupload','submitted') OR
+          AND $4 AND NOT ${expiredDraftSql('i')} AND (i.status IN ('waiting','reupload','submitted') OR
             (i.kind='paid' AND i.status='approved' AND i.transaction_id IS NULL AND NOT i.log @> $8::jsonb))
       )
       SELECT (SELECT count(*) FROM visible_intakes) + (

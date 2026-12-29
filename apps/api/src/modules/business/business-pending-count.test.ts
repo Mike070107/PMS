@@ -15,7 +15,7 @@ test('待处理角标按租户和小区计数，包含待补资料和开通受�
     await db.exec(`
       CREATE TABLE vehicle_intakes(id int, tenant_id int, community_id int, status text, created_at timestamp default now(),
         submitted_at timestamp, reviewed_at timestamp, office_confirmed_version int, transaction_id int, family_car_id int, files jsonb);
-      ALTER TABLE vehicle_intakes ADD kind text, ADD log jsonb DEFAULT '[]';
+      ALTER TABLE vehicle_intakes ADD data_version int DEFAULT 1, ADD kind text, ADD log jsonb DEFAULT '[]';
       CREATE TABLE houses(id int,building_id int);
       CREATE TABLE buildings(id int,community_id int);
       CREATE TABLE family_cars(tenant_id int,house_id int,status text);
@@ -39,10 +39,12 @@ test('待处理角标按租户和小区计数，包含待补资料和开通受�
     const service = Object.assign(Object.create(BusinessExecutionService.prototype), {
       txnRepo: { query: async (sql:string, params:unknown[]) => (await db.query(sql,params)).rows },
     });
-    assert.deepEqual(await service.pendingCount(1, [1]), {count:5});
-    assert.deepEqual(await service.pendingCount(1, null), {count:9});
+    assert.deepEqual(await service.pendingCount(1, [1]), {count:4});
+    assert.deepEqual(await service.pendingCount(1, null), {count:8});
     assert.deepEqual(await service.pendingCount(1, [1], {intakes:false,families:true,transactions:false,reviews:false}), {count:1});
     assert.deepEqual(await service.pendingCount(1, []), {count:0});
+    await db.exec(`UPDATE vehicle_intakes SET log='[{"action":"重复车牌待作废","duplicateVersion":1}]' WHERE id=13`);
+    assert.deepEqual(await service.pendingCount(1, [1]), {count:5});
     await db.exec("INSERT INTO business_transactions VALUES (1,1,'other','review','{}'),(1,1,'parking_monthly','review','{}')");
     assert.deepEqual(await service.pendingCount(1, [1]), {count:6});
   } finally { await db.close(); }
