@@ -4,6 +4,11 @@ import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { BusinessExecutionService } from './business-execution.service';
 
+import { BusinessController } from './business.controller';
+import { ParkingRequestService } from '../fees/mis-parking-request.service';
+
+import { AccessCardIssuanceService } from '../access-card-issuance/access-card-issuance.service';
+
 test('待处理角标按租户和小区计数，包含待补资料和开通受阻，同笔待补资料只计一次', async () => {
   const db = new PGlite();
   try {
@@ -38,5 +43,45 @@ test('待处理角标按租户和小区计数，包含待补资料和开通受�
     assert.deepEqual(await service.pendingCount(1, null), {count:9});
     assert.deepEqual(await service.pendingCount(1, [1], {intakes:false,families:true,transactions:false,reviews:false}), {count:1});
     assert.deepEqual(await service.pendingCount(1, []), {count:0});
+    await db.exec("INSERT INTO business_transactions VALUES (1,1,'other','review','{}'),(1,1,'parking_monthly','review','{}')");
+    assert.deepEqual(await service.pendingCount(1, [1]), {count:6});
   } finally { await db.close(); }
+});
+
+test('角标只合并当前用户能看的分组，设备和门禁仅业务用户可见', async () => {
+  const user={id:7,tenantId:1} as any;
+  const ctrl=Object.assign(new BusinessController({} as any,{pendingCount:async()=>({count:0})} as any,{} as any),{
+    parkingRequests:{pendingCount:async(u:any,a:any)=>{assert.equal(u,user);assert.deepEqual(a.communityIds,[2]);return 2}},
+    issuance:{pendingIssueCount:async()=>2, pendingDeviceCount:async()=>1},
+  }) as any;
+  for(const [key,total] of [['business',5],['family-cars',0],['app:approve-manager',2],['app:family-car-approve',0]] as const){
+    assert.deepEqual(await ctrl.pendingCount(user,{communityIds:[2],pages:{[key]:{view:true}}}),{count:total});
+  }
+});
+
+test('停车待办按本人、收费权限、所属办公室审批资格和租户小区筛选，与清单一致',async()=>{
+  const db=new PGlite();
+  try{
+    await db.exec(`CREATE TABLE mis_parking_requests(id int,tenant_id int,community_id int,state text,created_by int);
+      INSERT INTO mis_parking_requests VALUES (1,1,2,'ready',7),(2,1,2,'payment_review',8),(3,1,2,'review',7),
+      (4,1,2,'synced',7),(5,2,2,'ready',7),(6,1,3,'ready',7),(7,1,2,'rejected',7);`);
+    const svc=Object.assign(Object.create(ParkingRequestService.prototype),{
+      db:{query:async(sql:string,params:any[])=> (await db.query(sql,params)).rows},reviewers:async()=>[9]});
+    for(const [id,fees,total] of [[7,false,1],[7,true,2],[8,false,1],[9,false,3],[10,false,0]]){
+      assert.equal(await svc.pendingCount({tenantId:1,id},{communityIds:[2],pages:{fees:{view:fees}}}),total);
+    }
+  }finally{await db.close()}
+});
+
+test('助手按心跳、启用状态和停车云连接计数，空小区范围不查门禁', async () => {
+  const online={status:'online',enabled:true,lastSeenAt:new Date()};
+  const cloud={configured:true,connected:false};
+  const svc=Object.assign(Object.create(AccessCardIssuanceService.prototype),{
+    agentRepo:{find:async()=>[online,{...online,enabled:false},{...online,lastSeenAt:null}]},
+    deliyun:{status:async()=>cloud},
+  });
+  assert.equal(await svc.pendingDeviceCount({tenantId:1}),3);
+  cloud.connected=true;
+  assert.equal(await svc.pendingDeviceCount({tenantId:1}),2);
+  assert.equal(await svc.pendingIssueCount({tenantId:1},{communityIds:[]}),0);
 });

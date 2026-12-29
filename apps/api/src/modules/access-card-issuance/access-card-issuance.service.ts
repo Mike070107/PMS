@@ -5485,11 +5485,26 @@ export class AccessCardIssuanceService {
     });
   }
 
-  /** 待处理里的门禁发卡事项：门禁/捷顺库未完成或离线等待自动重试。 */
-  async pendingIssues(user: AuthUser, access?: ResolvedAccess) {
+  async pendingDeviceCount(user: AuthUser) {
+    const tenantId = this.requireTenant(user);
+    // 与待处理页共用租户级助手状态，只读停车云的连接缓存。
+    const [agents, cloud] = await Promise.all([
+      this.agentRepo.find({ where: { tenantId }, select: { enabled: true, status: true, lastSeenAt: true } }), this.deliyun.status(),
+    ]);
+    return agents.filter(agent => !agent.enabled || effectiveAgentStatus(agent) !== 'online').length
+      + Number(cloud.configured && !cloud.connected);
+  }
+
+  async pendingIssueCount(user: AuthUser, access: ResolvedAccess) {
+    const query = this.pendingIssueQuery(user, access);
+    return query ? query.getCount() : 0;
+  }
+
+  /** 门禁发卡清单和角标共用异常条件及小区范围。 */
+  private pendingIssueQuery(user: AuthUser, access?: ResolvedAccess) {
     const tenantId = this.requireTenant(user);
     const communityIds = scopeCommunityIds(access);
-    if (communityIds?.length === 0) return { rows: [], count: 0 };
+    if (communityIds?.length === 0) return null;
     const qb = this.itemRepo.createQueryBuilder('item')
       .innerJoinAndSelect('item.batch', 'batch')
       .where('item.tenant_id = :tenantId', { tenantId })
@@ -5499,10 +5514,16 @@ export class AccessCardIssuanceService {
         .where('item.access_status IN (:...accessStatuses)', { accessStatuses: ['waiting_retry', 'needs_operator'] })
         .orWhere("(item.access_status = 'pending' AND item.last_error_message IS NOT NULL)")
         .orWhere('item.legacy_sync_status IN (:...legacyStatuses)', { legacyStatuses: ['waiting_retry', 'conflict'] })))
-      .orderBy('item.updatedAt', 'ASC')
-      .take(200);
+      .orderBy('item.updatedAt', 'ASC');
     if (communityIds) qb.andWhere('batch.community_id IN (:...communityIds)', { communityIds });
-    const items = await qb.getMany();
+    return qb;
+  }
+
+  async pendingIssues(user: AuthUser, access?: ResolvedAccess) {
+    const qb = this.pendingIssueQuery(user, access);
+    if (!qb) return { rows: [], count: 0 };
+    const tenantId = this.requireTenant(user);
+    const items = await qb.take(200).getMany();
     const itemIds = items.map((item) => item.id);
     const eventsRepo = this.itemRepo?.manager?.getRepository(AccessCardIssueEvent);
     const autoEvents = eventsRepo && itemIds.length

@@ -18,6 +18,8 @@ import { ParkingGeneration, ParkingQuoteChanged } from './mis-parking-generation
 
 export interface ParkingRequestInput {houseId:number;feeCode:'04'|'14';registrationId:string;plate:string;first:string;months:number;paidMonths?:number;requestKey:string;amountCents:number}
 
+const pendingParkingStates = "state IN ('review','queued','ready','paid','generation_failed','payment_review')";
+
 @Injectable()
 export class ParkingRequestService {
   constructor(private db:DataSource, private source:MisFeesService, private writer:MisPostingConnector, private access:AccessService,private parking:AccessCardIssuanceService){}
@@ -48,9 +50,27 @@ export class ParkingRequestService {
         AND to_char(t.start_date,'YYYYMM')<=r.last_month AND to_char(t.end_date,'YYYYMM')>=r.first_month) ELSE false END AS parking_paid
       FROM mis_parking_requests r
       WHERE tenant_id=$1 AND ($2::integer[] IS NULL OR community_id=ANY($2)) AND ($3::bigint IS NULL OR id=$3)
-      AND ($4=false OR state IN ('review','queued','ready','paid','generation_failed','payment_review')) ORDER BY updated_at DESC,id DESC LIMIT CASE WHEN $4 THEN NULL ELSE 150 END`,[user.tenantId,scope,id??null,pending&&!id]);
+      AND ($4=false OR ${pendingParkingStates}) ORDER BY updated_at DESC,id DESC LIMIT CASE WHEN $4 THEN NULL ELSE 150 END`,[user.tenantId,scope,id??null,pending&&!id]);
+    return this.filterVisible(rows, user, access, pending);
+  }
+
+  async pendingCount(user:AuthUser, access:ResolvedAccess): Promise<number> {
+    if (!user.tenantId || !access) throw new ForbiddenException();
+    const scope = scopeCommunityIds(access);
+    if (scope && !scope.length) return 0;
+    const groups = await this.db.query(`SELECT community_id,state,created_by,count(*)::int AS total
+      FROM mis_parking_requests WHERE tenant_id=$1 AND ($2::int[] IS NULL OR community_id=ANY($2))
+      AND ${pendingParkingStates} GROUP BY community_id,state,created_by`, [user.tenantId, scope]);
+    const rows = await this.filterVisible(groups, user, access, true);
+    return rows.reduce((sum, row) => sum + row.total, 0);
+  }
+
+  private async filterVisible(rows:any[],user:AuthUser,access:ResolvedAccess,pending:boolean){
+    if (!user.tenantId) throw new ForbiddenException();
     const managed=new Set<number>();
-    for(const community of new Set<number>(rows.map((r:any)=>r.community_id))){
+    const needsReview = rows.filter(r => pending && r.state === 'review' ||
+      !access.pages?.fees?.view && r.created_by !== user.id);
+    for(const community of new Set<number>(needsReview.map(r=>r.community_id))){
       if((pending||!access.pages?.fees?.view)&& (await this.reviewers(user.tenantId,community)).includes(user.id))managed.add(community);
     }
     return rows.filter((r:any)=>pending && r.state==='review' ? managed.has(r.community_id) : access.pages?.fees?.view||r.created_by===user.id||managed.has(r.community_id));

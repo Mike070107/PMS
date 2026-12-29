@@ -32,7 +32,7 @@ test('04普通与14调整实收月数均直接生成，保留日志、通知和�
   await db.exec(`CREATE TABLE communities(id int,tenant_id int,office_id int); INSERT INTO communities VALUES(5,1,11);
     CREATE TABLE houses(id int,tenant_id int,building_id int,unit_id int,room_no text);
     ALTER TABLE houses ADD COLUMN full_address text, ADD COLUMN road_name text;
-    CREATE TABLE users(id int,tenant_id int,house_id int,role text,status text,name text);
+    CREATE TABLE users(id int,tenant_id int,house_id int,role text,status text,name text,phone text,contact_phones jsonb,phone_reverification_required boolean DEFAULT false);
     CREATE TABLE owner_property_links(tenant_id int,house_id int,owner_id int);
     CREATE TABLE buildings(id int,tenant_id int,lane text,building_no text);
     CREATE TABLE units(id int,tenant_id int,unit_no text);
@@ -89,6 +89,7 @@ test('04普通与14调整实收月数均直接生成，保留日志、通知和�
     const posting=new MisPostingService(ds.getRepository(BusinessTransaction),{postingContext:async()=>({houseId:2,communityId:5,address:'隔离地址',ownerId:'3',officeCodes:[office],bills})},{inspect:async()=>({state:writesConfirmed?'synced':'unpaid'}),post:async()=>{if(!special)await wait();writesConfirmed++;return {state:'synced'}}});
     const payment={houseId:2,billIds:bills.map(b=>b.id),amountCents:dto.amountCents,paymentMethod:'cash',confirmed:true,idempotencyKey:crypto.randomUUID()};
     const pre=await posting.preflight(payment,user,access);
+    assert.ok('renewal' in pre);
     assert.equal(pre.renewal?.plate,'沪A12345');
     assert.equal(pre.renewal?.endDate,'2027-12-31');
     const dated={...payment,renewalKey:pre.renewal!.key,...(special?{renewalEndDate:target}:{})};
@@ -102,7 +103,7 @@ test('04普通与14调整实收月数均直接生成，保留日志、通知和�
     const invoices=new BaiwangInvoiceService(null as any,{
       products:async()=>[{id:feeCode,spmc:project,spmcJc:'*现代服务*'+project,spbm:'3079900000000000000',rateBps:600}],
       settings:()=>({issuingEnabled:true,catalog:{[feeCode]:{spmc:project,spmcJc:'*现代服务*'+project,spbm:'3079900000000000000',rateBps:600}}}),
-      seller:async()=>({xsfMc:'隔离销方',xsfNsrsbh:'SANDBOX',qyId:'t',sksbh:'t'}),
+      seller:async()=>({xsfDz:'测试地址',xsfMc:'隔离销方',xsfNsrsbh:'SANDBOX',qyId:'t',sksbh:'t'}),
       orderId:async()=>{if(special)await wait();return 'order-'+feeCode},
       submit:async()=>{if(special)throw Error('模拟百旺失联');return {accepted:true}},
       result:async()=>({number:'990000000000000000'+feeCode,day:'2026-12-03'}),record:async()=>({})
@@ -166,12 +167,15 @@ test('04普通与14调整实收月数均直接生成，保留日志、通知和�
     const base={houseId:2,billIds:[bill.id],amountCents:12500,paymentMethod:'cash',confirmed:true,idempotencyKey:crypto.randomUUID()};
     if(code==='04'){
       const unbound=await svc.preflight(base,user,access);
+      assert.ok('parkingNotice' in unbound);
       assert.equal(unbound.renewal,undefined);
       assert.match(unbound.parkingNotice!,/只收款并销账/);
       await assert.rejects(svc.create({...base,renewalKey:'1'.repeat(64),renewalEndDate:'2029-02-15'},user,access),/变化/);
     }
     bound='沪A12345';
-    const plan=(await svc.preflight(base,user,access)).renewal!;
+    const boundPreview=await svc.preflight(base,user,access);
+    assert.ok('renewal' in boundPreview && boundPreview.renewal);
+    const plan=boundPreview.renewal;
     assert.equal(plan.endDate,'2029-01-31');
     const cmd={...base,renewalKey:plan.key,renewalEndDate:'2029-03-18'};
     await assert.rejects(svc.create({...cmd,amountCents:1},user,access),/金额/);
@@ -192,7 +196,7 @@ test('04普通与14调整实收月数均直接生成，保留日志、通知和�
   const invoices=new BaiwangInvoiceService(null as any,{
     products:async()=>[{id:'01',spmc:'物业管理费',spmcJc:'*测试*物业管理费',spbm:'1000000000000000000',rateBps:100}],
     enabled:async()=>true,settings:async()=>({issuingEnabled:true,catalog:{'01':{spmc:'物业管理费',spmcJc:'*测试*物业管理费',spbm:'1000000000000000000',rateBps:100}}}),
-    seller:async()=>({xsfMc:'隔离销方',xsfNsrsbh:'SANDBOX',qyId:'t',sksbh:'t'}),orderId:async()=>'property12',
+    seller:async()=>({xsfDz:'测试地址',xsfMc:'隔离销方',xsfNsrsbh:'SANDBOX',qyId:'t',sksbh:'t'}),orderId:async()=>'property12',
     submit:async()=>{issuedCount++;return {accepted:true}},result:async()=>({number:'99000000000000000001',day:'2026-12-03'}),record:async()=>({})
   } as any,ds);
   await Promise.all([posting.runOne(receipt.id),invoices.prepareAfterPayment(receipt.id,user,access)]);
