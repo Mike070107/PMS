@@ -1,3 +1,4 @@
+import {bindHmpay} from './hmpay';
 import {parkingDatabase} from './mis-parking-target';
 import {misParkingPeriod} from './mis-parking-period';
 import {MisMirrorService} from './mis-mirror.service';
@@ -10,7 +11,7 @@ import {BusinessTransaction} from '../../entities/business-transaction.entity';i
 import {AuthUser} from '../../common/current-user.decorator';import {ResolvedAccess} from '../access/access.service';import {scopeCommunityIds} from '../access/scope.util';
 import {MisFeesService} from './mis-fees.service';import {resolveMisCollector} from './mis-collector.util';import {MisPostingCommand,MisPostingError,validateMisPosting} from './mis-posting.util';
 export interface MisPostingContext {registrationId?:string;houseId:number;communityId:number;address:string;ownerId:string;ownerName?:string;officeCodes:string[];bills:MisPostingCommand['bills'];}
-export interface CreateMisPosting {renewalKey?:string;renewalEndDate?:string;houseId:number;billIds:string[];amountCents:number;paymentMethod:string;confirmed:boolean;idempotencyKey:string;}
+export interface CreateMisPosting {hmpayId?:string;renewalKey?:string;renewalEndDate?:string;houseId:number;billIds:string[];amountCents:number;paymentMethod:string;confirmed:boolean;idempotencyKey:string;}
 @Injectable()
 export class MisPostingService{
  constructor(@InjectRepository(BusinessTransaction) private readonly repo:Repository<BusinessTransaction>,@Inject(MisFeesService) private readonly reader:{parkingRegistrations?:MisFeesService["parkingRegistrations"];postingContext(houseId:number,billIds:string[],user:AuthUser,access?:ResolvedAccess):Promise<MisPostingContext>},@Inject('MIS_POSTING_CONNECTOR') private readonly connector:any,private readonly mirror?:MisMirrorService){}
@@ -319,7 +320,7 @@ export class MisPostingService{
  async create(dto:CreateMisPosting,user:AuthUser,access?:ResolvedAccess):Promise<BusinessTransaction>{
   const scope=this.scope(user,access);
   if(process.env.MIS_POSTING_MODE!=='on')throw new ServiceUnavailableException('MIS正式收款尚未启用，请勿在PMS收款；源库未修改');
-  if(Object.keys(dto).some(k=>!['houseId','billIds','amountCents','paymentMethod','confirmed','idempotencyKey','renewalKey','renewalEndDate'].includes(k)))throw new BadRequestException('收款人和MIS内部字段只能由服务端确定');
+  if(Object.keys(dto).some(k=>!['houseId','billIds','amountCents','paymentMethod','confirmed','idempotencyKey','renewalKey','renewalEndDate','hmpayId'].includes(k)))throw new BadRequestException('收款人和MIS内部字段只能由服务端确定');
   if(dto.confirmed!==true||!Number.isSafeInteger(dto.houseId)||dto.houseId<1||!/^[-a-f0-9]{36}$/i.test(dto.idempotencyKey)||!/^\w{8}-\w{4}-\w{4}-\w{4}-\w{12}$/i.test(dto.idempotencyKey)||!Number.isSafeInteger(dto.amountCents)||dto.amountCents<0)throw new BadRequestException('请核对住户、金额并确认收款');
   if(!Array.isArray(dto.billIds)||!dto.billIds.length||dto.billIds.length>120||dto.billIds.some(id=>typeof id!=='string'||!/^[1-9]\d{0,17}$/.test(id))||new Set(dto.billIds).size!==dto.billIds.length)throw new BadRequestException('请选择1至120条不重复的MIS账单');
   if(dto.renewalEndDate!==undefined){
@@ -351,6 +352,7 @@ export class MisPostingService{
      custom:!!dto.renewalEndDate,operator:user.id,recordedAt:new Date().toISOString()};
    if(renewal)row.snapshot.renewal=renewal;
    const saved=await durable.save(row);
+   if(dto.hmpayId)await bindHmpay(manager,user,dto.hmpayId,saved.id,saved.amountCents,dto.paymentMethod,JSON.stringify(['mis',dto.houseId,[...dto.billIds].sort()]));
    if(plan?.ready&&!plan.ready.remaining.length){
      await manager.query("UPDATE mis_parking_requests SET posting_id=$1,state='paid',updated_at=now(),command=command || $3::jsonb WHERE id=$2",
        [saved.id,plan.ready.id,JSON.stringify({renewal})]);

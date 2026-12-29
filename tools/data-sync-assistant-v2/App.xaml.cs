@@ -230,6 +230,7 @@ namespace Pms.DataSyncAssistant
             try
             {
                 var store = new ConfigurationStore();
+                Hmpay.Start();
                 var window = new MainWindow(store);
                 MainWindow = window;
                 window.Show();
@@ -248,6 +249,7 @@ namespace Pms.DataSyncAssistant
             if (!trayCreated) { Shutdown(); return; }
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
             _tray = new TrayApplication();
+            Hmpay.Start();
         }
 
         protected override void OnExit(ExitEventArgs e)

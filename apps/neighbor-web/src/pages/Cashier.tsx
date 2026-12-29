@@ -13,6 +13,7 @@ import RegistrationPermit from '@/components/cashier/RegistrationPermit';
 import { HouseholdCardHistory } from './AccessCards';
 import { useContext, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import OwnerBusinessContact from '@/components/OwnerBusinessContact';
+import {useHmpay} from '@/components/cashier/useHmpay';
 import ParkingTab, { payCode, type ParkHouse, type ParkingCart } from '@/components/cashier/ParkingTab';
 import {ReceiptDialog,paymentSteps,type Step,type PaymentProof} from '@/components/cashier/ReceiptProgress';
 import PaidHistory, { invalidatePaid } from '@/components/cashier/PaidHistory';
@@ -680,11 +681,18 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
 
   const cartTotal = isBillTab ? selBillTotal : tab === 'pk' ? parkCarts.reduce((t, x) => t + x.estimate.amountCents, 0) : (cardFree ? 0 : (cardEst?.amountCents ?? 0));
   const cashPayment = payCode(pay) === 'cash';
-  const paymentReady = zeroCard || (!!pay.trim() && (!cashPayment || cartTotal === 0 || confirmed));
+
   // MIS 月账单由 MisCollectionPanel 独立确认实收。
   const canCharge = deepReady && !(tab === 'pk' && linkedBlocked) && (isBillTab ? false : tab === 'pk'
     ? parkReady && parkCarts.every(item => item.collectionDate === collectionDate) : (!!station && !!cardRule && (cardFree || !!cardEst)));
 
+  const hmpay=useHmpay(JSON.stringify([invoiceScope,session.generation,tab,house?.id,businessShop?.shopBuildingId,collectionDate,
+    tab==='pk'?parkCarts.map(c=>[c.plate,c.intakeId,c.rule.id,c.months,c.estimate.endDate,c.estimate.amountCents]):[cardRule?.id,cardQty,station?.id]]),
+    JSON.stringify(tab==='pk'?['parking_monthly',house?.id??null,parkCarts[0]?.rule.id,parkCarts[0]?.intakeId??null,parkCarts[0]?.intakeId?null:parkCarts[0]?.plate?.trim().toUpperCase()||null,null]:
+      ['access_card',house?.id??null,cardRule?.id,null,null,cardQty]),
+    cartTotal,canCharge&&!done&&!isBillTab&&collectionDate===today&&(tab!=='pk'||parkCarts.length===1),busy,
+    method=>{setPay(method==='wechat'?'微信':method==='alipay'?'支付宝':'现金');setConfirmed(false)});
+  const paymentReady = zeroCard || (!!pay.trim() && !hmpay.blocked(payCode(pay)) && (!cashPayment || cartTotal === 0 || confirmed));
   const switchToRenewal = useContext(RegistrationRenewal);
   const charge = async () => {
     if ((!house && !plateOnly && !businessShop) || !canCharge || charging.current || !paymentReady) return;
@@ -728,7 +736,7 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
             const parkingPaymentKey = storageKey ? sessionStorage.getItem(storageKey) || crypto.randomUUID() : undefined;
             if (storageKey && parkingPaymentKey) sessionStorage.setItem(storageKey, parkingPaymentKey);
             const txn = await request<{ id: number; txnNo: string; externalSyncStatus: string }>({ method: 'POST', url: '/business/complete', data: {
-              serviceType: 'parking_monthly', ruleId: c.rule.id, houseId: house?.id, ownerId: house?.owner?.id, plateNo: c.plate,
+              hmpayId:hmpay.proof, serviceType: 'parking_monthly', ruleId: c.rule.id, houseId: house?.id, ownerId: house?.owner?.id, plateNo: c.plate,
               ...(businessShop ? { shopBuildingId: businessShop.shopBuildingId } : {}),
               ...(c.custom
                 ? { startDate: c.custom.startDate, endDate: c.custom.endDate, manualAmountCents: c.custom.manualAmountCents, customReason: c.custom.reason }
@@ -777,7 +785,7 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
         setWrittenBatch(null);
         setWriteOpen(true);
         const payment = await request<{id:number;txnNo:string;amountCents:number;status:string;snapshot?:{cardIssue?:{batchId?:number;error?:string}}}>({
-          method:'POST',url:'/business/complete',data:{...data,cardPaymentKey:intent.key},
+          method:'POST',url:'/business/complete',data:{...data,hmpayId:hmpay.proof,cardPaymentKey:intent.key},
         }).catch(error=>{
           if (error instanceof Error && 'httpStatus' in error && error.httpStatus === 400) sessionStorage.removeItem(cardIntentStorage);
           throw error;
@@ -1137,8 +1145,9 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
                     onChange={event => setSelectedCollectionDate(event.target.value)} />
                 </div>
               ) : null}
+              {hmpay.panel}
               {!zeroCard && <div className="payPick">
-                <PayMethods value={pay} onChange={setPay} options={PAYMENTS.map((p) => ({ value: p.k, label: p.k }))} />
+                <PayMethods value={pay} onChange={v=>{hmpay.manualMode();setPay(v)}} options={PAYMENTS.map((p) => ({ value: p.k, label: p.k }))} />
               </div>}
               {cashPayment && cartTotal > 0 ? (
                 <ReceivedAmount key={JSON.stringify([house?.id,tab,pay,cartTotal,collectionDate])} due={cartTotal} onValid={setConfirmed}/>

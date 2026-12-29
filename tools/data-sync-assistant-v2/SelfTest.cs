@@ -314,6 +314,7 @@ namespace Pms.DataSyncAssistant
 
         public static void Run()
         {
+            Hmpay.Verify();
             VerifyCardReadback();
             VerifyIssuerLatency();
             var issuedTargets = new[] {

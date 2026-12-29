@@ -2,6 +2,7 @@
 const w=window as unknown as {__calls:any[];__mode?:string;__state?:string;__fail?:boolean};w.__calls=[];let original:any=null;
 export const repairs={list:async()=>[]};
 export async function request<T>(o:any):Promise<T>{w.__calls.push(JSON.parse(JSON.stringify(o)));await new Promise(r=>setTimeout(r,35));if(w.__fail){w.__fail=false;throw Error('synthetic failure')}
+ if(o.url==='/fees/hmpay/check')return ((window as any).__hmpay??{state:'disabled'}) as T;
  if(o.url==='/fees/mis/postings/readiness')return{enabled:w.__mode!=='off',methods:w.__mode==='off'?[]:['cash','wechat','alipay'],reason:w.__mode==='off'?'本人MIS映射未核实，仅核对应收':'当前员工配置已匹配，提交时仍核验源账与封帐'} as T;
  const row=()=>({id:19,status:'paid',txnNo:'MIS-SYNTHETIC',receiptNo:'PMS:SYNTHETIC',amountCents:12345,paymentMethod:'现金',externalSyncStatus:w.__state||'mis_queued',execution:{lastError:null},address:'合成小区1号101室'});
  if(o.url==='/fees/mis/parking/requests')return [] as T;

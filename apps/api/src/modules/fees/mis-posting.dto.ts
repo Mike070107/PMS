@@ -7,6 +7,7 @@ export class CheckMisPostingDto{
  @IsIn(['cash','wechat','alipay','bank','card','other']) paymentMethod:string;
 }
 export class CreateMisPostingDto extends CheckMisPostingDto{
+ @IsOptional() @IsUUID() hmpayId?:string;
  @IsOptional() @Matches(/^[a-f0-9]{64}$/) renewalKey?:string;
  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) renewalEndDate?:string;
  @Equals(true) confirmed:boolean;

@@ -1,10 +1,11 @@
 import type {PaymentProof} from './ReceiptProgress';
 import Icon from '@/components/Icon';
 import ReceivedAmount from './ReceivedAmount';
+import {useHmpay} from './useHmpay';
 import {useEffect,useRef,useState} from 'react';import {request} from '@pms/api-client';import {useSession} from '@/lib/auth';import {can} from '@/lib/perm';import {money,payLabel} from '@/lib/format';import PayMethods from '@/components/PayMethods';import FeeIcon from '@/components/FeeIcon';import MisPostingStatus from './MisPostingStatus';
 interface Props{houseId:number;label:string;bills:Array<{id:string;amountCents:number;feeName:string;period:string}>;loading?:boolean;onInvoice?:(id:number)=>void;onSaved:(posting?:Posting)=>void;onSynced?:()=>void;onProgress?:(row:PaymentProof)=>void}
 interface Readiness{enabled:boolean;methods:string[];reason:string}
-interface Command{renewalKey?:string;renewalEndDate?:string;houseId:number;billIds:string[];amountCents:number;paymentMethod:string;confirmed:true;idempotencyKey:string}
+interface Command{hmpayId?:string;renewalKey?:string;renewalEndDate?:string;houseId:number;billIds:string[];amountCents:number;paymentMethod:string;confirmed:true;idempotencyKey:string}
 interface Posting{status?:string;id:number;txnNo:string;amountCents:number;externalSyncStatus:string;receiptNo?:string;paymentMethod?:string}
 interface ParkingMatch {original:number;requestId:string;txnNo:string;plate:string;method:string;paidDate:string;periods:string[];pending:boolean}
 interface CheckResult {renewal?:{key:string;plate:string;endDate:string};parkingNotice?:string;parking?:ParkingMatch;ok:boolean;collectorName:string;collectorPrefilled:boolean;collectorChanged:boolean}
@@ -87,8 +88,11 @@ export default function MisCollectionPanel(props:Props){
    try{sessionStorage.removeItem(storageKey);setPending(null)}catch{/* 保留原单核对入口 */}
   }
   setCompleted(null);setPosting({actor,data});setError('');props.onSaved(data)};
- const submit=async()=>{if(!dateValid||running.current||verified?.parking||!verified||!confirmed||currentPending)return;running.current=true;setBusy(true);setError('');const n=generation.current.n;let saved=false;
-  try{const command:Command={...(renewal?{renewalKey:renewal.key}:{}),...(custom?{renewalEndDate:choice!.date}:{}),houseId:props.houseId,billIds:props.bills.map(b=>b.id),amountCents:total,paymentMethod:pay,confirmed:true,idempotencyKey:crypto.randomUUID()};sessionStorage.setItem(storageKey,JSON.stringify(command));saved=true;setPending({actor,command});const data=await request<Posting>({method:'POST',url:'/fees/mis/postings',data:command,timeout:25000});if(generation.current.context===context&&generation.current.n===n)accept(data)}
+ const hmpay=useHmpay(JSON.stringify([context,session.actingOffice?.id,props.bills.map(b=>[b.id,b.amountCents])]),JSON.stringify(['mis',props.houseId,props.bills.map(b=>b.id).sort()]),total,
+  !!readiness?.enabled&&canEdit&&validBills&&!props.loading&&!currentPending&&!record&&!verified?.parking,busy,
+  method=>{setPay(method);setConfirmedStamp('')},readiness?.methods);
+ const submit=async()=>{if(hmpay.blocked(pay)||!dateValid||running.current||verified?.parking||!verified||!confirmed||currentPending)return;running.current=true;setBusy(true);setError('');const n=generation.current.n;let saved=false;
+  try{const command:Command={hmpayId:hmpay.proof,...(renewal?{renewalKey:renewal.key}:{}),...(custom?{renewalEndDate:choice!.date}:{}),houseId:props.houseId,billIds:props.bills.map(b=>b.id),amountCents:total,paymentMethod:pay,confirmed:true,idempotencyKey:crypto.randomUUID()};sessionStorage.setItem(storageKey,JSON.stringify(command));saved=true;setPending({actor,command});const data=await request<Posting>({method:'POST',url:'/fees/mis/postings',data:command,timeout:25000});if(generation.current.context===context&&generation.current.n===n)accept(data)}
   catch(err){
    if(generation.current.context!==context||generation.current.n!==n)return;
    const reason=rejection(err);
@@ -203,17 +207,18 @@ export default function MisCollectionPanel(props:Props){
      </small></>}
      {dateValid&&<small>一通 MIS 销账核实后续至 {custom?choice!.date:renewal.endDate}</small>}
    </div>}
+   {hmpay.panel}
    {readiness?.enabled&&canEdit?<div className="payPick"><div className="counter-pay-title">收款方式</div><PayMethods value={pay} options={readiness.methods.map(value=>({value,label:payLabel(value)}))} onChange={v=>{
      if (busy) return;
      if (v === pay && failure) { setError(''); recheck(n=>n+1); }
-     if (v !== pay) { setConfirmedStamp(''); setPay(v); }
+     if (v !== pay) { hmpay.manualMode();setConfirmedStamp(''); setPay(v); }
    }}/></div>:null}
    {verified&&cashPayment?<ReceivedAmount key={stamp} due={total} onValid={ok=>setConfirmedStamp(ok?stamp:'')}/>:null}
    {failure && !cashPayment && <div role="alert" className="note">
      {payLabel(pay)}核验未通过。{failure}
      <button className="btn" disabled={busy} onClick={()=>{setError('');recheck(n=>n+1)}}>重新核验</button>
    </div>}
-   <button className="btn p lg" style={{width:'100%',minHeight:64,fontSize:23,justifyContent:'center'}} disabled={!verified||!dateValid||!confirmed||busy} onClick={()=>void submit()}><Icon name="check" size={19}/>{busy?'保存本次收款…':!cashPayment && canCheck && !verified && !failure ? `正在核验${payLabel(pay)}…` :`${cashPayment?'确认实收':'确认收款'} · ${money(total/100)}`}</button>
+   <button className="btn p lg" style={{width:'100%',minHeight:64,fontSize:23,justifyContent:'center'}} disabled={hmpay.blocked(pay)||!verified||!dateValid||!confirmed||busy} onClick={()=>void submit()}><Icon name="check" size={19}/>{busy?'保存本次收款…':!cashPayment && canCheck && !verified && !failure ? `正在核验${payLabel(pay)}…` :`${cashPayment?'确认实收':'确认收款'} · ${money(total/100)}`}</button>
    {!readiness?<button className="btn" onClick={()=>setRetry(n=>n+1)}>重新核对收款条件</button>:null}
    {props.bills.length&&!validBills?<p>账单含负数、重复或无法确认的金额/标识，请先在MIS核对，不会猜金额或登记收款。</p>:null}
   </>}

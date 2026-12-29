@@ -1,3 +1,4 @@
+import {bindHmpay} from '../fees/hmpay';
 import { BERTH_TARGETS, isBerthPair } from './parking-targets';
 import { resolveAddressForTenant } from '../../common/address-lookup';
 import {
@@ -734,6 +735,9 @@ export class BusinessService {
 
   async complete(dto: CompleteBusinessDto, user: AuthUser, access?: ResolvedAccess) {
     this.validateCollectionDate(dto);
+    if (dto.hmpayId && dto.serviceType !== BusinessServiceType.ACCESS_CARD &&
+      (dto.serviceType !== BusinessServiceType.PARKING_MONTHLY || (dto.houseId && !dto.intakeId && !dto.parkingPaymentKey)))
+      throw new BadRequestException('请从收银台重新核对河马付收款');
     if (dto.shopBuildingId != null && (!dto.intakeId || dto.houseId != null || dto.serviceType !== BusinessServiceType.PARKING_MONTHLY))
       throw new BadRequestException('商铺新车收费须关联原商铺登记');
     if (dto.serviceType === BusinessServiceType.ACCESS_CARD) return this.completeCardPayment(dto, user, access);
@@ -1207,6 +1211,8 @@ export class BusinessService {
         return saved;
       }) : await this.txnRepo.save(record);
 
+    if(dto.hmpayId)await bindHmpay(manager!,user,dto.hmpayId,txn.id,txn.amountCents,txn.paymentMethod!,
+      JSON.stringify([dto.serviceType,dto.houseId??null,dto.ruleId,dto.intakeId??null,dto.intakeId?null:dto.plateNo?.trim().toUpperCase()||null,dto.quantity??null]));
     await this.logRepo.save([
       this.logRepo.create({
         tenantId,

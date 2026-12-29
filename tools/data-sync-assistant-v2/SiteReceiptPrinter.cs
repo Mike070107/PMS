@@ -10,7 +10,7 @@ namespace Pms.DataSyncAssistant
 {
     internal static class SiteReceiptPrinter
     {
-        static string Endpoint(HostConfiguration host) {
+        internal static string Endpoint(HostConfiguration host) {
             var url=new Uri(String.IsNullOrWhiteSpace(host.BaseUrl) ? "https://prsznh.cn/api/v1" : host.BaseUrl.TrimEnd('/'));
             if ((url.Scheme!="https" && !url.IsLoopback) || !String.IsNullOrEmpty(url.UserInfo) || !String.IsNullOrEmpty(url.Query) || !String.IsNullOrEmpty(url.Fragment))
                 throw new InvalidOperationException("请核对 PMS 助手连接地址");

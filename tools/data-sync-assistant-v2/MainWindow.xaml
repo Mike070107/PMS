@@ -84,7 +84,7 @@
               <TextBlock Text="本机负责的连接" FontSize="17" FontWeight="SemiBold" Foreground="{StaticResource PmsInk}" />
               <TextBlock Text="{Binding ConnectionCountDisplay}" FontSize="11" Foreground="{StaticResource PmsMuted}" Margin="0,3,0,0" />
             </StackPanel>
-            <Button HorizontalAlignment="Right" Content="＋  添加连接" Click="AddConnection_Click" />
+            <WrapPanel HorizontalAlignment="Right"><Button Style="{StaticResource SecondaryButton}" Content="河马付" Click="Hmpay_Click" Margin="0,0,8,0"/><Button Content="＋  添加连接" Click="AddConnection_Click" /></WrapPanel>
           </Grid>
           <ItemsControl Grid.Row="1" ItemsSource="{Binding Connections}" Margin="0,14,0,0">
             <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="2" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
