@@ -108,6 +108,7 @@ test('所有 Controller 写接口均有明确中文业务动作及筛选模块�
     ["POST", "/fees/mis/mirror/reload"],
     ["POST", "/fees/mis/mirror/sync"],
     ["POST", "/fees/baiwang/pickup/pdf"],
+    ["POST", "/fees/mis/property/generate"],
     ["POST", "/fees/mis/parking/requests"],
     ["POST", "/fees/mis/parking/requests/:id/retry"],
     ["POST", "/fees/mis/parking/requests/:id/decision"],

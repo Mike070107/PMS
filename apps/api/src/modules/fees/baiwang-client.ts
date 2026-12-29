@@ -143,7 +143,7 @@ export class BaiwangClient {
     if (code !== 0 || !data?.xsfMc || data.xsfNsrsbh !== (await this.settings(tenant)).sellerTaxId ||
         !data.qyId || !data.sksbh) throw new BadGatewayException('百旺当前销方与本租户配置不匹配');
     if (String(data.openMac) === '1') throw new ServiceUnavailableException('百旺要求使用已绑定设备');
-    return {...(data.tbkp!=null && {tbkp:Number(data.tbkp),zdsh:Number(data.zdsh)}),xsfMc:data.xsfMc,xsfNsrsbh:data.xsfNsrsbh,qyId:String(data.qyId),sksbh:String(data.sksbh)};
+    return {...(data.tbkp!=null && {tbkp:Number(data.tbkp),zdsh:Number(data.zdsh)}),xsfMc:data.xsfMc,...(typeof data.xsfDz==='string'&&{xsfDz:data.xsfDz.trim()}),xsfNsrsbh:data.xsfNsrsbh,qyId:String(data.qyId),sksbh:String(data.sksbh)};
   }
   async orderId(tenant: number) {
     // 调用方已核对销方。仅申请业务标识，提交开票时再次核对当前租户账号。

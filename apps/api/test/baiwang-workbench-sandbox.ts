@@ -30,7 +30,7 @@ import { CashierInvoiceHistory1797500000001 } from '../src/migrations/1797500000
 import { InvoiceSubmitReason1798300000000 } from '../src/migrations/1798300000000-InvoiceSubmitReason';
 import { BaiwangInvoiceOrders1797500000000 } from '../src/migrations/1797500000000-BaiwangInvoiceOrders';
 
-const seller = {xsfMc:'本机联调销方',xsfNsrsbh:process.env.BAIWANG_EMPTY_TEST_ACCOUNT==='1'?'913100000000000001':'SANDBOX-SELLER',qyId:'sandbox',sksbh:'sandbox'};
+const seller = {xsfDz:'隔离测试地址',xsfMc:'本机联调销方',xsfNsrsbh:process.env.BAIWANG_EMPTY_TEST_ACCOUNT==='1'?'913100000000000001':'SANDBOX-SELLER',qyId:'sandbox',sksbh:'sandbox'};
 const escape = (s:string) => String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
 async function makeOriginal(number:string, doc:any) {
   const executablePath = ['C:/Program Files/Google/Chrome/Application/chrome.exe','C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(existsSync);

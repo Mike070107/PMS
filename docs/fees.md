@@ -225,3 +225,9 @@ node tools/legacy-fee-import.mjs --tenant 1 --token <JWT> \
   **不要 `import { json } from 'express'`**：express 只是 `@nestjs/platform-express`
   的传递依赖，`pnpm deploy --prod` 的产物里它不在顶层 node_modules，线上会
   `MODULE_NOT_FOUND` 起不来（2026-08-26 就这么把线上打挂过一次）。
+
+## 收银台物业费预缴
+
+收费办理权限下，按房号打开物业费的「生成应收」，选本月或未来月份，支持连续 1 至 60 个月或下一自然年。只办理一通 MIS 管理费 01，生成与收款分开。预览查有效业主和 WYDJ 非历史月标准，核对 WYZJ 已缴和已有应收。提交复用 MIS_POSTING_MODE 及本人收款映射，在可串行化事务内复核房号、标准、账单、管理处封账，补缺后回读。结果不明时重新核对原账单，不自动重发。收银台只勾选本次范围内未缴账单。
+
+隔离验收运行 apps/api 下的 node -r ts-node/register/transpile-only --test src/modules/fees/mis-property-generation.test.ts，以及 apps/neighbor-web 下的 node --test --test-name-pattern=物业费跨年 test/business-owner-contact-browser.test.cjs。正式切换前须在授权的隔离 MIS 验证新增行、原客户端显示和收款，禁止用生产住户试写。

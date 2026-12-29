@@ -4,6 +4,8 @@ import { ReaderPicker, CardIssuanceProgress } from '@/components/cashier/CardIss
 import type { CardWorkstation } from '@/components/access/card-workstations';
 import CashierInvoice, {pendingInvoice} from '@/components/cashier/CashierInvoice';
 import ReceivedAmount from '@/components/cashier/ReceivedAmount';
+import PropertyMonthInventory from '@/components/cashier/PropertyMonthInventory';
+import { can } from '@/lib/perm';
 import ParkingMonthInventory from '@/components/cashier/ParkingMonthInventory';
 import { RegistrationRenewal, checkRegistration } from '@/components/cashier/registrationCheck';
 import { normPlate } from '@/lib/parking-fields';
@@ -1005,11 +1007,11 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
 
             {isBillTab && house ? (
               <div key={house.id+':'+tab} className="cashier-bill-list" style={{ marginTop: 16 }}>
+                {tab==='wy'&&can('fees','edit')&&<PropertyMonthInventory key={house.id} houseId={house.id} onGenerated={ids=>loadBills(house,ids,true)}/>}
                 {(tab === 'bw' || tab === 'garage') && <ParkingMonthInventory onGenerated={(ids,plate)=>{setParkingBillPlates(Object.fromEntries(ids.map(id=>[id,plate])));loadBills(house,ids,true)}} key={house.id+'-'+tab} houseId={house.id} feeCode={tab === 'bw' ? '04' : '14'} vehicles={housePlates?.houseId === house.id ? housePlates.plates : []} />}
                 <section className="counter-bills" aria-label={billLabel+'待缴账单'}>
                 <div className="panelHd counter-bill-heading"><Icon name="receipt" size={20}/><b>未缴{billLabel}</b>{bills === null || billErr ? null : tabBills.length ? <span className="tag dang">待缴 {tabBills.length} 笔 · {money(tabArrears / 100)}</span> : <span className="tag ok"><Icon name="check" />无待缴</span>}
                   <button type="button" className="btn g sm" disabled={bills===null} onClick={()=>{invalidatePaid(house.id);setPaidRevision(v=>v+1);loadBills(house,selBills)}}>刷新 MIS 账单</button>
-                  {tab==='wy'&&<button className="btn g sm" style={{ marginLeft: 'auto' }} onClick={() => navigate(`/fees?q=${encodeURIComponent(`${house.buildingNo}/${house.roomNo}`)}`)}><Icon name="plus" size={16} />预缴未来月份</button>}
                 </div>
                 {bills&&!billErr&&tabBills.length>0&&<div className="counter-selection">
                   <button type="button" onClick={toggleProjectBills} aria-label={selBillRows.length===tabBills.length?'清空本项选择':'全选本项账单'}>

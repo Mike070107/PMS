@@ -60,5 +60,9 @@
 .ci-lines th:first-child,.ci-lines td:first-child { text-align:left; }
 .ci-totals { display:flex; justify-content:flex-end; gap:6px 18px; flex-wrap:wrap; padding:9px; background:#f3f8f7; }
 .ci-totals b { color:#915021; }
-.ci-note { padding:6px 9px; }
+.ci-note { display:grid;gap:5px;padding:6px 9px; }
+.ci-note textarea { box-sizing:border-box;width:100%;min-width:0;resize:vertical;font:inherit;color:inherit;background:white;border:1px solid #a9bdb8;border-radius:5px;padding:7px 9px }
+.ci-note small { color:#506663 }
+.ci-push { display:flex;align-items:center;gap:7px;min-height:38px;cursor:pointer }
+.ci-push input[type=checkbox] { width:17px;height:17px;flex:none }
 @media(max-width:680px) { .ci-parties { grid-template-columns:1fr; } .ci-seller dl { display:grid; grid-template-columns:max-content 1fr; gap:4px 10px; } .ci-seller dd { margin:0; } .ci-grid { grid-template-columns:1fr; } }

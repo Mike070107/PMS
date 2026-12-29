@@ -12,15 +12,15 @@ import BaiwangSmsLogin from './BaiwangSmsLogin';
 import InvoicePickup from './InvoicePickup';
 import './cashier-invoice.css';
 
-interface Buyer {kind:'person'|'company';name:string;taxId:string;email:string;phone:string;address:string;telephone:string;bank:string;account:string}
+interface Buyer {note:string;kind:'person'|'company';name:string;taxId:string;email:string;phone:string;address:string;telephone:string;bank:string;account:string}
 interface Order {challenge?:number;buyer?:string;lines?:{name:string;rate:string;amount:string}[];outcome?:string;reason?:string;state:string;number:string|null;hash:string;amountCents:number}
-interface Defaults {prepared?:Draft|null;room:string;personTitle?:string;project:string;note:string;amountCents:number;txnNo:string;order:Order|null}
+interface Defaults {phone?:string;prepared?:Draft|null;room:string;personTitle?:string;project:string;note:string;amountCents:number;txnNo:string;order:Order|null}
 interface Draft {hash:string;invoice:{xsfMc:string;xsfNsrsbh:string;jshj:string;hjje:string;hjse:string;bz?:string;detailParam:{spmc:string;spmcJc?:string;sl:string;dj:string;je:string;dw:string;slv:string;se:string}[]}}
 interface Customer {name:string;taxId:string}
 interface Pending {id:number;hash:string}
 const sleep=(ms:number)=>new Promise<void>(ok=>setTimeout(ok,ms));
 const printer='http://127.0.0.1:18759/invoice';
-const blank:Buyer={kind:'person',name:'',taxId:'',phone:'',email:'',address:'',telephone:'',bank:'',account:''};
+const blank:Buyer={note:'',kind:'person',name:'',taxId:'',phone:'',email:'',address:'',telephone:'',bank:'',account:''};
 const errorText=(e:unknown)=>e instanceof Error?e.message:'请求未完成';
 const storageKey=(scope:string)=>'pms.cashier.invoice:'+scope;
 function pendingRows(scope:string):Pending[]{
@@ -53,6 +53,7 @@ export default function CashierInvoice({id,scope,resume,onClose,writeReceipt,ste
   const identity=useRef(auth.captureIdentity()).current;
   const initial=useRef(pendingRows(scope).find(v=>v.id===id)).current;
   const [stage,setStage]=useState<'ask'|'edit'|'result'>(initial?'result':resume?'edit':'ask');
+  const [pushPhone,setPushPhone]=useState(false);
   const [info,setInfo]=useState<Defaults|null>(null),[buyer,setBuyer]=useState<Buyer>(blank);
   const [draft,setDraft]=useState<Draft|null>(null);
   const [product,setProduct]=useState<ListedProduct|null>(null);
@@ -77,11 +78,13 @@ export default function CashierInvoice({id,scope,resume,onClose,writeReceipt,ste
     return ()=>{alive.current=false;el?.close();if(url.current)URL.revokeObjectURL(url.current)};
   },[]);
   function edit(field:keyof Buyer,value:string){
+    if(field==='phone')setPushPhone(false);
     revision.current++;setDraft(null);setMessage('');setErrors(e=>({...e,[field]:undefined}));
     setBuyer(b=>({...b,[field]:value,...(field==='name'&&b.kind==='company'?{taxId:''}:{})}));
     if(field==='name'&&buyer.kind==='company'){setCustomers([]);setActive(-1);setSearch(true);setSearchError(value.trim()?'正在查找历史客户…':'')}
   }
   function toggle(person:boolean){
+    setPushPhone(false);
     revision.current++;setDraft(null);setErrors({});setCustomers([]);setActive(-1);setSearch(false);setSearchError('');setMessage('');
     setBuyer(b=>({...b,kind:person?'person':'company',name:person?(info?.personTitle||info?.room||''):'',taxId:'',address:'',telephone:'',bank:'',account:''}));
   }
@@ -94,18 +97,18 @@ export default function CashierInvoice({id,scope,resume,onClose,writeReceipt,ste
     request<Defaults>({url:base}).then(v=>{
       if(!current)return;setInfo(v);
       if(v.order){pending.current={id,hash:v.order.hash};setStage('result');return}
-      if(!initialized.current){setBuyer({...blank,name:v.personTitle||v.room});if(v.prepared)setFace(v.prepared.invoice);initialized.current=true;}
+      if(!initialized.current){setBuyer({...blank,name:v.personTitle||v.room,note:v.note||'',phone:v.phone||''});if(v.prepared)setFace(v.prepared.invoice);initialized.current=true;}
     }).catch(e=>{if(current)setMessage(errorText(e))});
     return ()=>{current=false};
   },[stage,base,retry,id]);
   useEffect(()=>{
     if(stage!=='edit'||!info||Object.keys(validate(buyer)).length)return;
     let current=true;const rev=revision.current;
-    const t=setTimeout(()=>{request<Draft>({method:'POST',url:base+'/preview',data:{...buyer,...(product&&{productId:product.id,productTerm:product.spmc})}}).then(v=>{
+    const t=setTimeout(()=>{request<Draft>({method:'POST',url:base+'/preview',data:{...buyer,phone:pushPhone?buyer.phone:'',...(product&&{productId:product.id,productTerm:product.spmc})}}).then(v=>{
       if(current&&rev===revision.current){setDraft(v);setFace(v.invoice);setMessage('')}
     }).catch(e=>{if(current&&rev===revision.current)setMessage(errorText(e))})},180);
     return ()=>{current=false;clearTimeout(t)};
-  },[buyer,product,stage,info,base,retry]);
+  },[buyer,pushPhone,product,stage,info,base,retry]);
   useEffect(()=>{
     if(!search||buyer.kind!=='company'||!buyer.name.trim())return;
     let current=true;const rev=revision.current;
@@ -213,7 +216,7 @@ export default function CashierInvoice({id,scope,resume,onClose,writeReceipt,ste
       }else if(submit&&draft){
         const job={id,hash:draft.hash};remember(scope,id,job);pending.current=job;
         setStage('result');setMessage('正在提交百旺开票申请…');
-        try{const reply=await request<Order>({method:'POST',url:base+'/confirm',data:{...buyer,...(product&&{productId:product.id,productTerm:product.spmc}),hash:draft.hash},timeout:45000});
+        try{const reply=await request<Order>({method:'POST',url:base+'/confirm',data:{...buyer,phone:pushPhone?buyer.phone:'',...(product&&{productId:product.id,productTerm:product.spmc}),hash:draft.hash},timeout:45000});
           if(!auth.isCurrent(identity)||showRejection(reply,job))return;
         }
         catch(e){
@@ -278,9 +281,15 @@ export default function CashierInvoice({id,scope,resume,onClose,writeReceipt,ste
           <tbody>{face?face.detailParam.map((item,i)=><tr key={i}><td>{item.spmcJc||item.spmc}</td><td>{item.dw}</td><td>{item.sl}</td><td>{item.dj}</td><td>{item.je}</td><td>{Number(item.slv)*100}%</td><td>{item.se}</td></tr>):
             <tr><td>{info.project}</td><td colSpan={6}>待核对票面</td></tr>}</tbody></table></div>
         <div className="ci-totals"><span>不含税金额　{face?'¥'+face.hjje:'—'}</span><span>税额　{face?'¥'+face.hjse:'—'}</span><b>价税合计　¥{(info.amountCents/100).toFixed(2)}</b></div>
-        {info.note&&<p className="ci-note"><span>备注</span>　<b>{info.note}</b></p>}
+        <label className="ci-note" htmlFor="ci-note">发票备注
+          <textarea id="ci-note" maxLength={200} rows={2} value={buyer.note} onChange={e=>edit('note',e.target.value)}/>
+          <small>可修改或清空，最多 200 字</small>
+        </label>
       </section>
-      <fieldset><legend><Icon name="export" size={17}/>发票推送</legend><div className="ci-grid">{input('phone','手机',11)}{input('email','邮箱',85)}</div></fieldset></>:!message&&<p>正在读取收费记录…</p>}
+      <fieldset><legend><Icon name="export" size={17}/>发票推送</legend><div className="ci-grid">{input('phone','手机',11)}{input('email','邮箱',85)}</div>
+        <label className="ci-push"><input type="checkbox" checked={pushPhone} disabled={!buyer.phone.trim()||!!validate(buyer).phone}
+          onChange={e=>{revision.current++;setDraft(null);setPushPhone(e.target.checked)}}/>已核对手机号，请百旺短信推送发票</label>
+        <small>不勾选不会提交手机号。短信服务及送达情况以百旺为准。</small></fieldset></>:!message&&<p>正在读取收费记录…</p>}
       <p role="status">{message}</p>{message&&loginPanel}</main><footer><button className="btn" onClick={onClose}>取消</button>{message&&<button className="btn" onClick={()=>setRetry(v=>v+1)}>重新读取</button>}
        <button className="btn p" disabled={!info||busy||(!draft&&!Object.keys(validate(buyer)).length)} onClick={()=>void run(true)}>确认开票</button></footer></>:
     <><main>

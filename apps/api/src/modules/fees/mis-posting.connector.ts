@@ -1,3 +1,6 @@
+import { generateProperty, PropertyScope } from './mis-property-generation';
+import { resolveMisCollector } from './mis-collector.util';
+import { ConflictException, HttpException, ServiceUnavailableException } from '@nestjs/common';
 import { generateParkingMonths, ParkingGeneration } from './mis-parking-generation';
 import {Injectable,OnModuleDestroy} from '@nestjs/common';
 import {buildMisPostingSql,MisPostingCommand,MisPostingError,createMssqlPostingDriver,executeMisPosting,inspectMisPosting} from './mis-posting.util';
@@ -11,6 +14,19 @@ export class MisPostingConnector implements OnModuleDestroy{
   return this.poolPromise;
  }
  private async driver(){return createMssqlPostingDriver(await this.pool());}
+ async generateProperty(scope:PropertyScope,token:string,tenant:number,userId:number){
+  if(process.env.MIS_POSTING_MODE!=='on'||tenant!==Number(process.env.MIS_FEES_TENANT_ID))
+    throw new ServiceUnavailableException('一通 MIS 写入未启用，未生成物业费应收');
+  const operators=['cash','wechat','alipay','bank','card','other'].flatMap(method=>{
+    try{return [resolveMisCollector(process.env.MIS_POSTING_MAPPING,tenant,userId,method)];}catch{return [];}
+  });
+  if(!operators.length)throw new ConflictException('请先配置当前收银员的一通 MIS 收款映射');
+  try{return await generateProperty(scope,token,operators[0],await this.driver());}
+  catch(e){
+    if(e instanceof HttpException)throw e;
+    throw new ServiceUnavailableException('生成结果未确认，请重新核对 MIS 账单，勿重复提交');
+  }
+ }
  async generateParking(command:ParkingGeneration){
   if(process.env.MIS_POSTING_MODE!=='on'||process.env.MIS_PARKING_GENERATION_MODE!=='on')throw new MisPostingError('停车应收写入尚未开启','refused');
   const sql=require('mssql');

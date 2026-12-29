@@ -24,6 +24,7 @@ import { scopeCommunityIds } from '../access/scope.util';
 import { naturalNumberSql } from '../../common/natural-order';
 import {buildMisLedgerQuery,MisLedgerQuery,MisLedgerAddress} from './mis-ledger.query';
 import {resolveAddressForTenant} from '../../common/address-lookup';
+import { previewProperty, propertyPeriods, PropertyRange, PropertyScope } from './mis-property-generation';
 import { buildMisFeeFilter, buildMisFeeQuery, buildMisResidentialQuery, MisResidentialQuery, MisFeeQuery, MisHouseFilter, misFeeStatus, misMoneyToCents } from './mis-fees.query';
 import { MIS_FEE_CATEGORY_LABELS, isMisFeeCategory, misFeeCategoryLabel, misFeeCategoryOfText, misFeeCategorySql, type MisFeeCategory } from './mis-fee-category';
 import { loadCollectionTargets } from './collection-targets.util';
@@ -632,6 +633,14 @@ export class MisFeesService implements OnModuleDestroy {
   const keys=((batch.snapshot as any).notices||[]).map((n:any)=>n.houseKey);
   const timeline=keys.length?await this.collectionRepo(MisCollectionEvent).find({where:{tenantId:user.tenantId!,houseKey:In(keys)},order:{id:'DESC'},take:201}):[];
   return {...batch,prints,timeline:timeline.slice(0,200),timelineHasMore:timeline.length>200,timelineScope:'批次内责任对象的跟进记录（跨批次）'};
+ }
+ async propertyScope(input:PropertyRange,user:AuthUser,access:ResolvedAccess):Promise<PropertyScope>{
+  propertyPeriods(input);
+  const {house,community}=await this.resolveParkingHouse(input.houseId,user,await this.scope(user,access));
+  return {house,offices:community.offices,houseId:input.houseId,first:input.first,months:input.months};
+ }
+ async previewProperty(input:PropertyRange,user:AuthUser,access:ResolvedAccess){
+  return previewProperty(await this.propertyScope(input,user,access),(sql,params)=>this.read(sql,params));
  }
  private async resolveParkingHouse(houseId:number,user:AuthUser,communities:Awaited<ReturnType<MisFeesService['scope']>>){
   const h=await this.houses.createQueryBuilder('h').innerJoin(Building,'b','b.id=h.building_id AND b.tenant_id=h.tenant_id').where('h.id=:id AND h.tenant_id=:tenantId AND h.archived_at IS NULL',{id:houseId,tenantId:user.tenantId}).select(['h.room_no AS "roomNo"','h.road_name AS road','b.road_name AS "buildingRoad"','b.community_id AS "communityId"','b.lane AS lane','b.building_no AS "buildingNo"']).getRawOne<any>();

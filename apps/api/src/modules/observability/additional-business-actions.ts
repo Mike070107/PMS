@@ -59,6 +59,7 @@ const TEMPLATES: ReadonlyArray<readonly [string, string, string, string, string]
   ["POST", "/fees/mis/mirror/reload", "post_fees_mis_mirror_reload", "重载 MIS 镜像", "收费"],
   ["POST", "/fees/mis/mirror/sync", "post_fees_mis_mirror_sync", "请求同步 MIS 镜像", "收费"],
   ["POST", "/fees/baiwang/pickup/pdf", "post_fees_baiwang_pickup_pdf", "获取发票 PDF", "收费"],
+  ["POST", "/fees/mis/property/generate", "mis_property_generate", "生成物业费应收", "收费"],
   ["POST", "/fees/mis/parking/requests", "post_fees_mis_parking_requests", "提交泊位业务申请", "收费"],
   ["POST", "/fees/mis/parking/requests/:id/retry", "post_fees_mis_parking_requests_id_retry", "重试泊位业务申请", "收费"],
   ["POST", "/fees/mis/parking/requests/:id/decision", "post_fees_mis_parking_requests_id_decision", "登记泊位业务审批决定", "收费"],

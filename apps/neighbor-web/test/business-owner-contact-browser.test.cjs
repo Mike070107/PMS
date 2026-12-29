@@ -9,11 +9,12 @@ const app=path.resolve(__dirname,'..');
 const esbuild=createRequire(require.resolve('vite'))('esbuild');
 // Production entry components and shared contact component; deterministic API/auth adapters only.
 // This verifies entry wiring and interactions, not a running API, real auth, persistence or payments.
-for (const duplicateOnly of [true, false]) test(duplicateOnly ? '已有旧库车牌从收银台和车辆管理分别转入本页续期，不自动收款或下发' : '新车登记业主信息只读；正式收银/公寓/已存车牌/续费可逐号确认，加载不写且不触发收费/设备动作',async()=>{
+for (const duplicateOnly of ['property', true, false]) test(duplicateOnly==='property'?'物业费跨年生成、失败恢复与开票备注及手机号':duplicateOnly ? '已有旧库车牌从收银台和车辆管理分别转入本页续期，不自动收款或下发' : '新车登记业主信息只读；正式收银/公寓/已存车牌/续费可逐号确认，加载不写且不触发收费/设备动作',async()=>{
  const built=await esbuild.build({stdin:{contents:`import React from 'react';import {createRoot} from 'react-dom/client';import {BrowserRouter} from 'react-router-dom';import {App} from 'antd';import UiPreferencesProvider from '@/components/UiPreferencesProvider';import Cashier from '@/pages/Cashier';import ApartmentCashier from '@/pages/ApartmentCashier';import Owners from '@/pages/Owners';import Maintenance from '@/pages/Maintenance';import WorkOrders from '@/pages/WorkOrders';import Fees from '@/pages/Fees';import Vehicles from '@/pages/Vehicles';import RenewSheet,{RenewalCheckout} from '@/components/vehicle-ops/RenewSheet';import {fixtureRow} from '@pms/api-client';import '@/styles/design.css';import '@/styles/app.css';import '@/styles/large.css';import '@/styles/guards.css';import '@/styles/erp-reference.css';
- const route=location.pathname;createRoot(document.getElementById('root')).render(<BrowserRouter><UiPreferencesProvider><App>{(route==='/cashier'||route==='/plate-only')?<Cashier/>:route==='/apartment'?<ApartmentCashier/>:route==='/owners'?<Owners/>:route==='/maintenance'?<Maintenance/>:route==='/work-orders'?<WorkOrders/>:route==='/fees'?<Fees/>:route==='/vehicles'?<Vehicles/>:route==='/inline-renew'?<RenewalCheckout plate="沪A00001" rows={[fixtureRow]} cloud={null} onClose={()=>{}} onDone={()=>{}}/>:<RenewSheet plate="沪A00001" rows={[fixtureRow]} cloud={null} onClose={()=>{}} onDone={()=>{}}/>}</App></UiPreferencesProvider></BrowserRouter>);`,loader:'tsx',resolveDir:app},bundle:true,loader:{'.woff2':'empty'},write:false,outfile:'entry.js',format:'iife',jsx:'automatic',alias:{'@':path.join(app,'src')},define:{'process.env.NODE_ENV':'"development"','import.meta.env.BASE_URL':'"/"','import.meta.env.VITE_LEGACY_BASE':'""','import.meta.env.VITE_API_BASE_URL':'"/api/v1"'},plugins:[{name:'entry-fixtures',setup(b){b.onLoad({filter:/maintenance-sheet\.css$/},args=>args.suffix==='?inline'?{contents:'export default '+JSON.stringify(fs.readFileSync(args.path,'utf8')),loader:'js'}:undefined);b.onResolve({filter:/^(@pms\/api-client|@\/lib\/auth|@\/lib\/perm)$/},a=>({path:a.path,namespace:'entry-fixture'}));b.onLoad({filter:/.*/,namespace:'entry-fixture'},a=>{
+ import CashierInvoice from '@/components/cashier/CashierInvoice';
+ const route=location.pathname;createRoot(document.getElementById('root')).render(<BrowserRouter><UiPreferencesProvider><App>{route==='/property-invoice'?<CashierInvoice resume id={1} scope="fixture" onClose={()=>{}}/>:(route==='/cashier'||route==='/plate-only')?<Cashier/>:route==='/apartment'?<ApartmentCashier/>:route==='/owners'?<Owners/>:route==='/maintenance'?<Maintenance/>:route==='/work-orders'?<WorkOrders/>:route==='/fees'?<Fees/>:route==='/vehicles'?<Vehicles/>:route==='/inline-renew'?<RenewalCheckout plate="沪A00001" rows={[fixtureRow]} cloud={null} onClose={()=>{}} onDone={()=>{}}/>:<RenewSheet plate="沪A00001" rows={[fixtureRow]} cloud={null} onClose={()=>{}} onDone={()=>{}}/>}</App></UiPreferencesProvider></BrowserRouter>);`,loader:'tsx',resolveDir:app},bundle:true,loader:{'.woff2':'empty'},write:false,outfile:'entry.js',format:'iife',jsx:'automatic',alias:{'@':path.join(app,'src')},define:{'process.env.NODE_ENV':'"development"','import.meta.env.BASE_URL':'"/"','import.meta.env.VITE_LEGACY_BASE':'""','import.meta.env.VITE_API_BASE_URL':'"/api/v1"'},plugins:[{name:'entry-fixtures',setup(b){b.onLoad({filter:/maintenance-sheet\.css$/},args=>args.suffix==='?inline'?{contents:'export default '+JSON.stringify(fs.readFileSync(args.path,'utf8')),loader:'js'}:undefined);b.onResolve({filter:/^(@pms\/api-client|@\/lib\/auth|@\/lib\/perm)$/},a=>({path:a.path,namespace:'entry-fixture'}));b.onLoad({filter:/.*/,namespace:'entry-fixture'},a=>{
  if(a.path.endsWith('/perm'))return {contents:`export const can=()=>true;`,loader:'js'};
- if(a.path.endsWith('/auth'))return {resolveDir:app,contents:`import {useSyncExternalStore} from 'react';let session={user:{id:1,name:'测试收费员'},access:{isTenantAdmin:true,scopeAll:true,communityIds:[1]}};export const auth={getUser:()=>session.user};const listeners=new Set();window.switchOffice=id=>{session={...session,actingOffice:{id}};listeners.forEach(fn=>fn());};export const useSession=()=>useSyncExternalStore(fn=>{listeners.add(fn);return ()=>listeners.delete(fn)},()=>session);`,loader:'js'};
+ if(a.path.endsWith('/auth'))return {resolveDir:app,contents:`import {useSyncExternalStore} from 'react';let session={user:{id:1,name:'测试收费员'},access:{isTenantAdmin:true,scopeAll:true,communityIds:[1]}};export const auth={getUser:()=>session.user,captureIdentity:()=>1,isCurrent:()=>true};const listeners=new Set();window.switchOffice=id=>{session={...session,actingOffice:{id}};listeners.forEach(fn=>fn());};export const useSession=()=>useSyncExternalStore(fn=>{listeners.add(fn);return ()=>listeners.delete(fn)},()=>session);`,loader:'js'};
  return {resolveDir:app,loader:'js',contents:`
  const owner={id:1,name:'入口测试业主',phone:'13800000001',contactPhones:['13800000001','021-12345678']};
  const house={id:1,buildingId:1,communityId:1,communityName:'测试小区',buildingNo:'3',roomNo:'101',lane:'198弄',owner,owners:[owner],ownerId:1,ownerName:owner.name,ownerPhone:owner.phone};
@@ -26,6 +27,20 @@ for (const duplicateOnly of [true, false]) test(duplicateOnly ? '已有旧库车
  const plateMode=location.pathname==='/plate-only';export const address={tree:async()=>window.newOfficeTree?[{...tree[0],name:'另一个管理处'}]:plateMode?[{...tree[0],id:2,name:'枫桦景苑二期'}]:tree};export const repairs=new Proxy({}, {get:(_,name)=>async()=>{if(name==='list')return [];throw Error('不应调用报修写入 '+String(name));}});
  export const accessCardIssuance=new Proxy({}, {get:(_,name)=>async(...args)=>{window.__entryCalls.push({methodName:String(name),args});if(plateMode&&name==='createParkingQuery')return {id:704,status:'completed',rows:[{database:'parking2',fields:{P_id:19,P_plate:'沪AAV7788',P_Effective:'0000000000100',Owner__owner_Name:'198/23/102测试姓名',End_Time:'2026-12-31'}}]};if(name==='deliyunVehiclesByPlate')return {rows:location.pathname==='/vehicles'&&!inlineRenewal?[{id:'example-cloud',plate:'沪A00001',ownerName:'德立云示例车主',ownerPhone:'13800001234',address:'德立云示例住址',beginDate:'2024-12-18',endDate:'2026-12-31',garageNames:[],poolPeriods:[]}]:[]};if(location.pathname==='/vehicles' && name==='createParkingQuery')return {id:1,status:'pending',term:args[0],rows:[]};if(name==='parkingQuery'&&window.holdVehiclePoll)await new Promise(resolve=>window.releaseVehiclePoll=resolve);if(name==='createParkingQuery'||name==='parkingQuery')return {id:1,status:'completed',term:'沪A00001',rows:[fixtureRow]};return {rows:[],status:'completed'};}});
  export async function request({url,method='GET',query={},data={}}){window.__entryCalls.push({url,method,query,data});
+ if(url==='/fees/mis/property/months'){
+   window.range=query;
+   return {token:'server-quote',inventory:Array.from({length:query.months},(_,i)=>({
+     period:String(Number(query.first)+i),action:i===0?'paid':i===1?'reuse':'create',billId:i===1?'101':null,collectCents:i?9900:0
+   }))};
+ }
+ if(url==='/fees/mis/property/generate'){
+   if(!window.failed){window.failed=true;throw Error('收费标准已变化');}
+   window.created=Array.from({length:11},(_,i)=>({id:String(i+101),feeCode:'01',feeName:'管理费',amountCents:9900,period:String(Number(data.first)+i+1),status:'unpaid'}));
+   return {created:10,inventory:window.created.map(r=>({action:'reuse',billId:r.id}))};
+ }
+ if(window.created&&url==='/fees/mis/bills')return {rows:window.created,total:11};
+ if(url==='/fees/baiwang/cashier/1')return {personTitle:'测试业主',note:'原始月份',phone:'13800000000',amountCents:9900,project:'物业费'};
+ if(url==='/fees/baiwang/cashier/1/preview'){window.draft=data;return {hash:'preview',invoice:{detailParam:[],hjje:'99',hjse:'0'}};}
  if(url==='/owners-mgmt')return [{...owner,status:'active',house:null}];
  if(url==='/owners-mgmt/business-contacts')return [structuredClone(owner)];
  if(url==='/owners-mgmt/1/business-contact'&&method==='PATCH'){Object.assign(owner,data);owner.phoneActivity=data.confirmedPhones.map(phone=>({phone,last_confirmed_at:'2026-11-12T00:00:00Z',confirmation_source:data.source}));return structuredClone(owner);}
@@ -60,6 +75,39 @@ for (const duplicateOnly of [true, false]) test(duplicateOnly ? '已有旧库车
  browser=await chromium.launch({executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
  const page=await browser.newPage({viewport:{width:1440,height:1080},timezoneId:'Asia/Shanghai'});page.setDefaultTimeout(8000);page.on('pageerror',e=>{errors.push(e.message);console.error('Entry browser runtime:',e.stack);});
  const origin=`http://127.0.0.1:${server.address().port}`;await page.route('**/*',r=>r.request().url().startsWith(origin)?r.continue():r.abort());
+ if(duplicateOnly==='property'){
+   page.setDefaultTimeout(20000);
+   for(const [width,height] of [[1440,900],[390,700],[1024,530]]){
+     await page.setViewportSize({width,height});
+     await page.goto(origin+'/cashier?intakeId=1');
+     await page.locator('.cashier-projects').getByRole('button',{name:/物业费/}).click();
+     const panel=page.getByRole('region',{name:'物业费预缴'});
+     await panel.getByRole('button',{name:'生成应收'}).click();
+     await panel.getByText('下一自然年').click();
+     await panel.getByText('下一页').click();
+     await page.waitForFunction(()=>document.querySelectorAll('.parking-ledger tbody tr').length===2);
+     assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+     await panel.getByText('确认生成应收').click();
+     await panel.getByText(/收费标准已变化/).waitFor();
+     await panel.getByText('重新核对').click();
+     await panel.getByText('确认生成应收').click();
+     await panel.getByText(/已生成 10/).waitFor();
+     await page.waitForFunction(()=>document.querySelectorAll('button.cashier-bill[aria-pressed=true]').length===11);
+     assert.equal(await page.evaluate(()=>window.__entryCalls.filter(x=>x.url==='/fees/mis/property/generate').length),2);
+     await page.goto(origin+'/property-invoice');
+     const note=page.locator('#ci-note');
+     await note.waitFor();assert.equal(await note.inputValue(),'原始月份');
+     assert.equal(await page.locator('#ci-phone').inputValue(),'13800000000');
+     await page.waitForFunction(()=>window.draft?.phone==='');
+     await page.getByRole('checkbox',{name:/短信推送发票/}).check();
+     await page.waitForFunction(()=>window.draft?.phone==='13800000000');
+     await note.fill('用户填写');await page.waitForFunction(()=>window.draft?.note==='用户填写');
+     await note.fill('');await page.locator('#ci-phone').fill('');
+     await page.waitForFunction(()=>window.draft?.note===''&&window.draft?.phone==='');
+     assert.equal(await page.evaluate(()=>window.__entryCalls.some(x=>x.url?.endsWith('/confirm'))),false);
+   }
+   assert.deepEqual(errors,[]);return;
+ }
  if(duplicateOnly) {
  for(const entry of ['cashier','vehicles']){
    await page.setViewportSize(entry==='cashier'?{width:1440,height:850}:{width:390,height:720});

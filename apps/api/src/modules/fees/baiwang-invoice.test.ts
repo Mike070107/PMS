@@ -7,7 +7,7 @@ import test from 'node:test';
 import { buildOrdinaryInvoice, verifyInvoiceRecord } from './baiwang-invoice';
 import { originalUrl } from './baiwang-original';
 
-const seller = { xsfMc: '隔离测试销方', xsfNsrsbh: 'TESTSELLER', qyId: 'sandbox', sksbh: 'test' };
+const seller = {xsfDz:'隔离测试地址', xsfMc: '隔离测试销方', xsfNsrsbh: 'TESTSELLER', qyId: 'sandbox', sksbh: 'test' };
 const catalog = { repair: { spmc: '维修费', spmcJc: '*测试分类*维修费', spbm: '1000000000000000000', rateBps: 100 } };
 const bills = [{ feeCode: 'repair', amountCents: 3000, quantity: 1, unitPriceCents: 3000, unit: '次' }];
 const buyer = { kind: 'person' as const, name: '隔离测试购方' };
@@ -148,4 +148,11 @@ test('百旺认证加密保存，重启核验、轮换、暂时不可用及旧�
   status=200;assert.ok(await restart().connected(1));
   status=401;assert.equal(await restart().connected(1),false);
   assert.equal((await repo.query('SELECT value FROM tenant_configs',[])).length,0);
+});
+
+test('发票传递百旺销方地址、已核对的推送手机和用户备注，允许清空备注',()=>{
+  assert.throws(()=>buildOrdinaryInvoice(bills,buyer,{...seller,xsfDz:' '},catalog),/销售方地址/);
+  const doc=buildOrdinaryInvoice(bills,{...buyer,note:' 自定义备注 ',phone:'13800000000'},{...seller,xsfDz:' 示例路1号 '},catalog);
+  assert.equal(doc.xsfDz,'示例路1号');assert.equal(doc.gmfMobile,'13800000000');assert.equal(doc.bz,'自定义备注');
+  assert.equal(buildOrdinaryInvoice(bills,{...buyer,note:''},seller,catalog).bz,undefined);
 });

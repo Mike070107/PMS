@@ -56,11 +56,17 @@ export class BaiwangInvoiceService {
     const tenant=invoiceTenant(user),row=await this.transaction(id,tenant,access);
     const charge=cashierCharge(row);
     const [house]=await this.db.query(`SELECT h.room_no,h.full_address,h.road_name,b.lane,b.building_no,u.unit_no,
-      (SELECT CASE WHEN count(*)=1 THEN min(person.name) END FROM users person
-        WHERE person.tenant_id=h.tenant_id AND person.role='owner' AND person.status='active'
-        AND (($3::int IS NOT NULL AND person.id=$3) OR ($3::int IS NULL AND (person.house_id=h.id OR EXISTS
-          (SELECT 1 FROM owner_property_links l WHERE l.tenant_id=h.tenant_id AND l.house_id=h.id AND l.owner_id=person.id))))) AS owner_name
+      contact.owner_name,contact.owner_phone
       FROM houses h
+      LEFT JOIN LATERAL (
+        SELECT CASE WHEN count(*)=1 THEN min(person.name) END AS owner_name,
+          CASE WHEN count(*)=1 THEN min(COALESCE(NULLIF(trim(person.phone),''),CASE WHEN jsonb_array_length(person.contact_phones)=1 THEN person.contact_phones->>0 END))
+            FILTER (WHERE NOT person.phone_reverification_required) END AS owner_phone
+        FROM users person
+        WHERE person.tenant_id=h.tenant_id AND person.role='owner' AND person.status='active'
+        AND ($3::int IS NULL OR person.id=$3) AND (person.house_id=h.id OR EXISTS
+          (SELECT 1 FROM owner_property_links l WHERE l.tenant_id=h.tenant_id AND l.house_id=h.id AND l.owner_id=person.id))
+      ) contact ON true
       JOIN buildings b ON b.id=h.building_id AND b.tenant_id=h.tenant_id LEFT JOIN units u ON u.id=h.unit_id AND u.tenant_id=h.tenant_id
       WHERE h.id=$1 AND h.tenant_id=$2`,[row.houseId,tenant,row.ownerId??null]);
     const room=house?[house.lane,house.building_no,house.unit_no,house.room_no].filter(Boolean).join('-'):'';
@@ -70,7 +76,9 @@ export class BaiwangInvoiceService {
     const personTitle=naturalPersonTitle(address,house?.room_no||'',savedHouse?.ownerName||house?.owner_name||'');
     const order=await this.row(tenant,receiptKey(id));
     const [cached]=await this.db.query('SELECT default_draft FROM baiwang_cashier_previews WHERE tenant_id=$1 AND txn_id=$2',[tenant,id]);
-    return {prepared:cached?.default_draft??null,room,personTitle,project:charge.project,note:charge.note,amountCents:row.amountCents,txnNo:row.txnNo,order:order?status(order):null};
+    const ownerPhone=house?.owner_phone?.trim()||'';
+    const phone=/^1[3-9]\d{9}$/.test(ownerPhone)&&(!savedHouse?.ownerName||savedHouse.ownerName.trim()===house?.owner_name?.trim())?ownerPhone:'';
+    return {phone,prepared:cached?.default_draft??null,room,personTitle,project:charge.project,note:charge.note,amountCents:row.amountCents,txnNo:row.txnNo,order:order?status(order):null};
   }
   async prepareAfterPayment(id:number,user:AuthUser,access:ResolvedAccess) {
     const tenant=invoiceTenant(user);
@@ -101,7 +109,7 @@ export class BaiwangInvoiceService {
     const receipt=receiptKey(source);
     if(typeof source==='number'){
       const row=await this.transaction(source,tenant,access,em),charge=cashierCharge(row);
-      const invoice=buildOrdinaryInvoice(charge.items,{...buyer,note:charge.note},seller,catalog);
+      const invoice=buildOrdinaryInvoice(charge.items,{...buyer,note:buyer.note??charge.note},seller,catalog);
       const hash=createHash('sha256').update(JSON.stringify([tenant,receipt,row.txnNo,invoice])).digest('hex');
       return {invoice,hash};
     }

@@ -30,3 +30,6 @@
   :where(.parking-ledger) .pl-total button {width:100%}
   :where(.parking-ledger) .pl-table :is(td,th) {padding:7px 5px}
 }
+
+.parking-ledger .property-months input[aria-invalid=true] {border-color:#b43028}
+.parking-ledger .property-months [role=alert] {color:#9c2a22}

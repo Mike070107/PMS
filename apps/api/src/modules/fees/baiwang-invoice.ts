@@ -15,6 +15,7 @@ export interface InvoiceBuyer {
   email?: string;
 }
 export interface Seller {
+  xsfDz?: string;
   tbkp?: number;
   zdsh?: number;
   xsfMc: string;
@@ -47,6 +48,7 @@ export interface ExpectedInvoice {
 const money = (cents: number) => (cents / 100).toFixed(2);
 
 export function buildOrdinaryInvoice(items: InvoiceItem[], buyer: InvoiceBuyer, seller: Seller, catalog: Record<string, TaxItem>) {
+  if(!seller.xsfDz?.trim())throw new BadRequestException('未读取到百旺销售方地址，请核对企业开票资料后重新预览，尚未提交开票');
   const name = buyer.name?.trim(), taxId = (buyer.taxId ?? '').trim().toUpperCase();
   const email = (buyer.email ?? '').trim(), phone = (buyer.phone ?? '').trim();
   if (!name || name.length > 100 || !['person','company'].includes(buyer.kind)) throw new BadRequestException('请核对购买方抬头');
@@ -75,7 +77,7 @@ export function buildOrdinaryInvoice(items: InvoiceItem[], buyer: InvoiceBuyer, 
       sl:String(qty), dj:money(price), je:money(line.amountCents), se:money(line.amountCents-netCents),
       slv:String(item.rateBps / 10000), hsbz:1, fphxz:0 };
   });
-  return { xsfMc:seller.xsfMc, xsfNsrsbh:seller.xsfNsrsbh, qyId:seller.qyId, sksbh:seller.sksbh,
+  return { xsfDz:seller.xsfDz.trim(), xsfMc:seller.xsfMc, xsfNsrsbh:seller.xsfNsrsbh, qyId:seller.qyId, sksbh:seller.sksbh,
     fplxdm:'02', sfwzzfp:'N', zsfs:0, gmfzrrbs:buyer.kind === 'person' ? 'Y' : 'N',
     gmfMc:name, gmfNsrsbh:taxId, gmfEmail:email, gmfMobile:phone, hjje:money(net), hjse:money(gross-net),
     ...(buyer.address?.trim() ? {gmfDz:buyer.address.trim()} : {}),

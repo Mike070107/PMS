@@ -57,7 +57,7 @@ test('PMS HTTP 短信登录、收费预览、并发确认、断线回查、原�
   await app.listen(0,'127.0.0.1');
   const host = await app.getUrl(), old = process.env.BAIWANG_TENANTS, originalFetch = global.fetch;
   const catalog = {repair:{spmc:'维修费',spmcJc:'*测试分类*维修费',spbm:'1000000000000000000',rateBps:100}};
-  const seller = {xsfMc:'合成销方',xsfNsrsbh:'SANDBOX-SELLER',qyId:'TEST',sksbh:'TEST'};
+  const seller = {xsfDz:'隔离测试地址',xsfMc:'合成销方',xsfNsrsbh:'SANDBOX-SELLER',qyId:'TEST',sksbh:'TEST'};
   process.env.BAIWANG_TENANTS = JSON.stringify({1:{loginPhone:'13000000000',sellerTaxId:seller.xsfNsrsbh,catalog,issuingEnabled:true}});
   let writes = 0, orders = 0, amount = '30.00', completed = false, sms = 0;
   let pdfAvailable = false;
@@ -236,4 +236,23 @@ test('PMS HTTP 短信登录、收费预览、并发确认、断线回查、原�
     await app.close();
     await db.close();
   }
+});
+
+test('收银台按原单业主预填手机，修改或清空备注后重新计算票面哈希',async()=>{
+  const {BaiwangInvoiceService}=await import('./baiwang-invoice.service');
+  const house={owner_name:'示例业主',owner_phone:'13800000000',room_no:'101'};
+  const db={manager:{query:async()=>[]},query:async(sql:string)=>sql.includes('FROM houses')?[house]:[]};
+  const service=new BaiwangInvoiceService({} as any,{} as any,db as any);
+  const row={txnNo:'TEST',status:'paid',serviceType:'mis_property',amountCents:9900,houseId:1,
+    snapshot:{house:{ownerName:'示例业主'},mis:{command:{bills:[{feeCode:'01',period:'202701',amountCents:9900}]}}}};
+  (service as any).transaction=async()=>row;
+  const defaults=()=>service.defaults(1,{tenantId:1} as any,{} as any);
+  assert.equal((await defaults()).phone,'13800000000');
+  house.owner_name='其他业主';assert.equal((await defaults()).phone,'');
+  const seller={xsfMc:'测试单位',xsfDz:'示例路',xsfNsrsbh:'TEST',sksbh:'TEST',qyId:'TEST'};
+  const catalog={'01':{spmc:'物业费',spmcJc:'*测试分类*物业费',spbm:'1000000000000000000',rateBps:100}};
+  const draft=(note?:string)=>(service as any).draft(1,{kind:'person',name:'测试购方',note},1,{},seller,catalog);
+  const initial=await draft(),changed=await draft('修改后的备注'),empty=await draft('');
+  assert.equal(initial.invoice.bz,'202701-202701');assert.equal(changed.invoice.bz,'修改后的备注');
+  assert.equal(empty.invoice.bz,undefined);assert.equal(new Set([initial.hash,changed.hash,empty.hash]).size,3);
 });
