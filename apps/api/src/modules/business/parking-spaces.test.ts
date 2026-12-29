@@ -1,3 +1,5 @@
+import { ParkingRequestService } from '../fees/mis-parking-request.service';
+import { AccessCardIssuanceService } from '../access-card-issuance/access-card-issuance.service';
 import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -118,7 +120,9 @@ async function httpHarness(httpAccess: any = scoped) {
     controllers: [BusinessController],
     providers: [
       { provide: BusinessService, useValue: h.service },
-      { provide: BusinessExecutionService, useValue: {} },
+      { provide: BusinessExecutionService, useValue: { pendingCount:async()=>({count:0}) } },
+      { provide: ParkingRequestService, useValue: { pendingCount:async()=>2 } },
+      { provide: AccessCardIssuanceService, useValue: { pendingIssueCount:async()=>2, pendingDeviceCount:async()=>1 } },
       { provide: BaiwangInvoiceService, useValue: {} },
       { provide: AccessService, useValue: { hasAnyPermission: AccessService.prototype.hasAnyPermission.bind(Object.create(AccessService.prototype)) } },
       JwtAuthGuard,
@@ -290,4 +294,15 @@ test('A02: 合法部分更新、空字符串清空、归一化与只允许白名
     assert.equal(h.rows[0].ownerName, null);
     assert.equal(h.rows[0].houseNo, '228/6/502');
   } finally { await h.app.close(); }
+});
+
+test('HTTP 待处理角标按页面权限合并，拒绝无入口用户', async () => {
+  for(const [pages,expected] of [[scoped.pages,5],[{'app:approve-manager':{view:true}},2],[{'family-cars':{view:true}},0],[{},null]] as const){
+    const h=await httpHarness({...scoped,pages});
+    try{
+      const response=await fetch(await h.app.getUrl()+'/business/execution/pending-count');
+      assert.equal(response.status,expected===null?403:200);
+      if(expected!==null)assert.deepEqual(await response.json(),{count:expected});
+    }finally{await h.app.close()}
+  }
 });
