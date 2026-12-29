@@ -315,6 +315,12 @@ namespace Pms.DataSyncAssistant
         public static void Run()
         {
             Hmpay.Verify();
+            if (TrayApplication.ShouldHandoff("2.6.35", "2.6.35") ||
+                TrayApplication.ShouldHandoff("2.6.35.0", "2.6.35") ||
+                TrayApplication.ShouldHandoff("2.6.34", "2.6.35") ||
+                TrayApplication.ShouldHandoff("invalid", "2.6.35") ||
+                !TrayApplication.ShouldHandoff("2.6.36", "2.6.35"))
+                throw new InvalidOperationException("托盘只能向更高版本交接，同版本启动器会导致循环重启");
             VerifyCardReadback();
             VerifyIssuerLatency();
             var issuedTargets = new[] {

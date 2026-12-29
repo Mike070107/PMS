@@ -49,12 +49,18 @@ namespace Pms.DataSyncAssistant
             _icon.Text = text.Length > 63 ? text.Substring(0, 63) : text;
         }
 
+        internal static bool ShouldHandoff(string installedVersion, string runningVersion)
+        {
+            // The launcher path differs from the running payload even after a successful upgrade.
+            return UpdateManager.IsNewerVersion(installedVersion, runningVersion);
+        }
+
         private bool TryHandoffToInstalledVersion()
         {
             if (_handoffStarted) return true;
             var state = UpdateManager.GetState();
             if (state == null || state.Phase != "installed" || String.IsNullOrWhiteSpace(state.InstalledExecutable) ||
-                !UpdateManager.IsVersionAtLeast(state.InstalledVersion, UpdateManager.CurrentVersion) ||
+                !ShouldHandoff(state.InstalledVersion, UpdateManager.CurrentVersion) ||
                 !File.Exists(state.InstalledExecutable)) return false;
             var current = Path.GetFullPath(Process.GetCurrentProcess().MainModule.FileName);
             var installed = Path.GetFullPath(state.InstalledExecutable);
