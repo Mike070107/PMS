@@ -124,7 +124,7 @@ function AccountForm({editable}:{editable:boolean}){
   const loginHint=!editable?'需要「开票账号配置」的办理权限才能重新登录。':
     (!record?.account.loginPhone||!record.account.sellerTaxId||identityChanged)?'请先填写百旺登录手机号和销方税号，点击「保存配置」后即可获取验证码。':'';
   return <div className="invoice-account"><header className="ph"><div><h1>开票账号配置</h1>{record&&<span>{record.tenantName}</span>}</div>
-    {editable&&<Link className="btn" to="/hmpay">河马付到账查询</Link>}
+    {editable&&<Link className="btn" to="/hmpay">河马付登录</Link>}
     {record&&<strong className={'tag '+(record.account.issuingEnabled?'ok':'mute')}>{record.account.issuingEnabled?'正式开票已启用':'正式开票未启用'}</strong>}</header>
     {!record?<div className="card ia-block" role="status">{note||'正在读取账号配置…'} {failed&&<button className="btn" onClick={()=>setReload(n=>n+1)}>重新读取</button>}</div>:
     <form ref={form} onSubmit={e=>{e.preventDefault();void save()}}>

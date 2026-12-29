@@ -916,7 +916,9 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
           <div className="h1row"><ToneIcon kind="cashier" /><h1 style={{ fontSize: 22 }}>收银台</h1></div>
           <p><span className="counter-scope"><Icon name="building" />数据范围：{scopeLabel}</span></p>
         </div>
-        <div className="act"><button className="btn" onClick={() => navigate('/fees')}><Icon name="receipt" size={18} />今日流水 / 红冲</button></div>
+        <div className="act" style={{flexWrap:'wrap'}}>
+          {can('invoice-account','view') && <button className="btn" onClick={() => navigate('/hmpay')}><Icon name="wallet" size={18} />河马付登录</button>}
+          <button className="btn" onClick={() => navigate('/fees')}><Icon name="receipt" size={18} />今日流水 / 红冲</button></div>
       </div>
 
       {err ? <ErrorNote>{err} {err.match(/已有(?:泊位费|停车管理费)申请 #(\d+)/)?.[1]&&<a className="btn sm" href={'/records?parkingRequest='+err.match(/已有(?:泊位费|停车管理费)申请 #(\d+)/)?.[1]}>查看原申请</a>}</ErrorNote> : null}

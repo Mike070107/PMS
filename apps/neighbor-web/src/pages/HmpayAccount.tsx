@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { request } from '@pms/api-client';
+import { can } from '@/lib/perm';
 import { useSession } from '@/lib/auth';
 import './hmpay-account.css';
 
@@ -13,6 +14,13 @@ const time = (n: number) => new Date(n).toLocaleString('zh-CN', { hour12: false,
 const message = (e: unknown) => (e instanceof Error ? e.message : '连接失败，请刷新状态后重试');
 export default function HmpayAccount() {
   const session = useSession();
+  if (!can('invoice-account', 'edit')) return (
+    <main className="hm-account">
+      <h1>河马付登录</h1>
+      <p role="alert">当前账号只有查看权限。请联系有「开票账号配置」办理权限的管理员登录河马付。</p>
+      <Link to="/invoice-account">返回开票账号配置</Link>
+    </main>
+  );
   return (
     <Account
       key={JSON.stringify([
@@ -143,7 +151,7 @@ function Account() {
   return (
     <main className="hm-account">
       <header>
-        <h1>河马付到账查询</h1>
+        <h1>河马付登录</h1>
         <Link to="/invoice-account">返回开票账号配置</Link>
       </header>
       <section className="card">
@@ -172,13 +180,13 @@ function Account() {
                 : '登录后，PMS 会核对商户、门店、终端和近期流水。两次查询都通过后自动切换，失败则保留原通道。'}
             </p>
             {!challenge && (
-              <button className="btn primary" disabled={busy} onClick={start}>
-                {status.server ? '重新登录河马付' : '登录并验证服务端查询'}
+              <button className="btn p" disabled={busy} onClick={start}>
+                {status.server ? '重新登录河马付' : '登录河马付'}
               </button>
             )}
           </>
         ) : (
-          busy && '正在读取查询状态…'
+          busy ? '正在读取查询状态…' : '请确认已选择绑定河马付的企业和管理处，再点击「刷新状态」。'
         )}
       </section>
       {challenge && (
@@ -246,7 +254,7 @@ function Account() {
               )}
             </div>
             <div className="hm-line">
-              <button className="btn primary" type="submit">
+              <button className="btn p" type="submit">
                 {busy ? '正在处理…' : '验证并启用服务端查询'}
               </button>
               <button

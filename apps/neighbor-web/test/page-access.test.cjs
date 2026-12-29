@@ -226,3 +226,14 @@ test('开票账号配置独立于系统设置和收费权限',()=>{
  assert.equal(map.canViewPath('/settings',invoice),false);
  assert.equal(map.canViewPath(item.to,{pages:{settings:{view:true,edit:true},fees:{view:true},business:{view:true}}}),false);
 });
+
+test('收费办理直接进入河马付登录，沿用开票账号权限',()=>{
+ const nav=load('components/Shell.tsx',{pages:{}}).NAV;
+ const item=nav.find(n=>n.to==='/hmpay');
+ assert.equal(item?.name,'河马付登录');
+ const map=load('lib/page-access.ts',{});
+ assert.equal(map.canViewPath('/hmpay',{pages:{'invoice-account':{view:true,edit:true}}}),true);
+ assert.equal(map.canViewPath('/hmpay',{pages:{cashier:{view:true}}}),false);
+ assert.match(fs.readFileSync(path.join(root,'components/Shell.tsx'),'utf8'),/title: '收费办理', keys: \[[^\]]*'hmpay'/);
+ assert.match(fs.readFileSync(path.join(root,'pages/Cashier.tsx'),'utf8'),/navigate\('\/hmpay'\)/);
+});
