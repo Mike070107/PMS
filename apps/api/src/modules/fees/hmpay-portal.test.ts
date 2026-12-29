@@ -39,6 +39,11 @@ test('独立认证、短信、终端核验、重启续查及失效保护', async
     if (path.includes('Sm2Pwd')) return new Response("var PUBLIC_KEY = '04" + '1'.repeat(128) + "';");
     if (path.startsWith('randomCode.jpg'))
       return new Response('image', { headers: { 'content-type': 'image/jpeg' } });
+    // 官方接口在默认 */* 下协商为 XML，只有显式请求 JSON 才返回页面使用的响应。
+    if (init?.method === 'POST' && !new Headers(init.headers).get('accept')?.startsWith('application/json'))
+      return new Response('<result><msg>验证码校验失败</msg></result>', {
+        headers: { 'Content-Type': 'application/xml;charset=UTF-8' },
+      });
     if (path === 'sendSMS') return Response.json({ code: '200' });
     if (path === 'doLogin') {
       const data = new URLSearchParams(String(init!.body));
