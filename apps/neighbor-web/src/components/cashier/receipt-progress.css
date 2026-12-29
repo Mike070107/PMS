@@ -9,16 +9,23 @@
 .payment-proof footer button{width:100%;justify-content:center;min-height:44px}
 .receipt-steps{padding:0;margin:0;list-style:none;line-height:1.5;text-align:left}
 .receipt-steps li{display:flex;align-items:center;gap:10px;padding:12px 0;border-top:1px solid var(--line,#dae6e5);flex-wrap:wrap}
-.receipt-steps li>div{flex:1 1 150px;min-width:0;overflow-wrap:anywhere}
+.receipt-steps li>div{flex:1 1 125px;min-width:0;overflow-wrap:anywhere}
 .receipt-steps li>span{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:#fff2db;color:#91520a}
 .receipt-steps li.done>span{background:#08774f;color:white}
 .receipt-steps li.waiting>span{background:transparent}
 .receipt-steps i{width:17px;height:17px;border:2px solid #c4e2ec;border-top-color:#126b96;border-radius:50%;animation:payment-wait .85s linear infinite}
 .receipt-steps small{display:block}
-.receipt-steps time{font-variant-numeric:tabular-nums;margin-left:auto}
+.receipt-steps time{font-variant-numeric:tabular-nums;white-space:nowrap;font-size:13px}
 .cashier-invoice>.receipt-steps{margin:0 20px;max-height:25dvh;overflow:auto;flex-shrink:0}
 @keyframes payment-wait{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.receipt-steps i{animation:none}}
 
 .receipt-steps li.idle>span{background:#e9eef4;color:#52647a}
 .receipt-steps li.attention>div>b{color:#a23e12}
+
+.receipt-steps li.done>span{flex-shrink:0}
+@media(max-width:480px){
+ .receipt-steps li{display:grid;grid-template-columns:24px minmax(0,1fr);gap:3px 9px}
+ .receipt-steps li>span{grid-row:1 / span 2;align-self:start}
+ .receipt-steps li>div,.receipt-steps time{grid-column:2}
+}

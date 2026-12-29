@@ -33,6 +33,7 @@ export class MisPostingService{
      .andWhere('t.external_sync_status IN (:...states)',{states:['mis_queued','mis_unknown']})
      .orderBy('t.updated_at','ASC').addOrderBy('t.id','ASC').limit(20).getRawMany<{id:number}>();
    for(const row of due)await this.runOne(Number(row.id));
+   await this.reconcilePaidParking();
   }catch{new Logger(MisPostingService.name).error('MIS队列本轮处理未完成，持久办理单已保留；请核查服务状态');}finally{this.sweeping=false;}
  }
  dispatchQueued(id:number):void{
@@ -225,6 +226,51 @@ export class MisPostingService{
   try{rows=await this.connector.readParkingBills(command)}
   catch{throw new ServiceUnavailableException('一通 MIS 读取失败，请稍后重新核对')}
   return {original:r.original,bills:compareParkingBills(command,rows)};
+ }
+
+ // 旧 MIS 可能只留有收款人和方式名称。只归档已缴申请，不补写凭证或修改收款。
+ private legacyCursor='0';
+ async reconcilePaidParking(){
+  const tenant=Number(process.env.MIS_FEES_TENANT_ID);
+  if(!Number.isSafeInteger(tenant)||tenant<1||process.env.MIS_PARKING_GENERATION_MODE!=='on'||process.env.MIS_POSTING_MODE!=='on')return;
+  const requests=await this.repo.query(`SELECT r.id::text,r.house_id,r.bills,r.command->>'amountCents' amount FROM mis_parking_requests r
+    JOIN mis_parking_bindings b ON b.tenant_id=r.tenant_id AND b.house_id=r.house_id AND b.registration_id=r.registration_id AND b.plate=r.plate
+    WHERE r.tenant_id=$1 AND r.state='ready' AND r.posting_id IS NULL AND r.id>$2 AND EXISTS (
+      SELECT 1 FROM business_transactions t JOIN parking_operations o ON o.tenant_id=t.tenant_id AND o.database=r.command->>'database'
+        AND o.kind='renew_vehicle' AND o.status='completed' AND o.payload->>'businessTxnNo'=t.txn_no AND o.result->>'verified'='true'
+        AND o.result->>'plate'=r.plate AND o.result->>'endDate'=t.end_date::text
+      WHERE t.tenant_id=r.tenant_id AND t.house_id=r.house_id AND t.community_id=r.community_id AND t.service_type='parking_monthly'
+        AND t.status='paid' AND t.external_sync_status='synced' AND t.snapshot#>>'{parking,plate}'=r.plate
+        AND NOT (t.snapshot ? 'reversedByTxnNo' OR t.snapshot ? 'parkingMis'))
+    ORDER BY r.id LIMIT 5`,[tenant,this.legacyCursor]);
+  this.legacyCursor=requests.length===5?requests[4].id:'0';
+  for(const request of requests){
+   try{
+    const ids=request.bills.filter((b:{action:string})=>b.action==='reuse').map((b:{billId:string})=>b.billId);
+    const r=await findSettlement(this.repo.manager,tenant,request.house_id,ids);
+    if(!r||r.id!==request.id||r.posting_id||r.snapshot.parkingMis)continue;
+    checkSettlement(r,ids,Number(request.amount));
+    const mapping=resolveMisCollector(process.env.MIS_POSTING_MAPPING,tenant,r.cashier,r.method);
+    const command:MisPostingCommand={...mapping,ownerId:r.command.ownerId!,officeCodes:[r.command.office],paidDate:r.collected,
+      receiptNo:'PMS:'+r.original.toString(36).toUpperCase(),
+      bills:r.bills.filter(b=>b.action==='reuse').map(b=>({id:b.billId,period:b.period,feeCode:r.fee_code,amountCents:b.collectCents}))};
+    const checks=compareParkingBills(command,await this.connector.readParkingBills(command));
+    const missing=[...new Set(checks.flatMap(b=>b.differences))];
+    if(!checks.length||checks.some(b=>!b.paidAt||b.refunded)||missing.some(d=>!['缺少收款方式编号','缺少收款人编号','缺少凭证号'].includes(d)))continue;
+    await this.repo.manager.transaction(async m=>{
+     const current=await findSettlement(m,tenant,request.house_id,ids,true);
+     if(!current||JSON.stringify(current)!==JSON.stringify(r))return;
+     const [binding]=await m.query('SELECT plate FROM mis_parking_bindings WHERE tenant_id=$1 AND house_id=$2 AND registration_id=$3 FOR UPDATE',[tenant,r.house_id,r.registration_id]);
+     if(binding?.plate!==r.plate)return;
+     const audit={original:r.original,checkedAt:new Date().toISOString(),missing,bills:checks,reason:'一通原账已缴，保留原收款，未重复销账或续期'};
+     await m.query(`UPDATE mis_parking_requests SET posting_id=$3,state='synced',updated_at=clock_timestamp(),last_error=NULL,
+       command=command||$4::jsonb WHERE tenant_id=$1 AND id=$2 AND state='ready' AND posting_id IS NULL`,
+       [tenant,r.id,r.original,JSON.stringify({legacyReconciliation:audit})]);
+    });
+   }catch(error){
+    if(!(error instanceof ConflictException))new Logger(MisPostingService.name).warn('停车原单只读核对未完成，已保留申请 #'+request.id);
+   }
+  }
  }
 
  async inspectParking(id:number,user:AuthUser,access:ResolvedAccess){

@@ -199,7 +199,7 @@ function receiptSteps(t:Txn){
  if(t.serviceType==='parking_monthly'&&!t.reversal&&!t.operation){
   const ex=d?.execution,ok=t.externalSyncStatus==='synced'&&!ex?.manualDone&&!!ex?.finishedAt;
   const waiting=['running','queued','retry'].includes(t.externalSyncStatus);
-  steps.push({label:ok?'停车系统续期成功':waiting?'等待停车系统续期回执':txnSyncLabel(t),state:ok?'done':waiting?'waiting':'attention',at:ex?.manualDone?.at||ex?.finishedAt});
+  steps.push({label:ok?'停车系统续期已完成':waiting?'等待停车系统续期回执':txnSyncLabel(t),state:ok?'done':waiting?'waiting':'attention',at:ex?.manualDone?.at||ex?.finishedAt});
  }
  if(t.invoiceState||t.invoiceSubmitAt){
   const issued=t.invoiceState==='issued'&&!!t.invoiceNumber;

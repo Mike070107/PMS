@@ -852,7 +852,7 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
       <div className="resultWrap counter-result">
         {cardReady && !writeOpen && invoiceDialog}
         {parkingOpen&&!done.card&&<ReceiptDialog title="停车收款已登记" summary={done.receiptNo}
-          steps={done.tasks.map(t=>({label:t.state==='done'?'停车系统续期成功':t.state==='queued'||t.state==='running'?'等待停车系统续期回执':taskLabels[t.state],
+          steps={done.tasks.map(t=>({label:t.state==='done'?'停车系统续期已完成':t.state==='queued'||t.state==='running'?'等待停车系统续期回执':taskLabels[t.state],
             state:t.state==='done'?'done':t.state==='queued'||t.state==='running'?'waiting':'attention',at:t.at,note:t.title+' · '+t.note}))}
           onClose={()=>setParkingOpen(false)}/>}
         <div className="card">

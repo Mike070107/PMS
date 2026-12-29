@@ -24,7 +24,7 @@ for(const withHmpay of [false,true])test((withHmpay?'Hmpay: ':'Cash: ')+'real Ty
  Object.assign(dto,{hmpayId,paymentMethod:'wechat'});
  }
  const [a,b]=await Promise.all([service.create(dto,user,access),service.create(dto,user,access)]);assert.equal(a.id,b.id);assert.equal(await repo.count(),1);assert.equal(writes,0);
- const receipt=(await db.query('SELECT txn_id,method FROM hmpay_receipts')).rows;
+ const receipt=(await db.query<{txn_id:number|string;method:string}>('SELECT txn_id,method FROM hmpay_receipts')).rows;
  if(withHmpay){assert.equal(receipt.length,1);assert.equal(Number(receipt[0].txn_id),a.id);assert.equal(receipt[0].method,'wechat');}else assert.equal(receipt.length,0);
  const saved=await repo.findOneByOrFail({id:a.id});assert.equal(saved.status,'paid');assert.equal(saved.externalSyncStatus,'mis_queued');assert.equal((saved.snapshot.mis as any).command.ownerId,'900719925474099999');assert.equal(saved.amountCents,12345);assert.match((saved.snapshot.mis as any).command.receiptNo,/^PMS:[0-9A-Z]{1,7}$/);assert.equal((saved.snapshot.mis as any).command.receiptNo,(a.snapshot.mis as any).command.receiptNo);
  assert.equal((await service.detail(a.id,user,access)).amountCents,12345);await assert.rejects(()=>service.detail(a.id,{...user,tenantId:2},access),/不存在|范围/);await assert.rejects(()=>service.detail(a.id,user,{scopeAll:false,communityIds:[]} as any),/不存在|范围/);

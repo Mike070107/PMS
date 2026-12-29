@@ -58,7 +58,7 @@ test('04普通与14调整实收月数均直接生成，保留日志、通知和�
        previewParkingMonths:async()=>({inventory,end:'202712'})} as any,
       {generateParking:async(c:any)=>{assert.deepEqual(c.decision,decision);if(changed)throw new ParkingQuoteChanged('首月在预览后已缴费');generated++;return inventory;},inspect:async()=>{verified++;return {state:'synced'}}} as any,
       {userIdsWithPermission:async()=>[8],filterUsersCoveringOffice:async()=>new Map([[8,'office']])} as any,
-      {createParkingQuery:async()=>({id:55}),getParkingQuery:async()=>({status:'completed',term:'沪A12345',rows:[{database:special?'parking2':'parking1',fields:{P_Plate:'沪A12345',P_id:'42',End_Time:special&&renewed?target:'2026-12-31',P_Effective:bits,P_Download:fieldDownload}}]}),
+      {createParkingQuery:async()=>({id:55}),getParkingQuery:async()=>({status:'completed',term:'沪A12345',completedAt:new Date('2026-12-29T01:18:01Z'),rows:[{database:special?'parking2':'parking1',fields:{P_Plate:'沪A12345',P_id:'42',End_Time:special&&renewed?target:'2026-12-31',P_Effective:bits,P_Download:fieldDownload,PmsMeta__DeviceRead:'v1',PmsMeta__Device9:'confirmed',PmsMeta__Device11:'confirmed',PmsMeta__Device13:'confirmed'}}]}),
        createParkingOperation:async(op:any)=>{assert.equal(op.payload.endDate,target);assert.equal(op.payload.startDate,undefined);if(op.kind==='download_vehicle'){if(downloaded)assert.equal(op.payload.selectiveDownload,true);assert.equal(op.payload.effective,bits);downloaded++;return {id:77+downloaded};}
          assert.equal(op.payload.amount,inventory.length*rate/100);renewed++;return {id:77};},
        resumeOriginalRenewal:async()=>{retryRenew++;return true},
@@ -161,10 +161,11 @@ test('04普通与14调整实收月数均直接生成，保留日志、通知和�
               (302,1,'parking2','download_vehicle','42','completed',$1,$3)`,
         [payload,proof,{...proof,channelEvidenceVersion:1,download:bits,deviceVerification:'confirmed'}]);
       const reset=()=>m.query(`UPDATE mis_parking_requests SET state='paid',operation_id=NULL,parking_query_id=55,
-        command=command-'renewed'-'downloadId'-'resumeAt'-'resumeStage'-'receiptReuse' WHERE id=$1`,[ready.id]);
+        command=command-'renewed'-'downloadId'-'resumeAt'-'resumeStage'-'receiptReuse'-'externalRenewal' WHERE id=$1`,[ready.id]);
       fieldDownload='0'.repeat(bits.length);
       await reset();await service.sweep();
-      assert.equal((await status()).state,'payment_review');
+      assert.equal((await status()).state,'synced');
+      assert.equal((await status()).externalRenewal.deviceConfirmed,false);
       fieldDownload=bits;
       await reset();await service.sweep();await service.sweep();
       assert.equal((await status()).state,'synced');
@@ -173,11 +174,14 @@ test('04普通与14调整实收月数均直接生成，保留日志、通知和�
       assert.equal(renewed,1);assert.equal(downloaded,2);
       await m.query("UPDATE parking_operations SET payload=payload || '{\"businessTxnNo\":\"other\"}'::jsonb WHERE id=302");
       await reset();await service.sweep();
-      assert.equal((await status()).state,'payment_review');
-      assert.match((await status()).last_error,/收款|原单/);
-      assert.equal(renewed,1);assert.equal(downloaded,2);
-      // 另一笔收款不能代替本单。补齐本单回执后仅查证归档，不产生续期或下发任务。
-      await m.query("UPDATE parking_operations SET payload=$1 WHERE id=302",[payload]);
+      const external=await status();
+      assert.equal(external.state,'synced');assert.equal(external.operation_id,null);
+      assert.equal(external.externalRenewal.actual,target);
+      assert.equal(external.externalRenewal.deviceConfirmed,true);
+      assert.equal(external.externalRenewal.checkedAt,'2026-12-29T01:18:01.000Z');
+      assert.equal((await posting.detail(receipt.id,user,access)).parking[0].externalRenewal.actual,target);
+      await reset();
+      await m.query(`UPDATE mis_parking_requests SET state='payment_review',last_error='现场到期日 2027-12-31，未重复续期或缩短有效期',command=command||'{"failureStage":"renewal"}' WHERE id=$1`,[ready.id]);
       await service.sweep();
       assert.equal((await status()).state,'synced');
       assert.equal(renewed,1);assert.equal(downloaded,2);
@@ -273,6 +277,30 @@ test('04普通与14调整实收月数均直接生成，保留日志、通知和�
   assert.deepEqual(await m.query('SELECT count(*) FROM business_transactions'),before);
   assert.deepEqual(await m.query('SELECT state,posting_id,operation_id FROM mis_parking_requests WHERE id=$1',[req.id]),
     [{state:'synced',posting_id:original.id,operation_id:null}]);
+  // 另一个已收原单。金额和收款人等一致，只缺旧系统三个编号才可跳过重复销账。
+  const [old]=await m.query(`INSERT INTO business_transactions(tenant_id,community_id,house_id,created_by,txn_no,service_type,status,start_date,end_date,
+    amount_cents,payment_method,external_sync_status,snapshot) SELECT tenant_id,community_id,house_id,created_by,'PKOLD',service_type,status,
+    start_date,end_date,amount_cents,payment_method,external_sync_status,jsonb_set(snapshot-'parkingMis','{parking,plate}','"沪B12345"')
+    FROM business_transactions WHERE id=$1 RETURNING id`,[original.id]);
+  const [legacy]=await m.query(`INSERT INTO mis_parking_requests(tenant_id,community_id,house_id,registration_id,fee_code,plate,first_month,last_month,
+    request_key,created_by,state,command,bills) SELECT tenant_id,community_id,house_id,'12',fee_code,'沪B12345',first_month,last_month,
+    $1,created_by,'ready',command,bills FROM mis_parking_requests WHERE id=$2 RETURNING id`,[crypto.randomUUID(),req.id]);
+  await m.query("INSERT INTO mis_parking_bindings(tenant_id,house_id,registration_id,plate,operator_id) VALUES(1,2,'12','沪B12345',7)");
+  await m.query(`INSERT INTO parking_operations(id,tenant_id,database,kind,source_record_id,status,payload,result)
+    VALUES(400,1,'parking2','renew_vehicle','43','completed','{"businessTxnNo":"PKOLD"}','{"plate":"沪B12345","verified":true,"endDate":"2027-06-30"}')`);
+  let mismatch=true;
+  const reader=new MisPostingService(ds.getRepository(BusinessTransaction),{} as any,{
+    readParkingBills:async(c:any)=>lines.map(b=>({...b,ownerId:'3',officeCode:'01',amount:150,paidAt:'20261227',
+      paymentMethod:c.paymentMethod,collectorName:mismatch?'不匹配':c.collectorName,collectorId:null,paymentMethodId:null,receiptNo:null})),
+    post:async()=>{throw Error('不得写一通')}});
+  const originalCount=await m.query('SELECT count(*) FROM business_transactions');
+  await reader.reconcilePaidParking();
+  assert.equal((await m.query('SELECT state FROM mis_parking_requests WHERE id=$1',[legacy.id]))[0].state,'ready');
+  mismatch=false;await reader.reconcilePaidParking();await reader.reconcilePaidParking();
+  const [closed]=await m.query("SELECT state,posting_id,command->'legacyReconciliation' audit FROM mis_parking_requests WHERE id=$1",[legacy.id]);
+  assert.equal(closed.state,'synced');assert.equal(closed.posting_id,old.id);
+  assert.equal(closed.audit.missing.length,3);
+  assert.deepEqual(await m.query('SELECT count(*) FROM business_transactions'),originalCount);
   const alerts=await m.query('SELECT event_key FROM notifications');
   assert.ok(!alerts.some((r:any)=>r.event_key==='parking.review'));
   for(const name of ['parking.ready','parking.synced'])assert.ok(alerts.some((r:any)=>r.event_key===name));

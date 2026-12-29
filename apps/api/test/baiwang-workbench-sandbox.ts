@@ -88,12 +88,14 @@ async function main() {
     CREATE TABLE IF NOT EXISTS units(id integer PRIMARY KEY,tenant_id integer,unit_no text);
     ALTER TABLE houses ADD COLUMN IF NOT EXISTS full_address text, ADD COLUMN IF NOT EXISTS road_name text;
     CREATE TABLE IF NOT EXISTS users(id int primary key,tenant_id int,house_id int,name text,role text,status text);
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS phone text, ADD COLUMN IF NOT EXISTS contact_phones jsonb,
+      ADD COLUMN IF NOT EXISTS phone_reverification_required boolean DEFAULT false;
     CREATE TABLE IF NOT EXISTS owner_property_links(tenant_id int,house_id int,owner_id int);
     INSERT INTO buildings VALUES(1,1,'88','6') ON CONFLICT DO NOTHING;
     INSERT INTO houses(id,tenant_id,building_id,unit_id,room_no) VALUES(1,1,1,NULL,'301') ON CONFLICT DO NOTHING;`);
   if(process.env.BAIWANG_EMPTY_TEST_ACCOUNT==='1'){
     await db.query("UPDATE houses SET full_address='测试路88弄6号301室' WHERE id=1");
-    await db.query("INSERT INTO users VALUES(1,1,1,'测试住户','owner','active') ON CONFLICT DO NOTHING");
+    await db.query("INSERT INTO users(id,tenant_id,house_id,name,role,status) VALUES(1,1,1,'测试住户','owner','active') ON CONFLICT DO NOTHING");
   }
   const projects:Record<string,string>={'01':'物业管理费','14':'车辆管理费','04':'泊位费','16':'泊位费',access_card:'IC卡',repair:'维修费'};
   const seed=async(r:string)=>query("INSERT INTO fee_bills (tenant_id,community_id,house_id,fee_code,fee_name,period,amount_cents,quantity,unit_price_cents,unit,status,paid_at,receipt_no,source,created_by,updated_by) VALUES(1,1,1,'repair','维修费',to_char(current_date,'YYYYMM'),3760,2,1880,'次','paid',now(),$1,'manual',1,1) ON CONFLICT (tenant_id,receipt_no) DO NOTHING",[r]);
@@ -110,8 +112,8 @@ async function main() {
       const bills=months.map((period,i)=>({id:String(i+1),feeCode:code,period,amountCents:Math.floor(amount/months.length)+(i===0?amount%months.length:0)}));
       const [row]=await query(`INSERT INTO business_transactions
         (tenant_id,txn_no,service_type,status,community_id,house_id,quantity,amount_cents,external_sync_status,invoice_status,snapshot)
-        VALUES(1,$1,$2,'paid',1,1,$3,$4,'mocked','pending',$5) RETURNING id,txn_no AS "txnNo",status,amount_cents AS "amountCents",external_sync_status AS "externalSyncStatus"`,
-        ['TEST-'+randomBytes(8).toString('hex'),card?'access_card':code==='01'?'mis_property':'mis_berth',card?(body.quantity??1):months.length,amount,JSON.stringify(card?{}:{mis:{command:{bills}}})]);
+        VALUES(1,$1,$2,'paid',1,1,$3,$4,$6,'pending',$5) RETURNING id,created_at AS "createdAt",txn_no AS "txnNo",status,amount_cents AS "amountCents",external_sync_status AS "externalSyncStatus"`,
+        ['TEST-'+randomBytes(8).toString('hex'),card?'access_card':code==='01'?'mis_property':'mis_berth',card?(body.quantity??1):months.length,amount,JSON.stringify(card?{}:{mis:{command:{bills}}}),card?'mocked':'synced']);
       return row;
     }
     @Post('receipt') async create(@Body() body:{receipt?:string}){

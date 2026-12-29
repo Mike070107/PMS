@@ -102,7 +102,7 @@ test('物业费登记后等待原单回读，再刷新应收和历史，不重�
   await proof.locator('.waiting i').waitFor();
   assert.equal(await page.locator('.cashier-bill.sel').count(),0);
   await page.getByText('本户暂无待缴物业费',{exact:true}).waitFor();
-  await proof.locator('.done').getByText('一通销账成功').waitFor();
+  await proof.locator('.done').getByText('一通销账已完成').waitFor();
   await proof.getByRole('button',{name:/继续办理其他业务/}).click();
   await panel.getByText(/物业费收款完成/).waitFor();
   await panel.getByRole('button',{name:'办理本单发票'}).click();
@@ -121,13 +121,13 @@ test('一通成功后停车仍等待，只在独立续期回执到达后打勾�
    const page=await browser.newPage({viewport:{width:390,height:570}});
    page.setDefaultTimeout(10000);
    let reads=0,writes=0;
-   const posting={id:92,status:'paid',txnNo:'TEST-92',amountCents:3760,paymentMethod:'cash',externalSyncStatus:'synced'};
+   const posting={id:92,createdAt:'2026-12-29T01:17:47Z',execution:{finishedAt:'2026-12-29T01:17:48Z'},status:'paid',txnNo:'TEST-92',amountCents:3760,paymentMethod:'cash',externalSyncStatus:'synced'};
    await page.route('**/*',route=>{
     const u=new URL(route.request().url());
     if(u.origin!==origin)return route.abort();
     if(u.pathname.endsWith('/postings/preflight'))return route.fulfill({json:{ok:true,collectorName:'隔离收款员'}});
     if(u.pathname.endsWith('/mis/postings')){writes++;return route.fulfill({json:posting})}
-    if(u.pathname.endsWith('/postings/92'))return route.fulfill({json:{...posting,parking:[{plate:'隔离车辆',state:++reads===1?'paid':'synced'}]}});
+    if(u.pathname.endsWith('/postings/92'))return route.fulfill({json:{...posting,parking:[{plate:'隔离车辆',externalRenewal:{actual:'2027-12-31',checkedAt:'2026-12-29T01:18:01Z',deviceConfirmed:true},state:++reads===1?'paid':'synced'}]}});
     if(u.pathname.endsWith('/baiwang/availability'))return route.fulfill({json:{enabled:false}});
     return route.continue();
    });
@@ -136,10 +136,15 @@ test('一通成功后停车仍等待，只在独立续期回执到达后打勾�
    await panel.locator('input[inputmode="decimal"]').fill('37.60');
    await panel.getByRole('button',{name:/^确认实收/}).click();
    const dialog=page.getByRole('dialog',{name:'办理回执'});
-   await dialog.locator('.done').getByText('一通销账成功').waitFor();
+   await dialog.locator('.done').getByText('一通销账已完成').waitFor();
    await dialog.locator('.waiting').getByText('等待停车系统续期回执').waitFor();
    assert.equal(await dialog.locator('.done').count(),2);
-   if(!closeEarly)await dialog.locator('.done').getByText('停车系统续期成功').waitFor();
+   if(!closeEarly){
+     await dialog.locator('.done').getByText('停车系统续期已完成').waitFor();
+     await dialog.getByText(/停车系统日期已在其他地方更新/).waitFor();
+     assert.deepEqual(await dialog.locator('.done time').allTextContents(),['2026-12-29 09:17:47','09:17:48','09:18:01','09:18:01']);
+     assert.equal(await dialog.getByRole('button',{name:'仅重试停车续期'}).count(),0);
+   }
    await dialog.getByRole('button',{name:/继续办理其他业务/}).click();
    await panel.getByText('停车管理费收款完成',{exact:true}).waitFor();
    assert.equal(await dialog.count(),0);assert.equal(writes,1);assert.equal(reads,2);
@@ -323,7 +328,7 @@ test('收银台回执分开显示四项，续期和设备只重试各自的失�
    assert.equal(await dialog.getByRole('button',{name:'仅重试停车续期'}).count(),0);
    assert.ok(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth&&d.getBoundingClientRect().bottom<=innerHeight));
    await dialog.getByRole('button',{name:'仅重试设备下发'}).click();
-   await dialog.getByText('设备下发成功').waitFor();
+   await dialog.getByText('设备下发已完成').waitFor();
    assert.equal(await dialog.locator('.done').count(),4);
    assert.equal(charges,1);assert.deepEqual(retries,[{stage:'renewal',token:'token0'},{stage:'download',token:'token1'}]);
    await page.close();

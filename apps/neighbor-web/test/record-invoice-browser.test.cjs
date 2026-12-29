@@ -130,7 +130,7 @@ test('办理记录按单查看原票；重试保留同一作业，成功回执�
     await requests.getByText('隔离车牌',{exact:true}).first().click();
     assert.equal(await requests.getByRole('button',{name:'仅重试停车续期'}).count(),0);
     await requests.getByRole('button',{name:'仅重试设备下发'}).click();
-    await requests.getByText('设备下发成功').waitFor();
+    await requests.getByText('设备下发已完成').waitFor();
     assert.deepEqual(attempts,[{stage:'download',token:'rev1'}]);
     assert.equal(writes,0);
     await requests.locator('summary').first().click();
@@ -226,7 +226,8 @@ test('办理记录按单查看原票；重试保留同一作业，成功回执�
     await page.reload();
     await row.getByRole('button',{name:'详情',exact:true}).click();
     await progress.getByText('发票打印已发送',{exact:true}).first().waitFor();
-    assert.equal(await progress.locator('.receipt-steps li.done').count(),4);
+    assert.equal(await progress.locator('.receipt-steps li.done').count(),5);
+    assert.equal(await progress.getByText('PMS 收款已完成',{exact:true}).count(),1);
     assert.match(await progress.innerText(),/08:02:10/);
     await page.goto(origin+base+'/invoices');
     await page.getByRole('heading',{name:'发票查询'}).waitFor();

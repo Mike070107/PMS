@@ -7,9 +7,11 @@ import { request } from '@pms/api-client';
 import { can } from '@/lib/perm';
 import { useLocation } from 'react-router-dom';
 
-interface Row extends ParkingProof {paidStatus?:string;misStatus?:string;renewal?:{custom:boolean;endDate:string;billEndDate:string};parking_paid?:boolean;created_at?:string;updated_at?:string;space_no:string;garage_code:string;amount_cents:string;posting_id?:number;operation_id?:number;id:string;plate:string;fee_code:string;state:string;first_month:string;last_month:string;pricing:{kind:string;paidMonths?:number};decision_note?:string;last_error?:string}
+interface Row extends ParkingProof {paidAt?:string;misFinishedAt?:string;legacyReconciled?:boolean;paidStatus?:string;misStatus?:string;renewal?:{custom:boolean;endDate:string;billEndDate:string};parking_paid?:boolean;created_at?:string;updated_at?:string;space_no:string;garage_code:string;amount_cents:string;posting_id?:number;operation_id?:number;id:string;plate:string;fee_code:string;state:string;first_month:string;last_month:string;pricing:{kind:string;paidMonths?:number};decision_note?:string;last_error?:string}
 const states:Record<string,string>={review:'待审批',queued:'正在生成应收',ready:'待收款',rejected:'已驳回并撤销',quote_changed:'账单已变更，需重新核对',generation_failed:'生成待核对',payment_review:'实收后待核对',paid:'已收款 · 核对续期中',synced:'对账一致'};
 function summary(r:Row){
+  if(r.externalRenewal)return ['续期已完成','停车系统日期已在其他地方更新'];
+  if(r.legacyReconciled)return ['已核对旧账','原单已收款，一通账单均已缴清'];
   if(r.overlapTxnId)return ['收款待核对',`#${r.posting_id} 与 #${r.overlapTxnId} 账期重叠，核对支付流水`];
   if(r.failureStage==='renewal'&&/现场到期日.*未重复续期|现场已到期至|现场有效期已/.test(r.last_error||''))return ['有效期已覆盖','核对原单及设备回执，勿重复续期'];
   if(r.failureStage==='download')return ['设备待核对','续期已确认，核对下发回执'];
@@ -72,7 +74,7 @@ export default function ParkingRequestRows({pending,onVisible}:{pending:boolean;
       <p>{r.first_month} 至 {r.last_month}{r.pricing?.kind==='approved'?' · 特批实收 '+r.pricing.paidMonths+' 个月':r.pricing?.kind==='adjusted'?' · 实收月数调整为 '+r.pricing.paidMonths+' 个月':''}</p>
       {r.renewal&&<p>账单到期日 {r.renewal.billEndDate} · 车牌目标日期 {r.renewal.endDate}{r.renewal.custom?'（自定义）':''}</p>}
       {r.posting_id&&r.paidStatus&&<ReceiptSteps onRefresh={()=>setRevision(n=>n+1)} steps={paymentSteps({
-        id:r.posting_id,status:r.paidStatus,externalSyncStatus:r.misStatus||'',parking:[{...r,endDate:r.renewal?.endDate,error:r.last_error,receivedAt:r.updated_at}]
+        id:r.posting_id,status:r.paidStatus,createdAt:r.paidAt,execution:{finishedAt:r.misFinishedAt},externalSyncStatus:r.misStatus||'',parking:[{...r,endDate:r.renewal?.endDate,error:r.last_error,receivedAt:r.updated_at}]
       })}/>}
       {r.decision_note&&<p>{r.decision_note}</p>}{r.last_error&&!r.paidStatus&&<p role="alert">{r.last_error}</p>}
       {r.posting_id&&<p>PMS 收费记录 #{r.posting_id}{r.operation_id?' · 旧停车系统续期任务 #'+r.operation_id:''}</p>}

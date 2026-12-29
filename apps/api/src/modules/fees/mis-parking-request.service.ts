@@ -40,6 +40,8 @@ export class ParkingRequestService {
     const scope=scopeCommunityIds(access);
     if(id && !/^[1-9]\d{0,17}$/.test(id))throw new BadRequestException('无效办理单号');
     const rows=await this.db.query(`SELECT ${parkingStageFields},
+      (SELECT t.created_at FROM business_transactions t WHERE t.tenant_id=r.tenant_id AND t.id=r.posting_id) AS "paidAt",
+      (SELECT COALESCE(t.snapshot#>>'{mis,finishedAt}',t.snapshot#>>'{mis,writeFinishedAt}') FROM business_transactions t WHERE t.tenant_id=r.tenant_id AND t.id=r.posting_id) AS "misFinishedAt",
       (SELECT t.status FROM business_transactions t WHERE t.tenant_id=r.tenant_id AND t.id=r.posting_id AND t.service_type='mis_berth') AS "paidStatus",
       (SELECT t.external_sync_status FROM business_transactions t WHERE t.tenant_id=r.tenant_id AND t.id=r.posting_id AND t.service_type='mis_berth') AS "misStatus",
       posting_id,operation_id,created_by,id,house_id,community_id,registration_id,fee_code,plate,first_month,last_month,state,
@@ -149,7 +151,6 @@ export class ParkingRequestService {
     if(!this.enabled())throw new ServiceUnavailableException('停车写入尚未开启');
     const [row]=await this.visible(user,access,id);
     if(!row)throw new ForbiddenException('超出管理处范围');
-    if(row.overlapTxnId)throw new ConflictException('同车牌账期与停车收款 #'+row.overlapTxnId+' 重叠，请核对两笔支付流水，勿重复续期');
     if(row.state==='generation_failed'&&!input?.stage){
       await this.db.query("UPDATE mis_parking_requests SET state='queued',last_error=NULL WHERE tenant_id=$1 AND id=$2 AND state='generation_failed'",[user.tenantId,id]);
       await this.generate(id);
@@ -181,21 +182,18 @@ export class ParkingRequestService {
     for(const row of rows)await this.generate(row.id);
     const paid=await this.db.query("SELECT id FROM mis_parking_requests WHERE tenant_id=$1 AND state='paid' ORDER BY updated_at LIMIT 20",[Number(process.env.MIS_FEES_TENANT_ID)]);
     for(const row of paid)await this.finishPayment(row.id);
-    // 仅扫描同流水已留有设备回执的历史异常。无原单证据时不创建查询、不变更申请。
+    // 只复核因有效期已覆盖而中断的原查询，绝不重新派单。
     const candidates=await this.db.query(`SELECT r.id FROM mis_parking_requests r
       JOIN business_transactions t ON t.tenant_id=r.tenant_id AND t.id=r.posting_id
       WHERE r.tenant_id=$1 AND r.state='payment_review' AND r.operation_id IS NULL AND r.parking_query_id IS NOT NULL
         AND r.command->>'failureStage'='renewal' AND r.command ? 'renewal'
         AND (r.last_error LIKE '现场到期日%未重复续期%' OR r.last_error LIKE '现场有效期已%')
         AND t.status='paid' AND t.service_type='mis_berth' AND t.external_sync_status='synced'
-        AND NOT (t.snapshot ? 'reversedByTxnNo') AND EXISTS (
-          SELECT 1 FROM parking_operations o WHERE o.tenant_id=r.tenant_id AND o.database=r.command->>'database'
-            AND o.kind='download_vehicle' AND o.status='completed' AND o.payload->>'businessTxnNo'=t.txn_no
-            AND o.payload->>'plate'=r.plate AND o.result->>'deviceVerification'='confirmed')
+        AND NOT (t.snapshot ? 'reversedByTxnNo')
       ORDER BY r.id`,[Number(process.env.MIS_FEES_TENANT_ID)]);
     for(const row of candidates)await this.finishPayment(row.id,true);
   }
-  // 日期相同只能证明车辆有效期，必须同时找到本收款单的续期和逐机下发回执。
+  // 优先沿用同收款的真实回执。其他流水不能冒充本单的设备任务。
   private async reuseReceipt(m:EntityManager, row:{id:string;tenant_id:number;posting_id:number;txn_no:string;plate:string;command:{database:string}},
     issue:string, target:string, effective:string|null|undefined) {
     if (!row.txn_no || !effective) return false;
@@ -220,7 +218,7 @@ export class ParkingRequestService {
     await m.query(`UPDATE mis_parking_requests SET state='synced',operation_id=$3,updated_at=clock_timestamp(),last_error=NULL,
       command=(command-'failureStage'-'resumeAt'-'resumeStage') || $4::jsonb
       WHERE tenant_id=$1 AND id=$2 AND state IN ('paid','payment_review')`,
-      [row.tenant_id,row.id,renewal.id,JSON.stringify({renewed,downloadId:device.id,receiptReuse})]);
+      [row.tenant_id,row.id,renewal.id,JSON.stringify({renewed,downloadId:device.id,downloadedAt:device.updated_at,receiptReuse})]);
     return true;
   }
 
@@ -253,13 +251,14 @@ export class ParkingRequestService {
           const saved=row.command.renewed;
           if(saved&&(saved.operationId!==row.operation_id||saved.plate!==row.plate||saved.target!==target||!saved.issue))
             throw new Error('原续期回执与目标不一致，已停止下发');
-          let issue=saved?.issue,effective=saved?.effective;
+          let issue=saved?.issue,effective=saved?.effective,renewedAt=saved?.at;
           if(!saved){
             const op=await this.parking.getParkingOperation(row.operation_id,user);
             if(op.status==='pending'||op.status==='running')return;
             issue=op.sourceRecordId;
             if (!issue || op.payload.plate!==row.plate) throw new Error('原任务与车牌档案不一致，请核对原单编号');
             effective=op.result?.effective;
+            renewedAt=op.completedAt;
             if(op.status!=='completed'||op.result?.endDate!==target||op.result?.plate!==row.plate){
               if(!row.command.resumeAt)throw new Error(`续期任务 #${op.id}：${op.error || '日期回读未确认'}，请核对车辆后继续原单`);
               if(!row.parking_query_id){
@@ -276,11 +275,12 @@ export class ParkingRequestService {
                 || parkingExactFieldValue(found[0].fields,['End_Time'])?.slice(0,10)!==target)
                 throw new Error(`请核对原车辆编号 ${issue} 和目标到期日 ${target}，再继续原单`);
               effective=parkingExactFieldValue(found[0].fields,['P_Effective']);
+              renewedAt=q.completedAt;
             }
           }
           stage='download';
           if(!saved){
-            const proof={operationId:row.operation_id,plate:row.plate,issue,target,effective,at:new Date().toISOString()};
+            const proof={operationId:row.operation_id,plate:row.plate,issue,target,effective,at:renewedAt??new Date().toISOString()};
             await m.query("UPDATE mis_parking_requests SET command=jsonb_set(command,'{renewed}',$1::jsonb) WHERE id=$2",[JSON.stringify(proof),id]);
           }
           if(!row.command.downloadId){
@@ -300,7 +300,8 @@ export class ParkingRequestService {
             }
             throw new Error(`到期日已确认，设备任务 #${download.id} 缺少逐机回执。请检查下载服务后继续，已收款项和已确认通道会保留`);
           }
-          await m.query("UPDATE mis_parking_requests SET state='synced',updated_at=clock_timestamp(),last_error=NULL WHERE id=$1",[id]);
+          await m.query(`UPDATE mis_parking_requests SET state='synced',updated_at=clock_timestamp(),last_error=NULL,
+            command=command||jsonb_build_object('downloadedAt',COALESCE($2::timestamptz,clock_timestamp())) WHERE id=$1`,[id,download.completedAt??null]);
           await this.notify(m,row.tenant_id,[row.cashier],id,'停车收款已核对，车牌已续至 '+target+' · '+row.plate,'synced');
           return;
         }
@@ -315,7 +316,7 @@ export class ParkingRequestService {
         const query=await this.parking.getParkingQuery(row.parking_query_id,user);
         if(query.status==='pending'||query.status==='running')return;
         const vehicles=query.rows.filter(v=>v.database===row.command.database&&parkingPlateFromFields(v.fields)===row.plate);
-        if(query.status!=='completed'||vehicles.length!==1)throw new Error('未查到唯一的现场车牌档案');
+        if(query.status!=='completed'||query.term!==row.plate||vehicles.length!==1)throw new Error('未查到唯一的现场车牌档案');
         const sourceId=parkingExactFieldValue(vehicles[0].fields,['P_id']);
         if(!sourceId||!/^\d+$/.test(sourceId))throw new Error('旧停车系统车辆档案编号无效');
         const previous=parkingExactFieldValue(vehicles[0].fields,['End_Time','EndDate','ExpireDate']);
@@ -323,14 +324,27 @@ export class ParkingRequestService {
           const [binding]=await m.query('SELECT plate FROM mis_parking_bindings WHERE tenant_id=$1 AND house_id=$2 AND registration_id=$3 FOR UPDATE',[row.tenant_id,row.house_id,row.registration_id]);
           if(binding?.plate!==row.plate)throw new Error('车牌绑定已变化，请核对原收费记录');
           const actual=previous?.slice(0,10);
-          if(!actual||!/^\d{4}-\d{2}-\d{2}$/.test(actual))throw new Error('未读到现场到期日，请核对车辆档案，未执行续期');
+          if(!actual||!/^\d{4}-\d{2}-\d{2}$/.test(actual)||!Number.isFinite(Date.parse(actual))||
+             new Date(actual).toISOString().slice(0,10)!==actual)throw new Error('未读到现场到期日，请核对车辆档案，未执行续期');
           if(actual>=target){
             const effective=parkingExactFieldValue(vehicles[0].fields,['P_Effective']);
             const downloaded=parkingExactFieldValue(vehicles[0].fields,['P_Download']);
             if(actual===target && query.term===row.plate && !row.snapshot?.reversedByTxnNo &&
                (!downloaded || parkingDownloadsCovered(row.command.database,effective,downloaded)) &&
                await this.reuseReceipt(m,row,sourceId,target,effective))return;
-            throw new Error('现场有效期已至 '+actual+'，目标 '+target+'。未找到本收款单的完整续期及设备回执，请核对原单，勿重复收款或续期');
+            const fields=vehicles[0].fields;
+            const channels=row.command.database==='parking1'?[5,7]:[9,11,13,15,17,19,21];
+            const deviceConfirmed=parkingExactFieldValue(fields,['PmsMeta__DeviceRead'])==='v1' &&
+              parkingDownloadsCovered(row.command.database,effective,downloaded) &&
+              channels.filter(n=>effective?.[n-1]==='1').every(n=>parkingExactFieldValue(fields,['PmsMeta__Device'+n])==='confirmed');
+            const checkedAt=query.completedAt??new Date();
+            const externalRenewal={actual,target,checkedAt,deviceConfirmed,issue:sourceId,queryId:row.parking_query_id,
+              postingId:row.posting_id,priorError:row.last_error,reason:'停车系统日期已在其他地方更新，未重复续期或下发'};
+            await m.query(`UPDATE mis_parking_requests SET state='synced',updated_at=clock_timestamp(),last_error=NULL,
+              command=(command-'failureStage'-'resumeAt'-'resumeStage')||$3::jsonb
+              WHERE tenant_id=$1 AND id=$2 AND state IN ('paid','payment_review')`,
+              [row.tenant_id,id,JSON.stringify({externalRenewal})]);
+            return;
           }
         }
         if(proofOnly)return;

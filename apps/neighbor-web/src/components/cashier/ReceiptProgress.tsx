@@ -8,7 +8,7 @@ import './receipt-progress.css';
 type Stage='mis'|'renewal'|'download';
 type Retry={stage:Stage;token:string;requestId:string;txnId:number};
 export type Step={label:string;state:'waiting'|'done'|'attention'|'idle';at?:string|null;note?:string;retry?:Retry};
-export type ParkingProof={overlapTxnId?:number;receiptReuse?:{operationId:number;downloadId:number};plate:string;endDate?:string;state:string;receivedAt?:string;error?:string;
+export type ParkingProof={externalRenewal?:{actual:string;checkedAt:string;deviceConfirmed:boolean};overlapTxnId?:number;receiptReuse?:{operationId:number;downloadId:number};plate:string;endDate?:string;state:string;receivedAt?:string;error?:string;
  requestId?:string;retryToken?:string;failureStage?:Stage;renewedAt?:string;downloadId?:string};
 export type PaymentProof={id:number;externalSyncStatus:string;status?:string;createdAt?:string;execution?:{finishedAt?:string|null;lastError?:string|null};parking?:ParkingProof[]};
 
@@ -16,12 +16,20 @@ export function paymentSteps(row:PaymentProof):Step[]{
  const paid=row.status==='paid',ok=paid&&row.externalSyncStatus==='synced';
  const pending=['mis_queued','mis_running','mis_checking'].includes(row.externalSyncStatus);
  const steps:Step[]=[];
- if(row.parking?.length)steps.push({label:paid?'PMS 已收款':row.status==='refunded'?'PMS 已退款':'收款待核对',state:paid?'done':'attention',at:row.createdAt});
- const mis:Step={label:ok?'一通销账成功':pending?'等待一通销账回执':'一通销账待核对',
+ steps.push({label:paid?'PMS 收款已完成':row.status==='refunded'?'PMS 已退款':'收款待核对',state:paid?'done':'attention',at:row.createdAt});
+ const mis:Step={label:ok?'一通销账已完成':pending?'等待一通销账回执':'一通销账待核对',
   state:ok?'done':pending?'waiting':'attention',at:row.execution?.finishedAt,note:row.execution?.lastError||undefined};
  steps.push(mis);
  for(const p of row.parking||[]){
    const failed=p.state==='payment_review',done=p.state==='synced';
+   if(done && p.externalRenewal){
+     const {actual,checkedAt,deviceConfirmed}=p.externalRenewal;
+     steps.push({label:'停车系统续期已完成',state:'done',at:checkedAt,
+       note:'停车系统日期已在其他地方更新。回查有效期至 '+actual+'，未重复续期。'});
+     steps.push(deviceConfirmed?{label:'设备下发已确认',state:'done',at:checkedAt,note:'现场回查已确认，未重复下发。'}:
+       {label:'本单未重复下发设备',state:'idle',note:'未取得逐机确认，已按停车系统有效期办结。'});
+     continue;
+   }
    const renewed=!!(done||p.renewedAt||p.downloadId);
    const stage=failed?p.failureStage:undefined;
    if(stage==='renewal' && (p.overlapTxnId || /现场到期日.*未重复续期|现场已到期至|现场有效期已/.test(p.error||''))){
@@ -36,10 +44,10 @@ export function paymentSteps(row:PaymentProof):Step[]{
    }
    const waiting=ok&&!failed&&p.state==='paid';
    const renewalError=failed&&!renewed&&stage!=='mis';
-   steps.push({label:renewed?'停车系统续期成功':renewalError?'停车续期失败或未确认':waiting?'等待停车系统续期回执':'停车续期未执行',
+   steps.push({label:renewed?'停车系统续期已完成':renewalError?'停车续期失败或未确认':waiting?'等待停车系统续期回执':'停车续期未执行',
      state:renewed?'done':renewalError?'attention':waiting?'waiting':'idle',at:p.renewedAt||(renewalError?p.receivedAt:null),
      note:[p.plate,p.endDate&&'目标日期 '+p.endDate,renewalError&&p.error].filter(Boolean).join(' · '),retry:stage==='renewal'?retry:undefined});
-   steps.push({label:done?'设备下发成功':stage==='download'?'设备下发失败或未确认':waiting&&renewed?'等待设备下发回执':'设备尚未下发',
+   steps.push({label:done?'设备下发已完成':stage==='download'?'设备下发失败或未确认':waiting&&renewed?'等待设备下发回执':'设备尚未下发',
      state:done?'done':stage==='download'?'attention':waiting&&renewed?'waiting':'idle',at:done||stage==='download'?p.receivedAt:null,
      note:[p.receiptReuse&&'已核对原续期任务 #'+p.receiptReuse.operationId+'，未重复办理',p.downloadId&&'设备任务 #'+p.downloadId,stage==='download'&&p.error].filter(Boolean).join(' · '),retry:stage==='download'?retry:undefined});
  }
@@ -70,10 +78,12 @@ function RetryStage({action,onRefresh}:{action:Retry;onRefresh?:(id:number)=>voi
 
 export function ReceiptSteps({steps,onRefresh}:{steps:Step[];onRefresh?:(id:number)=>void}){
  if(!steps.length)return null;
+ const dates=steps.map(step=>step.at?formatBeijingDateTime(step.at,'YYYY-MM-DD'):null);
  return <ul className="receipt-steps" aria-live="polite">{steps.map((step,i)=><li key={i} className={step.state}>
   <span aria-hidden="true">{step.state==='idle'?'–':step.state==='waiting'?<i/>:<Icon name={step.state==='done'?'check':'alert'} size={17}/>}</span>
+  {step.at&&<time dateTime={step.at} title={formatBeijingDateTime(step.at,'YYYY-MM-DD HH:mm:ss')}>{dates[i]!==dates.slice(0,i).filter(Boolean).at(-1)?formatBeijingDateTime(step.at,'YYYY-MM-DD HH:mm:ss'):formatBeijingDateTime(step.at,'HH:mm:ss')}</time>}
   <div><b>{step.label}</b>{step.note&&<small>{step.note}</small>}{step.retry&&<RetryStage key={step.retry.requestId+step.retry.token} action={step.retry} onRefresh={onRefresh}/>}</div>
-  {step.at&&<time dateTime={step.at}>{formatBeijingDateTime(step.at,'MM-DD HH:mm:ss')}</time>}
+
  </li>)}</ul>;
 }
 
