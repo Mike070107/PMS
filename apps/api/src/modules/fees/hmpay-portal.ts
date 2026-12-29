@@ -63,6 +63,7 @@ export class HmpayPortal {
     };
   }
   async login(c: Source, actor: number, b: any) {
+    let stage = '获取图形验证码';
     const key = sourceKey(c) + ':' + actor;
     for (const [k, v] of this.challenges) if (v.expires < Date.now()) this.challenges.delete(k);
     try {
@@ -88,11 +89,13 @@ export class HmpayPortal {
       try {
         if (b.action === 'send' && s.sms) {
           this.throttle(sourceKey(c) + 'sms', 60000);
+          stage = '发送短信验证码';
           const result = await s.client.form('sendSMS', {});
           if (String(result.code) !== '200') throw new BadRequestException('短信发送失败，请稍后重试');
           return { sent: true };
         }
         if (b.action !== 'login') throw new BadRequestException();
+        stage = s.sms ? '验证短信验证码' : '验证账号和图形验证码';
         const params: Record<string, string> = {};
         if (s.sms) {
           if (typeof b.smsCode !== 'string' || !/^\d{4,8}$/.test(b.smsCode))
@@ -134,15 +137,20 @@ export class HmpayPortal {
             s.sms = true;
             return { sms: true, tail: String(result.userMobile).replace(/\D/g, '').slice(-4) };
           }
+          if (!s.sms && /验证码/.test(String(result.msg)))
+            throw new BadRequestException('图形验证码校验未通过，请点击「换一张」后重新输入');
           throw new BadRequestException(
             s.sms ? '短信验证失败，请核对验证码' : '登录失败，请核对账号、密码并更换图形验证码',
           );
         }
         const account = s.account;
         if (!account) throw new BadRequestException('请重新登录');
+        stage = '进入商户后台';
         await s.client.enter(result.msg);
+        stage = '核对商户和终端流水';
         const verified = await s.client.verify(c);
         const restored = new MerchantClient(new Map(s.client.jar));
+        stage = '查询最近五分钟流水';
         const fresh = await restored.snapshot(c);
         if (
           fresh.state !== 'ok' ||
@@ -151,6 +159,7 @@ export class HmpayPortal {
           this.challenges.get(key) !== s
         )
           throw new BadRequestException('实时查询未通过，请稍后重新登录');
+        stage = '保存登录会话';
         await this.db.transaction(async (m) => {
           await this.store.save(c.tenant, sourceKey(c), restored.jar, m, account);
           await this.publish(m, c, fresh);
@@ -164,7 +173,21 @@ export class HmpayPortal {
       }
     } catch (e) {
       if (e instanceof BadRequestException) throw e;
-      throw new ServiceUnavailableException('河马付连接或查询失败，未启用新会话。请刷新验证码重试');
+      const reason =
+        e instanceof SyntaxError
+          ? '返回格式异常'
+          : e instanceof LoginExpired
+            ? '会话已失效'
+            : e instanceof Error && e.name === 'TimeoutError'
+              ? '请求超时'
+              : '失败';
+      const hint =
+        stage === '发送短信验证码'
+          ? '请先确认是否收到短信，稍后再试'
+          : stage === '获取图形验证码'
+            ? '请重新获取验证码'
+            : '请刷新页面后重新登录';
+      throw new ServiceUnavailableException('河马付' + stage + reason + '，' + hint);
     }
   }
   private async publish(m: EntityManager, c: Source, f: { state: string; checked: number; rows: unknown[] }) {

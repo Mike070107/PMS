@@ -13,6 +13,8 @@ export class MerchantClient {
     };
     if (body !== undefined)
       Object.assign(headers, {
+        // 与商户后台 jQuery dataType=json 一致。默认 */* 时登录接口会返回 XML。
+        Accept: 'application/json, text/javascript, */*; q=0.01',
         'X-Requested-With': 'XMLHttpRequest',
         Origin: new URL(root).origin,
         'Content-Type': json ? 'application/json' : 'application/x-www-form-urlencoded; charset=UTF-8',
