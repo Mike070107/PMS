@@ -938,7 +938,7 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
         AND ($2::int[] IS NULL OR p.expected->'communityIds' <@ to_jsonb($2::int[]))) + CASE WHEN $6 THEN ${pendingParkingOperationCountSql} ELSE 0 END + count(*) AS count
       FROM business_transactions t
       WHERE t.tenant_id = $1 AND ($2::int[] IS NULL OR t.community_id = ANY($2))
-        AND (($6 AND t.service_type = 'parking_monthly' AND t.external_sync_status = ANY($3)) OR ($7 AND t.external_sync_status='review'))
+        AND (($6 AND t.service_type = 'parking_monthly' AND t.external_sync_status = ANY($3)) OR ($7 AND t.service_type='parking_monthly' AND t.external_sync_status='review'))
         AND (t.external_sync_status <> 'awaiting_docs' OR NOT EXISTS (
           SELECT 1 FROM visible_intakes i WHERE i.id::text = t.snapshot #>> '{intake,id}'
         ))`, [tenantId, scope, PENDING_STATUSES, visible.intakes, visible.families, visible.transactions, visible.reviews, JSON.stringify([{ action: CANCELLED_PLATE_RELEASED }])]);
