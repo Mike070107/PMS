@@ -1,0 +1,28 @@
+
+button.cell-detail-toggle {
+  display:block; max-width:min(100%,22rem); width:fit-content; min-width:0;
+  font:inherit; color:inherit; text-align:left; cursor:pointer; padding:0; border:0; background:none;
+}
+.cell-detail-toggle .cell-detail-summary {
+  display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical;
+  white-space:normal; overflow:hidden; overflow-wrap:anywhere; line-height:1.45; max-height:2.9em;
+}
+.cell-detail-toggle .cell-detail-link {
+  display:inline-flex; align-items:center; gap:4px; color:var(--acc-t,#25558b);
+  line-height:1.4; font-size:13px; min-height:28px; white-space:nowrap; font-weight:600;
+}
+.cell-detail-toggle.is-compact .cell-detail-link { color:var(--dang,#b42318) }
+.cell-detail-toggle:hover .cell-detail-link { text-decoration:underline }
+dialog.cell-detail {
+  --pad:clamp(16px,4vw,24px); padding:0; margin:auto; width:min(600px,calc(100vw - 28px));
+  border:1px solid var(--line,#dce4ef); border-radius:16px; background:var(--surface,#fff);
+  box-shadow:0 12px 64px #162d5030; color:var(--ink,#192c42); max-height:calc(100dvh - 32px);
+}
+.cell-detail::backdrop {background:#13274566}
+dialog.cell-detail[open] {display:flex;flex-direction:column}
+.cell-detail header { display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:14px var(--pad);background:#f5f8fc;border-bottom:1px solid var(--line,#dce4ef) }
+.cell-detail h2 {font-size:18px;margin:0;overflow-wrap:anywhere}
+.cell-detail header .btn {width:38px;height:38px;padding:0;justify-content:center}
+.cell-detail-text {min-height:0;overflow:auto;overscroll-behavior:contain;white-space:pre-wrap;
+  overflow-wrap:anywhere;padding:var(--pad);font-size:15px;line-height:1.75}

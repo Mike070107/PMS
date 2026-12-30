@@ -9,7 +9,7 @@ const { createRequire } = require('node:module');
 const app = path.resolve(__dirname, '..');
 const esbuild = createRequire(require.resolve('vite/package.json'))('esbuild');
 const chrome = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
-const evidenceDir = path.resolve(app, '../../outputs/omission-release-20261117/access-status-browser');
+const evidenceDir = process.env.ACCESS_EVIDENCE_DIR || path.resolve(app, '../../outputs/omission-release-20261117/access-status-browser');
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const DOOR_MESSAGE = '当前小区控制器回执来自上次检查，可点「重新检查在线状态」刷新。';
 const LABELS = {
@@ -720,4 +720,30 @@ test('提交断网后可以直接核对日志，不重复下发', {timeout:60000
     await waitFor("!!document.querySelector('.ac-detail-row [data-testid=task-log]')",'原卡日志');
     assert.equal(await js("window.__calls.filter(x=>x.url.endsWith('/grant-boards')).length"),1);
   },'?cards&card-ops');
+});
+
+test('门禁长回执不撑高行，窄屏可查看完整异常且不会触发控制操作', { timeout: 60000 }, async () => {
+  await withPage(async ({ js, call, waitFor, screenshot }) => {
+    await waitFor("!!document.getElementById('show-devices')", '设备入口');
+    await js("document.getElementById('show-devices').click()");
+    await waitFor("document.querySelectorAll('.door-table tbody tr').length===2", '门禁设备列表');
+    for(const width of [1050,1280,820,390,320]){
+      await call('Emulation.setDeviceMetricsOverride',{width,height:width===820?480:950,deviceScaleFactor:1,mobile:false});
+      await js("document.querySelector('.door-panel').scrollIntoView()");
+      await screenshot('door-'+width+'.png');
+      const size=await js(`(()=>{
+        const row=document.querySelector('.door-table tbody tr:last-child'),wrap=document.querySelector('.door-table');
+        return {height:row.offsetHeight,overflow:wrap.scrollWidth-wrap.clientWidth,
+          actions:[...row.querySelectorAll('.door-actions button')].map(b=>b.getBoundingClientRect().right<=wrap.getBoundingClientRect().right+1)};
+      })()`);
+      assert.ok(size.height<(width>=1000?125:310)&&size.overflow<=1&&size.actions.length===2&&size.actions.every(Boolean),JSON.stringify({width,...size}));
+      await js("document.querySelector('.door-table .cell-detail-toggle').click()");
+      await waitFor("document.querySelector('dialog.cell-detail[open]')?.textContent.includes('未收到回包')",'完整回执');
+      assert.ok(await js("document.querySelector('.cell-detail').scrollWidth<=document.querySelector('.cell-detail').clientWidth+1"));
+      if(width===1050)await screenshot('door-detail.png');
+      await js("document.querySelector('.cell-detail button').click()");
+      await waitFor("!document.querySelector('.cell-detail[open]')",'关闭详情');
+    }
+    assert.ok(await js("!document.querySelector('.door-mask') && !window.__calls.some(c=>c.url.includes('/door/') && c.method==='POST')"));
+  });
 });

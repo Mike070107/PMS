@@ -1,3 +1,4 @@
+import CellDetail from '@/components/CellDetail';
 import { moneyInputProps } from '@/lib/money-input';
 import { formatBeijingDateTime } from '@pms/shared-types';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -282,7 +283,7 @@ function QuotaConfig({ items, params, canEdit, onClose, onChanged }: {
           <tbody>
             {list.map((i) => (
               <tr key={i.id} className={i.enabled ? '' : 'off'} onClick={() => canEdit && setD({ id: i.id, code: i.code, name: i.name, spec: i.spec || '', unit: i.unit, hours: String(i.hours), materialFeeYuan: i.materialFeeCents ? String(i.materialFeeCents / 100) : '', remark: i.remark || '' })}>
-                <td><b>{i.code}</b></td><td>{i.name}{i.remark ? <span className="sub">{i.remark}</span> : null}</td><td>{i.spec || '—'}</td><td>{i.unit}</td>
+                <td><b>{i.code}</b></td><td>{i.name}{i.remark ? <span className="sub"><CellDetail text={i.remark} title="备注"/></span> : null}</td><td>{i.spec || '—'}</td><td>{i.unit}</td>
                 <td style={{ textAlign: 'right' }}>{i.hours}</td><td style={{ textAlign: 'right' }}>{i.materialFeeCents ? money(i.materialFeeCents / 100) : '—'}</td>
                 <td onClick={(e) => e.stopPropagation()}>{canEdit ? <button className="btn sm" onClick={() => void toggle(i)}>{i.enabled ? '停用' : '恢复'}</button> : null}</td>
               </tr>

@@ -1,3 +1,4 @@
+import CellDetail from '@/components/CellDetail';
 import { moneyInputProps } from '@/lib/money-input';
 import { formatBeijingDateTime } from '@pms/shared-types';
 import { useEffect, useMemo, useState } from 'react';
@@ -267,7 +268,7 @@ export function StockDocs({ onClose, onChanged }: { onClose: () => void; onChang
               <tbody>
                 {sorted.length ? sorted.map((t) => (
                   <tr key={t.id} className={t.status === 'rejected' ? 'off' : ''} onClick={() => { setOpen(t); setReason(''); setRecv(Object.fromEntries(t.items.map((i) => [i.materialId, String(i.qty)]))); }}>
-                    <td><b>{t.transferNo}</b>{t.note ? <span className="sub">{t.note}</span> : null}</td>
+                    <td><b>{t.transferNo}</b>{t.note ? <span className="sub"><CellDetail text={t.note} title="调拨备注"/></span> : null}</td>
                     <td>{wName(t.fromWarehouseId)} → {wName(t.toWarehouseId)}</td>
                     <td className="muted" style={{ maxWidth: 300 }}>{itemsText(t.items)}</td>
                     <td><span className={`pill ${TR_TEXT[t.status].c}`}>{TR_TEXT[t.status].t}</span></td>

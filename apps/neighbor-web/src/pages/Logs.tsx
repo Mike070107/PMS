@@ -1,3 +1,4 @@
+import CellDetail from '@/components/CellDetail';
 import { formatBeijingDateTime } from '@pms/shared-types';
 import { Fragment, useEffect, useState } from 'react';
 import dayjs from 'dayjs';
@@ -604,7 +605,7 @@ function UsagePanel({ scopeKey }: { scopeKey: string }) {
                           <td style={{ whiteSpace: 'nowrap' }}>{row.time ? formatBeijingDateTime(row.time, 'YYYY-MM-DD HH:mm:ss') : '—'}</td>
                           <td>{row.user}</td>
                           <td>{LOGIN_METHOD[row.method] || row.method || '—'}</td>
-                          <td>{row.status === 'success' ? <span className="tag ok">成功</span> : row.status === 'failed' ? <span className="tag dang" title={row.reason || undefined}>失败{row.reason ? ' · ' + row.reason : ''}</span> : <span className="tag">未知</span>}</td>
+                          <td>{row.status === 'success' ? <span className="tag ok">成功</span> : row.status === 'failed' ? <><span className="tag dang">失败</span>{row.reason && <CellDetail compact text={row.reason} title="失败原因"/>}</> : <span className="tag">未知</span>}</td>
                           <td className="intro-ip">{row.ip}</td>
                         </tr>
                       ))}

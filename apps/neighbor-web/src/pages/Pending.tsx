@@ -1,3 +1,4 @@
+import CellDetail from '@/components/CellDetail';
 import './pending-tabs.css';
 import { startVisiblePolling } from '@/lib/visible-polling';
 import '@/styles/fee-desk.css';
@@ -27,7 +28,7 @@ const INTAKE_PERMISSIONS = ['business', 'family-cars', 'app:approve-business-man
 
 type ActionSummary = { at: string; action: string; userName?: string | null };
 function RecentAction({ entry }: { entry?: ActionSummary }) {
-  return entry ? <small>最近操作 · {formatBeijingDateTime(entry.at, 'MM-DD HH:mm')} · {entry.userName ? '操作人 '+entry.userName + ' · ' : ''}{entry.action}</small> : null;
+  return entry ? <small>最近操作 · {formatBeijingDateTime(entry.at, 'MM-DD HH:mm')} · {entry.userName ? '操作人 '+entry.userName + ' · ' : ''}<CellDetail text={entry.action} title="最近操作"/></small> : null;
 }
 const nextStep: Record<string, string> = {
   office: '办公室核对资料并提交经理', manager: '经理核对申请后通过或退回', returned: '办公室按退回原因补正资料',
@@ -319,7 +320,7 @@ function PendingQueues() {
       {group.rows.map(item => <div className="pendRow" key={item.id}>
         <div className="pi ic amber"><Icon name="car" /></div>
         <div className="pm"><b>亲情车 {item.plate} <span className="tag warn">{group.label}</span></b>
-          <small>{item.roomKey} · 申请 #{item.id}{item.lastError ? ` · ${item.lastError}` : ''}</small>
+          <small>{item.roomKey} · 申请 #{item.id}{item.lastError ? <CellDetail text={item.lastError} title="申请异常详情"/> : null}</small>
           <div className="pending-next">下一步 · {nextStep[status]}</div>
           <RecentAction entry={item.latestAction} /></div>
         <button className="btn sm" aria-label={`查看亲情车申请 ${item.plate}`} onClick={() => nav('/family-cars?detail=' + item.id + '&plate=' + encodeURIComponent(item.plate))}>{status==='blocked'?'处理未完成的开通步骤':status==='returned'?'修改被退回的资料':'查看申请'}</button>
@@ -388,7 +389,7 @@ function PendingQueues() {
         <div className="pm">
           <b>{t.snapshot?.intake ? '新办车牌' : '停车续期'} {plate} <span className={`tag ${timeout ? 'warn' : s.tag}`}>{timeout ? '设备确认超时' : deviceWait ? '等待设备确认' : s.t}</span></b>
           <div className="pending-next">下一步 · {deviceWait ? '系统先核对各通道回执，二期只补发明确失败的设备，无需重复续费' : nextStep[t.externalSyncStatus]}</div>
-          <small>{t.txnNo} · 续至 {t.endDate || '—'} · 收款 {formatBeijingDateTime(t.createdAt, 'MM-DD HH:mm')}{why ? <> · <span className="why">{why}</span></> : null}</small>
+          <small>{t.txnNo} · 续至 {t.endDate || '—'} · 收款 {formatBeijingDateTime(t.createdAt, 'MM-DD HH:mm')}{why ? <> · <span className="why"><CellDetail text={why} title="办理说明"/></span></> : null}</small>
           {ex?.steps?.map(step=><div key={step.key} className="pending-next"><b>{step.label}</b> · {{
             done:'已完成',waiting:'等待原任务回执',pending:'待执行',manual:'需人工核对',failed:'执行未完成',dry_run:'演练完成'
           }[step.status] || step.status}{step.operationId?' · 原任务 #'+step.operationId:''}{step.downloadOperationId?' · 通道下发 #'+step.downloadOperationId:''}
@@ -514,7 +515,7 @@ function PendingQueues() {
                   ? `门禁主板离线（${issue.offlineBuildings.join('、')} 号楼），${issue.nextRetryAt ? '请现场检查主板，系统将按下列时间重试' : issue.accessStatus==='pending' ? '下发已重新排队，等待助手回执' : '请在原批次核对处理进度'}`
                   : issue.legacySyncStatus==='conflict'?'请核对捷顺中的 IC 卡号和房号，进入原批次后点「仅继续捷顺归档」':issue.legacySyncStatus==='waiting_retry'?'捷顺归档已排队，请在原批次核对归档回执':'核对失败原因，在发卡页只重试未完成步骤'}</div>
                 <small>操作人 {(issue as AccessCardPendingIssue & {operatorName?:string}).operatorName||'未记录'}</small><small>IC {issue.icCardNo || '—'}{issue.wgCardNo ? ` · WG ${issue.wgCardNo}` : ''} · 捷顺 {legacy.text} · 尝试 {issue.attempts} 次{issue.lastAutoRetryAt ? ` · 上次自动重试 ${formatBeijingDateTime(issue.lastAutoRetryAt, 'MM-DD HH:mm')}` : ''}{issue.nextRetryAt ? ` · 下次自动重试 ${formatBeijingDateTime(issue.nextRetryAt, 'MM-DD HH:mm:ss')}` : ''}</small>
-                {issue.lastError ? <small style={{ color: 'var(--dang)' }}>{issue.lastError}</small> : null}
+                {issue.lastError ? <small style={{ color: 'var(--dang)' }}><CellDetail text={issue.lastError} title="门禁异常详情"/></small> : null}
               </div>
               <button className="btn sm" style={{ marginLeft: 'auto' }} onClick={() => nav('/access-cards?batchId='+issue.batchId)}>处理原发卡批次</button>
             </div>

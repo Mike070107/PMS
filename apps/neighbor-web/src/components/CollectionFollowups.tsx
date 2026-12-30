@@ -1,3 +1,4 @@
+import CellDetail from '@/components/CellDetail';
 import { moneyInputProps } from '@/lib/money-input';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { request } from '@pms/api-client';
@@ -123,7 +124,7 @@ export default function CollectionFollowups({communityId,version,editable,onChan
        <td className="rb-num" data-label="待缴金额"><strong className="rb-due">¥{cents(row.amountCents)}</strong></td>
        <td data-label="上次跟进"><span className={'rb-followup-state '+row.followupStatus}>{dayText(row)}</span>{!!row.lastContactAt&&<small className="rb-sub">{dateText(row.lastContactAt)}</small>}</td><td data-label="电话">{row.phone||row.phoneMasked||"—"}</td>
        <td className="rb-num" data-label="次数">{row.contactCount}</td>
-       <td data-label="最近结果">{row.lastAction?<><span className="rb-followup-action">{actionNames[row.lastAction]}</span><small className="rb-sub">{row.lastNote||'无备注'}</small></>:<small className="rb-sub">—</small>}</td>
+       <td data-label="最近结果">{row.lastAction?<><span className="rb-followup-action">{actionNames[row.lastAction]}</span><small className="rb-sub"><CellDetail text={row.lastNote||'无备注'} title="跟进备注"/></small></>:<small className="rb-sub">—</small>}</td>
        <td className="rb-ops-cell"><div className="rb-ops"><button className="btn sm" onClick={()=>open(row.houseKey)}>{editable?'跟进':'查看'}</button></div></td>
       </tr>)}</tbody>
      </table>

@@ -1,3 +1,4 @@
+import CellDetail from '@/components/CellDetail';
 import '@/styles/counter-fields.css';
 import CardDesk from '@/components/access/CardDesk';
 import { formatBeijingDateTime } from '@pms/shared-types';
@@ -371,7 +372,7 @@ export function CardRecordsTable({
                       <button className="btn sm ac-grant-btn" onClick={(event) => { event.stopPropagation(); onGrant(row); }}>授权楼栋</button>
                       {onMove && row.icCardNo && row.personName && !row.hidden && <button type="button" className="btn sm"
                         onClick={event=>{event.stopPropagation();onMove(row)}}>修改房号</button>}
-                      {appliedError ? <small className="ac-apply-error" title={appliedError}>{appliedError}</small> : null}
+                      {appliedError ? <small className="ac-apply-error" ><CellDetail text={appliedError} title="门禁写入回执"/></small> : null}
                     </> : '—'}
                   </td>
                 </tr>

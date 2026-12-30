@@ -1,3 +1,4 @@
+import CellDetail from '@/components/CellDetail';
 import { moneyInputProps } from '@/lib/money-input';
 import { formatBeijingDateTime } from '@pms/shared-types';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -183,7 +184,7 @@ export default function Purchase() {
                   <td><b>{r.requestNo}</b></td>
                   <td className="sub" style={{ maxWidth: 280 }}>{r.items.map((i) => `${i.name}×${i.qty}${i.unit || ''}`).join('、') || '—'}</td>
                   <td className="sub" style={{ maxWidth: 240 }}>
-                    {r.reason ? <div>{r.reason}</div> : null}
+                    {r.reason ? <CellDetail text={r.reason} title="采购事由"/> : null}
                     <div className={r.reason ? 'muted' : ''} style={r.reason ? { fontSize: 12.5 } : undefined}>{requestSourceText(r)}</div>
                   </td>
                   <td>{r.applicantName || '—'}</td>
@@ -223,7 +224,7 @@ export default function Purchase() {
                 <tbody>
                   {detail.items.map((i) => (
                     <tr key={i.lineId || i.name} style={i.rejectReason ? { opacity: 0.5 } : undefined}>
-                      <td><div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>{i.photoUrl ? <ImagePreviewButton fileUrl={i.photoUrl} fileName={i.name}><img src={i.photoUrl} alt={i.name} className="pr-thumb" /></ImagePreviewButton> : null}<div>{i.name}{!i.materialId ? <span className="tag warn" style={{ marginLeft: 6 }}>未关联SKU</span> : null}{i.rejectReason ? <div className="muted" style={{ fontSize: 13 }}>已驳回：{i.rejectReason}</div> : null}</div></div></td>
+                      <td><div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>{i.photoUrl ? <ImagePreviewButton fileUrl={i.photoUrl} fileName={i.name}><img src={i.photoUrl} alt={i.name} className="pr-thumb" /></ImagePreviewButton> : null}<div>{i.name}{!i.materialId ? <span className="tag warn" style={{ marginLeft: 6 }}>未关联SKU</span> : null}{i.rejectReason ? <div className="muted" style={{ fontSize: 13 }}>已驳回：<CellDetail text={i.rejectReason} title="驳回原因"/></div> : null}</div></div></td>
                       <td className="sub" style={{ minWidth: 150 }}>
                         {sourceAddressText(i) || '—'}
                         {i.sourceWorkOrderId ? (

@@ -1,3 +1,4 @@
+import CellDetail from '@/components/CellDetail';
 import { formatBeijingDateTime, sortTimelineNewestFirst } from '@pms/shared-types';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { accessCardIssuance, request } from '@pms/api-client';
@@ -226,7 +227,7 @@ function FamilyList({ kw }: { kw: string }) {
             <div className="t-scroll" style={{ maxHeight: 260, overflow: 'auto', marginTop: 10 }}>
               <table className="t"><thead><tr><th>车牌</th><th>旧库房号</th><th>结果</th><th>原因</th></tr></thead>
                 <tbody>{pull.results.filter((x) => x.verdict !== 'would_import' && x.verdict !== 'imported').map((x, i) => (
-                  <tr key={i}><td className="nw"><b className="plate">{x.plate}</b></td><td className="nw">{x.room}</td><td className="nw">{x.verdict === 'failed' ? <span className="tag dang">没导入</span> : <span className="tag mute">跳过</span>}</td><td>{x.message}</td></tr>
+                  <tr key={i}><td className="nw"><b className="plate">{x.plate}</b></td><td className="nw">{x.room}</td><td className="nw">{x.verdict === 'failed' ? <span className="tag dang">没导入</span> : <span className="tag mute">跳过</span>}</td><td><CellDetail text={x.message || ''} title="导入说明"/></td></tr>
                 ))}</tbody></table>
             </div>
           ) : null}
@@ -256,7 +257,7 @@ function FamilyList({ kw }: { kw: string }) {
                     <td data-label="有效期">{c.startDate ? `${c.startDate} ~ ${c.endDate}` : '—'}{c.daysLeft != null ? <div className="muted" style={{ fontSize: 13, color: c.expiringSoon ? 'var(--dang)' : undefined }}>剩 {c.daysLeft} 天</div> : null}</td>
                     <td><span className={`tag ${familyTone(c.status)}`}>{c.statusLabel}</span></td>
                     <td className="nw"><button className="btn sm" data-testid={`family-cars-materials-${c.id}`} onClick={e => { e.stopPropagation(); void readMaterials(c); }}>{c.fileCount > 0 ? `查看资料（${c.fileCount}）` : '暂无资料'}</button></td>
-                    <td style={{ color: 'var(--dang)', fontSize: 13.5, maxWidth: 260 }}>{c.lastError || ''}</td>
+                    <td style={{ color: 'var(--dang)', fontSize: 13.5, maxWidth: 260 }}><CellDetail text={c.lastError || ''} title="亲情车办理异常"/></td>
                     <td className="nw"><button className="btn sm" onClick={e => { e.stopPropagation(); toggleDetail(c.id); }}>{c.status === 'office' && canEdit ? '办公室审核' : c.status === 'manager' && canManager ? '经理审核' : '办理详情'}</button></td>
                   </tr>
                   {materials?.id === c.id ? <tr style={{ cursor: 'default' }}><td colSpan={9} style={{ background: 'var(--sunken)', padding: 14 }}>

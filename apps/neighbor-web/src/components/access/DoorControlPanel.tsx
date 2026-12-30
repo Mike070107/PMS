@@ -1,6 +1,7 @@
 import { formatBeijingDateTime } from '@pms/shared-types';
 import { useEffect, useRef, useState } from 'react';
 import { request } from '@pms/api-client';
+import CellDetail from '@/components/CellDetail';
 import Icon from '@/components/Icon';
 import { Loading, toast } from '@/components/ui';
 import { dayjs } from '@/lib/format';
@@ -284,9 +285,9 @@ export default function DoorControlPanel({ communities, loaded, loadError, onRel
         <div className="muted" style={{ padding: '18px 4px' }}>当前小区没有可远程控制的门禁控制器（仅二期联网门禁支持）。</div>
       ) : data ? (
         <div className="t-scroll door-table">
-          <table className="t" style={{ minWidth: 880 }}>
+          <table className="t">
             <thead>
-              <tr><th className="nw">楼栋</th><th className="nw">门名</th><th className="nw">系统</th><th className="nw">在线状态</th><th className="nw">最后检测</th><th className="nw" style={{ width: 210 }}>操作</th></tr>
+              <tr><th className="nw">楼栋</th><th className="nw">门名</th><th className="nw">系统</th><th className="nw">在线状态</th><th className="nw">最后检测</th><th className="nw">操作</th></tr>
             </thead>
             <tbody>
               {controllers.map((row) => {
@@ -295,11 +296,11 @@ export default function DoorControlPanel({ communities, loaded, loadError, onRel
                 return (
                   <tr key={row.controllerId}>
                     <td className="nw"><b>{row.buildingNo}</b>{row.doorNo != null ? <span className="muted"> 号楼 / 门{row.doorNo}</span> : null}</td>
-                    <td className="nw">{row.doorName || '—'}{row.controllerName ? <small className="muted"> · {row.controllerName}</small> : null}</td>
+                    <td className="nw">{row.doorName || '—'}{row.controllerName ? <small className="muted">{row.controllerName}</small> : null}</td>
                     <td className="nw"><span className="tag mute">{SYSTEM_LABEL[row.accessSystem] || row.accessSystem}</span></td>
-                    <td className="nw"><span className={`tag ${st.tone}`}>{st.text}</span>{row.lastError ? <small className="door-row-err" title={row.lastError}>{row.lastError}</small> : null}</td>
-                    <td className="nw">{fmtDoorTime(row.lastCheckedAt)}</td>
-                    <td className="nw door-actions">
+                    <td className="nw"><span className={`tag ${st.tone}`}>{st.text}</span>{row.lastError ? <CellDetail compact title={(row.doorName || row.buildingNo + '号楼') + ' · 异常详情'} text={row.lastError} /> : null}</td>
+                    <td className="door-checked">{fmtDoorTime(row.lastCheckedAt).split(' ').map(part=><span key={part}>{part}</span>)}</td>
+                    <td className="nw"><div className="door-actions">
                       <button
                         className="btn sm"
                         disabled={disabled || !row.supportRemoteOpen}
@@ -312,7 +313,7 @@ export default function DoorControlPanel({ communities, loaded, loadError, onRel
                         title={!row.supportTemporaryOpen ? '该控制器仅支持立即开门' : !canEdit ? '需要业务编辑权限' : !gatewayReady ? '助手离线或网关版本过低' : '常开（1–60 分钟）'}
                         onClick={() => openDialog(row, 'temporary_open')}
                       ><Icon name="clock" size={15} />常开</button>
-                    </td>
+                    </div></td>
                   </tr>
                 );
               })}

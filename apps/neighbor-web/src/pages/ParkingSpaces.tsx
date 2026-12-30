@@ -1,3 +1,4 @@
+import CellDetail from '@/components/CellDetail';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { request } from '@pms/api-client';
 import { dayjs } from '@/lib/format';
@@ -155,7 +156,7 @@ export default function ParkingSpaces({ garage }: { garage: 'main' | 'civil' }) 
             const vehicle = spaceVehicles(r);
             return <tr key={r.id}>
             <td className="nw"><b>{r.spaceNo}</b></td><td><CategoryTag row={r} /></td>
-            <td className="nw">{vehicle.plate || <span className="muted">未绑车牌</span>}{vehicle.others.length ? <div className="sp-extra-plates">{vehicle.others.join('、')}</div> : null}</td><td>{formatRoomNo(r)}</td><td>{r.ownerName || '—'}</td><td>{r.ownerTel || '—'}</td><td className="nw">{dateLabel(vehicle.endDate)}</td><td>{r.note || '—'}</td>
+            <td className="nw">{vehicle.plate || <span className="muted">未绑车牌</span>}{vehicle.others.length ? <div className="sp-extra-plates">{vehicle.others.join('、')}</div> : null}</td><td>{formatRoomNo(r)}</td><td>{r.ownerName || '—'}</td><td>{r.ownerTel || '—'}</td><td className="nw">{dateLabel(vehicle.endDate)}</td><td><CellDetail text={r.note || '—'} title="车位备注"/></td>
             <td><button className="btn sm" aria-label={`编辑车位 ${r.spaceNo}`} onClick={() => setEdit(r)}>编辑</button></td>
           </tr>; })}</tbody>
         </table></div>

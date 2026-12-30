@@ -1,3 +1,4 @@
+import CellDetail from '@/components/CellDetail';
 import { formatBeijingDateTime } from '@pms/shared-types';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { MaterialView, StockMovementView, StockView, WarehouseView } from '@pms/shared-types';
@@ -314,7 +315,7 @@ export default function Stock() {
                         <td style={{ textAlign: 'right', fontWeight: 600 }} className={qty < 0 ? 'over' : ''}>{qty > 0 ? `+${qty}` : qty}</td>
                         <td style={{ textAlign: 'right' }}>{money(unit / 100)}</td>
                         <td style={{ textAlign: 'right' }}>{money(amount / 100)}</td>
-                        <td className="sub">{mv.refNo || mv.note || '—'}</td>
+                        <td className="sub">{mv.refNo || <CellDetail text={mv.note || '—'} title="库存备注"/>}</td>
                         <td>{mv.locationLabel || '—'}</td>
                         <td>{mv.operatorName || '—'}</td>
                       </tr>

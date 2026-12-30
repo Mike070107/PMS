@@ -1,3 +1,4 @@
+import CellDetail from '@/components/CellDetail';
 import { EmployeePrintAccess } from '@/components/access/EmployeePrintAccess';
 import { useEffect, useMemo, useState } from 'react';
 import { request } from '@pms/api-client';
@@ -431,7 +432,7 @@ function RolesTab({ roles, templates, reload, externalApps, appsError, appsLoadi
                 const app = r.permissions.filter((p) => p.canView && p.pageKey.startsWith('app:')).length;
                 return (
                   <tr key={r.id} className={r.enabled ? '' : 'off'} onClick={() => setEditing(r)}>
-                    <td><b>{r.name}</b>{r.remark ? <span className="sub">{r.remark}</span> : null}</td>
+                    <td><b>{r.name}</b>{r.remark ? <span className="sub"><CellDetail text={r.remark} title="角色备注"/></span> : null}</td>
                     <td>{r.userCount ? `${r.userCount} 人` : <span className="tag mute">0 人</span>}</td>
                     <td>{r.builtIn ? '全部页面' : `网页 ${admin} 项 · 小程序 ${app} 项`}</td>
                     <td><div className="tags">
@@ -556,7 +557,7 @@ function TemplatesTab({ roles, templates, reload, externalApps, appsError, appsL
               const used = roles.filter((r) => r.templateId === t.id);
               return (
                 <tr key={t.id} onClick={() => setEditing(t)}>
-                  <td><b>{t.name}</b>{t.remark ? <span className="sub">{t.remark}</span> : null}</td>
+                  <td><b>{t.name}</b>{t.remark ? <span className="sub"><CellDetail text={t.remark} title="模板备注"/></span> : null}</td>
                   <td><div className="tags">{used.length ? used.map((r) => <span key={r.id} className="tag">{r.name} · {r.userCount}人</span>) : <span className="tag mute">没有角色在用</span>}</div></td>
                   <td>网页 {t.permissions.filter((p) => p.canView && !p.pageKey.startsWith('app:')).length} 项 · 小程序 {t.permissions.filter((p) => p.canView && p.pageKey.startsWith('app:')).length} 项</td>
                   <td onClick={(e) => e.stopPropagation()}>{used.length ? null : <button className="btn sm" onClick={() => void remove(t)}>删除</button>}</td>

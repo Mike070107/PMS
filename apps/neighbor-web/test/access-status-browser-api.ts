@@ -56,7 +56,7 @@ const DOOR_CONTROLLERS = {
   checkedAt: '2026-11-09T12:00:00+08:00',
   controllers: [
     { communityId: 2, communityName: '枫桦景苑二期', controllerId: 61, buildingNo: '6', doorNo: 1, doorName: '6号大门', controllerName: '6号楼控制器', accessSystem: 'iccard', routeReady: true, status: 'online', supportRemoteOpen: true, supportTemporaryOpen: true, lastOperation: null, lastCheckedAt: '2026-11-09T12:00:00+08:00', lastError: null },
-    { communityId: 2, communityName: '枫桦景苑二期', controllerId: 71, buildingNo: '7', doorNo: 1, doorName: '7号大门', controllerName: '7号楼控制器', accessSystem: 'iccard', routeReady: true, status: 'online', supportRemoteOpen: true, supportTemporaryOpen: true, lastOperation: null, lastCheckedAt: '2026-11-09T12:00:00+08:00', lastError: null },
+    { communityId: 2, communityName: '枫桦景苑二期', controllerId: 71, buildingNo: '7', doorNo: 1, doorName: '7号大门', controllerName: '7号楼控制器', accessSystem: 'iccard', routeReady: true, status: 'offline', supportRemoteOpen: true, supportTemporaryOpen: true, lastOperation: null, lastCheckedAt: '2026-11-09T12:00:00+08:00', lastError: '7号楼控制器未确认远程开门（M0014 / COM1）。原生 SDK 未确认本次通信（错误码 2）。请核对设备返回和控制器回包。' + '通信记录'.repeat(50) + 'X'.repeat(150) + '未收到回包' },
   ],
   message: '当前小区控制器回执来自上次检查，可点「重新检查在线状态」刷新。',
 };

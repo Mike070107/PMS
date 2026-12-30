@@ -27,26 +27,40 @@
   white-space: nowrap;
 }
 
-.door-row-err {
-  display: block;
-  max-width: 240px;
-  margin-top: 3px;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  line-height: 1.45;
-  color: var(--dang);
-  font-size: 11.5px;
+/* 按卡片实际宽度切换布局，状态列不承载诊断原文。 */
+.door-body {container-type:inline-size; min-width:0}
+.door-table .t {table-layout:fixed; min-width:0; width:100%}
+.door-table .t :is(td,th) {padding:12px 10px;vertical-align:middle}
+.door-table th:nth-child(1) {width:132px}
+.door-table th:nth-child(3) {width:116px}
+.door-table th:nth-child(4) {width:108px}
+.door-table th:nth-child(5) {width:124px}
+.door-table th:last-child {width:238px}
+.door-table .t td:nth-child(2),.door-table .t td:first-child {white-space:normal;overflow-wrap:anywhere}
+.door-table td small {display:block}
+.door-checked span {display:block;font-variant-numeric:tabular-nums}
+.door-checked span+span {color:var(--ink2);font-size:13px;margin-top:3px}
+.door-actions {display:flex;gap:8px;align-items:center}
+.door-table .door-actions .btn {padding-inline:10px;gap:5px}
+@container(max-width:940px) {
+  .door-table :is(table.t,tbody) {display:block}
+  .door-table thead {display:none}
+  .door-table tbody {display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,370px),1fr))}
+  .door-table tbody tr {display:grid;grid-template-columns:minmax(0,1fr) auto;align-content:start;
+    gap:8px 12px; padding:14px; border:1px solid var(--line);border-radius:12px;background:var(--surface,#fff)}
+  .door-table .t tbody td {padding:0;border:0;min-width:0;align-self:center}
+  .door-table td:nth-child(2){grid-area:1/1;font-weight:650}
+  .door-table td:nth-child(2) small {font-weight:400}
+  .door-table td:nth-child(1){grid-area:2/1}
+  .door-table td:nth-child(3){grid-area:2/2;justify-self:end}
+  .door-table td:nth-child(4){grid-area:1/2;justify-self:end;text-align:right}
+  .door-table td:nth-child(4) button {margin-left:auto}
+  .door-table .door-checked {grid-column:1/-1;display:flex;gap:5px;align-items:center;flex-wrap:wrap;font-size:13px}
+  .door-table .door-checked::before {content:'最后检测';color:var(--ink2)}
+  .door-checked span+span {margin:0}
+  .door-table .t td:last-child {grid-column:1/-1;border-top:1px solid var(--line);padding-top:10px}
+  .door-table .door-actions .btn {flex:1 1 auto;justify-content:center;padding-inline:5px}
 }
-
-.door-table td {
-  vertical-align: middle;
-}
-
-.door-actions {
-  display: flex;
-  gap: 8px;
-}
-
 .door-actions .btn:disabled {
   opacity: 0.55;
   cursor: not-allowed;
@@ -366,3 +380,9 @@ table.ac-history-table { width: max-content; min-width: 100%; table-layout: auto
 .ac-card-detail .ac-log-list {margin:0;gap:6px}
 .ac-card-detail .ac-permission-head {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 @media(max-width:600px){.ac-card-detail .ac-log-time {width:100%;font-size:12px}}
+
+.door-title b { white-space:nowrap; flex-shrink:0; }
+@media(max-width:600px) {
+ .door-title { flex-wrap:wrap; }
+ .door-title .door-sub { flex-basis:100%; }
+}

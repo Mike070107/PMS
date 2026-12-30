@@ -1,3 +1,4 @@
+import CellDetail from '@/components/CellDetail';
 import { useEffect, useState } from 'react';
 import { request } from '@pms/api-client';
 import { Sheet } from '@/components/ui';
@@ -82,7 +83,7 @@ function Details({ date, category, firstPage, phase, source }: { source?:Source;
             {category[0] === 'temporary' && <td>{r.vehicleClass}</td>}
             <td>{r.period?.replace(/^(\d{4})(\d{2})$/, '$1-$2') || '—'}</td>
             <td className="usage-num">{money(r.amountCents/100)}</td>
-            <td>{r.remark || '—'}</td>
+            <td><CellDetail text={r.remark || '—'} title="收费备注"/></td>
           </tr>)}</tbody>
         </table></div>
         <div className="erp-fee-detail-foot"><span>共 {data.total} 条</span>{(page>1 || data.total>20) && <div className="today-recent-pager">
