@@ -27,13 +27,13 @@ function fixture({render=async()=>'/crop.png',locate=async()=>({latitude:31.2,lo
    if(name.endsWith('/meter-location'))return {getMeterLocation:locate};
    if(name.endsWith('/meter-crop'))return {};
    if(name.endsWith('/meter-crop-canvas'))return {renderMeterCrop:render};
-   if(name.endsWith('/session'))return {};
+   if(name.endsWith('/session'))return {getSession:async()=>({canSeeMeters:true,canSubmitReading:true})};
    throw Error(name);
  }});
  const page={...definition,data:{...definition.data},setData(change,callback){Object.assign(this.data,change);callback?.();}};
  Object.assign(page.data,{id:1,canSubmit:true,photoKey:originalKey,photoPath:'/original.jpg',photoWidth:1200,photoHeight:2000,photoDisplayWidth:300,photoDisplayHeight:500,
    meter:{meterNo:'W-1',integerDigits:5,decimalDigits:0,lastReadingValue:null,initialReading:null,unit:'m³'},cropOpen:true});
- return {page,get submissions(){return submissions;},get request(){return request;},get submission(){return submission;}};
+ return {page,client,wx,get submissions(){return submissions;},get request(){return request;},get submission(){return submission;}};
 }
 test('空读数继续：字段错误、焦点，保留原图和弹层',()=>{
  const {page}=fixture();page.onUseCropResult();assert.match(page.data.valueError,/请填写/);assert.equal(page.data.cropValueFocus,true);assert.equal(page.data.cropOpen,true);assert.equal(page.data.photoKey,'uploads/original.jpg');
@@ -88,4 +88,18 @@ test('连续点击确认提交只登记一次，成功后不重复提交', async
   await f.page.submit();
   assert.equal(f.submissions, 1);
   assert.equal(f.page.data.mode, 'done');
+});
+
+test('微信扫一扫传入编码的 scene，按设备码定位唯一仪表并显示抄表页',async()=>{
+  const {page,client,wx}=fixture();
+  wx.setNavigationBarTitle=()=>{};
+  client.meters.lookup=async code=>{
+    assert.equal(code,'M.42.0015');
+    return {rows:[{id:42}]};
+  };
+  client.meters.detail=async id=>({meter:{id,meterNo:'201306075915',meterTypeLabel:'电表'},readings:[]});
+  await page.onLoad({scene:encodeURIComponent('m=M.42.0015')});
+  assert.equal(page.data.error,'');
+  assert.equal(page.data.meter.id,42);
+  assert.equal(page.data.canSubmit,true);
 });

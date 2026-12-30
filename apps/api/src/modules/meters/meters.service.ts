@@ -8,7 +8,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, In, LessThan, Repository } from 'typeorm';
 import { nanoid } from 'nanoid';
-import QRCode from 'qrcode';
+import { WechatService } from '../auth/wechat.service';
 import type { AuthUser } from '../../common/current-user.decorator';
 import { UserRole } from '../../common/enums';
 import {
@@ -87,6 +87,7 @@ export class MetersService {
     private readonly dataSource: DataSource,
     private readonly storage: ObjectStorageService,
     private readonly ocr: MeterOcrService,
+    private readonly wechat: WechatService,
   ) {}
 
   // ---------------------------------------------------------------- 档案
@@ -365,6 +366,14 @@ export class MetersService {
     const tenantId = this.resolveTenantId(user);
     const code = String(rawCode || '').trim();
     if (!code) throw new BadRequestException('缺少表二维码/表号');
+    // The staff page strips "m=" from scene. Never fall back to a different meter by number.
+    const scene = /^(?:m=)?M\.(\d{1,10})\.(\d{4,5})$/.exec(code);
+    if (scene) {
+      const meter = await this.meterRepo.findOne({
+        where: { tenantId, id: Number(scene[1]), qrToken: scene[2] },
+      });
+      return { rows: meter && this.inScope(meter, access) ? [this.mapMeter(meter)] : [] };
+    }
     const token = code.replace(/^PMSMETER:/i, '').trim();
     const urlMatch = code.match(/\/m\/([A-Za-z0-9]+)/);
     const lookupCode = urlMatch ? urlMatch[1] : code;
@@ -381,16 +390,16 @@ export class MetersService {
     const meter = await this.findMeter(id, tenantId);
     this.assertMeterScope(meter, access);
     const shortCode = await this.ensureShortCode(meter, tenantId);
-    const base = (process.env.APP_PUBLIC_BASE_URL || 'https://prsznh.cn').replace(/\/+$/, '');
-    // 普通二维码 + 短链；在公众平台配置「扫普通链接二维码打开小程序」后，
-    // 微信扫这个 URL 会直接打开 pages/meter-read，并带 q=完整URL。
-    const payload = `${base}/m/${shortCode}`;
-    const dataUrl = await QRCode.toDataURL(payload, {
-      width: 420,
-      margin: 4,
-      errorCorrectionLevel: 'H',
-      color: { dark: '#1f334a', light: '#ffffff' },
-    });
+    const payload = `m=M.${meter.id}.${shortCode}`;
+    const image = await this.wechat.getUnlimitedWxaCode({
+      scene: payload,
+      page: 'pages/meter-read/meter-read',
+      width: 600,
+      envVersion: 'release',
+      checkPath: true,
+    }, 'staff');
+    const mime = image[0] === 0xff && image[1] === 0xd8 ? 'image/jpeg' : 'image/png';
+    const dataUrl = `data:${mime};base64,${image.toString('base64')}`;
     return { payload, dataUrl, meterNo: meter.meterNo, shortCode };
   }
 

@@ -1707,10 +1707,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
         {qr && (
           <div className="meter-qr">
             <img src={qr.labelDataUrl} alt={`${qr.meterTypeLabel} ${qr.meterNo}，名称 ${qr.name || '未填写'}，安装地点 ${qr.installAddress || '未填写'} 的设备二维码标签`} />
-            <p>
-              普通二维码内容：<Text code>{qr.payload}</Text>
-              。微信扫一扫会打开员工端这块表的拍照识别页（需先在公众平台配置「扫普通链接二维码打开小程序」）。
-            </p>
+            <p>用微信扫一扫打开员工小程序，进入这块表的抄表页。请使用有抄表权限的员工账号。</p>
             <p>设备码 <Text code>{qr.shortCode}</Text>，二维码下方已附表号、名称、安装地点，便于现场核对。</p>
             <Button
               icon={<DownloadOutlined />}

@@ -80,6 +80,7 @@ async function fixture() {
     ds,
     storage,
     ocr,
+    {} as any,
   );
   return { pg, ds, service };
 }
@@ -352,5 +353,26 @@ test('抄表GPS随原记录保存并复核后仍可读取，不使用档案安�
     assert.equal(saved.reading.latitude, 31.2); assert.equal(saved.reading.longitude, 121.4);
     assert.equal(Number(saved.reading.gpsAccuracy), 8);
     await assert.rejects(service.reviewReading(created.reading.id, {}, user, access), /已经复核/);
+  } finally { await pg.close(); }
+});
+
+test('员工正式版小程序码直达抄表，设备码与仪表必须同时匹配且受数据权限限制', async () => {
+  const { pg, service } = await fixture();
+  try {
+    const calls: any[] = [];
+    Object.assign(service, { wechat: { getUnlimitedWxaCode: async (...args: any[]) => {
+      calls.push(args);
+      return Buffer.from([255, 216, 255, 224]);
+    } } });
+    const code = await service.qrCode(1, user, access);
+    const scene = 'm=M.1.' + code.shortCode;
+    assert.deepEqual(calls, [[{ scene, page: 'pages/meter-read/meter-read', width: 600, envVersion: 'release', checkPath: true }, 'staff']]);
+    assert.match(code.dataUrl, /^data:image\/jpeg;base64,/);
+    assert.equal((await service.lookup(scene.slice(2), user, access)).rows[0].id, 1);
+    assert.deepEqual((await service.lookup('M.2.' + code.shortCode, user, access)).rows, []);
+    assert.deepEqual((await service.lookup(scene.slice(2), user, { ...access, scopeAll: false, communityIds: [] })).rows, []);
+    assert.deepEqual((await service.lookup(scene.slice(2), { ...user, tenantId: 2 }, access)).rows, []);
+    Object.assign(service, { wechat: { getUnlimitedWxaCode: async () => { throw new Error('微信拒绝'); } } });
+    await assert.rejects(service.qrCode(1, user, access), /微信拒绝/);
   } finally { await pg.close(); }
 });
