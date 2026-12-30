@@ -52,7 +52,7 @@ async function fixture(query=''){
  }
  if(url==='/business/reviews')return[];if(url==='/business/execution/mode')return{mode:'on'};
  if(url==='/business/parking-targets')return[];
- if(url==='/vehicle-intakes'){if(window.__delay)await new Promise(r=>setTimeout(r,window.__delay));if(window.__fail)throw Error('示例：资料列表读取失败');const rows=[...(p.has('draft')?[{...seed,id:65,kind:'family',status:window.__draftStatus||'waiting',plate:'',qrValid:false}]:[]),{...seed,status:window.__status},{...seed,id:62,kind:'family',plate:'示例亲情车62',contactName:'',contactPhone:'13900001234'},{...seed,id:63,status:'approved',plate:'不应显示已通过'},{...seed,id:64,status:'void',plate:'不应显示已作废'}];return query?.status?rows.filter(r=>query.status.split(',').includes(r.status)):rows;}
+ if(url==='/vehicle-intakes'){if(p.has('emptyOffice'))return [];if(window.__delay)await new Promise(r=>setTimeout(r,window.__delay));if(window.__fail)throw Error('示例：资料列表读取失败');const rows=[...(p.has('draft')?[{...seed,id:65,kind:'family',status:window.__draftStatus||'waiting',plate:'',qrValid:false}]:[]),{...seed,status:window.__status},{...seed,id:62,kind:'family',plate:'示例亲情车62',contactName:'',contactPhone:'13900001234'},{...seed,id:63,status:'approved',plate:'不应显示已通过'},{...seed,id:64,status:'void',plate:'不应显示已作废'}];return query?.status?rows.filter(r=>query.status.split(',').includes(r.status)):rows;}
  if(url==='/vehicle-intakes/65')return {...seed,id:65,kind:'family',status:'waiting',qrValid:false};
  if(url==='/vehicle-intakes/61/review'){window.__status=data.decision==='approve'?'approved':'reupload';return{...seed,status:window.__status};}
  if(url==='/vehicle-intakes/61')return{...seed,status:window.__status,...(p.has('property')?{vehicleClass:'产权车位',garages:['deliyun:枫桦景苑'],garageNumbers:{civil:'R012'}}:{})};
@@ -303,5 +303,22 @@ test('待审车牌排首位，指定车库授权仍直达',async()=>{
  try{
   await f.page.locator('#tab-garage[aria-selected=true]').waitFor({timeout:5000});
   assert.equal(await f.page.getByRole('tab').first().getAttribute('id'),'tab-office');
+ }finally{await f.close()}
+});
+
+test('待审车牌零条时打开和刷新仍选中，有其他待办也不跳转',async()=>{
+ const f=await fixture('?cashier=1&garage=1&emptyOffice=1');
+ const {page}=f;
+ try{
+  for(const size of [{width:1440,height:900},{width:375,height:600},{width:900,height:440}]){
+   await page.setViewportSize(size);
+   await page.reload();
+   await page.getByRole('tab',{name:/停车收费.*1/}).waitFor();
+   await page.getByRole('tab',{name:/待审车牌.*0/}).waitFor({timeout:5000});
+   assert.equal(await page.locator('#tab-office').getAttribute('aria-selected'),'true');
+   assert.ok(await page.getByText('暂无待审核的车牌资料',{exact:true}).isVisible());
+   await page.locator('#tab-mis').click();
+   await page.locator('#queue-mis').waitFor();
+  }
  }finally{await f.close()}
 });

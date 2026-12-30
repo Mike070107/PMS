@@ -340,7 +340,10 @@ function PendingQueues() {
     { icon: 'cpu' as IconName, tone: 'red', v: badAgents.length + (deliyunDown ? 1 : 0), section: 'devices', k: '设备 / 助手异常' },
   ];
   const tabs=stats.filter(t=>t.v!==0 || (selected===t.section&&['garage','renewal'].includes(selected)) || (t.section==='office'&&canViewIntakes) || (t.section==='docs'&&canViewIntakes&&selected==='docs'));
-  const active=tabs.find(t=>t.section===selected)?.section??tabs.find(t=>t.section==='office'&&t.v!==0)?.section??tabs.find(t=>typeof t.v==='number'&&t.v>0)?.section??tabs.find(t=>t.section==='office')?.section??tabs[0]?.section;
+  const active = tabs.find(t => t.section === selected)?.section
+    ?? tabs.find(t => t.section === 'office')?.section
+    ?? tabs.find(t => typeof t.v === 'number' && t.v > 0)?.section
+    ?? tabs[0]?.section;
   const hasAny = (canViewBusiness && (garageVisible!==0 || renewalVisible!==0)) || (canViewMis && misVisible!==0) || plateReviews.length || plateError || executionError || reviewError || deviceError || (canViewBusiness && (txns === null || ready === null || cardIssues === null)) || (canViewFamily && (!familyLoaded || familyError || familyGroups.some(group => group.total))) || (canViewIntakes && (intakeLoading || intakeError || intakes?.length || awaitingPayment.length || awaitingSubmission.length)) || groups.review.length || groups.docs.length || groups.needHand.length || groups.inFlight.length || groups.dry.length || badAgents.length || deliyunDown || (cardIssues?.length ?? 0) || cardIssuesError;
 
   const garageWait = new Map<string, number>();
