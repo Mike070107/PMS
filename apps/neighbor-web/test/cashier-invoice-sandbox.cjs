@@ -9,7 +9,7 @@ const esbuild = require('node:module').createRequire(require.resolve('vite'))('e
 const root = path.resolve(__dirname,'../../..'), app=path.join(root,'apps/neighbor-web');
 const accountTest=process.env.BAIWANG_EMPTY_TEST_ACCOUNT==='1';
 const port=Number(process.env.CASHIER_SANDBOX_PORT)||(accountTest?18760:18758), origin='http://127.0.0.1:'+port;
-const names={'01':'物业管理费','04':'泊位费','14':'车辆管理费'};
+const names={'01':'物业费','04':'泊位费','14':'车辆管理费'};
 const bills=Object.entries(names).flatMap(([code,name])=>Array.from({length:12},(_,i)=>({
   id:String(Number(code)*100+i+1),feeCode:code,feeName:name,period:'2026'+String(i+1).padStart(2,'0'),
   amountCents:i===0?317:313,status:'unpaid'

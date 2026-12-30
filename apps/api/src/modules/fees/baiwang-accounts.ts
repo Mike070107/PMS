@@ -6,7 +6,7 @@ import { TenantConfig } from '../../entities/tenant-config.entity';
 import type { TaxItem } from './baiwang-invoice';
 
 export interface BaiwangSettings {loginPhone:string;sellerTaxId:string;catalog:Record<string,TaxItem>;issuingEnabled?:boolean}
-export const products:Record<string,string>={'01':'物业管理费','14':'车辆管理费','04':'泊位费',access_card:'IC卡'};
+export const products:Record<string,string>={'01':'物业费','14':'车辆管理费','04':'泊位费',access_card:'IC卡'};
 const key='baiwang_invoice_account';
 export function environmentAccount(tenant:number):BaiwangSettings {
   return JSON.parse(process.env.BAIWANG_TENANTS||'{}')[tenant]??{loginPhone:'',sellerTaxId:'',catalog:{},issuingEnabled:false};

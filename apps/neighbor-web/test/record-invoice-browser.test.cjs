@@ -172,8 +172,10 @@ test('办理记录按单查看原票；重试保留同一作业，成功回执�
       const sheet=dialog.locator('canvas[aria-label="A4 打印预览"]');
       await sheet.waitFor({timeout:6000});
       const box=await sheet.boundingBox();
-      const button=await dialog.locator('footer button').boundingBox();
-      assert.ok(button.y+button.height<=page.viewportSize().height);
+      for(const action of await dialog.locator('footer button').all()){
+        const button=await action.boundingBox();
+        assert.ok(button.y+button.height<=page.viewportSize().height && button.x>=0 && button.x+button.width<=page.viewportSize().width);
+      }
       assert.ok(box.y>=0&&box.y+box.height<=page.viewportSize().height);
       if(process.env.INVOICE_SCREEN)await page.screenshot({path:process.env.INVOICE_SCREEN+page.viewportSize().width+'-'+jobs.length+'.png'});
       assert.ok(Math.abs(box.width/box.height-210/297)<.005);
@@ -214,6 +216,9 @@ test('办理记录按单查看原票；重试保留同一作业，成功回执�
     assert.ok(await dialog.isVisible());
     await confirm.click();
     await page.getByText(/本机打印服务未返回回执/).waitFor();
+    await dialog.getByRole('button',{name:'浏览器打印'}).click();
+    await dialog.getByText(/请在浏览器中确认打印/).waitFor();
+    assert.equal(jobs.length,1);
     await confirm.click();
     await page.getByText(/Windows 作业号 31/).waitFor();
     assert.equal(jobs.length,2);assert.equal(jobs[0],jobs[1]);

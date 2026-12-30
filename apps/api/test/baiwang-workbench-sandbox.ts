@@ -97,7 +97,7 @@ async function main() {
     await db.query("UPDATE houses SET full_address='测试路88弄6号301室' WHERE id=1");
     await db.query("INSERT INTO users(id,tenant_id,house_id,name,role,status) VALUES(1,1,1,'测试住户','owner','active') ON CONFLICT DO NOTHING");
   }
-  const projects:Record<string,string>={'01':'物业管理费','14':'车辆管理费','04':'泊位费','16':'泊位费',access_card:'IC卡',repair:'维修费'};
+  const projects:Record<string,string>={'01':'物业费','14':'车辆管理费','04':'泊位费','16':'泊位费',access_card:'IC卡',repair:'维修费'};
   const seed=async(r:string)=>query("INSERT INTO fee_bills (tenant_id,community_id,house_id,fee_code,fee_name,period,amount_cents,quantity,unit_price_cents,unit,status,paid_at,receipt_no,source,created_by,updated_by) VALUES(1,1,1,'repair','维修费',to_char(current_date,'YYYYMM'),3760,2,1880,'次','paid',now(),$1,'manual',1,1) ON CONFLICT (tenant_id,receipt_no) DO NOTHING",[r]);
   for(const row of await query('SELECT receipt_no FROM baiwang_invoice_orders WHERE tenant_id=1')){
     if(/^DEMO-[A-F0-9]{16}$/.test(row.receipt_no))await seed(row.receipt_no);

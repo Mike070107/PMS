@@ -1,3 +1,4 @@
+import BrowserInvoicePrint from './BrowserInvoicePrint';
 import {auth} from '@/lib/auth';
 import {ReceiptSteps,type Step} from './ReceiptProgress';
 import InvoiceSheet from './InvoiceSheet';
@@ -83,10 +84,12 @@ export default function CashierInvoice({id,scope,resume,onClose,writeReceipt,ste
     setBuyer(b=>({...b,[field]:value,...(field==='name'&&b.kind==='company'?{taxId:''}:{})}));
     if(field==='name'&&buyer.kind==='company'){setCustomers([]);setActive(-1);setSearch(true);setSearchError(value.trim()?'正在查找历史客户…':'')}
   }
+  const personalName=useRef<string|null>(null);
   function toggle(person:boolean){
+    if(!person)personalName.current=buyer.name;
     setPushPhone(false);
     revision.current++;setDraft(null);setErrors({});setCustomers([]);setActive(-1);setSearch(false);setSearchError('');setMessage('');
-    setBuyer(b=>({...b,kind:person?'person':'company',name:person?(info?.personTitle||info?.room||''):'',taxId:'',address:'',telephone:'',bank:'',account:''}));
+    setBuyer(b=>({...b,kind:person?'person':'company',name:person?(personalName.current??info?.personTitle??info?.room??''):'',taxId:'',address:'',telephone:'',bank:'',account:''}));
   }
   function choose(c:Customer){
     revision.current++;setBuyer(b=>({...b,name:c.name,taxId:c.taxId}));setDraft(null);setSearch(false);setSearchError('');setCustomers([]);setActive(-1);setErrors(e=>({...e,name:undefined,taxId:undefined}));
@@ -196,7 +199,7 @@ export default function CashierInvoice({id,scope,resume,onClose,writeReceipt,ste
       setMessage('已送至 '+r.device+'，Windows 作业号 '+r.job+(r.driverTest?'（驱动联调）':'')+(saved?'':'。办理记录未确认收到打印回执，请勿重复打印。'));
     }catch{
       void report('unknown');
-      if(alive.current){setPrintState('error');setMessage('发票已开具，未收到打印回执。请先核对本机打印队列，再重试原票打印。')}
+      if(alive.current){setPrintState('error');setMessage('发票已开具，未收到打印回执。请先核对本机打印队列，确认未送印后可用浏览器打印。')}
     }finally{running.current=false;if(alive.current)setBusy(false)}
   }
   async function run(submit:boolean,approval?:Order){
@@ -248,7 +251,7 @@ export default function CashierInvoice({id,scope,resume,onClose,writeReceipt,ste
     <details><summary>办理进度</summary><ReceiptSteps steps={[...steps,...invoiceSteps]}/></details>
     <InvoiceSheet key={sheetVersion} blob={pdf} onReady={setPreview} retry={()=>{setPreview(null);setSheetVersion(v=>v+1)}}/>
     <footer>
-      <small>本机默认打印机</small>
+      {printState!=='sent'&&url.current&&<BrowserInvoicePrint url={url.current} disabled={busy||preview!==pdf}/>}
       <div className="ci-print-actions">
         <button ref={skipPrint} className="btn" disabled={busy} onClick={onClose}>{printState==='ask'?'暂不打印':'关闭'}</button>
         {printState!=='sent'&&<button className="btn p" disabled={busy||preview!==pdf} onClick={()=>void printOriginal()}>
@@ -264,7 +267,7 @@ export default function CashierInvoice({id,scope,resume,onClose,writeReceipt,ste
     stage==='edit'?<><main>
       {info?<><div className="ci-overview"><span>收款单号　{info.txnNo}</span><b>实收 ¥{(info.amountCents/100).toFixed(2)}</b></div>
       <div className="ci-parties"><fieldset><legend><Icon name="users" size={17}/>购买方</legend><label className="ci-check"><input type="checkbox" checked={buyer.kind==='person'} onChange={e=>toggle(e.target.checked)}/>自然人</label>
-      <div className="ci-grid"><div className="ci-name"><label htmlFor="ci-name">名称</label><input id="ci-name" role="combobox" autoComplete="off" aria-expanded={customers.length>0} aria-controls="ci-customers" aria-autocomplete="list" aria-activedescendant={active>=0?'ci-opt-'+active:undefined} aria-invalid={!!errors.name} aria-describedby="ci-err-name" maxLength={100} value={buyer.name}
+      <div className="ci-grid"><div className="ci-name"><label htmlFor="ci-name">开票抬头（可修改）</label><input id="ci-name" role="combobox" autoComplete="off" aria-expanded={customers.length>0} aria-controls="ci-customers" aria-autocomplete="list" aria-activedescendant={active>=0?'ci-opt-'+active:undefined} aria-invalid={!!errors.name} aria-describedby="ci-err-name" maxLength={100} value={buyer.name}
         onChange={e=>edit('name',e.target.value)} onBlur={()=>{setSearchError('');setSearch(false);setCustomers([]);setActive(-1)}} onKeyDown={e=>{
           if(!customers.length)return;
           if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();setActive(n=>(n+(e.key==='ArrowDown'?1:-1)+customers.length)%customers.length)}
