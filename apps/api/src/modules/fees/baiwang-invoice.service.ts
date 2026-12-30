@@ -84,7 +84,7 @@ export class BaiwangInvoiceService {
     const compatible=charge.project!=='物业费'||(Array.isArray(lines)&&lines.length===charge.items.length&&
       charge.items.every((item,i)=>lines[i]?.dw==='月'&&Number(lines[i].sl)===item.quantity&&
         Math.round(Number(lines[i].dj)*100)===item.unitPriceCents&&lines[i].spmc==='物业费'));
-    return {phone,prepared:compatible?prepared:null,room,personTitle,project:charge.project,note:charge.note,amountCents:row.amountCents,txnNo:row.txnNo,order:order?status(order):null};
+    return {phone,prepared:compatible&&(!charge.billedPeriod||prepared?.invoice?.bz===charge.note)?prepared:null,room,personTitle,billedPeriod:charge.billedPeriod,project:charge.project,note:charge.note,amountCents:row.amountCents,txnNo:row.txnNo,order:order?status(order):null};
   }
   async prepareAfterPayment(id:number,user:AuthUser,access:ResolvedAccess) {
     const tenant=invoiceTenant(user);

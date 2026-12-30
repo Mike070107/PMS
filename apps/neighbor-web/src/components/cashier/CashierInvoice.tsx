@@ -15,7 +15,7 @@ import './cashier-invoice.css';
 
 interface Buyer {note:string;kind:'person'|'company';name:string;taxId:string;email:string;phone:string;address:string;telephone:string;bank:string;account:string}
 interface Order {challenge?:number;buyer?:string;lines?:{name:string;rate:string;amount:string}[];outcome?:string;reason?:string;state:string;number:string|null;hash:string;amountCents:number}
-interface Defaults {phone?:string;prepared?:Draft|null;room:string;personTitle?:string;project:string;note:string;amountCents:number;txnNo:string;order:Order|null}
+interface Defaults {billedPeriod?:string;phone?:string;prepared?:Draft|null;room:string;personTitle?:string;project:string;note:string;amountCents:number;txnNo:string;order:Order|null}
 interface Draft {hash:string;invoice:{xsfMc:string;xsfNsrsbh:string;jshj:string;hjje:string;hjse:string;bz?:string;detailParam:{spmc:string;spmcJc?:string;sl:string;dj:string;je:string;dw:string;slv:string;se:string}[]}}
 interface Customer {name:string;taxId:string}
 interface Pending {id:number;hash:string}
@@ -286,7 +286,7 @@ export default function CashierInvoice({id,scope,resume,onClose,writeReceipt,ste
         <div className="ci-totals"><span>不含税金额　{face?'¥'+face.hjje:'—'}</span><span>税额　{face?'¥'+face.hjse:'—'}</span><b>价税合计　¥{(info.amountCents/100).toFixed(2)}</b></div>
         <label className="ci-note" htmlFor="ci-note">发票备注
           <textarea id="ci-note" maxLength={200} rows={2} value={buyer.note} onChange={e=>edit('note',e.target.value)}/>
-          <small>可修改或清空，最多 200 字</small>
+          <small>{info.billedPeriod?'实收账期 '+info.billedPeriod+'，按年缴优惠预填全年。非年缴请修改备注。':'可修改或清空，最多 200 字'}</small>
         </label>
       </section>
       <fieldset><legend><Icon name="export" size={17}/>发票推送</legend><div className="ci-grid">{input('phone','手机',11)}{input('email','邮箱',85)}</div>

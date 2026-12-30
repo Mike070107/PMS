@@ -17,7 +17,7 @@ function periodRanges(periods:string[]) {
   }
   return groups.map(range=>range[0]+'-'+range[range.length-1]).join('、');
 }
-export function cashierCharge(row:BusinessTransaction):{project:string;note:string;items:InvoiceItem[]} {
+export function cashierCharge(row:BusinessTransaction):{project:string;note:string;billedPeriod?:string;items:InvoiceItem[]} {
   if(row.status!=='paid'||!Number.isSafeInteger(row.amountCents)||row.amountCents<=0)
     throw new ConflictException('仅可为已实收的正额原单开票');
   if(String(row.serviceType)==='access_card'){
@@ -42,5 +42,12 @@ export function cashierCharge(row:BusinessTransaction):{project:string;note:stri
   const amounts=new Map<string,number>();
   for(const b of bills)if(b.amountCents)amounts.set(b.feeCode,(amounts.get(b.feeCode)??0)+b.amountCents);
   const items=Array.from(amounts,([feeCode,amountCents])=>({feeCode,amountCents,quantity:1,unitPriceCents:amountCents,unit:'项'}));
-  return {project,note:periodRanges(bills.map(b=>b.period)),items};
+  const billedPeriod=periodRanges(bills.map(b=>b.period));
+  // 部分旧泊位费原单只留实收月份，票面默认覆盖全年，不改应收、金额或停车有效期。
+  const year=billedPeriod.slice(0,4);
+  if(project==='泊位费'&&amounts.size===1&&bills.length===10&&bills.every(b=>b.amountCents>0)&&
+      billedPeriod===year+'03-'+year+'12'){
+    return {project,note:year+'01-'+year+'12',billedPeriod,items};
+  }
+  return {project,note:billedPeriod,items};
 }

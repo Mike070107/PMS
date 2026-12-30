@@ -26,3 +26,18 @@ test('物业费同价按应收月份计数，调价分行，零额月份不计',
  const charge=cashierCharge({status:'paid',serviceType:'mis_property',amountCents:37500,snapshot:{mis:{command:{bills}}}} as any);
  assert.deepEqual(charge.items.map(x=>[x.unit,x.quantity,x.unitPriceCents,x.amountCents]),[['月',2,12000,24000],['月',1,13500,13500]]);
 });
+
+test('年缴优惠两个月的泊位费按一项实收开票，备注覆盖全年',()=>{
+ const periods=Array.from({length:10},(_,i)=>'2027'+String(i+3).padStart(2,'0'));
+ const charge=(months:string[],feeCode='04',price=15000)=>cashierCharge({status:'paid',serviceType:'mis_berth',amountCents:months.length*price,
+  snapshot:{mis:{command:{bills:months.map(period=>({period,feeCode,amountCents:price}))}}}} as any);
+ const result=charge([...periods].reverse());
+ assert.equal(result.note,'202701-202712');
+ assert.deepEqual(result.items,[{feeCode:'04',unit:'项',quantity:1,unitPriceCents:150000,amountCents:150000}]);
+ assert.equal(charge(periods.slice(1)).note,'202704-202712');
+ assert.equal(charge(periods,'14').note,'202703-202712');
+ assert.equal(charge(periods,'01').note,'202703-202712');
+ assert.equal(charge(periods.map(p=>p.replace('2027','2028')),'04',16000).note,'202801-202812');
+ assert.equal(charge([...periods.slice(0,9),periods[0]]).note,'202703-202711');
+ assert.equal(charge(periods.filter(p=>p!=='202706')).note,'202703-202705、202707-202712');
+});
