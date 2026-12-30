@@ -171,3 +171,9 @@ test('百旺分开查询销方信息时限定同企业和登录身份，多条�
   rows[3].mrbs='1';assert.equal((await resolve()).xsfDz,'另一个地址');
   rows[2].mrbs=1;await assert.rejects(resolve(),/唯一默认地址/);
 });
+
+test('旧物业管理费映射保留税收分类，实开项目、数量单价和修改后的抬头与预览一致',()=>{
+ const doc=buildOrdinaryInvoice([{feeCode:'01',unit:'月',quantity:12,unitPriceCents:12000,amountCents:144000}],{...buyer,name:'用户修改的抬头'},seller,{'01':{...catalog.repair,spmc:'物业管理费',spmcJc:'*生产生活服务*物业管理费'}});
+ const x=doc.detailParam[0];
+ assert.deepEqual([x.spmc,x.spmcJc,x.sl,x.dj,x.je,doc.gmfMc],['物业费','*生产生活服务*物业费','12','120.00','1440.00','用户修改的抬头']);
+});

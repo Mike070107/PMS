@@ -51,7 +51,7 @@ test('收银台预检、拒绝提示、核对手工销账和开票入口',{timeo
     if(tab==='物业费'){
      await page.getByRole('button',{name:'是，开发票'}).click();
      const dialog=page.getByRole('dialog');
-     await dialog.locator('.ci-product').getByText('物业管理费',{exact:true}).waitFor();
+     await dialog.locator('.ci-product').getByText('物业费',{exact:true}).waitFor();
      await dialog.getByText('202601-202612',{exact:true}).waitFor();
      await dialog.getByRole('button',{name:'确认开票'}).click();
      await dialog.getByRole('link',{name:'查看原票 PDF'}).waitFor({timeout:60000});

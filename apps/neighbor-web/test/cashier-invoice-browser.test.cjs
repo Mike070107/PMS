@@ -5,7 +5,7 @@ test('真实收银页四个入口：预览、后台确认、原票预览和模�
   const browser=await chromium.launch({channel:'chrome',headless:true});
   try{
     for(const [tab,project,width,height,company,print] of [
-      ['物业费','物业管理费',1440,900,false,true],
+      ['物业费','物业费',1440,900,false,true],
       ['停车管理费','车辆管理费',390,650,true,false],
       ['泊位费','泊位费',320,500,false,false],
       ['门禁卡','IC卡',1280,720,true,false],
@@ -36,6 +36,15 @@ test('真实收银页四个入口：预览、后台确认、原票预览和模�
         assert.equal(await page.locator('#ci-name').inputValue(),'88-6-301');
         assert.equal(await dialog.getByLabel('打印',{exact:true}).count(),0);
         if(!company)await page.locator('#ci-name').fill('88-6-301 测试住户');
+        if(tab==='物业费'){
+          const person=dialog.getByLabel('自然人');
+          await person.uncheck();await person.check();
+          assert.equal(await page.locator('#ci-name').inputValue(),'88-6-301 测试住户');
+          const lines=dialog.locator('.ci-table-wrap tbody tr');
+          await lines.nth(1).waitFor();
+          assert.deepEqual((await lines.first().locator('td').allTextContents()).slice(1,5),['月','1','3.17','3.17']);
+          assert.deepEqual((await lines.nth(1).locator('td').allTextContents()).slice(1,5),['月','11','3.13','34.43']);
+        }
         assert.equal(await dialog.getByText('202601-202612',{exact:true}).count(),project==='IC卡'?0:1);
         if(company){
           await dialog.getByLabel('自然人').uncheck();
