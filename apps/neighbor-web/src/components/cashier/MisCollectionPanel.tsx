@@ -1,3 +1,4 @@
+import {annualReview} from './bill-period-review';
 import type {PaymentProof} from './ReceiptProgress';
 import Icon from '@/components/Icon';
 import ReceivedAmount from './ReceivedAmount';
@@ -89,7 +90,10 @@ export default function MisCollectionPanel(props:Props){
   }
   setCompleted(null);setPosting({actor,data});setError('');props.onSaved(data)};
  const hmpay=useHmpay(JSON.stringify([context,session.actingOffice?.id]),!!readiness?.enabled&&canEdit&&validBills&&!props.loading&&!currentPending&&!record&&!verified?.parking&&!busy,props.houseId);
- const submit=async()=>{if(!dateValid||running.current||verified?.parking||!verified||!confirmed||currentPending)return;running.current=true;setBusy(true);setError('');const n=generation.current.n;let saved=false;
+ const review=annualReview(props.bills);
+ const confirmYears=(action:string)=>!review||window.confirm(
+   '跨年度'+action+'，请再次核对'+props.label+'账期\n'+review+'\n合计 ¥'+(total/100).toFixed(2)+'。确认继续'+action+'吗？');
+ const submit=async()=>{if(!dateValid||running.current||verified?.parking||!verified||!confirmed||currentPending||!confirmYears('收款'))return;running.current=true;setBusy(true);setError('');const n=generation.current.n;let saved=false;
   try{const command:Command={...(renewal?{renewalKey:renewal.key}:{}),...(custom?{renewalEndDate:choice!.date}:{}),houseId:props.houseId,billIds:props.bills.map(b=>b.id),amountCents:total,paymentMethod:pay,confirmed:true,idempotencyKey:crypto.randomUUID()};sessionStorage.setItem(storageKey,JSON.stringify(command));saved=true;setPending({actor,command});const data=await request<Posting>({method:'POST',url:'/fees/mis/postings',data:command,timeout:25000});if(generation.current.context===context&&generation.current.n===n)accept(data)}
   catch(err){
    if(generation.current.context!==context||generation.current.n!==n)return;
@@ -139,7 +143,7 @@ export default function MisCollectionPanel(props:Props){
  const match=verified?.parking;
  if(match){
   const settle=async()=>{
-   if(running.current||!canEdit||done?.key===key)return;
+   if(running.current||!canEdit||done?.key===key||!confirmYears('补销账'))return;
    const n=generation.current.n;
    running.current=true;setBusy(true);setError('');
    try{
@@ -188,6 +192,7 @@ export default function MisCollectionPanel(props:Props){
     <p>{props.loading?'请查看左侧应收账单的刷新状态。':'如需继续办理，请选择其他待缴账单。'}</p>
   </section>:record?<><MisPostingStatus id={record.id} onProgress={update} onSynced={finish}/><button className="btn" onClick={()=>{try{sessionStorage.removeItem(storageKey);setPending(null);setPosting(null);setConfirmedStamp('');props.onSaved()}catch{setError('原单本地标识未能清理，请保留原单核对')}}}>办理其他账单（本笔已登记）</button></>:currentPending?<div>{settledElsewhere?<button className="btn" disabled={busy} onClick={()=>{sessionStorage.removeItem(storageKey);setPending(null);setSettledElsewhere(false);setError('');props.onSaved()}}>关闭本机待核对提示并刷新应收</button>:<p>原收款请求已保留，请先核对原办理单，不要重复收款。</p>}<button className="btn" disabled={busy||!currentPending.command} onClick={()=>void recover()}>核对原办理单</button>{!currentPending.command?<p>本机原单标识损坏，请到办理记录核查，不能新建收款。</p>:null}</div>:<>
    {props.bills.length?<div className="mis-collection-bills" role="region" aria-label="本次选中账单" tabIndex={0}>{props.bills.map(b=><div className="cartItem" key={b.id}><FeeIcon name={b.feeName} size={26}/><div className="cx"><b>{b.feeName}</b><small>{b.period?.replace(/^(\d{4})(\d{2})$/,'$1年$2月')}</small></div><span className="money">{money(b.amountCents/100)}</span></div>)}</div>:<div className="counter-no-bills"><Icon name="clipboard" size={22}/>{props.loading?'正在读取账单…':'尚未选择账单'}</div>}
+   {review&&<p role="status" style={{color:'var(--dang)'}}>跨年度收款，提交前请核对账期。{review}</p>}
    <div className="cartTot"><span>本次应收</span><b>{money(total/100)}</b></div>
    {verified?.parkingNotice&&<p className="note" role="status">{verified.parkingNotice}</p>}
    {renewal&&<div style={{display:'grid',gap:8,padding:'10px 0',minWidth:0}}>

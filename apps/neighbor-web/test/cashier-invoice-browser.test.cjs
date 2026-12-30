@@ -22,7 +22,7 @@ test('真实收银页四个入口：预览、后台确认、原票预览和模�
       await page.route('**/original.pdf',r=>delayOriginal?r.fulfill({status:409,contentType:'application/json',body:JSON.stringify({message:'测试原票服务稍后可用'})}):r.continue());
       try{
         await page.route('**/postings/preflight',r=>r.fulfill({json:{ok:true,collectorPrefilled:true,collectorName:'合成收款员'}}));
-        await page.goto(origin);
+        await page.clock.setFixedTime(new Date('2026-01-10T04:00:00Z'));await page.goto(origin);
         await page.locator('.projTab').filter({hasText:tab}).click();
         if(project==='IC卡')await page.getByLabel('发卡电脑',{exact:true}).selectOption({label:'隔离测试发卡电脑'});
         if(project!=='IC卡')await page.locator('.mis-collection-panel').getByText('现金',{exact:true}).click();
@@ -100,7 +100,7 @@ test('真实收银页四个入口：预览、后台确认、原票预览和模�
       const calls=[];page.on('request',r=>calls.push(r.url()));
       if(outcome==='failed')await page.route('**/fees/mis/postings',r=>r.abort('timedout'));
       await page.route('**/postings/preflight',r=>r.fulfill({json:{ok:true,collectorPrefilled:true,collectorName:'合成收款员'}}));
-      await page.goto(origin);
+      await page.clock.setFixedTime(new Date('2026-01-10T04:00:00Z'));await page.goto(origin);
       const free=outcome==='free';
       await page.locator('.projTab').filter({hasText:free?'门禁卡':'物业费'}).click();
       if(free){
@@ -187,7 +187,7 @@ test('零元发卡在原单换卡重试，写卡成功后持续显示后台登�
         assert.equal(route.request().url().split('/').pop(),String(6+retries));
         retries++;stage=1;return route.fulfill({json:batch()});
       });
-      await page.goto(origin);
+      await page.clock.setFixedTime(new Date('2026-01-10T04:00:00Z'));await page.goto(origin);
       await page.locator('.projTab').filter({hasText:'门禁卡'}).click();
       await page.getByLabel('发卡电脑',{exact:true}).selectOption({label:'隔离测试发卡电脑'});
       if(paid)await page.locator('input[inputmode="decimal"]:visible').fill('37.60');
@@ -289,7 +289,7 @@ test('写卡小窗逐张显示回读，结果不明确时不允许重新写卡',
         {id:92,sequence:2,cardStatus:'waiting_for_card',requiresCardCheck:stage===1,
           lastErrorMessage:stage===1?'写卡后状态或 ICNO 回读不一致':null,legacySyncStatus:'pending'}],events:[]
     }}));
-    await page.goto(origin);
+    await page.clock.setFixedTime(new Date('2026-01-10T04:00:00Z'));await page.goto(origin);
     await page.locator('.projTab').filter({hasText:'门禁卡'}).click();
     await page.getByLabel('发卡电脑',{exact:true}).selectOption({label:'隔离测试发卡电脑'});
     await page.getByRole('button',{name:'增加发卡张数'}).click();
@@ -345,7 +345,7 @@ test('同一卡捷顺查重完成后显示写卡进度，回读失败时不允�
         lastErrorMessage:stage===2?'大铁门授权回读校验失败':'正在查询捷顺系统是否已登记这张卡'}],
       events:[{itemId:71,step:'card_write',status:'failed',createdAt:'2026-12-22T02:20:35Z',message:'非枫桦景苑卡或卡片损坏，已停止写入'}]
     }}));
-    await page.goto(origin);
+    await page.clock.setFixedTime(new Date('2026-01-10T04:00:00Z'));await page.goto(origin);
     await page.locator('.projTab').filter({hasText:'门禁卡'}).click();
     await page.getByLabel('发卡电脑',{exact:true}).selectOption({label:'隔离测试发卡电脑'});
     await page.locator('input[inputmode="decimal"]:visible').fill('37.60');
@@ -389,7 +389,7 @@ test('未登记授权卡警示，空白卡、已发卡和原单不误报复制�
        items:[{id:31,sequence:1,cardStatus:replace?'waiting_for_card':'duplicate_card',legacySyncStatus:'pending',accessStatus:'pending',
          observedIcCardNo:ref==='CARD_RISK'?'0A00BC12':ref==='duplicate'?'0B001133':null,
          replacementAttempt:replace?3:null,lastErrorRef:ref,lastErrorMessage:reason}],events:[]}}));
-     await page.goto(origin);
+     await page.clock.setFixedTime(new Date('2026-01-10T04:00:00Z'));await page.goto(origin);
      await page.locator('.projTab').filter({hasText:'门禁卡'}).click();
      await page.getByLabel('发卡电脑',{exact:true}).selectOption({label:'隔离测试发卡电脑'});
      await page.getByRole('button',{name:'零元发卡',exact:true}).click();
@@ -426,7 +426,7 @@ test('中断续办直接显示本次房号，自动复核失败后原窗重试�
        reviewMessage:stage===1?'原卡复核未通过，请放回原卡后重新核对':null,reviewAttempt:stage===1?7:null}]});
    await page.route('**/access-card-issuance/batches/95',r=>r.fulfill({json:snapshot()}));
    await page.route('**/batches/95/items/95/review/7',r=>{reviews++;stage=2;return r.fulfill({json:snapshot()})});
-   await page.goto(origin);await page.locator('.projTab').filter({hasText:'门禁卡'}).click();
+   await page.clock.setFixedTime(new Date('2026-01-10T04:00:00Z'));await page.goto(origin);await page.locator('.projTab').filter({hasText:'门禁卡'}).click();
    await page.getByLabel('发卡电脑',{exact:true}).selectOption({label:'隔离测试发卡电脑'});
    await page.locator('input[inputmode="decimal"]:visible').fill('37.60');
    await page.getByRole('button',{name:/^确认实收/}).click();
@@ -457,7 +457,7 @@ test('重复卡换卡按钮在当前小窗重新验卡，不再次收银',{timeo
    await page.route('**/business/complete',r=>{payments++;return r.fulfill({json:{id:98,txnNo:'TEST-98',amountCents:0,status:'pending_card',snapshot:{cardIssue:{batchId:98}}}})});
    await page.route('**/access-card-issuance/batches/98',r=>r.fulfill({json:snapshot()}));
    await page.route('**/batches/98/items/99/retry-write/1',r=>{assert.equal(r.request().method(),'POST');retries++;return r.fulfill({json:snapshot()})});
-   await page.goto(origin);await page.locator('.projTab').filter({hasText:'门禁卡'}).click();
+   await page.clock.setFixedTime(new Date('2026-01-10T04:00:00Z'));await page.goto(origin);await page.locator('.projTab').filter({hasText:'门禁卡'}).click();
    await page.getByLabel('发卡电脑',{exact:true}).selectOption({label:'隔离测试发卡电脑'});
    await page.getByRole('button',{name:'零元发卡',exact:true}).click();await page.getByRole('button',{name:/^确认发卡/}).click();
    const d=page.getByRole('dialog',{name:'写门禁卡'});await d.getByText('此卡已发卡',{exact:true}).waitFor();

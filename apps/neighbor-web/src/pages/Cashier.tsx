@@ -1,3 +1,4 @@
+import {billingMonth,currentOrFuture} from '@/components/cashier/bill-period-review';
 import {CardMark, CardQuantity} from '@/components/access/IssuanceFields';
 import {CardWriteDialog} from '@/components/cashier/CardWriteDialog';
 import { ReaderPicker, CardIssuanceProgress } from '@/components/cashier/CardIssuance';
@@ -486,7 +487,7 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
 
   const billRequest = useRef(0);
   const [paidRevision,setPaidRevision] = useState(0);
-  const loadBills = (h: HouseHit, selectedIds?:string[], generated=false) => {
+  const loadBills = (h: HouseHit, selectedIds?:string[], generated=false, preserveSelection=false) => {
     const revision = navigationRevision.current;
     const requestId = ++billRequest.current;
     setBills(null); setBillErr('');
@@ -513,7 +514,10 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
         const own: Bill[] = r.rows
           .map((m) => ({ id: m.id, feeCode: m.feeCode, feeName: m.feeName || m.feeCode, period: m.period, amountCents: m.amountCents, status: m.status, remark: m.remark }))
           .sort((a, b) => a.period.localeCompare(b.period));
-        setBills(own); setSelBills(own.filter(b=>!selectedIds||selectedIds.includes(b.id)).map((b) => b.id));
+        const month=billingMonth();
+        setBills(own);
+        setSelBills(own.filter(b=>(!selectedIds||selectedIds.includes(b.id)) &&
+          (preserveSelection||currentOrFuture(b.period,month))).map(b=>b.id));
       })
       .catch((e) => { if (revision === navigationRevision.current && requestId === billRequest.current) { setBills([]); setBillErr(e instanceof Error ? e.message : 'MIS 查询失败'); } });
   };
@@ -658,6 +662,7 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
   const isBillTab = tab === 'wy' || tab === 'bw' || tab === 'garage';
   const tabBills = isBillTab ? groups[tab] : [];
   const billLabel = isBillTab ? billLabels[tab] : '';
+  const monthNow=billingMonth();
   const tabArrears = tabBills.reduce((sum, bill) => sum + bill.amountCents, 0);
   const selBillRows = useMemo(() => tabBills.filter((b) => selBills.includes(b.id)), [tabBills, selBills]);
   const selBillTotal = useMemo(() => selBillRows.reduce((s, b) => s + b.amountCents, 0), [selBillRows]);
@@ -988,7 +993,7 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
 
             {house && !embedded ? <OwnerBusinessContact key={house.id} houseId={house.id} preferredOwnerId={house.owner?.id} source="cashier" onSaved={owner => { setHouse(h => h && h.id === house.id && h.owner?.id === owner.id ? { ...h, owner: {id:owner.id,name:owner.name,phone:owner.phone} } : h); }} /> : null}
             {house && <div className="projTabs cashier-projects" style={{ marginTop: 18, display: embedded || embeddedRenewalPlate ? 'none' : undefined }}>
-              {(Object.keys(billLabels) as BillTab[]).map(key => <button key={key} aria-pressed={tab === key} className={`projTab ${tab === key ? 'on' : ''}`} onClick={() => { setTab(key); if (tab !== key || bills === null) loadBills(house, bills === null ? undefined : selBills); }}>
+              {(Object.keys(billLabels) as BillTab[]).map(key => <button key={key} aria-pressed={tab === key} className={`projTab ${tab === key ? 'on' : ''}`} onClick={() => { setTab(key); if (tab !== key || bills === null) loadBills(house, bills === null ? undefined : selBills,false,bills !== null); }}>
                 <CounterGlyph kind={key}/><b>{billLabels[key]}</b>
                 <small>{bills === null ? '查询中' : billErr ? '查询失败' : groups[key].length ? `待缴 ${groups[key].length} 笔` : '无待缴'}</small>
               </button>)}
@@ -1006,8 +1011,9 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
                 {(tab === 'bw' || tab === 'garage') && <ParkingMonthInventory onGenerated={(ids,plate)=>{setParkingBillPlates(Object.fromEntries(ids.map(id=>[id,plate])));loadBills(house,ids,true)}} key={house.id+'-'+tab} houseId={house.id} feeCode={tab === 'bw' ? '04' : '14'} vehicles={housePlates?.houseId === house.id ? housePlates.plates : []} />}
                 <section className="counter-bills" aria-label={billLabel+'待缴账单'}>
                 <div className="panelHd counter-bill-heading"><Icon name="receipt" size={20}/><b>未缴{billLabel}</b>{bills === null || billErr ? null : tabBills.length ? <span className="tag dang">待缴 {tabBills.length} 笔 · {money(tabArrears / 100)}</span> : <span className="tag ok"><Icon name="check" />无待缴</span>}
-                  <button type="button" className="btn g sm" disabled={bills===null} onClick={()=>{invalidatePaid(house.id);setPaidRevision(v=>v+1);loadBills(house,selBills)}}>刷新 MIS 账单</button>
+                  <button type="button" className="btn g sm" disabled={bills===null} onClick={()=>{invalidatePaid(house.id);setPaidRevision(v=>v+1);loadBills(house,selBills,false,true)}}>刷新 MIS 账单</button>
                 </div>
+                {bills&&!billErr&&tabBills.some(b=>!currentOrFuture(b.period,monthNow))&&<p className="muted">历史欠费或账期不明的账单默认不选。补缴请逐笔勾选，全选会包含历史欠费。</p>}
                 {bills&&!billErr&&tabBills.length>0&&<div className="counter-selection">
                   <button type="button" onClick={toggleProjectBills} aria-label={selBillRows.length===tabBills.length?'清空本项选择':'全选本项账单'}>
                     <span className={'counter-checkbox '+(selBillRows.length?'active':'')}>{selBillRows.length===tabBills.length?<Icon name="check" size={13}/>:selBillRows.length>0?<i/>:null}</span>
