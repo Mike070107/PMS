@@ -9,11 +9,11 @@ const ts=apiRequire('typescript');
 const crop=apiRequire(path.resolve(__dirname,'../miniprogram/utils/crop.ts'));
 const meter=apiRequire(path.resolve(__dirname,'../miniprogram/utils/meter.ts'));
 function fixture({render=async()=>'/crop.png',locate=async()=>({latitude:31.2,longitude:121.4,accuracy:8,capturedAt:Date.now()}),metadata=async()=>({status:'missing',photoTakenAt:null,photoTakenAtIso:null})}={}) {
- let definition, request, submission;
+ let definition, request, submission, submissions = 0;
  const originalKey='uploads/original.jpg';
  const client={upload:{uploadTempFile:async()=>({objectKey:'uploads/crop.png'})},meters:{
    ocr:async(_id,data)=>{request=data;return {ok:true,provider:'llm',value:881,digits:'00881',confidence:80,needsReview:true,candidates:[{digits:'00881',value:881,score:.8}],texts:'raw'};},
-   createReading:async(_id,data)=>{submission=data;return {reading:{readingValueText:'00881'}};},
+   createReading:async(_id,data)=>{submissions++;submission=data;return {reading:{readingValueText:'00881'}};},
  }};
  const wx={showToast:()=>{},pageScrollTo:()=>{},showModal:async()=>({confirm:true}),vibrateShort:()=>{},getFileSystemManager:()=>({unlink:()=>{}})};
  const source=fs.readFileSync(path.resolve(__dirname,'../miniprogram/pages/meter-read/meter-read.ts'),'utf8');
@@ -33,7 +33,7 @@ function fixture({render=async()=>'/crop.png',locate=async()=>({latitude:31.2,lo
  const page={...definition,data:{...definition.data},setData(change,callback){Object.assign(this.data,change);callback?.();}};
  Object.assign(page.data,{id:1,canSubmit:true,photoKey:originalKey,photoPath:'/original.jpg',photoWidth:1200,photoHeight:2000,photoDisplayWidth:300,photoDisplayHeight:500,
    meter:{meterNo:'W-1',integerDigits:5,decimalDigits:0,lastReadingValue:null,initialReading:null,unit:'m³'},cropOpen:true});
- return {page,get request(){return request;},get submission(){return submission;}};
+ return {page,get submissions(){return submissions;},get request(){return request;},get submission(){return submission;}};
 }
 test('空读数继续：字段错误、焦点，保留原图和弹层',()=>{
  const {page}=fixture();page.onUseCropResult();assert.match(page.data.valueError,/请填写/);assert.equal(page.data.cropValueFocus,true);assert.equal(page.data.cropOpen,true);assert.equal(page.data.photoKey,'uploads/original.jpg');
@@ -79,4 +79,13 @@ test('相册无GPS：显示照片无定位，清除旧设备坐标；即使提�
 test('相册元数据迟到不能覆盖新照片；未支持格式不谎报为照片无GPS',async()=>{
  let resolve;const f=fixture({metadata:()=>new Promise(r=>resolve=r)});const pending=f.page.resolvePhotoEvidence('/old.jpg','album');f.page.onRetake();resolve({status:'ready',latitude:31,longitude:121,photoTakenAt:null,photoTakenAtIso:null});await pending;assert.equal(f.page.data.location.latitude,undefined);
  const g=fixture({metadata:async()=>({status:'unsupported',photoTakenAt:null,photoTakenAtIso:null})});await g.page.resolvePhotoEvidence('/image.webp','album');assert.match(g.page.data.locationText,/格式/);assert.equal(g.page.data.captureEvidence.locationStatus,'unsupported');
+});
+
+test('连续点击确认提交只登记一次，成功后不重复提交', async () => {
+  const f = fixture();
+  Object.assign(f.page.data, { valueText: '00881', mode: 'preview', cropOpen: false });
+  await Promise.all([f.page.submit(), f.page.submit()]);
+  await f.page.submit();
+  assert.equal(f.submissions, 1);
+  assert.equal(f.page.data.mode, 'done');
 });

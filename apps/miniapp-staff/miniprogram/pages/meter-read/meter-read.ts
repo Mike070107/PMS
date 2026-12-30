@@ -109,6 +109,7 @@ Page({
     usageText: '',
     amountText: '',
     note: '',
+    confirming: false,
     submitting: false,
     error: '',
     result: null as ReadingResult | null,
@@ -886,6 +887,7 @@ Page({
   },
 
   async submit() {
+    if (this.data.confirming || this.data.submitting || this.data.mode === 'done') return;
     if (!this.data.canSubmit) {
       wx.showToast({ icon: 'none', title: '只有查看权限，不能提交' });
       return;
@@ -904,7 +906,19 @@ Page({
       wx.pageScrollTo({ selector: '#meter-reading-value', duration: 200 });
       return;
     }
-    const value = Number(this.data.valueText);
+    this.setData({ confirming: true });
+    try {
+      await this.confirmAndSubmit();
+    } catch (e) {
+      this.setData({ error: meterErrText(e) });
+    } finally {
+      this.setData({ confirming: false });
+    }
+  },
+
+  async confirmAndSubmit() {
+    const input = this.data.valueText;
+    const value = Number(input);
     const meter = this.data.meter;
     if (!meter) return;
     const originalPhotoKey=this.data.photoKey;
@@ -912,7 +926,7 @@ Page({
     else if (this.data.photoSource==='album') {
       if (!this.data.captureEvidence) await this.resolvePhotoEvidence(this.data.photoPath,'album');
     } else if (!this.data.locationAt || Date.now() - this.data.locationAt > 5 * 60 * 1000) await this.initLocation();
-    if (this.data.photoKey!==originalPhotoKey) return;
+    if (this.data.photoKey !== originalPhotoKey || this.data.valueText !== input) return;
     const hasLocation = this.data.location.latitude !== undefined && this.data.location.longitude !== undefined;
     const warning =
       this.data.ocr?.meterNoMatched === false
@@ -928,7 +942,7 @@ Page({
       confirmText: hasLocation ? '读数无误' : '仍然提交',
       cancelText: '再核对',
     });
-    if (!confirm.confirm) return;
+    if (!confirm.confirm || this.data.photoKey !== originalPhotoKey || this.data.valueText !== input) return;
     this.setData({ submitting: true, error: '' });
     try {
       const result = await meters.createReading(this.data.id, {

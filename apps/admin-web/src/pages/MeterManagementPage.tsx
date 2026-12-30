@@ -23,7 +23,6 @@ import {
   Row,
   Select,
   Space,
-  Statistic,
   Switch,
   Table,
   Tabs,
@@ -150,6 +149,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
   const { user, actingTenant } = session;
   const { canEdit, canDelete } = permissions;
 
+  const latest = useRef({ summary: 0, meter: 0, reading: 0, charge: 0, sample: 0 });
   const [tab, setTab] = useState('records');
   const [period, setPeriod] = useState<Dayjs>(dayjs());
   const [summary, setSummary] = useState<MeterSummaryResp | null>(null);
@@ -158,6 +158,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
 
   const [meterRows, setMeterRows] = useState<MeterRow[]>([]);
   const [meterTotal, setMeterTotal] = useState(0);
+  const [meterSize, setMeterSize] = useState(10);
   const [meterPage, setMeterPage] = useState(1);
   const [meterLoading, setMeterLoading] = useState(false);
   const [meterKeyword, setMeterKeyword] = useState('');
@@ -166,6 +167,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
 
   const [readings, setReadings] = useState<MeterReadingRow[]>([]);
   const [readingTotal, setReadingTotal] = useState(0);
+  const [readingSize, setReadingSize] = useState(10);
   const [readingPage, setReadingPage] = useState(1);
   const [readingLoading, setReadingLoading] = useState(false);
   const [readingKeyword, setReadingKeyword] = useState('');
@@ -175,6 +177,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
 
   const [charges, setCharges] = useState<MeterChargeRow[]>([]);
   const [chargeTotal, setChargeTotal] = useState(0);
+  const [chargeSize, setChargeSize] = useState(10);
   const [chargePage, setChargePage] = useState(1);
   const [chargeLoading, setChargeLoading] = useState(false);
   const [chargeStatus, setChargeStatus] = useState<string>('');
@@ -183,6 +186,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
   const [chargeTotals, setChargeTotals] = useState({ receivable: 0, paid: 0, outstanding: 0 });
   const [samples, setSamples] = useState<OcrSampleRow[]>([]);
   const [sampleTotal, setSampleTotal] = useState(0);
+  const [sampleSize, setSampleSize] = useState(10);
   const [samplePage, setSamplePage] = useState(1);
   const [sampleLoading, setSampleLoading] = useState(false);
   const [sampleStatus, setSampleStatus] = useState<OcrSampleStatus | ''>('candidate');
@@ -240,14 +244,18 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
   );
 
   const loadSummary = useCallback(async (target: Dayjs) => {
+    const request = ++latest.current.summary;
+    setSummary(null);
     try {
-      setSummary(await meters.summary(target.format('YYYY-MM')));
+      const result = await meters.summary(target.format('YYYY-MM'));
+      if (request === latest.current.summary) setSummary(result);
     } catch (e) {
-      message.error(e instanceof Error ? e.message : '读取抄表汇总失败');
+      if (request === latest.current.summary) message.error(e instanceof Error ? e.message : '读取抄表汇总失败');
     }
   }, [message]);
 
   const loadMeters = useCallback(async (page: number) => {
+    const request = ++latest.current.meter;
     setMeterLoading(true);
     try {
       const data = await meters.list({
@@ -255,19 +263,22 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
         meterType: (meterType || undefined) as MeterType | undefined,
         due: meterDue,
         page,
-        pageSize: 30,
+        pageSize: meterSize,
       });
+      if (request !== latest.current.meter) return;
       setMeterRows(data.rows);
       setMeterTotal(data.total);
       setMeterPage(data.page);
     } catch (e) {
+      if (request !== latest.current.meter) return;
       message.error(e instanceof Error ? e.message : '读取仪表档案失败');
     } finally {
-      setMeterLoading(false);
+      if (request === latest.current.meter) setMeterLoading(false);
     }
-  }, [meterKeyword, meterType, meterDue, message]);
+  }, [meterSize, meterKeyword, meterType, meterDue, message]);
 
   const loadReadings = useCallback(async (page: number) => {
+    const request = ++latest.current.reading;
     setReadingLoading(true);
     try {
       const data = await meters.readings({
@@ -277,19 +288,22 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
         dateFrom: readingRange[0].format('YYYY-MM-DD'),
         dateTo: readingRange[1].format('YYYY-MM-DD'),
         page,
-        pageSize: 30,
+        pageSize: readingSize,
       });
+      if (request !== latest.current.reading) return;
       setReadings(data.rows);
       setReadingTotal(data.total);
       setReadingPage(data.page);
     } catch (e) {
+      if (request !== latest.current.reading) return;
       message.error(e instanceof Error ? e.message : '读取抄表记录失败');
     } finally {
-      setReadingLoading(false);
+      if (request === latest.current.reading) setReadingLoading(false);
     }
-  }, [readingKeyword, readingType, readingAnomalyOnly, readingRange, message]);
+  }, [readingSize, readingKeyword, readingType, readingAnomalyOnly, readingRange, message]);
 
   const loadCharges = useCallback(async (page: number) => {
+    const request = ++latest.current.charge;
     setChargeLoading(true);
     try {
       const data = await meters.charges({
@@ -298,20 +312,23 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
         status: (chargeStatus || undefined) as ChargeStatus | undefined,
         period: period.format('YYYY-MM'),
         page,
-        pageSize: 30,
+        pageSize: chargeSize,
       });
+      if (request !== latest.current.charge) return;
       setCharges(data.rows);
       setChargeTotal(data.total);
       setChargePage(data.page);
       setChargeTotals(data.totals);
     } catch (e) {
+      if (request !== latest.current.charge) return;
       message.error(e instanceof Error ? e.message : '读取账单失败');
     } finally {
-      setChargeLoading(false);
+      if (request === latest.current.charge) setChargeLoading(false);
     }
-  }, [chargeKeyword, chargeType, chargeStatus, period, message]);
+  }, [chargeSize, chargeKeyword, chargeType, chargeStatus, period, message]);
 
   const loadSamples = useCallback(async (page: number) => {
+    const request = ++latest.current.sample;
     setSampleLoading(true);
     try {
       const data = await meters.ocrSamples({
@@ -319,17 +336,19 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
         meterType: (sampleType || undefined) as MeterType | undefined,
         keyword: sampleKeyword || undefined,
         page,
-        pageSize: 30,
+        pageSize: sampleSize,
       });
+      if (request !== latest.current.sample) return;
       setSamples(data.rows);
       setSampleTotal(data.total);
       setSamplePage(data.page);
     } catch (e) {
+      if (request !== latest.current.sample) return;
       message.error(e instanceof Error ? e.message : '读取纠错样本失败');
     } finally {
-      setSampleLoading(false);
+      if (request === latest.current.sample) setSampleLoading(false);
     }
-  }, [sampleStatus, sampleType, sampleKeyword, message]);
+  }, [sampleSize, sampleStatus, sampleType, sampleKeyword, message]);
 
   const loadOcrHealth = useCallback(async () => {    try {
       setOcrHealth(await meters.ocrHealth());
@@ -346,13 +365,13 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
   }, [loadOcrHealth]);
 
   useEffect(() => { void loadSummary(period); }, [period, loadSummary]);
-  useEffect(() => { void loadMeters(1); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [meterKeyword, meterType, meterDue]);
-  useEffect(() => { void loadReadings(1); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [readingKeyword, readingType, readingAnomalyOnly, readingRange]);
-  useEffect(() => { void loadCharges(1); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [chargeKeyword, chargeType, chargeStatus, period]);
+  useEffect(() => { void loadMeters(1); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [meterSize, meterKeyword, meterType, meterDue]);
+  useEffect(() => { void loadReadings(1); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [readingSize, readingKeyword, readingType, readingAnomalyOnly, readingRange]);
+  useEffect(() => { void loadCharges(1); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [chargeSize, chargeKeyword, chargeType, chargeStatus, period]);
   useEffect(() => {
     if (tab === 'learning') void loadSamples(1);
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
-  }, [tab, sampleStatus, sampleType, sampleKeyword]);
+  }, [tab, sampleSize, sampleStatus, sampleType, sampleKeyword]);
 
   const refreshAll = async () => {
     await Promise.all([loadSummary(period), loadMeters(meterPage), loadReadings(readingPage), loadCharges(chargePage)]);
@@ -838,7 +857,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
       render: (value: string, row) => (
         <div>
           <span className="meter-reading">{value}</span><span className="meter-unit">{row.unit}</span>
-          <div><Text type="secondary" className="meter-sub">上次 {row.previousValue === null ? '—' : row.previousValue}</Text></div>
+          <div><Text type="secondary" className="meter-sub">上次 {row.previousValue == null ? '—' : row.previousValue}</Text></div>
         </div>
       ),
     },
@@ -850,6 +869,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
     },
     {
       title: '金额',
+      align: 'right',
       dataIndex: 'receivableCents',
       width: 120,
       render: (value: number | null, row) => (
@@ -920,11 +940,12 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
     { title: <span title="首次抄表使用期初底数">上次抄表</span>, dataIndex: 'previousValueText', width: 120, render: (value: string | null) => <span className="meter-reading">{value ?? '未设置'}</span> },
     { title: '本次抄表', dataIndex: 'readingValueText', width: 120, render: (value: string | null) => <span className="meter-reading">{value ?? '—'}</span> },
     { title: <span title="用量 =（本次抄表 − 上次抄表）× 倍率；归零换算按表位处理">用量</span>, dataIndex: 'usageValue', width: 100, render: (value: number, row) => `${value} ${row.unit}` },
-    { title: '单价', dataIndex: 'unitPriceCents', width: 90, render: (value: number) => `¥${money(value)}` },
-    { title: '应收', dataIndex: 'receivableCents', width: 100, render: (value: number) => <span className="meter-money">{money(value)}</span> },
-    { title: '已收', dataIndex: 'paidCents', width: 100, render: (value: number) => money(value) },
+    { title: '单价', align: 'right', dataIndex: 'unitPriceCents', width: 90, render: (value: number) => `¥${money(value)}` },
+    { title: '应收', align: 'right', dataIndex: 'receivableCents', width: 100, render: (value: number) => <span className="meter-money">{money(value)}</span> },
+    { title: '已收', align: 'right', dataIndex: 'paidCents', width: 100, render: (value: number) => money(value) },
     {
       title: '待收',
+      align: 'right',
       dataIndex: 'outstandingCents',
       width: 100,
       render: (value: number) => (value > 0 ? <span className="meter-money">{money(value)}</span> : '0.00'),
@@ -1056,11 +1077,34 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
     },
   ];
 
+  const currentMonth = period.isSame(dayjs(), 'month');
+  const monthRange = (month: Dayjs): [Dayjs, Dayjs] => [
+    month.startOf('month'), month.isSame(dayjs(), 'month') ? dayjs() : month.endOf('month'),
+  ];
+  const showMeters = (due: boolean) => {
+    setMeterKeyword('');
+    setMeterType('');
+    setMeterDue(due);
+    setTab('meters');
+    if (!meterKeyword && !meterType && due === meterDue) void loadMeters(1);
+  };
+  const active = summary?.meters.active ?? 0;
+  const covered = active - (summary?.meters.due ?? 0);
+
   return (
     <div className="meter-page">
       <div className="meter-toolbar">
-        <Space>
-          <DatePicker picker="month" value={period} onChange={(value) => value && setPeriod(value)} allowClear={false} />
+        <Space wrap>
+          <strong>抄表月报</strong>
+          <DatePicker aria-label="汇总月份" picker="month" format="YYYY 年 M 月" value={period} allowClear={false}
+            onChange={value => {
+              if (!value) return;
+              setPeriod(value);
+              setReadingRange(monthRange(value));
+              setMeterDue(false);
+            }} />
+        </Space>
+        <Space wrap>
           <Button icon={<ReloadOutlined />} onClick={() => void refreshAll()}>刷新</Button>
           {canEdit && <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>新增仪表</Button>}
         </Space>
@@ -1076,14 +1120,33 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
         />
       )}
 
-      <div className="meter-stats">
-        <Card size="small"><Statistic title="仪表总数" value={summary?.meters.total ?? 0} suffix="块" /></Card>
-        <Card size="small"><Statistic title={`${period.format('M')} 月已抄`} value={summary?.readings.meters_read ?? 0} suffix={`/ ${summary?.meters.active ?? 0} 块`} /></Card>
-        <Card size="small"><Statistic title="本月未抄" value={summary?.meters.due ?? 0} suffix="块" valueStyle={{ color: (summary?.meters.due ?? 0) > 0 ? '#cf1322' : undefined }} /></Card>
-        <Card size="small"><Statistic title="本月应收" value={money(summary?.charges.receivable)} prefix="¥" /></Card>
-        <Card size="small"><Statistic title="本月已收" value={money(summary?.charges.paid)} prefix="¥" valueStyle={{ color: '#389e0d' }} /></Card>
-        <Card size="small"><Statistic title="本月待收" value={money(summary?.charges.outstanding)} prefix="¥" valueStyle={{ color: '#cf1322' }} /></Card>
-      </div>
+      <section className="meter-overview" aria-label="所选月份汇总">
+        <button type="button" className="meter-coverage" onClick={() => showMeters(currentMonth)}>
+          <span>{currentMonth ? '本月未抄' : '仪表档案'} <b>{currentMonth ? '查看清单 ›' : '全部仪表 ›'}</b></span>
+          <strong>{summary ? currentMonth ? summary.meters.due : summary.meters.total : '—'} <small>块</small></strong>
+          {currentMonth && active > 0 && <span className="meter-track"><i style={{ width: `${100 * covered / active}%` }} /></span>}
+          <small>启用 {summary ? active : '—'} 块 · 共 {summary?.meters.total ?? '—'} 块</small>
+        </button>
+        <button type="button" onClick={() => {
+          setReadingRange(monthRange(period));
+          setReadingType(''); setReadingKeyword(''); setReadingAnomalyOnly(false); setTab('records');
+        }}>
+          <span>{period.format('M 月')}已抄</span>
+          <strong>{summary?.readings.meters_read ?? '—'} <small>块</small></strong>
+          <small>查看记录 ›</small>
+        </button>
+        <button type="button" className="meter-billing" onClick={() => {
+          setChargeKeyword(''); setChargeType(''); setChargeStatus(''); setTab('charges');
+          if (!chargeKeyword && !chargeType && !chargeStatus) void loadCharges(1);
+        }}>
+          <span>账单明细 ›</span>
+          {(['receivable', 'paid', 'outstanding'] as const).map((key, index) => (
+            <span key={key}><small>{['应收', '已收', '待收'][index]}（元）</small>
+              <strong>{summary ? money(summary.charges[key]) : '—'}</strong>
+            </span>
+          ))}
+        </button>
+      </section>
 
       <Card className="meter-body" styles={{ body: { paddingTop: 8 } }}>
         <Tabs
@@ -1102,13 +1165,12 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
                       onChange={(value) => value && value[0] && value[1] && setReadingRange([value[0], value[1]])}
                     />
                     <Select placeholder="全部类型" allowClear style={{ width: 120 }} value={readingType || undefined} onChange={(value) => setReadingType(value || '')} options={TYPE_OPTIONS} />
-                    <Select
-                      style={{ width: 140 }}
-                      value={readingAnomalyOnly ? 'anomaly' : 'all'}
-                      onChange={(value) => setReadingAnomalyOnly(value === 'anomaly')}
-                      options={[{ value: 'all', label: '全部记录' }, { value: 'anomaly', label: '只看异常' }]}
-                    />
+                    <Button aria-pressed={readingAnomalyOnly} type={readingAnomalyOnly ? 'primary' : 'default'}
+                      onClick={() => setReadingAnomalyOnly(value => !value)}>只看异常</Button>
                     <Input allowClear prefix={<SearchOutlined />} placeholder="表号 / 名称 / 地点 / 抄表人" value={readingKeyword} onChange={(e) => setReadingKeyword(e.target.value)} style={{ width: 260 }} />
+                    <Button onClick={() => {
+                      setReadingType(''); setReadingKeyword(''); setReadingAnomalyOnly(false); setReadingRange(monthRange(period));
+                    }}>重置筛选</Button>
                   </div>
                   <Table
                     rowKey="id"
@@ -1117,7 +1179,9 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
                     columns={readingColumns}
                     dataSource={readings}
                     scroll={{ x: 1280 }}
-                    pagination={{ current: readingPage, pageSize: 30, total: readingTotal, showSizeChanger: false, onChange: (page) => void loadReadings(page) }}
+                    pagination={{ current: readingPage, pageSize: readingSize, total: readingTotal,
+                      showSizeChanger: true, pageSizeOptions: [10, 50, 100], showTotal: total => `共 ${total} 条`,
+                      onChange: (page, size) => size === readingSize ? void loadReadings(page) : setReadingSize(size) }}
                   />
                 </div>
               ),
@@ -1130,7 +1194,8 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
                   <div className="meter-filters">
                     <Input allowClear prefix={<SearchOutlined />} placeholder="表号 / 名称 / 地点 / 使用人 / 电话" value={meterKeyword} onChange={(e) => setMeterKeyword(e.target.value)} style={{ width: 300 }} />
                     <Select placeholder="全部类型" allowClear style={{ width: 120 }} value={meterType || undefined} onChange={(value) => setMeterType(value || '')} options={TYPE_OPTIONS} />
-                    <Button type={meterDue ? 'primary' : 'default'} onClick={() => setMeterDue((value) => !value)}>本月未抄</Button>
+                    <Button type={meterDue ? 'primary' : 'default'} onClick={() => setMeterDue((value) => !value)} aria-pressed={meterDue}>本月未抄</Button>
+                    <Button onClick={() => showMeters(false)}>重置筛选</Button>
                   </div>
                   <div className="meter-filters" aria-live="polite">
                     <Button icon={<DownloadOutlined />} disabled={!selectedMeters.length || qrBatchBusy} onClick={()=>void downloadQrBatch('selected')}>下载已选表码（{selectedMeters.length}）</Button>
@@ -1145,7 +1210,9 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
                     columns={meterColumns}
                     dataSource={meterRows}
                     scroll={{ x: 1180 }}
-                    pagination={{ current: meterPage, pageSize: 30, total: meterTotal, showSizeChanger: false, onChange: (page) => void loadMeters(page) }}
+                    pagination={{ current: meterPage, pageSize: meterSize, total: meterTotal,
+                      showSizeChanger: true, pageSizeOptions: [10, 50, 100], showTotal: total => `共 ${total} 条`,
+                      onChange: (page, size) => size === meterSize ? void loadMeters(page) : setMeterSize(size) }}
                   />
                 </div>
               ),
@@ -1178,7 +1245,9 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
                     columns={chargeColumns}
                     dataSource={charges}
                     scroll={{ x: 1500 }}
-                    pagination={{ current: chargePage, pageSize: 30, total: chargeTotal, showSizeChanger: false, onChange: (page) => void loadCharges(page) }}
+                    pagination={{ current: chargePage, pageSize: chargeSize, total: chargeTotal,
+                      showSizeChanger: true, pageSizeOptions: [10, 50, 100], showTotal: total => `共 ${total} 条`,
+                      onChange: (page, size) => size === chargeSize ? void loadCharges(page) : setChargeSize(size) }}
                   />
                 </div>
               ),
@@ -1217,7 +1286,9 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
                     columns={sampleColumns}
                     dataSource={samples}
                     scroll={{ x: 1180 }}
-                    pagination={{ current: samplePage, pageSize: 30, total: sampleTotal, showSizeChanger: false, onChange: (page) => void loadSamples(page) }}
+                    pagination={{ current: samplePage, pageSize: sampleSize, total: sampleTotal,
+                      showSizeChanger: true, pageSizeOptions: [10, 50, 100], showTotal: total => `共 ${total} 条`,
+                      onChange: (page, size) => size === sampleSize ? void loadSamples(page) : setSampleSize(size) }}
                   />
                 </div>
               ),
@@ -1507,7 +1578,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
             <Table
               rowKey="id"
               size="small"
-              pagination={false}
+              pagination={{ defaultPageSize: 10, showSizeChanger: true, pageSizeOptions: [10, 50, 100], hideOnSinglePage: detail.readings.length <= 10 }}
               dataSource={detail.readings}
               columns={[
                 { title: '时间', dataIndex: 'readAt', width: 140, render: (value: string) => timeText(value) },

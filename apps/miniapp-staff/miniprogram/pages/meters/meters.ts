@@ -15,6 +15,8 @@ interface SummaryView extends MeterSummaryResp {
 Page({
   data: {
     keyword: '',
+    appliedKeyword: '',
+    coverage: 0,
     type: '' as '' | MeterType,
     due: false,
     rows: [] as MeterCard[],
@@ -35,6 +37,8 @@ Page({
     ],
   },
 
+  requestId: 0,
+
   onShow() {
     void this.load(true);
   },
@@ -48,10 +52,12 @@ Page({
   },
 
   async load(reset = true) {
-    if (this.data.loading) return;
-    this.setData({ loading: true, error: '' });
+    if (!reset && this.data.loading) return;
+    const request = this.requestId = (this.requestId || 0) + 1;
+    this.setData({ loading: true, error: '', ...(reset ? { rows: [], hasMore: false } : {}) });
     try {
       const session = await getSession(this, reset);
+      if (request !== this.requestId) return;
       if (!session.canSeeMeters) {
         this.setData({ canView: false, loading: false });
         return;
@@ -60,14 +66,15 @@ Page({
       const page = reset ? 1 : this.data.page + 1;
       const [list, summary] = await Promise.all([
         meters.list({
-          keyword: this.data.keyword.trim() || undefined,
+          keyword: this.data.appliedKeyword || undefined,
           meterType: type,
           due: this.data.due,
           page,
-          pageSize: 50,
+          pageSize: 10,
         }),
         reset ? meters.summary() : Promise.resolve(this.data.summary),
       ]);
+      if (request !== this.requestId) return;
       const pageRows: MeterCard[] = list.rows.map((row) => ({
         ...row,
         unpaidYuan: (row.unpaidCents / 100).toFixed(2),
@@ -84,6 +91,8 @@ Page({
           }
         : null;
       this.setData({
+        canView: true,
+        coverage: summary?.meters.active ? Math.round(100 * (1 - summary.meters.due / summary.meters.active)) : 0,
         rows,
         total: list.total,
         page,
@@ -93,6 +102,7 @@ Page({
         loading: false,
       });
     } catch (e) {
+      if (request !== this.requestId) return;
       this.setData({ error: meterErrText(e), loading: false });
     }
   },
@@ -102,11 +112,12 @@ Page({
   },
 
   onSearch() {
+    this.setData({ appliedKeyword: this.data.keyword.trim() });
     void this.load(true);
   },
 
   onClearKeyword() {
-    this.setData({ keyword: '' });
+    this.setData({ keyword: '', appliedKeyword: '', type: '', due: false });
     void this.load(true);
   },
 
@@ -119,6 +130,16 @@ Page({
   onToggleDue() {
     this.setData({ due: !this.data.due });
     void this.load(true);
+  },
+
+  onDueList() {
+    this.setData({ due: true, keyword: '', appliedKeyword: '', type: '' });
+    void this.load(true);
+  },
+
+  openScanned(row: MeterRow) {
+    const page = this.data.canSubmit && row.status === 'active' ? 'meter-read' : 'meter-detail';
+    wx.navigateTo({ url: `/pages/${page}/${page}?id=${row.id}` });
   },
 
   onScan() {
@@ -139,20 +160,20 @@ Page({
               confirmText: '按表号搜',
             });
             if (modal.confirm) {
-              this.setData({ keyword: code });
+              this.setData({ keyword: code, appliedKeyword: code, type: '', due: false });
               void this.load(true);
             }
             return;
           }
           if (found.rows.length === 1) {
-            wx.navigateTo({ url: `/pages/meter-read/meter-read?id=${found.rows[0].id}` });
+            this.openScanned(found.rows[0]);
             return;
           }
           wx.showActionSheet({
             itemList: found.rows.map((row) => `${row.meterNo} · ${row.name || row.installAddress || '未命名'}`),
             success: (choice) => {
               const row = found.rows[choice.tapIndex];
-              if (row) wx.navigateTo({ url: `/pages/meter-read/meter-read?id=${row.id}` });
+              if (row) this.openScanned(row);
             },
           });
         } catch (e) {
