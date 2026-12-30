@@ -126,6 +126,22 @@ export class ObjectStorageService {
     return urls.map((url) => this.toDisplayUrl(url)).filter(Boolean);
   }
 
+  async listDriveFiles(prefix: string) {
+    if (!this.client || !this.bucket) throw new Error('COS storage is not configured');
+    const files: { id: string; time: number; size: number }[] = [];
+    for await (const item of this.client.listObjects(this.bucket, prefix, true)) {
+      if (item.name?.startsWith(prefix)) {
+        files.push({ id: item.name.slice(prefix.length), size: item.size, time: new Date(item.lastModified).getTime() });
+      }
+    }
+    return files;
+  }
+
+  async removeDriveFile(key: string) {
+    if (!this.client || !this.bucket) throw new Error('COS storage is not configured');
+    await this.client.removeObject(this.bucket, key);
+  }
+
   async putBuffer(
     buffer: Buffer,
     contentType: string,
@@ -165,7 +181,7 @@ export class ObjectStorageService {
     const key = objectKey.replace(/^\/+/, '');
     await this.client.putObject(this.bucket, key, buffer, buffer.length, {
       'Content-Type': contentType,
-      'Cache-Control': 'public, max-age=300',
+      'Cache-Control': key.startsWith('protected/drive/') ? 'private, no-store' : 'public, max-age=300',
     });
     return {
       bucket: this.bucket,

@@ -38,6 +38,7 @@ export const PAGE_ACCESS = [
   // 收费大屏是独立全屏页，复用 fees 查看权限，不新增页面 key。
   { paths: ['/screen', '/screen-settings'], keys: ['fees'] },
   { paths: ['/access-staff', '/access-orbit'], keys: [], fullTenantAdminOnly: true },
+  { paths: ['/drive'], keys: [], personal: true },
 ] as const;
 
 export function pageForPath(pathname: string) {
@@ -48,6 +49,7 @@ export function canViewPath(pathname: string, access: AdminAccess | null | undef
   const page = pageForPath(pathname);
   if (page && 'fullTenantAdminOnly' in page) return access?.isTenantAdmin === true && access.scopeAll === true;
   if (!page || !access) return false;
+  if ('personal' in page) return PAGE_ACCESS.some(item => !('personal' in item) && canViewPath(item.paths[0], access));
   if (access.isPlatformAdmin) return true;
   if (page.keys.some(key => key === 'patrol' || key === 'patrol-settings')) return page.keys.some(key => access.pages?.[key]?.view === true);
   if (access.isTenantAdmin) return true;

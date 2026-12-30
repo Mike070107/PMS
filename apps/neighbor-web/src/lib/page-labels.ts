@@ -10,7 +10,7 @@ export const WEB_PAGE_LABELS: Readonly<Record<string, string>> = {
   '/devices': '系统与设备', '/reports': '收费报表', '/statistics': '统计汇总', '/screen': '收费大屏',
   '/screen-settings': '大屏设置', '/apartment-standards': '公寓收费标准', '/standards': '收费标准',
   '/houses': '房产', '/owners': '业主', '/staff': '员工与权限', '/offices': '管理处', '/settings': '系统设置',
-  '/qr': '楼栋报修码', '/intranet': '内网应用', '/logs': '日志', '/fees': '物业费', '/login': '登录',
+  '/qr': '楼栋报修码', '/drive': '我的网盘', '/intranet': '内网应用', '/logs': '日志', '/fees': '物业费', '/login': '登录',
 };
 export const STAFF_PAGE_LABELS: Readonly<Record<string, string>> = {
   login: '员工登录', pool: '工单池 / 派单台', 'my-orders': '在手工单', 'order-detail': '工单详情',
