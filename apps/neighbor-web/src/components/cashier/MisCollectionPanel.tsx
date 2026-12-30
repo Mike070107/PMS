@@ -88,7 +88,7 @@ export default function MisCollectionPanel(props:Props){
    try{sessionStorage.removeItem(storageKey);setPending(null)}catch{/* 保留原单核对入口 */}
   }
   setCompleted(null);setPosting({actor,data});setError('');props.onSaved(data)};
- const hmpay=useHmpay(JSON.stringify([context,session.actingOffice?.id]),!!readiness?.enabled&&canEdit&&validBills&&!props.loading&&!currentPending&&!record&&!verified?.parking&&!busy);
+ const hmpay=useHmpay(JSON.stringify([context,session.actingOffice?.id]),!!readiness?.enabled&&canEdit&&validBills&&!props.loading&&!currentPending&&!record&&!verified?.parking&&!busy,props.houseId);
  const submit=async()=>{if(!dateValid||running.current||verified?.parking||!verified||!confirmed||currentPending)return;running.current=true;setBusy(true);setError('');const n=generation.current.n;let saved=false;
   try{const command:Command={...(renewal?{renewalKey:renewal.key}:{}),...(custom?{renewalEndDate:choice!.date}:{}),houseId:props.houseId,billIds:props.bills.map(b=>b.id),amountCents:total,paymentMethod:pay,confirmed:true,idempotencyKey:crypto.randomUUID()};sessionStorage.setItem(storageKey,JSON.stringify(command));saved=true;setPending({actor,command});const data=await request<Posting>({method:'POST',url:'/fees/mis/postings',data:command,timeout:25000});if(generation.current.context===context&&generation.current.n===n)accept(data)}
   catch(err){

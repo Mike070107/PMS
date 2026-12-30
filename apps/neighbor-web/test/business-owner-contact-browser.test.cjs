@@ -193,7 +193,7 @@ for (const duplicateOnly of ['property', true, false]) test(duplicateOnly==='pro
  for(const call of posts){
   assert.equal(call.method,'POST');
   if(call.url==='/fees/hmpay/check'){
-   assert.deepEqual(call.data,{});
+   assert.deepEqual(call.data,{houseId:1});
    continue;
   }
   assert.equal(call.url,'/fees/mis/postings/preflight');

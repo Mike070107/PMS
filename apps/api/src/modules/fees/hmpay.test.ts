@@ -67,6 +67,40 @@ test('PostgreSQL claim, rollback, retry and concurrent same amount', async () =>
   process.env.HMPAY_SOURCE = JSON.stringify(c);
   try {
     await new Hmpay1798400000000().up({ query: (sql: string) => pg.exec(sql) } as any);
+    await pg.exec(`
+      CREATE TABLE houses(id int, tenant_id int, building_id int);
+      CREATE TABLE buildings(id int, tenant_id int, community_id int);
+      CREATE TABLE communities(id int, tenant_id int, office_id int, parent_id int);
+      CREATE TABLE management_offices(id int, tenant_id int, enabled boolean);
+      INSERT INTO management_offices VALUES (7,1,true),(8,1,true);
+      INSERT INTO communities VALUES (11,1,7,null),(12,1,8,null),(13,1,null,11);
+      INSERT INTO buildings VALUES (1,1,11),(2,1,12),(3,1,13);
+      INSERT INTO houses VALUES (21,1,1),(22,1,2),(23,1,3),(24,2,1);
+    `);
+    process.env.HMPAY_SOURCE = JSON.stringify({ ...c, office: 7 });
+    const scoped = (houseId: number, ids = [11, 12, 13], actor: any = u) =>
+      api.check(actor, { houseId }, { scopeAll: false, communityIds: ids } as any);
+    assert.equal((await scoped(21)).state, 'server_offline');
+    assert.equal((await scoped(23)).state, 'server_offline');
+    const paid = Date.now() - 600000;
+    await db.query("INSERT INTO hmpay_feed(source,checked,state,rows) VALUES($1,$2,'ok',$3)", [
+      sourceKey({ ...c, office: 7 }),
+      Date.now(),
+      JSON.stringify([{ paid, amount: 2500, method: 'alipay' }]),
+    ]);
+    assert.deepEqual(await scoped(21), { state: 'latest', paid, amount: 2500, method: 'alipay' });
+    for (const result of [
+      await scoped(22),
+      await scoped(24),
+      await scoped(21, []),
+      await scoped(21, [11], { ...u, actingOfficeId: 8 }),
+      await scoped(21, [11], { ...u, id: 3 }),
+      await scoped(21, [11], { ...u, tenantId: 2 }),
+      await scoped(22, [12], { ...u, actingOfficeId: 7 }),
+      await api.check(u),
+    ])
+      assert.equal(result.state, 'disabled');
+    process.env.HMPAY_SOURCE = JSON.stringify(c);
     const check = { target: 'first', id: randomUUID(), amount: 1234 };
     assert.equal((await api.check({ ...u, id: 3 })).state, 'disabled');
     assert.equal((await api.check(u)).state, 'server_offline');

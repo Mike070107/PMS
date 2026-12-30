@@ -53,6 +53,10 @@ test('Hmpay MIS cashier integration', { timeout: 90000 }, async () => {
     await page.addInitScript(() => (window.__hmpay = { state: 'waiting' }));
     await page.goto(url);
     await page.getByText(/暂无到账记录/).waitFor({ timeout: 4000 });
+    assert.deepEqual(
+      await page.evaluate(() => window.__calls.find((o) => o.url === '/fees/hmpay/check').data),
+      { houseId: 11 },
+    );
     await page.getByText('微信', { exact: true }).first().click();
     await page.evaluate(
       () =>

@@ -688,7 +688,7 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
   const canCharge = deepReady && !(tab === 'pk' && linkedBlocked) && (isBillTab ? false : tab === 'pk'
     ? parkReady && parkCarts.every(item => item.collectionDate === collectionDate) : (!!station && !!cardRule && (cardFree || !!cardEst)));
 
-  const hmpay=useHmpay(JSON.stringify([invoiceScope,session.generation,tab,house?.id]),canCharge&&!done&&!isBillTab&&cartTotal>0&&!busy);
+  const hmpay=useHmpay(JSON.stringify([invoiceScope,session.generation,tab,house?.id]),canCharge&&!done&&!isBillTab&&cartTotal>0&&!busy,house?.id);
   const paymentReady = zeroCard || (!!pay.trim() && (!cashPayment || cartTotal === 0 || confirmed));
   const switchToRenewal = useContext(RegistrationRenewal);
   const charge = async () => {
