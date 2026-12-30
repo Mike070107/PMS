@@ -57,7 +57,7 @@ for (const duplicateOnly of ['property', true, false]) test(duplicateOnly==='pro
  if(url==='/houses')return [house];
  if(url==='/vehicle-intakes/1')return {id:1,houseId:1,houseLabel:'测试小区/198弄3号/101',ownerName:owner.name,ownerPhone:owner.phone,kind:'paid',status:'submitted',plate:'沪A00001',contactName:owner.name,contactPhone:owner.phone,relation:'本人',vehicleClass:'small',garages:[],garageNumbers:{},expiresAt:'2026-12-01T00:00:00Z',qrValid:true,openedAt:null,submittedAt:'2026-11-12T00:00:00Z',reviewedAt:null,reviewNote:'',files:[],transaction:null,familyCarId:null,createdAt:'2026-11-12T00:00:00Z'};
  if(url==='/fees/mis/postings/readiness')return {enabled:location.pathname==='/cashier',methods:['wechat','alipay','cash'],reason:'演练'};
- if(url==='/fees/mis/bills')return {rows:[{id:'101',feeCode:'01',feeName:'物业费',amountCents:9900},{id:'102',feeCode:'14',feeName:'停车管理费',amountCents:6750},{id:'103',feeCode:'04',feeName:'泊位费',amountCents:8000}].map(r=>({...r,period:'202611',remark:'',status:query.status})),total:3};
+ if(url==='/fees/mis/bills')return {rows:[{id:'101',feeCode:'01',feeName:'物业费',amountCents:9900},{id:'102',feeCode:'14',feeName:'停车管理费',amountCents:6750},{id:'103',feeCode:'04',feeName:'泊位费',amountCents:8000}].map(r=>({...r,period:'201805',remark:'',status:query.status})),total:3};
  if(url==='/access-card-issuance/cards/history')return {status:'completed',rows:[{id:17,sequence:1,icCardNo:'00007777',roomLabel:'3/101',source:'legacy',communityId:1}],refreshedAt:'2026-11-20T02:00:00Z'};
  if(plateMode&&url==='/business/search')return {houses:[],vehicles:[],accessCards:[]};if(url==='/business/search')return {houses:[house],vehicles:inlineRenewal?[{id:7,plateNo:'沪A00001',houseId:1}]:[],accessCards:[]};
  if(url==='/business/parking-spaces'||/^\\/vehicle-intakes\\/\\d+\\/parking-spaces$/.test(url))return {rows:[]};
@@ -170,6 +170,10 @@ for (const duplicateOnly of ['property', true, false]) test(duplicateOnly==='pro
      assert.equal(await button.getAttribute('aria-pressed'),'true');
    }
    await tabs.getByRole('button',{name:/物业费/}).click();
+   const oldBill=page.locator('.cashier-bill:visible').filter({hasText:'2018年05月'});
+   await oldBill.waitFor();
+   assert.equal(await oldBill.getAttribute('aria-pressed'),'false','历史欠费必须手动选择');
+   await oldBill.click();
    await page.waitForFunction(()=>window.__entryCalls.some(c=>c.method==='POST'&&c.url==='/fees/mis/postings/preflight'));
    for(const name of ['物业费','泊位费','停车管理费','物业费','停车管理费','泊位费','物业费']){
      await tabs.getByRole('button',{name:new RegExp(name)}).click();
@@ -367,6 +371,8 @@ for (const duplicateOnly of ['property', true, false]) test(duplicateOnly==='pro
    await row.filter({hasText:amount}).waitFor();
    assert.equal(await row.count(),1);
    assert.ok((await row.boundingBox()).height<60,'普通待缴项应在一行内');
+   assert.equal(await row.getAttribute('aria-pressed'),'false',label+'历史欠费不得自动选中');
+   await row.click(); assert.equal(await row.getAttribute('aria-pressed'),'true');
    await row.click(); assert.equal(await row.getAttribute('aria-pressed'),'false');
    await row.click(); assert.equal(await row.getAttribute('aria-pressed'),'true');
  }
