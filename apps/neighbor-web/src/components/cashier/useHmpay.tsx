@@ -106,8 +106,9 @@ function HmpayCard({ houseId, due, suggest }: CardProps) {
       <div className="hm-reference-head">
         <strong>
           <span className="hm-deposit">
-            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M12 3v11m-4-4 4 4 4-4M3 13v5a3 3 0 0 0 3 3h12a3 3 0 0 0 3-3v-5" />
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M3 8V6a2 2 0 0 1 2-2h13v3M5 7h15a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H5a2 2 0 0 1-2-2V6" />
+              <path d="M21 11h-3a2.5 2.5 0 0 0 0 5h3M7 10l2.5 3 2.5-3m-5 3h5m-5 2h5m-2.5-2v4" strokeWidth="1.6" />
             </svg>
           </span>
           河马付最近到账
@@ -144,7 +145,7 @@ function HmpayCard({ houseId, due, suggest }: CardProps) {
           <div className="hm-state"><Icon name="clock" size={17} />{message}</div>
         )}
       </div>
-      <div className="hm-reference-note">每 3 秒自动查询 · 仅供参考{match ? '，请核对付款人' : ''}</div>
+      <div className="hm-reference-note">每 3 秒自动更新{match ? ' · 请核对付款人' : ''}</div>
     </section>
   );
 }
