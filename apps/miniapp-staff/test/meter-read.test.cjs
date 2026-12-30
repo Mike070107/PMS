@@ -120,3 +120,31 @@ test('裁剪页主操作始终在滚动内容外，预览按容器实测并保�
  assert.equal(page.data.imgY,-16);
  assert.deepEqual(page.frameRoi(),before);
 });
+
+test('确认页操作独立于正文，重新进入收起详情，保留读数和备注',()=>{
+ const {page}=fixture();
+ const markup=fs.readFileSync(__dirname+'/../miniprogram/pages/meter-read/meter-read.wxml','utf8');
+ const panel=markup.split('class="reading-review"')[1].split('<!-- 成功 -->')[0];
+ assert.ok(panel.lastIndexOf('</scroll-view>') < panel.indexOf('class="review-footer"'));
+ assert.match(panel,/class="review-footer"[\s\S]*bindtap="onRetake"[\s\S]*bindtap="submit"/);
+ Object.assign(page.data,{valueText:'00881',note:'核对底数',reviewExpanded:true});
+ page.onUseCropResult();
+ assert.equal(page.data.reviewExpanded,false);
+ assert.equal(page.data.cropOpen,false);
+ page.toggleReviewDetails();
+ assert.equal(page.data.reviewExpanded,true);
+ assert.equal(page.data.note,'核对底数');
+ assert.equal(page.data.valueText,'00881');
+});
+
+test('键盘打开时抬高操作栏并滚到当前输入项，关闭后释放占位',()=>{
+ const {page}=fixture();
+ for(const anchor of ['review-values','review-note']){
+   page.onReviewKeyboard({type:'keyboardheightchange',detail:{height:298},currentTarget:{dataset:{anchor}}});
+   assert.equal(page.data.reviewKeyboard,298);
+   assert.equal(page.data.reviewAnchor,anchor);
+   page.closeReviewKeyboard();
+   assert.equal(page.data.reviewKeyboard,0);
+   assert.equal(page.data.reviewAnchor,'');
+ }
+});

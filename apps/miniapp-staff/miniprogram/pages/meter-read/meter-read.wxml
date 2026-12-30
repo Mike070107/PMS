@@ -1,8 +1,22 @@
+<template name="meterLocation">
+<view class="card meter-location-card" aria-live="polite">
+      <view class="meter-location-head"><image class="meter-location-icon" src="/assets/location-pin.svg" mode="aspectFit" /><text>{{photoSource === 'album' ? '照片定位' : '现场定位'}}</text></view>
+      <view class="meter-location-status {{locationStatus === 'failed' ? 'is-warn' : ''}}">{{locationText}}</view>
+      <view wx:if="{{photoSource === 'album'}}" class="meter-location-help">仅读取原照片 GPS；未记录时显示“照片无定位”，不会使用当前位置。</view>
+      <view wx:if="{{photoPath}}" class="meter-location-help">来源：{{captureLocationText}} · {{photoTakenAtText}}</view>
+      <view class="meter-location-actions">
+        <button wx:if="{{locationStatus === 'ready'}}" class="mini-btn" bindtap="onViewCaptureLocation">查看位置</button>
+        <button class="mini-btn" loading="{{locationStatus === 'loading'}}" disabled="{{locationStatus === 'loading' || submitting}}" bindtap="onRetryLocation">{{photoSource === 'album' ? '重新读取照片 GPS' : locationStatus === 'ready' ? '重新定位' : '获取定位'}}</button>
+        <button wx:if="{{photoSource === 'camera' && locationStatus === 'failed'}}" class="mini-btn" bindtap="onLocationSettings">微信定位设置</button>
+      </view>
+    </view>
+</template>
 <view class="container">
   <canvas type="2d" id="meter-recognition-canvas" style="position:fixed;left:-10000px;top:0;width:1px;height:1px;" />
   <view wx:if="{{loading}}" class="meter-read-loading">正在读取仪表档案…</view>
 
   <block wx:elif="{{meter}}">
+    <block wx:if="{{mode !== 'preview'}}">
     <view class="meter-steps">
       <text class="{{mode === 'camera' ? 'current' : ''}}">1 拍照</text>
       <text class="{{mode === 'preview' ? 'current' : ''}}">2 核对读数</text>
@@ -26,17 +40,8 @@
       </view>
     </view>
 
-    <view class="card meter-location-card" aria-live="polite">
-      <view class="meter-location-head"><image class="meter-location-icon" src="/assets/location-pin.svg" mode="aspectFit" /><text>{{photoSource === 'album' ? '照片定位' : '现场定位'}}</text></view>
-      <view class="meter-location-status {{locationStatus === 'failed' ? 'is-warn' : ''}}">{{locationText}}</view>
-      <view wx:if="{{photoSource === 'album'}}" class="meter-location-help">仅读取原照片 GPS；未记录时显示“照片无定位”，不会使用当前位置。</view>
-      <view wx:if="{{photoPath}}" class="meter-location-help">来源：{{captureLocationText}} · {{photoTakenAtText}}</view>
-      <view class="meter-location-actions">
-        <button wx:if="{{locationStatus === 'ready'}}" class="mini-btn" bindtap="onViewCaptureLocation">查看位置</button>
-        <button class="mini-btn" loading="{{locationStatus === 'loading'}}" disabled="{{locationStatus === 'loading' || submitting}}" bindtap="onRetryLocation">{{photoSource === 'album' ? '重新读取照片 GPS' : locationStatus === 'ready' ? '重新定位' : '获取定位'}}</button>
-        <button wx:if="{{photoSource === 'camera' && locationStatus === 'failed'}}" class="mini-btn" bindtap="onLocationSettings">微信定位设置</button>
-      </view>
-    </view>
+    <template is="meterLocation" data="{{photoSource, locationStatus, locationText, photoPath, captureLocationText, photoTakenAtText, submitting}}" />
+    </block>
 
     <!-- 拍照走系统相机：这条链路在真机/体验版最稳；闪光灯用系统相机顶部的控制 -->
     <block wx:if="{{mode === 'camera'}}">
@@ -52,86 +57,98 @@
     </block>
 
     <block wx:elif="{{mode === 'preview'}}">
-      <view class="card meter-ocr-card {{ocr && ocr.ok ? 'is-ok' : 'is-warn'}}">
-        <view class="meter-ocr-head">
-          <view class="meter-ocr-title">识别结果</view>
-          <view wx:if="{{ocr}}" class="meter-conf {{ocr.confidence >= 75 ? 'is-ok' : 'is-warn'}}">{{ocr.confidence}}%</view>
-        </view>
-        <view wx:if="{{recognizing}}" class="meter-ocr-hint">正在识别框内读数，约 2~5 秒…</view>
-        <view wx:elif="{{ocr && ocr.ok}}" class="meter-ocr-hint">已回填到下面输入框，请对照全景原图核对每个数字</view>
-        <view wx:elif="{{ocr}}" class="meter-ocr-hint">框内没有自动读出数字，请调整红框后重试，或对照原图手工输入</view>
-        <view wx:if="{{ocr && ocr.orientation}}" class="meter-ocr-hint">照片自动旋转 {{ocr.orientation}}° 后识别，原图方向不变</view>
-        <view wx:if="{{ocr && ocr.meterNoMatched === false}}" class="meter-ocr-warn">
-          识别到表号 {{ocr.meterNo}}，与档案 {{meter.meterNo}} 不一致，请重点核对
-        </view>
-        <view wx:if="{{digitWarning}}" class="meter-ocr-warn">{{digitWarning}}</view>
-        <view class="meter-ocr-actions">
-          <button wx:if="{{ocr && !ocr.ok}}" class="mini-btn" bindtap="onRetryRecognize">再识别一次</button>
-          <button wx:if="{{ocr && ocr.texts}}" class="mini-btn" bindtap="toggleOcrText">{{showOcrText ? '收起原文' : '查看识别原文'}}</button>
-        </view>
-        <scroll-view wx:if="{{showOcrText}}" scroll-y class="meter-ocr-text">{{ocr.texts}}</scroll-view>
-      </view>
-
-      <view class="card meter-input-card">
-        <view class="meter-proof" bindtap="onPreviewPhoto" aria-role="button" aria-label="放大查看仪表原图">
-          <image src="{{photoPath}}" mode="aspectFit" />
-          <text>放大原图核对 ›</text>
-        </view>
-        <label for="meter-reading-value" class="meter-input-label">
-          本次读数
-          <text class="meter-input-sub">（{{meter.integerDigits}} 位整数{{meter.decimalDigits ? ' + ' + meter.decimalDigits + ' 位小数' : ''}}）</text>
-        </label>
-        <view class="meter-input-row {{valueError ? 'is-invalid' : ''}}">
-          <input
-            id="meter-reading-value" disabled="{{confirming || submitting}}"
-            class="meter-value-input"
-            focus="{{valueFocus}}"
-            aria-label="本次读数"
-            aria-invalid="{{!!valueError}}"
-            aria-describedby="meter-reading-error"
-            type="digit"
-            value="{{valueText}}"
-            bindinput="onValueInput"
-            placeholder="请输入读数"
-            confirm-type="done"
-          />
-          <text class="meter-input-unit">{{meter.unit}}</text>
-        </view>
-        <view wx:if="{{valueError}}" id="meter-reading-error" class="meter-field-error">{{valueError}}</view>
-        <view class="meter-preview">
-          <view class="meter-preview__row">
-            <text>上次读数</text>
-            <text class="meter-preview__value">{{meter.lastReadingValueText || '无'}} {{meter.unit}}</text>
+      <view wx:if="{{!cropOpen}}" class="reading-review" style="bottom:{{reviewKeyboard}}px">
+        <scroll-view class="review-body" scroll-y scroll-into-view="{{reviewAnchor}}">
+          <view class="review-content">
+            <view class="review-identity">
+              <button class="review-photo" bindtap="onPreviewPhoto" aria-label="放大查看仪表原图">
+                <image src="{{photoPath}}" mode="aspectFill" />
+                <text>看原图</text>
+              </button>
+              <view class="review-meter">
+                <scroll-view scroll-x class="review-name">{{meter.name || meter.meterTypeLabel || '未命名仪表'}}</scroll-view>
+                <scroll-view scroll-x class="review-no">表号 {{meter.meterNo}}</scroll-view>
+                <scroll-view wx:if="{{meter.communityName || meter.installAddress}}" scroll-x class="review-place">{{meter.communityName}}{{meter.communityName && meter.installAddress ? ' · ' : ''}}{{meter.installAddress}}</scroll-view>
+              </view>
+            </view>
+            <view class="review-values" id="review-values">
+              <view class="review-label">
+                <label for="meter-reading-value">本次读数</label>
+                <text class="review-source {{ocr && ocr.ok && ocr.confidence < 75 ? 'is-warn' : ''}}">{{recognizing ? '识别中…' : ocr && ocr.ok ? '识别置信度 ' + ocr.confidence + '%' : '手动录入'}}</text>
+              </view>
+              <view class="meter-input-row {{valueError ? 'is-invalid' : ''}}">
+                <input
+                  id="meter-reading-value" disabled="{{confirming || submitting}}"
+                  class="meter-value-input"
+                  focus="{{valueFocus}}" adjust-position="{{false}}" data-anchor="review-values"
+                  bindfocus="onReviewKeyboard" bindkeyboardheightchange="onReviewKeyboard" bindblur="closeReviewKeyboard"
+                  aria-label="本次读数"
+                  aria-invalid="{{!!valueError}}"
+                  aria-describedby="meter-reading-error"
+                  type="digit"
+                  value="{{valueText}}"
+                  bindinput="onValueInput"
+                  placeholder="请输入读数"
+                  confirm-type="done"
+                />
+                <text class="meter-input-unit">{{meter.unit}}</text>
+              </view>
+              <view wx:if="{{valueError}}" id="meter-reading-error" class="meter-field-error">{{valueError}}</view>
+              <view class="meter-preview">
+                <view class="meter-preview__row">
+                  <text>上次读数</text>
+                  <text class="meter-preview__value">{{meter.lastReadingValueText || '无'}} {{meter.unit}}</text>
+                </view>
+                <view wx:if="{{usageText}}" class="meter-preview__row">
+                  <text>预计用量</text>
+                  <text class="meter-preview__value">{{usageText}}</text>
+                </view>
+                <view wx:if="{{amountText}}" class="meter-preview__row">
+                  <text>预计金额</text>
+                  <text class="meter-preview__value is-money">{{amountText}}</text>
+                </view>
+              </view>
+              <view wx:if="{{ocr && ocr.meterNoMatched === false}}" class="meter-ocr-warn">
+                表号不一致，请核对原图
+                <scroll-view scroll-x class="review-no">识别表号　{{ocr.meterNo}}</scroll-view>
+                <scroll-view scroll-x class="review-no">档案表号　{{meter.meterNo}}</scroll-view>
+              </view>
+              <view wx:if="{{digitWarning}}" class="meter-ocr-warn">{{digitWarning}}</view>
+              <view wx:if="{{ocr && !ocr.ok}}" class="meter-ocr-warn">未识别出读数，请对照原图核实手填数字。</view>
+              <button wx:if="{{!photoKey || imgDirty || (ocr && !ocr.ok)}}" class="mini-btn" disabled="{{recognizing || uploading || submitting}}" bindtap="onRetryRecognize">{{!photoKey ? '重新上传原图' : '重新识别'}}</button>
+            </view>
+            <view class="review-more">
+              <button class="review-toggle" bindtap="toggleReviewDetails" aria-expanded="{{reviewExpanded}}">
+                <image src="/assets/location-pin.svg" />
+                <text class="review-location {{locationStatus === 'failed' ? 'is-warn' : ''}}">{{locationStatus === 'ready' ? (photoSource === 'album' ? '照片已定位' : '现场已定位') : locationStatus === 'loading' ? '定位中…' : photoSource === 'album' ? '照片无定位' : '现场未定位'}}</text>
+                <text>{{reviewExpanded ? '收起详情 −' : '定位与识别详情 ＋'}}</text>
+              </button>
+              <view wx:if="{{reviewExpanded}}" class="review-extra">
+                <template is="meterLocation" data="{{photoSource, locationStatus, locationText, photoPath, captureLocationText, photoTakenAtText, submitting}}" />
+                <view>{{meter.meterTypeLabel}}读数　{{meter.integerDigits}} 位整数{{meter.decimalDigits ? ' + ' + meter.decimalDigits + ' 位小数' : '，无小数'}}</view>
+                <view>上次抄表　{{lastReadingText}}</view>
+                <view wx:if="{{meter.unitPriceCents > 0}}">单价　¥{{meter.unitPriceYuan}}/{{meter.unit}}</view>
+                <view wx:if="{{ocr && ocr.orientation}}">识别时自动旋转 {{ocr.orientation}}°，原图方向不变</view>
+                <view wx:if="{{ocr && ocr.texts}}" class="review-original" selectable>识别原文　{{ocr.texts}}</view>
+              </view>
+            </view>
+            <view class="review-note" id="review-note">
+              <label for="meter-note">备注</label>
+              <textarea id="meter-note" disabled="{{confirming || submitting}}" class="meter-note" adjust-position="{{false}}" data-anchor="review-note"
+                bindfocus="onReviewKeyboard" bindkeyboardheightchange="onReviewKeyboard" bindblur="closeReviewKeyboard"
+                value="{{note}}" bindinput="onNote" placeholder="选填，如换表、表盘模糊" maxlength="500" auto-height />
+            </view>
+            <view wx:if="{{error}}" id="review-error" class="meter-ocr-error" aria-live="polite">{{error}}</view>
+            <view wx:if="{{!canSubmit}}" class="meter-readonly">你的角色只有查看权限，不能提交读数。</view>
           </view>
-          <view wx:if="{{usageText}}" class="meter-preview__row">
-            <text>预计用量</text>
-            <text class="meter-preview__value">{{usageText}}</text>
-          </view>
-          <view wx:if="{{amountText}}" class="meter-preview__row">
-            <text>预计金额</text>
-            <text class="meter-preview__value is-money">{{amountText}}</text>
+        </scroll-view>
+        <view class="review-footer" style="{{reviewKeyboard ? 'padding-bottom:6px' : ''}}">
+          <view class="review-actions">
+            <button class="btn btn--ghost" disabled="{{confirming || submitting}}" bindtap="onRetake">重拍</button>
+            <button class="btn btn--primary" disabled="{{confirming || submitting || recognizing || uploading || !canSubmit}}" bindtap="submit">{{submitting ? '提交中…' : confirming ? '正在核对…' : '确认提交'}}</button>
           </view>
         </view>
       </view>
-
-      <view class="card">
-        <label for="meter-note" class="meter-input-label">备注（选填）</label>
-        <textarea
-          id="meter-note" disabled="{{confirming || submitting}}" class="meter-note"
-          value="{{note}}"
-          bindinput="onNote"
-          placeholder="如表盘脏、换表、住户不在等情况"
-          maxlength="500"
-          auto-height
-        />
-      </view>
-
-      <view wx:if="{{!canSubmit}}" class="meter-readonly">你的角色只有查看权限，不能提交读数。</view>
-      <view wx:if="{{error}}" class="meter-ocr-error" aria-live="polite">{{error}}</view>
-      <button class="btn btn--primary meter-submit" disabled="{{confirming || submitting || !canSubmit}}" bindtap="submit">
-        {{submitting ? '提交中…' : confirming ? '正在核对…' : '确认提交'}}
-      </button>
-      <button class="btn btn--ghost meter-retake" disabled="{{confirming || submitting}}" bindtap="onRetake">重拍</button>
     </block>
 
     <!-- 成功 -->

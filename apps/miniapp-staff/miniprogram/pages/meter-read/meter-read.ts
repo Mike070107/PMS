@@ -124,7 +124,9 @@ Page({
     clientRequestId: '',
     canSubmit: false,
     lastReadingText: '',
-    showOcrText: false,
+    reviewExpanded: false,
+    reviewAnchor: '',
+    reviewKeyboard: 0,
   },
 
   async onLoad(options: any) {
@@ -756,7 +758,7 @@ Page({
     const valueError = readingTextError(this.data.valueText);
     if (valueError) { this.setData({ valueError, cropValueFocus: true }); return; }
     if (this.data.recognizing || this.data.uploading) return;
-    this.setData({ cropOpen: false, valueError: '', cropValueFocus: false });
+    this.setData({ cropOpen: false, reviewExpanded: false, reviewAnchor: '', reviewKeyboard: 0, valueError: '', cropValueFocus: false });
   },
 
   onCancelRecognition() {
@@ -870,7 +872,7 @@ Page({
   onValueInput(event: any) {
     const valueText = sanitizeReadingInput(event.detail.value);
     const preview = previewUsage(this.data.meter, valueText);
-    this.setData({ valueText, valueError: '', valueFocus: false, usageText: preview.usageText, amountText: preview.amountText });
+    this.setData({ valueText, valueError: '', valueFocus: false, reviewAnchor: '', usageText: preview.usageText, amountText: preview.amountText });
     return valueText;
   },
 
@@ -896,8 +898,24 @@ Page({
     this.setData({ note: event.detail.value });
   },
 
-  toggleOcrText() {
-    this.setData({ showOcrText: !this.data.showOcrText });
+  onReviewKeyboard(event: WechatMiniprogram.CustomEvent<{ height?: number }>) {
+    const height = Number(event.detail.height || 0);
+    if (height <= 0) {
+      if (event.type === 'keyboardheightchange') this.closeReviewKeyboard();
+      return;
+    }
+    const anchor = event.currentTarget.dataset.anchor;
+    this.setData({ reviewKeyboard: height, reviewAnchor: '' }, () => {
+      if (this.data.reviewKeyboard === height) this.setData({ reviewAnchor: anchor });
+    });
+  },
+
+  closeReviewKeyboard() {
+    this.setData({ reviewKeyboard: 0, reviewAnchor: '' });
+  },
+
+  toggleReviewDetails() {
+    this.setData({ reviewExpanded: !this.data.reviewExpanded });
   },
 
   onPreviewPhoto() {
@@ -922,15 +940,14 @@ Page({
     }
     const valueError = readingTextError(this.data.valueText);
     if (valueError) {
-      this.setData({ valueError, valueFocus: true });
-      wx.pageScrollTo({ selector: '#meter-reading-value', duration: 200 });
+      this.setData({ valueError, valueFocus: true, reviewAnchor: 'review-values' });
       return;
     }
-    this.setData({ confirming: true });
+    this.setData({ confirming: true, reviewAnchor: '' });
     try {
       await this.confirmAndSubmit();
     } catch (e) {
-      this.setData({ error: meterErrText(e) });
+      this.setData({ error: meterErrText(e), reviewAnchor: 'review-error' });
     } finally {
       this.setData({ confirming: false });
     }
@@ -1003,7 +1020,7 @@ Page({
       });
       wx.vibrateShort({ type: 'light' });
     } catch (e) {
-      this.setData({ submitting: false, error: meterErrText(e) });
+      this.setData({ submitting: false, error: meterErrText(e), reviewAnchor: 'review-error' });
       wx.showToast({ icon: 'none', title: '提交失败，原图和读数都还在' });
     }
   },
