@@ -466,3 +466,36 @@ test('开票账号配置可在存量公司独立授权，办理自动带查看',
   ], {enabledPages:['business']});
   assert.deepEqual([...perms], [['invoice-account',{canView:true,canEdit:true,canDelete:false}]]);
 });
+
+test('前台收费存量企业可保存亲情车两项网页权限，不扩大未开通企业权限',()=>{
+ const roles=Object.create(RolesService.prototype);
+ const rows=['family-cars','family-cars-approve'].map(pageKey=>({pageKey,canEdit:true,canView:true,canDelete:false}));
+ assert.deepEqual([...roles.normalizePermissions(rows,{enabledPages:['business']}).keys()],rows.map(r=>r.pageKey));
+ assert.equal(roles.normalizePermissions(rows,{enabledPages:['fees']}).size,0);
+});
+
+test('物业办公室模板更新后重新查询，亲情车网页权限可独立保存和取消', async () => {
+  const roles = Object.create(RolesService.prototype);
+  const user = { id: 1, tenantId: 1 };
+  const access = { isTenantAdmin: true, enabledPages: ['business'] };
+  const tpl = { id: 11, tenantId: 1, name: '物业办公室' };
+  let stored: any[] = [];
+  roles.tplRepo = { findOne: async () => tpl, find: async () => [tpl], save: async () => tpl };
+  roles.roleRepo = fakeRepo([], {});
+  roles.tplPermRepo = {
+    find: async () => structuredClone(stored),
+    delete: async () => { stored = []; },
+    create: (row: any) => row,
+    save: async (rows: any[]) => { stored = structuredClone(rows); },
+  };
+  roles.dataSource = {
+    transaction: (fn: Function) => fn({
+      getRepository: (entity: Function) => entity.name === 'RoleTemplate' ? roles.tplRepo : roles.tplPermRepo,
+    }),
+  };
+  for (const keys of [['business', 'family-cars', 'family-cars-approve'], ['business', 'family-cars'], ['business']]) {
+    const permissions = keys.map(pageKey => ({ pageKey, canView: true, canEdit: true, canDelete: false }));
+    await roles.updateTemplate(tpl.id, { name: tpl.name, permissions }, user, access);
+    assert.deepEqual((await roles.listTemplates(user))[0].permissions, permissions);
+  }
+});

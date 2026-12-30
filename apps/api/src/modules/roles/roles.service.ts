@@ -9,9 +9,7 @@ import { DataSource, EntityManager, In, Repository } from 'typeorm';
 import { AuthUser } from '../../common/current-user.decorator';
 import { ASSIGNABLE_STAFF_ROLES, UserRole } from '../../common/enums';
 import {
-  ADMIN_PAGE_KEYS,
-  ALL_PAGE_KEYS,
-  ALWAYS_ENABLED_PAGES,
+  tenantPageKeys,
   DEFAULT_ROLE_TEMPLATES,
   RoleDataScope,
   STAFF_APP_PAGE_KEYS,
@@ -548,15 +546,7 @@ export class RolesService {
     permissions: SaveRoleDto['permissions'],
     access: ResolvedAccess,
   ) {
-    const allowed: string[] = access.enabledPages
-      ? [
-          ...ADMIN_PAGE_KEYS.filter(
-            (k) => access.enabledPages!.includes(k) || ALWAYS_ENABLED_PAGES.includes(k) ||
-              (k === 'patrol-settings' && access.enabledPages!.includes('patrol')),
-          ),
-          ...STAFF_APP_PAGE_KEYS,
-        ]
-      : [...ALL_PAGE_KEYS];
+    const allowed = tenantPageKeys(access.enabledPages);
     const byPage = new Map<
       string,
       { canView: boolean; canEdit: boolean; canDelete: boolean }

@@ -4,11 +4,9 @@ import { In, Repository } from 'typeorm';
 import { AuthUser } from '../../common/current-user.decorator';
 import { UserRole } from '../../common/enums';
 import {
-  ADMIN_PAGE_KEYS,
+  tenantPageKeys,
   ALL_PAGE_KEYS,
-  ALWAYS_ENABLED_PAGES,
   PermissionAction,
-  STAFF_APP_PAGE_KEYS,
   isStaffAppPageKey,
 } from '../../common/pages';
 import {
@@ -359,19 +357,7 @@ export class AccessService implements OnModuleInit {
     // 「系统设置」不受裁剪：订阅消息模板、自动验收时限是公司自己的配置，
     // 平台没勾它就等于整家公司（连企业超管）都配不了通知 —— 2026-08-26 实际发生过，
     // 用户找遍后台也找不到「系统设置」在哪
-    const allowedKeys = enabledPages
-      ? [
-          ...ADMIN_PAGE_KEYS.filter((k) => enabledPages.includes(k) || ALWAYS_ENABLED_PAGES.includes(k) ||
-            (k === 'patrol-settings' && enabledPages.includes('patrol')) ||
-            // 亲情车是从「前台收费 / 停车」拆出来的新页面：开通了前台收费的公司默认可用，
-            // 否则上线后存量公司的 enabled_pages 里没有这两个 key，菜单会整页消失
-            ((k === 'family-cars' || k === 'family-cars-approve') && enabledPages.includes('business')) ||
-            // 抄表同属收费业务：存量公司开通了物业费或前台收费就默认可见，
-            // 平台仍可在「物业公司」页单独关掉
-            (k === 'meters' && (enabledPages.includes('fees') || enabledPages.includes('business')))),
-          ...STAFF_APP_PAGE_KEYS,
-        ]
-      : [...ALL_PAGE_KEYS];
+    const allowedKeys = tenantPageKeys(enabledPages);
 
     const asTenantAdmin = (roleIds: number[]): ResolvedAccess => ({
       isPlatformAdmin: false,
