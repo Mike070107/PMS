@@ -4,7 +4,7 @@ import { captureLocationLabel, captureTimeLabel } from '@pms/shared-types';
 import { wgs84ToGcj02 } from '../lib/meter-geo';
 import ReadingLocationMap from '../components/ReadingLocationMap';
 import MeterPaymentMethods from '../components/MeterPaymentMethods';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { isValidElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   App as AntdApp,
@@ -29,6 +29,7 @@ import {
   Tag,
   Typography,
 } from 'antd';
+import type { FormInstance } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
   CameraOutlined, CheckOutlined, ClockCircleOutlined, EyeOutlined, FullscreenOutlined,
@@ -116,6 +117,26 @@ interface MeterFormValues {
   status?: MeterStatus;
   remark?: string;
   photoUrls?: string[];
+}
+
+async function validateMeterForm<T extends object>(form: FormInstance<T>) {
+  return form.validateFields().catch(error => {
+    const name = error?.errorFields?.[0]?.name;
+    if (name) {
+      form.scrollToField(name, { block: 'center' });
+      form.getFieldInstance(name)?.focus?.();
+    }
+    return null;
+  });
+}
+
+// 窄屏将表格行改为带标签的记录，标签直接取自列标题。
+function responsiveColumns<T extends object>(columns: ColumnsType<T>): ColumnsType<T> {
+  return columns.map(column => {
+    const title = column.title;
+    const label = isValidElement<{ children: string }>(title) ? title.props.children : title;
+    return { ...column, onCell: () => ({ className: 'meter-field', 'data-label': typeof label === 'string' ? label : undefined }) };
+  });
 }
 
 function TypeTag({ type }: { type: string }) {
@@ -370,7 +391,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
 
   useEffect(() => { void loadSummary(period); }, [period, loadSummary]);
   useEffect(() => { void loadMeters(1); }, [loadMeters]);
-  useEffect(() => { setSelectedMeters([]); }, [meterScope]);
+  useEffect(() => { setSelectedMeters([]); }, [meterScope, meterType, meterKeyword]);
   useEffect(() => { void loadReadings(1); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [readingSize, readingKeyword, readingType, readingAnomalyOnly, readingRange]);
   useEffect(() => { void loadCharges(1); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [chargeSize, chargeKeyword, chargeType, chargeStatus, period]);
   useEffect(() => {
@@ -426,7 +447,8 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
   };
 
   const submitMeter = async () => {
-    const values = await meterForm.validateFields().catch(() => null);
+    if (savingMeter) return;
+    const values = await validateMeterForm(meterForm);
     if (!values) return;
     setSavingMeter(true);
     try {
@@ -489,10 +511,13 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
   const detailRequest = useRef(0);
   const [showBox, setShowBox] = useState(true);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [historyPage, setHistoryPage] = useState(1);
+  const [historySize, setHistorySize] = useState(10);
   const [pendingOnly, setPendingOnly] = useState(false);
   const openDetail = async (row: MeterRow) => {
     const request = ++detailRequest.current;
     setPendingOnly(false);
+    setHistoryPage(1);
     setDetailLoading(true);
     setDetail(null);
     try {
@@ -663,7 +688,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
 
   const submitPay = async () => {
     if (!payTarget || payBusy || !canEdit) return;
-    const values = payPending ? payForm.getFieldsValue() : await payForm.validateFields().catch((error) => { const name = error?.errorFields?.[0]?.name; if (name) { payForm.scrollToField(name); payForm.getFieldInstance(name)?.focus?.(); } return null; });
+    const values = payPending ? payForm.getFieldsValue() : await validateMeterForm(payForm);
     if (!values) return;
     setPayBusy(true);
     try {
@@ -697,8 +722,8 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
   };
 
   const submitAdjust = async () => {
-    if (!adjustTarget) return;
-    const values = await adjustForm.validateFields().catch(() => null);
+    if (!adjustTarget || adjustBusy) return;
+    const values = await validateMeterForm(adjustForm);
     if (!values) { adjustForm.scrollToField(adjustForm.getFieldsError().find(field => field.errors.length)?.name || 'unitPriceYuan', { focus: true }); return; }
     setAdjustBusy(true);
     try {
@@ -793,7 +818,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
       width: 190,
       render: (_: unknown, row) => (
         <div className="meter-no-cell">
-          <button className="meter-link" onClick={() => void openDetail(row)}>{row.meterNo}</button>
+          <button className="meter-link" title={row.meterNo} onClick={() => void openDetail(row)}>{row.meterNo}</button>
           <TypeTag type={row.meterType} />
         </div>
       ),
@@ -803,7 +828,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
       dataIndex: 'name',
       render: (_: unknown, row) => (
         <div>
-          <div>{row.name || '未命名'}</div>
+          <div className="meter-id" title={row.name || undefined}>{row.name || '未命名'}</div>
           <Text type="secondary" className="meter-sub">{row.installAddress || '未填写安装地点'}</Text>
         </div>
       ),
@@ -826,8 +851,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
       width: 150,
       render: (_: unknown, row) => (
         <div>
-          <span className="meter-reading">{row.lastReadingValueText || '—'}</span>
-          <span className="meter-unit">{row.unit}</span>
+          <span className="meter-id"><span className="meter-reading">{row.lastReadingValueText || '—'}</span><span className="meter-unit">{row.unit}</span></span>
           <div><Text type="secondary" className="meter-sub">{timeText(row.lastReadingAt)}</Text></div>
         </div>
       ),
@@ -847,16 +871,16 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
     {
       title: '操作',
       key: 'actions',
-      width: 210,
+      width: canDelete ? 184 : canEdit ? 146 : 110,
       fixed: 'right',
       render: (_: unknown, row) => (
-        <Space size={4} wrap>
-          <Button size="small" icon={<QrcodeOutlined />} onClick={() => void openQr(row)}>码</Button>
-          <Button size="small" icon={<EnvironmentOutlined />} onClick={() => openMap(row)} disabled={row.latitude === null}>导航</Button>
-          {canEdit && <Button size="small" icon={<EditOutlined />} onClick={() => openEdit(row)}>编辑</Button>}
+        <Space className="meter-row-actions" size={4}>
+          <Button title="表二维码" aria-label="表二维码" icon={<QrcodeOutlined />} onClick={() => void openQr(row)} />
+          <Button aria-label="导航到表位" title="导航到表位" icon={<EnvironmentOutlined />} onClick={() => openMap(row)} disabled={row.latitude == null || row.longitude == null} />
+          {canEdit && <Button aria-label="编辑仪表" title="编辑仪表" icon={<EditOutlined />} onClick={() => openEdit(row)} />}
           {canDelete && (
-            <Popconfirm title="删除这块表？" description="有抄表记录的表不能删，请改成停用。" onConfirm={() => void removeMeter(row)}>
-              <Button size="small" danger icon={<DeleteOutlined />} />
+            <Popconfirm okButtonProps={{ danger: true }} okText="确认删除" cancelText="取消" title="删除这块表？" description="已有抄表或账单记录时，请在编辑仪表中选择停用。" onConfirm={() => void removeMeter(row)}>
+              <Button title="删除仪表" aria-label="删除仪表" danger icon={<DeleteOutlined />} />
             </Popconfirm>
           )}
         </Space>
@@ -867,13 +891,13 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
   const readingColumns: ColumnsType<MeterReadingRow> = [
     { title: '抄表时间', dataIndex: 'readAt', width: 150, render: (value: string) => timeText(value) },
     {
-      title: '表 / 地点',
+      title: '表号 / 名称',
       dataIndex: 'meterNo',
       width: 200,
       render: (_: unknown, row) => (
         <div>
-          <div className="meter-inline"><span className="meter-reading">{row.meterNo}</span><TypeTag type={row.meterType} /></div>
-          <Text type="secondary" className="meter-sub">{row.meterName || ''}</Text>
+          <div className="meter-inline"><span className="meter-reading meter-id" title={row.meterNo}>{row.meterNo}</span><TypeTag type={row.meterType} /></div>
+          <Text type="secondary" className="meter-sub meter-id" title={row.meterName || undefined}>{row.meterName || ''}</Text>
         </div>
       ),
     },
@@ -883,7 +907,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
       width: 130,
       render: (value: string, row) => (
         <div>
-          <span className="meter-reading">{value}</span><span className="meter-unit">{row.unit}</span>
+          <span className="meter-id"><span className="meter-reading">{value}</span><span className="meter-unit">{row.unit}</span></span>
           <div><Text type="secondary" className="meter-sub">上次 {row.previousValue == null ? '—' : row.previousValue}</Text></div>
         </div>
       ),
@@ -892,7 +916,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
       title: '用量',
       dataIndex: 'usageValue',
       width: 100,
-      render: (value: number | null, row) => (value === null ? <Text type="secondary">首次</Text> : `${value} ${row.unit}`),
+      render: (value: number | null, row) => (value === null ? <Text type="secondary">首次</Text> : <span className="meter-id">{value} {row.unit}</span>),
     },
     {
       title: '金额',
@@ -959,14 +983,15 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
       width: 200,
       render: (_: unknown, row) => (
         <div>
-          <div className="meter-inline"><span className="meter-reading">{row.meterNo}</span><TypeTag type={row.meterType} /></div>
-          <Text type="secondary" className="meter-sub">{row.meterName}{row.ownerName ? ` · ${row.ownerName}` : ''}</Text>
+          <div className="meter-inline"><span className="meter-reading meter-id" title={row.meterNo}>{row.meterNo}</span><TypeTag type={row.meterType} /></div>
+          <Text type="secondary" className="meter-sub meter-id" title={row.meterName || undefined}>{row.meterName}</Text>
+          {row.ownerName && <div className="meter-id">{row.ownerName}</div>}
         </div>
       ),
     },
     { title: <span title="首次抄表使用期初底数">上次抄表</span>, dataIndex: 'previousValueText', width: 120, render: (value: string | null) => <span className="meter-reading">{value ?? '未设置'}</span> },
     { title: '本次抄表', dataIndex: 'readingValueText', width: 120, render: (value: string | null) => <span className="meter-reading">{value ?? '—'}</span> },
-    { title: <span title="用量 =（本次抄表 − 上次抄表）× 倍率；归零换算按表位处理">用量</span>, dataIndex: 'usageValue', width: 100, render: (value: number, row) => `${value} ${row.unit}` },
+    { title: <span title="用量 =（本次抄表 − 上次抄表）× 倍率；归零换算按表位处理">用量</span>, dataIndex: 'usageValue', width: 100, render: (value: number, row) => <span className="meter-id">{value} {row.unit}</span> },
     { title: '单价', align: 'right', dataIndex: 'unitPriceCents', width: 90, render: (value: number) => `¥${money(value)}` },
     { title: '应收', align: 'right', dataIndex: 'receivableCents', width: 100, render: (value: number) => <span className="meter-money">{money(value)}</span> },
     { title: '已收', align: 'right', dataIndex: 'paidCents', width: 100, render: (value: number) => money(value) },
@@ -989,7 +1014,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
           {canEdit && ((row.status !== 'paid' && row.status !== 'void') || !!sessionStorage.getItem(payStorageKey(row.id))) && <Button size="small" type="primary" onClick={() => openPay(row)}>收款</Button>}
           {canEdit && row.status !== 'paid' && row.status !== 'void' && <Button size="small" onClick={() => openAdjust(row)}>调整</Button>}
           {canEdit && row.paidCents === 0 && row.status !== 'void' && (
-            <Popconfirm title="作废这张账单？" description="作废后不再计入欠费，抄表记录仍保留。" onConfirm={() => void voidCharge(row)}>
+            <Popconfirm okButtonProps={{ danger: true }} okText="确认作废" cancelText="取消" title="作废这张账单？" description="作废后不再计入欠费，抄表记录仍保留。" onConfirm={() => void voidCharge(row)}>
               <Button size="small" danger>作废</Button>
             </Popconfirm>
           )}
@@ -1056,12 +1081,13 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
       ),
     },
     {
-      title: '表 / 地点',
+      title: '表号 / 名称',
       key: 'meter',
       width: 180,
       render: (_: unknown, row) => (
         <div>
-          <div>{row.meterNo} · {row.meterName || '—'}</div>
+          <div className="meter-id" title={row.meterNo}>{row.meterNo}</div>
+          <div className="meter-id">{row.meterName || '—'}</div>
           <Text type="secondary" style={{ fontSize: 12 }}>{TYPE_LABEL[row.meterType] || row.meterType} · {row.integerDigits}+{row.decimalDigits} 位</Text>
         </div>
       ),
@@ -1203,7 +1229,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
                     rowKey="id"
                     size="middle"
                     loading={readingLoading}
-                    columns={readingColumns}
+                    columns={responsiveColumns(readingColumns)}
                     dataSource={readings}
                     scroll={{ x: 1280 }}
                     pagination={{ current: readingPage, pageSize: readingSize, total: readingTotal,
@@ -1229,17 +1255,17 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
 
                     <Button onClick={() => showMeters('active')}>重置筛选</Button>
                   </div>
-                  <div className="meter-filters" aria-live="polite">
+                  <div className="meter-filters meter-batch" aria-live="polite">
                     <Button icon={<DownloadOutlined />} disabled={!selectedMeters.length || qrBatchBusy} onClick={()=>void downloadQrBatch('selected')}>下载已选表码（{selectedMeters.length}）</Button>
-                    <Button icon={<DownloadOutlined />} loading={qrBatchBusy} disabled={!meterTotal || qrBatchBusy} onClick={()=>void downloadQrBatch('filtered')}>批量下载筛选结果（{meterTotal}）</Button>
-                    <Text type="secondary">{qrBatchProgress || 'ZIP 内每张表码均含表号、名称、安装地点及表类型，可直接打印。'}</Text>
+                    <Button icon={<DownloadOutlined />} loading={qrBatchBusy} disabled={!meterTotal || qrBatchBusy} onClick={()=>void downloadQrBatch('filtered')}>下载筛选结果（{meterTotal}）</Button>
+                    <Text type="secondary">{qrBatchProgress || '下载 ZIP，内含可打印的仪表标签。'}</Text>
                   </div>
                   <Table
                     rowKey="id"
                     size="middle"
                     loading={meterLoading}
                     rowSelection={{ selectedRowKeys:selectedMeters.map(row=>row.id), preserveSelectedRowKeys:true, onChange:(_keys,rows)=>setSelectedMeters(rows), getCheckboxProps:(row)=>({disabled:qrBatchBusy,'aria-label':`选择${row.meterTypeLabel} ${row.meterNo}`}) }}
-                    columns={meterColumns}
+                    columns={responsiveColumns(meterColumns)}
                     dataSource={meterRows}
                     scroll={{ x: 1180 }}
                     pagination={{ current: meterPage, pageSize: meterSize, total: meterTotal,
@@ -1274,7 +1300,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
                     rowKey="id"
                     size="middle"
                     loading={chargeLoading}
-                    columns={chargeColumns}
+                    columns={responsiveColumns(chargeColumns)}
                     dataSource={charges}
                     scroll={{ x: 1500 }}
                     pagination={{ current: chargePage, pageSize: chargeSize, total: chargeTotal,
@@ -1315,7 +1341,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
                     rowKey="id"
                     size="middle"
                     loading={sampleLoading}
-                    columns={sampleColumns}
+                    columns={responsiveColumns(sampleColumns)}
                     dataSource={samples}
                     scroll={{ x: 1180 }}
                     pagination={{ current: samplePage, pageSize: sampleSize, total: sampleTotal,
@@ -1329,8 +1355,9 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
         />
       </Card>
 
-      <Modal
+      <Modal centered rootClassName="meter-dialog"
         open={meterModal.open}
+        maskClosable={false} closable={!savingMeter} keyboard={!savingMeter} cancelButtonProps={{ disabled: savingMeter }}
         title={meterModal.row ? `编辑仪表 · ${meterModal.row.meterNo}` : '新增仪表'}
         width={880}
         onCancel={() => setMeterModal({ open: false })}
@@ -1339,32 +1366,32 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
         okText="保存"
         forceRender
       >
-        <Form form={meterForm} layout="vertical" className="meter-form">
-          <Alert
-            type="info"
-            showIcon
-            style={{ marginBottom: 16 }}
-            message="整数位/小数位必须按表盘填：电表常见 6 位整数 + 2 位小数，机械水表常见 5 位整数。填错会让读数差 10 倍，例如 022418.88 会被算成 2241.888。"
-          />
-          <div className="meter-form-section">基本信息</div>
+        <Form form={meterForm} disabled={savingMeter} layout="vertical" className="meter-form">
+          <div className="meter-form-section"><DashboardOutlined /> 仪表信息</div>
           <Row gutter={16}>
-            <Col span={8}><Form.Item name="meterNo" label="表号" rules={[{ required: true, message: '请填表身钢印号/条码号' }]}><Input placeholder="表壳上的编号" maxLength={64} /></Form.Item></Col>
+            <Col span={8}><Form.Item name="meterNo" label="表号" rules={[{ required: true, whitespace: true, message: '请填表身钢印号/条码号' }]}><Input placeholder="表壳上的编号" maxLength={64} /></Form.Item></Col>
             <Col span={8}>
               <Form.Item name="meterType" label="表类型" rules={[{ required: true }]}>
                 <Select options={TYPE_OPTIONS} onChange={(value: MeterType) => meterForm.setFieldsValue({ unit: TYPE_UNIT[value] })} />
               </Form.Item>
             </Col>
-            <Col span={8}><Form.Item name="name" label="名称"><Input placeholder="如 301室电表、1号楼总表" maxLength={120} /></Form.Item></Col>
+            <Col span={8}><Form.Item name="status" label="状态"><Select options={[{ value: 'active', label: '启用' }, { value: 'disabled', label: '停用（保留历史）' }]} /></Form.Item></Col>
+            <Col span={24}><Form.Item name="name" label="名称"><Input placeholder="如 301室电表、1号楼总表" maxLength={120} /></Form.Item></Col>
             <Col span={8}><Form.Item name="spec" label="口径 / 规格"><Input placeholder="DN20 / 3×220/380V 1.5(6)A" /></Form.Item></Col>
             <Col span={8}><Form.Item name="manufacturer" label="厂家"><Input /></Form.Item></Col>
             <Col span={8}><Form.Item name="model" label="型号"><Input /></Form.Item></Col>
+          </Row>
+          <div className="meter-form-section"><ScanOutlined /> 计量与读数</div>
+          <Alert type="info" showIcon style={{ marginBottom: 12 }}
+            message="按表盘填写整数位和小数位。小数点错一位，读数会相差 10 倍。" />
+          <Row gutter={16}>
             <Col span={6}><Form.Item name="multiplier" label="倍率" tooltip="经互感器的电表、大口径水表读数要乘这个系数"><InputNumber min={0.001} max={100000} precision={3} style={{ width: '100%' }} /></Form.Item></Col>
             <Col span={6}><Form.Item name="integerDigits" label="整数位"><InputNumber min={1} max={10} precision={0} style={{ width: '100%' }} /></Form.Item></Col>
             <Col span={6}><Form.Item name="decimalDigits" label="小数位" tooltip="电表液晶屏通常 6 位整数 + 2 位小数"><InputNumber min={0} max={4} precision={0} style={{ width: '100%' }} /></Form.Item></Col>
             <Col span={6}><Form.Item name="unit" label="计量单位"><Input placeholder="m³ / kWh" /></Form.Item></Col>
           </Row>
 
-          <div className="meter-form-section">位置与使用人</div>
+          <div className="meter-form-section"><EnvironmentOutlined /> 位置与使用人</div>
           <Row gutter={16}>
             <Col span={8}><Form.Item name="communityId" label="所属小区"><Select allowClear showSearch optionFilterProp="label" options={communityOptions} placeholder="选择小区" /></Form.Item></Col>
             <Col span={16}><Form.Item name="installAddress" label="安装地点"><Input placeholder="如 3号楼1单元水表井 / 负一层电表箱3号柜" maxLength={255} /></Form.Item></Col>
@@ -1389,7 +1416,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
             </Col>
           </Row>
 
-          <div className="meter-form-section">计费</div>
+          <div className="meter-form-section"><WalletOutlined /> 计费</div>
           <Row gutter={16}>
             <Col span={6}><Form.Item name="unitPriceYuan" label="单价（元 / 单位）"><InputNumber min={0} max={10000} precision={2} style={{ width: '100%' }} suffix="元" /></Form.Item></Col>
             <Col span={6}><Form.Item name="billingEnabled" label="自动生成应收" valuePropName="checked" tooltip="关掉后仍可抄表留痕，只是不生成账单"><Switch checkedChildren="生成" unCheckedChildren="只抄表" /></Form.Item></Col>
@@ -1397,10 +1424,9 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
             <Col span={6}><Form.Item name="initialReadingAt" label="期初日期"><DatePicker style={{ width: '100%' }} /></Form.Item></Col>
           </Row>
 
-          <div className="meter-form-section">其他</div>
+          <div className="meter-form-section"><CameraOutlined /> 备注与照片</div>
           <Row gutter={16}>
-            <Col span={8}><Form.Item name="status" label="状态"><Select options={[{ value: 'active', label: '启用' }, { value: 'disabled', label: '停用（保留历史）' }]} /></Form.Item></Col>
-            <Col span={16}><Form.Item name="remark" label="备注"><Input.TextArea rows={2} maxLength={2000} /></Form.Item></Col>
+            <Col span={24}><Form.Item name="remark" label="备注"><Input.TextArea rows={2} maxLength={2000} /></Form.Item></Col>
             <Col span={24}>
               <Form.Item name="photoUrls" label="表具照片" extra="支持点击、拖拽、Ctrl+V 粘贴；建议拍清表号、铭牌和读数窗口">
                 <PhotoUpload max={1} />
@@ -1417,7 +1443,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
         footer={review && (
           <div className="meter-foot">
             {canEdit && reviewEditing && review.status !== 'void' && (
-              <Popconfirm title="作废这条抄表记录？" description="只能作废最近一次抄表，账单会一并作废。" onConfirm={() => void voidReading()}>
+              <Popconfirm okButtonProps={{ danger: true }} okText="确认作废" cancelText="取消" title="作废这条抄表记录？" description="只能作废最近一次抄表，账单会一并作废。" onConfirm={() => void voidReading()}>
                 <Button danger icon={<DeleteOutlined />} disabled={reviewBusy}>作废</Button>
               </Popconfirm>
             )}
@@ -1470,7 +1496,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
             </div>
             <div className="meter-review-side">
               <div className="meter-group">
-                <strong>{review.meterName || review.meterNo}</strong>
+                <strong className="meter-id" title={review.meterName || review.meterNo}>{review.meterName || review.meterNo}</strong>
                 <Tag color={review.status === 'pending' ? 'orange' : review.status === 'confirmed' ? 'green' : 'default'}>
                   {METER_READING_STATUS_LABELS[review.status]}
                 </Tag>
@@ -1502,7 +1528,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
               <Descriptions size="small" column={1} bordered styles={{ label: { width: 92, whiteSpace: 'nowrap' } }}>
                 <Descriptions.Item label="识别">
                   {confidenceText(review.ocrConfidence)} · {review.ocrProvider === 'sidecar' ? '本地 OCR' : review.ocrProvider === 'llm' ? '大模型' : '人工/无'}
-                  {review.ocrMeterNo ? ` · 识别表号 ${review.ocrMeterNo}` : ''}
+                  {review.ocrMeterNo && <div className="meter-id" title={review.ocrMeterNo}>识别表号 {review.ocrMeterNo}</div>}
                   {review.orientation ? ` · 自动旋转 ${review.orientation}°` : ''}
                 </Descriptions.Item>
                 <Descriptions.Item label="定位来源">{captureLocationLabel(review.captureEvidence)}</Descriptions.Item>
@@ -1520,7 +1546,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
 
               {review.ocrText && (
                 <details className="meter-ocr-text">
-                  <summary>OCR 原文（排障用）</summary>
+                  <summary>查看识别原始数据（排障用）</summary>
                   <pre>{review.ocrText}</pre>
                 </details>
               )}
@@ -1533,6 +1559,8 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
       <ReadingLocationMap reading={locationReading} onClose={() => setLocationReading(null)} />
 
       <Drawer
+        rootClassName="meter-sheet meter-sample"
+        footer={<div className="meter-foot"><Button className="meter-return" onClick={() => setSamplePreview(null)}>关闭</Button></div>}
         open={!!samplePreview}
         width={760}
         title={samplePreview ? `识别纠错样本 · ${samplePreview.meterNo}` : '识别纠错样本'}
@@ -1542,8 +1570,8 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
           <div className="meter-review">
             <div className="meter-review-photo">
               {samplePreview.photoUrl ? (
-                <div className="meter-review-frame">
-                  <Image src={imageSrc(samplePreview.photoUrl)} style={{ width: '100%', borderRadius: 8 }} />
+                <div className="meter-photo-scroll"><div className="meter-review-frame">
+                  <Image alt="纠错样本原图" src={imageSrc(samplePreview.photoUrl)} style={{ width: '100%', borderRadius: 8 }} />
                   {samplePreview.roi && (
                     <span
                       className="meter-roi"
@@ -1555,25 +1583,27 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
                       }}
                     />
                   )}
-                </div>
+                </div></div>
               ) : <div className="meter-review-no-photo">没有原图</div>}
-              <div className="meter-review-hint">原图与纠正值永久保留；这条样本不会自动改线上模型，需在训练流程里显式使用。</div>
+              <div className="meter-review-hint">{samplePreview.photoUrl ? '点击原图放大核对。' : ''}加入训练集后，线上识别结果不会立即改变。</div>
             </div>
             <div className="meter-review-side">
+              <strong className="meter-id" title={samplePreview.meterName || undefined}>{samplePreview.meterName || '未命名仪表'}</strong>
+              <div className="meter-id" title={samplePreview.meterNo}>表号　{samplePreview.meterNo}</div>
+              <div className="meter-compare">
+                <span>初始识别<b>{samplePreview.predictedValue ?? '—'}</b></span>
+                <span>人工纠正<b>{samplePreview.correctedValue ?? '—'}</b></span>
+              </div>
               <Descriptions size="small" column={1} bordered>
-                <Descriptions.Item label="表 / 地点">{samplePreview.meterNo} · {samplePreview.meterName || '—'}</Descriptions.Item>
                 <Descriptions.Item label="位数">{samplePreview.integerDigits} 位整数 + {samplePreview.decimalDigits} 位小数</Descriptions.Item>
-                <Descriptions.Item label="预测 → 纠正">
-                  <Text delete type="secondary">{samplePreview.predictedValue ?? '—'}</Text>
-                  {' → '}
-                  <Text strong>{samplePreview.correctedValue ?? '—'}</Text>
-                </Descriptions.Item>
                 <Descriptions.Item label="置信度 / 方向">{samplePreview.confidence ?? '—'}% / {samplePreview.orientation}°</Descriptions.Item>
                 <Descriptions.Item label="状态"><Tag color={SAMPLE_STATUS[samplePreview.status]?.color}>{SAMPLE_STATUS[samplePreview.status]?.label || samplePreview.status}</Tag></Descriptions.Item>
                 <Descriptions.Item label="纠正时间">{timeText(samplePreview.correctedAt)}</Descriptions.Item>
               </Descriptions>
-              <div className="meter-detail-section">OCR 原文</div>
-              <pre className="meter-ocr-raw">{samplePreview.ocrText || '—'}</pre>
+              {samplePreview.ocrText && <details className="meter-ocr-text">
+                <summary>查看识别原始数据（排障用）</summary>
+                <pre className="meter-ocr-raw">{samplePreview.ocrText}</pre>
+              </details>}
             </div>
           </div>
         )}
@@ -1603,7 +1633,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
             </div>
             <div className="meter-profile">
               {detail.meter.photoUrl && <Image alt="仪表档案照片" src={imageSrc(detail.meter.photoUrl)} width={88} height={88} style={{ borderRadius: 10, objectFit: 'cover' }} />}
-              <div><strong>{detail.meter.name || '未命名仪表'}</strong>
+              <div><strong className="meter-id" title={detail.meter.name || undefined}>{detail.meter.name || '未命名仪表'}</strong>
                 <div><EnvironmentOutlined /> {[detail.meter.communityName, detail.meter.installAddress].filter(Boolean).join(' · ') || '未登记地点'}</div>
               </div>
               <div>上次读数 <small>{detail.meter.unit}</small><b>{detail.meter.lastReadingValueText || '—'}</b></div>
@@ -1625,12 +1655,14 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
             </Descriptions>
             <div className="meter-group">
               <strong><HistoryOutlined /> 最近抄表（{detail.readings.length} 条）</strong>
-              <Button aria-pressed={pendingOnly} type={pendingOnly ? 'primary' : 'default'} onClick={() => setPendingOnly(!pendingOnly)}>只看待复核</Button>
+              <Button aria-pressed={pendingOnly} type={pendingOnly ? 'primary' : 'default'} onClick={() => { setPendingOnly(!pendingOnly); setHistoryPage(1); }}>只看待复核</Button>
             </div>
             <Table
               rowKey="id"
               size="small"
-              pagination={{ defaultPageSize: 10, showSizeChanger: true, pageSizeOptions: [10, 50, 100], hideOnSinglePage: detail.readings.length <= 10 }}
+              pagination={{ current: historyPage, pageSize: historySize, showSizeChanger: true,
+                pageSizeOptions: [10, 50, 100], hideOnSinglePage: detail.readings.length <= 10,
+                onChange: (page, size) => { setHistoryPage(historySize === size ? page : 1); setHistorySize(size); } }}
               key={String(pendingOnly)}
               scroll={{ x: 610 }}
               dataSource={pendingOnly ? detail.readings.filter(row => row.status === 'pending') : detail.readings}
@@ -1650,12 +1682,12 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
         )}
       </Drawer>
 
-      <Modal
+      <Modal centered rootClassName="meter-dialog"
         open={!!payTarget}
         title={payTarget ? `登记收款 · ${payTarget.meterNo} · ${payTarget.period}` : '登记收款'}
         onCancel={() => { if (!payBusy) setPayTarget(null); }}
         closable={!payBusy}
-        maskClosable={!payBusy}
+        maskClosable={false} cancelButtonProps={{ disabled: payBusy }}
         onOk={() => void submitPay()}
         confirmLoading={payBusy}
         okText={payPending ? "查询 / 重试本次登记" : "确认登记收款"}
@@ -1664,7 +1696,11 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
       >
         {payTarget && (
           <Form form={payForm} layout="vertical" disabled={payBusy || payPending}>
-            <Alert type="info" showIcon message={`应收 ¥${money(payTarget.receivableCents)}，已收 ¥${money(payTarget.paidCents)}，待收 ¥${money(payTarget.outstandingCents)}`} />
+            <div className="meter-charge-totals">
+              <span>应收 <b>¥{money(payTarget.receivableCents)}</b></span>
+              <span>已收 <b className="is-ok">¥{money(payTarget.paidCents)}</b></span>
+              <span>待收 <b className="is-warn">¥{money(payTarget.outstandingCents)}</b></span>
+            </div>
             {payPending && <Alert type="warning" showIcon message="本次登记结果待确认，请按原资料查询或重试；同一笔不会重复入账。" />}
             <Typography.Paragraph className="meter-payment-note">仅登记已收到的款项，不会发起微信或支付宝扣款。</Typography.Paragraph>
             <Form.Item name="amount" label="本次收款（元）" rules={[{ required: true, message: '请填收款金额' }, { type: 'number', min: 0.01, max: Math.min(payTarget.outstandingCents / 100, 1000000), message: '金额须大于0，且不能超过待收金额或100万元' }]}>
@@ -1677,8 +1713,9 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
         )}
       </Modal>
 
-      <Modal
+      <Modal centered rootClassName="meter-dialog"
         open={!!adjustTarget}
+        maskClosable={false} closable={!adjustBusy} keyboard={!adjustBusy} cancelButtonProps={{ disabled: adjustBusy }}
         title={adjustTarget ? `调整应收 · ${adjustTarget.meterNo} · ${adjustTarget.period}` : '调整应收'}
         onCancel={() => setAdjustTarget(null)}
         onOk={() => void submitAdjust()}
@@ -1690,26 +1727,19 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
           <Form form={adjustForm} name="meter-charge-adjust" layout="vertical" disabled={adjustBusy}>
             <Alert type="info" showIcon message={`当前应收 ¥${money(adjustTarget.receivableCents)}；调整金额填负数表示减免。`} />
             <Form.Item name="unitPriceYuan" label={`本次单价（元 / ${adjustTarget.unit}）`} rules={[{ required: true, message: '请填写本次单价' }, {type:'number',min:0,max:10000,message:'单价应为 0 至 10000 元'}]} extra={adjustTarget.paidCents > 0 ? '已有收款，单价不可修改' : '按本次用量重新算账，不修改仪表档案或其他账单。'}><InputNumber min={0} max={10000} precision={2} disabled={adjustBusy || adjustTarget.paidCents > 0} style={{width:'100%'}} /></Form.Item>
-            <Form.Item noStyle shouldUpdate>{() => { const price=adjustForm.getFieldValue('unitPriceYuan'), adjustment=adjustForm.getFieldValue('adjustment'); return <p>本次用量 {adjustTarget.usageValue} {adjustTarget.unit} × ¥{price ?? '—'} + 调整 ¥{adjustment ?? '—'} = 应收 ¥{typeof price === 'number' && typeof adjustment === 'number' ? ((Math.round(adjustTarget.usageValue * Math.round(price * 100)) + Math.round(adjustment * 100)) / 100).toFixed(2) : '—'}</p>; }}</Form.Item>
-            <Form.Item name="adjustment" label="调整金额（元）" rules={[{ required: true }]}><InputNumber precision={2} style={{ width: '100%' }} suffix="元" /></Form.Item>
-            <Form.Item name="note" label="调整原因" rules={[{ required: true, message: '请写清减免/补收原因' }]}><Input.TextArea rows={2} maxLength={500} /></Form.Item>
+            <Form.Item noStyle shouldUpdate>{() => { const price=adjustForm.getFieldValue('unitPriceYuan'), adjustment=adjustForm.getFieldValue('adjustment'); return <p className="meter-calculation">本次用量 {adjustTarget.usageValue} {adjustTarget.unit} × ¥{price ?? '—'} + 调整 ¥{adjustment ?? '—'} = 应收 ¥{typeof price === 'number' && typeof adjustment === 'number' ? ((Math.round(adjustTarget.usageValue * Math.round(price * 100)) + Math.round(adjustment * 100)) / 100).toFixed(2) : '—'}</p>; }}</Form.Item>
+            <Form.Item name="adjustment" label="调整金额（元）" rules={[{ required: true, message: "请填写调整金额" }]}><InputNumber precision={2} style={{ width: '100%' }} suffix="元" /></Form.Item>
+            <Form.Item name="note" label="调整原因" rules={[{ required: true, whitespace: true, message: '请写清减免/补收原因' }]}><Input.TextArea rows={2} maxLength={500} /></Form.Item>
           </Form>
         )}
       </Modal>
 
-      <Modal
+      <Modal centered rootClassName="meter-dialog"
         open={!!qr}
         title={qr ? `表二维码 · ${qr.meterNo}` : '表二维码'}
-        footer={<Button onClick={() => setQr(null)}>关闭</Button>}
-        onCancel={() => setQr(null)}
-        width={420}
-      >
-        {qr && (
-          <div className="meter-qr">
-            <img src={qr.labelDataUrl} alt={`${qr.meterTypeLabel} ${qr.meterNo}，名称 ${qr.name || '未填写'}，安装地点 ${qr.installAddress || '未填写'} 的设备二维码标签`} />
-            <p>用微信扫一扫打开员工小程序，进入这块表的抄表页。请使用有抄表权限的员工账号。</p>
-            <p>设备码 <Text code>{qr.shortCode}</Text>，二维码下方已附表号、名称、安装地点，便于现场核对。</p>
-            <Button
+        footer={qr && <>
+          <Button onClick={() => setQr(null)}>关闭</Button>
+            <Button type="primary"
               icon={<DownloadOutlined />}
               onClick={() => {
                 const link = document.createElement('a');
@@ -1720,6 +1750,15 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
             >
               下载二维码
             </Button>
+        </>}
+        onCancel={() => setQr(null)}
+        width={420}
+      >
+        {qr && (
+          <div className="meter-qr">
+            <img src={qr.labelDataUrl} alt={`${qr.meterTypeLabel} ${qr.meterNo}，名称 ${qr.name || '未填写'}，安装地点 ${qr.installAddress || '未填写'} 的设备二维码标签`} />
+            <p>用微信扫一扫打开员工小程序，进入这块表的抄表页。请使用有抄表权限的员工账号。</p>
+            <p>设备码 <Text code>{qr.shortCode}</Text>，二维码下方已附表号、名称、安装地点，便于现场核对。</p>
           </div>
         )}
       </Modal>
