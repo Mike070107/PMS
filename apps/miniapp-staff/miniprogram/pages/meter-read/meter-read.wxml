@@ -16,45 +16,34 @@
   <view wx:if="{{loading}}" class="meter-read-loading">正在读取仪表档案…</view>
 
   <block wx:elif="{{meter}}">
-    <block wx:if="{{mode !== 'preview'}}">
-    <view class="meter-steps">
-      <text class="{{mode === 'camera' ? 'current' : ''}}">1 拍照</text>
-      <text class="{{mode === 'preview' ? 'current' : ''}}">2 核对读数</text>
-      <text class="{{mode === 'done' ? 'current' : ''}}">3 已提交</text>
-    </view>
-    <view class="card meter-head-card">
-      <view class="meter-head-card__top">
-        <view class="meter-type meter-type--{{meter.meterType}}">{{meter.meterTypeLabel}}</view>
-        <view class="meter-head-card__no">{{meter.meterNo}}</view>
-        <view wx:if="{{meter.status !== 'active'}}" class="meter-head-card__off">停用</view>
-      </view>
-      <view class="meter-head-card__name">{{meter.name || '未命名仪表'}}</view>
-      <view class="meter-head-card__addr">{{meter.communityName}}{{meter.installAddress ? ' · ' + meter.installAddress : ''}}</view>
-      <view class="meter-head-card__last">
-        上次读数 <text>{{meter.lastReadingValueText || '—'}} {{meter.unit}}</text>
-        <text class="meter-head-card__time">{{lastReadingText}}</text>
-      </view>
-      <view class="meter-head-card__digits">
-        读数位数：{{meter.integerDigits}} 位整数{{meter.decimalDigits ? ' + ' + meter.decimalDigits + ' 位小数' : '，无小数'}}
-        <text wx:if="{{meter.unitPriceCents > 0}}"> · 单价 ¥{{meter.unitPriceYuan}}/{{meter.unit}}</text>
-      </view>
-    </view>
-
-    <template is="meterLocation" data="{{photoSource, locationStatus, locationText, photoPath, captureLocationText, photoTakenAtText, submitting}}" />
-    </block>
-
-    <!-- 拍照走系统相机：这条链路在真机/体验版最稳；闪光灯用系统相机顶部的控制 -->
-    <block wx:if="{{mode === 'camera'}}">
-      <view class="card meter-camera-launch">
-        <view class="meter-camera-launch__title">拍一张仪表全景照</view>
-        <view class="meter-camera-launch__desc">
-          拍全表号和表盘，读数放在画面中间。光线暗时可打开相机闪光灯。
+    <view wx:if="{{mode === 'camera'}}" class="reading-review capture-screen">
+      <scroll-view scroll-y class="receipt-body">
+        <view class="receipt-content">
+          <view class="receipt-card">
+            <scroll-view scroll-x class="review-name">{{meter.name || meter.meterTypeLabel}}</scroll-view>
+            <scroll-view scroll-x class="review-no">表号 {{meter.meterNo}}</scroll-view>
+            <view wx:if="{{meter.communityName || meter.installAddress}}" class="capture-place">{{meter.communityName}}{{meter.communityName && meter.installAddress ? ' · ' : ''}}{{meter.installAddress}}</view>
+            <view class="capture-last">
+              <view class="receipt-row"><text>上次读数</text><text>{{meter.lastReadingValueText || '—'}} {{meter.unit}}</text></view>
+              <view class="receipt-row"><text>上次抄表</text><text>{{lastReadingText}}</text></view>
+              <view class="receipt-row"><text>读数格式</text><text>{{meter.integerDigits}} 位整数{{meter.decimalDigits ? ' + ' + meter.decimalDigits + ' 位小数' : '，无小数'}}</text></view>
+              <view wx:if="{{meter.unitPriceCents > 0}}" class="receipt-row"><text>单价</text><text>¥{{meter.unitPriceYuan}}/{{meter.unit}}</text></view>
+            </view>
+          </view>
+          <view class="capture-help">
+            <view>拍清表号和完整读数</view>
+            <text>拍摄整块表，避免反光。下一步用红框对准数字和小数点，原图会保留供复核。</text>
+          </view>
+          <template is="meterLocation" data="{{photoSource, locationStatus, locationText, photoPath, captureLocationText, photoTakenAtText, submitting}}" />
         </view>
-        <button class="btn btn--primary meter-camera-launch__main" bindtap="takeSystemPhoto">拍照</button>
-        <button class="btn btn--outline" bindtap="chooseFromAlbum">从相册选照片</button>
+      </scroll-view>
+      <view class="review-footer">
+        <view class="review-actions">
+          <button class="btn btn--ghost" bindtap="chooseFromAlbum">从相册选</button>
+          <button class="btn btn--primary" bindtap="takeSystemPhoto"><image class="flow-icon" src="../meter-detail/camera.svg" />拍照抄表</button>
+        </view>
       </view>
-      <view class="meter-camera-hint">拍完后将全部数字和小数点框入红框。原图会保存供复核。</view>
-    </block>
+    </view>
 
     <block wx:elif="{{mode === 'preview'}}">
       <view wx:if="{{!cropOpen}}" class="reading-review" style="bottom:{{reviewKeyboard}}px">
@@ -152,28 +141,43 @@
     </block>
 
     <!-- 成功 -->
-    <block wx:else>
-      <view class="card meter-done">
-        <view class="meter-done__icon"></view>
-        <view class="meter-done__title">抄表已提交</view>
-        <view class="meter-done__no">{{meter.meterNo}}</view>
-        <view class="meter-done__value">{{result.reading.readingValueText}} <text>{{meter.unit}}</text></view>
-        <view class="meter-done__rows">
-          <view class="meter-done__row"><text>用量</text><text>{{result.usageLabel}}</text></view>
-          <view wx:if="{{result.charge}}" class="meter-done__row">
-            <text>本次应收</text><text class="is-money">¥{{resultChargeYuan}}</text>
+    <view wx:else class="reading-review receipt-screen">
+      <scroll-view scroll-y class="receipt-body">
+        <view class="receipt-content">
+          <view class="receipt-card">
+            <view class="receipt-heading">
+              <view class="receipt-check"></view>
+              <text>抄表已提交</text>
+              <text class="receipt-status {{result.reading.status === 'pending' ? 'pending' : ''}}">{{result.reading.status === 'pending' ? '待复核' : result.reading.status === 'confirmed' ? '已复核' : '已作废'}}</text>
+            </view>
+            <scroll-view scroll-x class="review-name">{{result.reading.meterName || meter.name || meter.meterTypeLabel}}</scroll-view>
+            <scroll-view scroll-x class="review-no">表号 {{result.reading.meterNo || meter.meterNo}}</scroll-view>
+            <view class="receipt-reading">
+              <view>本次读数</view>
+              <scroll-view scroll-x class="receipt-number">{{result.reading.readingValueText}} <text>{{result.reading.unit || meter.unit}}</text></scroll-view>
+            </view>
+            <view class="receipt-row"><text>本次用量</text><text>{{result.usageLabel}}</text></view>
+            <view wx:if="{{result.charge && result.charge.status !== 'void'}}" class="receipt-row">
+              <text>本次应收</text><text class="receipt-money">¥{{resultChargeYuan}}</text>
+            </view>
+            <view wx:else class="receipt-row"><text>账单</text><text>{{result.charge ? '已作废' : result.meter.billingEnabled === false ? '未启用计费' : result.reading.status === 'pending' ? '待复核，暂未出账' : '本次未出账'}}</text></view>
           </view>
-          <view wx:else class="meter-done__row"><text>账单</text><text>待复核通过后自动出账</text></view>
-          <view class="meter-done__row"><text>登记时间</text><text>{{readAtText}}</text></view>
-          <view class="meter-done__row"><text>照片拍摄时间</text><text>{{photoTakenAtText}}</text></view>
-          <view class="meter-done__row"><text>定位来源</text><text>{{captureLocationText}}</text></view>
-          <view class="meter-done__row"><text>抄表人</text><text>{{result.reading.operatorName || '本人'}}</text></view>
+          <view class="receipt-card receipt-evidence">
+            <view class="receipt-row"><text>抄表时间</text><text>{{receiptTime}}</text></view>
+            <view class="receipt-row"><text>拍摄时间</text><text>{{photoTakenAtText}}</text></view>
+            <view class="receipt-row"><text>定位来源</text><text>{{captureLocationText}}</text></view>
+            <view class="receipt-row"><text>抄表人</text><text>{{result.reading.operatorName || '本人'}}</text></view>
+            <button class="receipt-proof" bindtap="onPreviewPhoto">查看本次原图 ›</button>
+          </view>
         </view>
-        <view class="meter-done__tip">原图与识别记录已保存，后台可在「抄表管理」复核。</view>
+      </scroll-view>
+      <view class="review-footer">
+        <view class="review-actions">
+          <button class="btn btn--ghost" bindtap="onOpenDetail">查看历史</button>
+          <button class="btn btn--primary" bindtap="onContinue">继续抄下一块</button>
+        </view>
       </view>
-      <button class="btn btn--primary" bindtap="onContinue">继续抄下一块</button>
-      <button class="btn btn--ghost" bindtap="onOpenDetail">查看这块表的历史</button>
-    </block>
+    </view>
   </block>
 
   <view wx:else class="empty-state">

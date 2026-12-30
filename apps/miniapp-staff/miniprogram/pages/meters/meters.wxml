@@ -49,7 +49,7 @@
       >{{item.label}}</view>
     </view>
     <view class="meter-results">
-      <text wx:if="{{!loading && !error}}">{{total}} 块</text>
+      <text wx:if="{{!loading && !error}}">{{scope === 'due' ? '本月未抄' : scope === 'disabled' ? '已停用' : scope === 'all' ? '全部仪表' : '启用中'}} · {{total}} 块</text>
       <view wx:if="{{keyword || appliedKeyword || type || scope !== 'active'}}" class="meter-reset" bindtap="onClearKeyword">重置筛选</view>
     </view>
 
@@ -101,6 +101,6 @@
       <view wx:if="{{scope !== 'due' || type || appliedKeyword}}" class="empty-state__desc">{{scope === 'active' ? '查找停用表，请切换到「已停用」或「全部」。' : '请切换仪表状态或调整搜索条件。'}}</view>
     </view>
 
-    <view wx:if="{{rows.length}}" class="meter-count">{{hasMore ? '上拉加载更多 · 共 ' + total + ' 块表' : '共 ' + total + ' 块表'}}</view>
+    <view wx:if="{{rows.length}}" class="meter-count">已显示 {{rows.length}} / {{total}} 块{{hasMore ? ' · 上拉加载更多' : ''}}</view>
   </block>
 </view>

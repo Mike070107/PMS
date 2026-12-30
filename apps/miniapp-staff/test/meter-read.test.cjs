@@ -9,6 +9,7 @@ const ts=apiRequire('typescript');
 const crop=apiRequire(path.resolve(__dirname,'../miniprogram/utils/crop.ts'));
 const meter=apiRequire(path.resolve(__dirname,'../miniprogram/utils/meter.ts'));
 function fixture({render=async()=>'/crop.png',locate=async()=>({latitude:31.2,longitude:121.4,accuracy:8,capturedAt:Date.now()}),metadata=async()=>({status:'missing',photoTakenAt:null,photoTakenAtIso:null})}={}) {
+ const stack=[];
  let definition, request, submission, submissions = 0;
  const originalKey='uploads/original.jpg';
  const client={upload:{uploadTempFile:async()=>({objectKey:'uploads/crop.png'})},meters:{
@@ -18,7 +19,7 @@ function fixture({render=async()=>'/crop.png',locate=async()=>({latitude:31.2,lo
  const wx={showToast:()=>{},pageScrollTo:()=>{},showModal:async()=>({confirm:true}),vibrateShort:()=>{},getFileSystemManager:()=>({unlink:()=>{}})};
  const source=fs.readFileSync(path.resolve(__dirname,'../miniprogram/pages/meter-read/meter-read.ts'),'utf8');
  const code=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText;
- vm.runInNewContext(code,{exports:{},Page:config=>definition=config,wx,setTimeout,clearTimeout,console,require:name=>{
+ vm.runInNewContext(code,{exports:{},getCurrentPages:()=>stack,Page:config=>definition=config,wx,setTimeout,clearTimeout,console,require:name=>{
    if(name==='@pms/api-client')return client;
    if(name==='@pms/shared-types')return {...apiRequire(path.resolve(__dirname,'../../../packages/shared-types/src/geo.ts')),...apiRequire(path.resolve(__dirname,'../../../packages/shared-types/src/meter-capture.ts'))};
    if(name.endsWith('/meter-photo-metadata'))return {readPhotoMetadata:metadata};
@@ -33,7 +34,7 @@ function fixture({render=async()=>'/crop.png',locate=async()=>({latitude:31.2,lo
  const page={...definition,data:{...definition.data},setData(change,callback){Object.assign(this.data,change);callback?.();}};
  Object.assign(page.data,{id:1,canSubmit:true,photoKey:originalKey,photoPath:'/original.jpg',photoWidth:1200,photoHeight:2000,photoDisplayWidth:300,photoDisplayHeight:500,
    meter:{meterNo:'W-1',integerDigits:5,decimalDigits:0,lastReadingValue:null,initialReading:null,unit:'m³'},cropOpen:true});
- return {page,client,wx,get submissions(){return submissions;},get request(){return request;},get submission(){return submission;}};
+ return {page,client,wx,stack,get submissions(){return submissions;},get request(){return request;},get submission(){return submission;}};
 }
 test('空读数继续：字段错误、焦点，保留原图和弹层',()=>{
  const {page}=fixture();page.onUseCropResult();assert.match(page.data.valueError,/请填写/);assert.equal(page.data.cropValueFocus,true);assert.equal(page.data.cropOpen,true);assert.equal(page.data.photoKey,'uploads/original.jpg');
@@ -97,7 +98,7 @@ test('微信扫一扫传入编码的 scene，按设备码定位唯一仪表并�
     assert.equal(code,'M.42.0015');
     return {rows:[{id:42}]};
   };
-  client.meters.detail=async id=>({meter:{id,meterNo:'201306075915',meterTypeLabel:'电表'},readings:[]});
+  client.meters.detail=async id=>({meter:{id,status:'active',meterNo:'201306075915',meterTypeLabel:'电表'},readings:[]});
   await page.onLoad({scene:encodeURIComponent('m=M.42.0015')});
   assert.equal(page.data.error,'');
   assert.equal(page.data.meter.id,42);
@@ -146,5 +147,49 @@ test('键盘打开时抬高操作栏并滚到当前输入项，关闭后释放�
    page.closeReviewKeyboard();
    assert.equal(page.data.reviewKeyboard,0);
    assert.equal(page.data.reviewAnchor,'');
+ }
+});
+
+test('成功回执不重复拍照资料，操作栏在滚动正文之外',()=>{
+ const wxml=fs.readFileSync(__dirname+'/../miniprogram/pages/meter-read/meter-read.wxml','utf8');
+ const receipt=wxml.split('<!-- 成功 -->')[1].split('<view wx:else class="empty-state">')[0];
+ assert.ok(receipt.includes('class="receipt-body"'));
+ assert.ok(receipt.lastIndexOf('</scroll-view>')<receipt.indexOf('class="review-footer"'));
+ assert.match(receipt,/bindtap="onOpenDetail"[\s\S]*bindtap="onContinue"/);
+ assert.doesNotMatch(receipt,/自动出账/);
+});
+
+test('扫码直达和档案入口可继续抄下一块，已有仪表列表则退回原列表',()=>{
+ const {page,wx,stack}=fixture();
+ const actions=[];
+ wx.navigateBack=({delta})=>actions.push(delta);
+ wx.redirectTo=({url})=>actions.push(url);
+ stack.push({route:'pages/meter-read/meter-read'});
+ page.onContinue();
+ stack.unshift({route:'pages/meter-detail/meter-detail'});
+ page.onContinue();
+ stack.unshift({route:'pages/meters/meters'});
+ page.onContinue();
+ assert.deepEqual(actions,['/pages/meters/meters','/pages/meters/meters',2]);
+});
+
+test('微信扫停用表仅打开档案，不引导提交；成功页查看历史直接打开记录',async()=>{
+ const {page,client,wx}=fixture();
+ const urls=[];
+ wx.redirectTo=({url})=>urls.push(url);
+ client.meters.lookup=async()=>({rows:[{id:42}]});
+ client.meters.detail=async id=>({meter:{id,status:'disabled'},readings:[]});
+ await page.onLoad({scene:'m=M.42.0015'});
+ assert.deepEqual(urls,['/pages/meter-detail/meter-detail?id=42']);
+ page.onOpenDetail();
+ assert.equal(urls[1],'/pages/meter-detail/meter-detail?id=42&tab=readings');
+});
+
+test('档案编辑、复核、收款仅正文可滚动，操作区不覆盖字段',()=>{
+ const markup=fs.readFileSync(__dirname+'/../miniprogram/pages/meter-detail/meter-detail.wxml','utf8');
+ for(const key of ['archive','review','pay']){
+   const fields=markup.split('scroll-into-view="{{'+key+'Anchor}}"')[1];
+   assert.ok(fields);
+   assert.ok(fields.indexOf('</scroll-view>')<fields.indexOf('form-dock'));
  }
 });

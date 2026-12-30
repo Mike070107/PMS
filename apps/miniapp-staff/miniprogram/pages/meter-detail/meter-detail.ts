@@ -5,6 +5,7 @@ import { getSession } from '../../utils/session';
 import { formatMeterTime, meterErrText, readingTextError } from '../../utils/meter';
 
 interface ChargeView extends MeterChargeRow {
+  unitPriceYuan: string;
   receivableYuan: string;
   paidYuan: string;
   outstandingYuan: string;
@@ -58,6 +59,7 @@ Page({
     otherPaymentMethods: [ { value: 'bank', label: '银行转账' }, { value: 'other', label: '其他' } ],
     canEditArchive: false,
     editingArchive: false,
+    archiveAnchor: '', reviewAnchor: '', payAnchor: '',
     nameError: '',
     pendingOnly: false,
     pendingCount: 0,
@@ -77,7 +79,7 @@ Page({
 
   onLoad(options: any) {
     const id = Number(options?.id || 0);
-    this.setData({ id });
+    this.setData({ id, tab: options?.tab === 'readings' ? 'readings' : 'archive' });
   },
 
   onShow() {
@@ -101,6 +103,7 @@ Page({
         })),
         charges: detail.charges.map((charge) => ({
           ...charge,
+          unitPriceYuan: (charge.unitPriceCents / 100).toFixed(2),
           receivableYuan: (charge.receivableCents / 100).toFixed(2),
           paidYuan: (charge.paidCents / 100).toFixed(2),
           outstandingYuan: (charge.outstandingCents / 100).toFixed(2),
@@ -130,7 +133,7 @@ Page({
     if (!row) return;
     const pending = wx.getStorageSync(`${this.data.payScope}:${row.id}`);
     if (!pending && (row.status === 'paid' || row.status === 'void' || row.outstandingCents <= 0)) return;
-    this.setData({ payTarget: row, payAmount: pending ? (pending.amountCents / 100).toFixed(2) : row.outstandingYuan,
+    this.setData({ payAnchor: '', payTarget: row, payAmount: pending ? (pending.amountCents / 100).toFixed(2) : row.outstandingYuan,
       payMethod: pending?.method || '', payReceipt: pending?.receiptNo || '', payNote: pending?.note || '',
       payAmountError: '', payMethodError: '', payError: '', payPending: !!pending, payAmountFocus: false }, () => {
       wx.pageScrollTo({ selector: '#meter-pay-form', duration: 200 });
@@ -164,12 +167,12 @@ Page({
     const methodError = !pending && !['wechat','alipay','cash','bank','other'].includes(this.data.payMethod) ? '请选择收款方式' : '';
     this.setData({ payAmountError: amountError, payMethodError: methodError, payAmountFocus: !!amountError });
     if (amountError || methodError) {
-      wx.pageScrollTo({ selector: amountError ? '#meter-pay-amount' : '#meter-pay-methods', duration: 200 });
+      this.setData({ payAnchor: '' }, () => this.setData({ payAnchor: amountError ? 'pay-first' : 'meter-pay-methods' }));
       return;
     }
     const payload = pending || { clientRequestId: `pay-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`,
       amountCents, method: this.data.payMethod, receiptNo: this.data.payReceipt.trim(), note: this.data.payNote.trim() };
-    this.setData({ payBusy: true, payError: '' });
+    this.setData({ payBusy: true, payAnchor: '', payError: '' });
     try {
       // 先持久化请求编号；断网、退出再进入仍按同一笔重试。
       wx.setStorageSync(key, payload);
@@ -183,7 +186,7 @@ Page({
       if ([400, 422].includes(e?.httpStatus)) {
         wx.removeStorageSync(key); this.setData({ payPending: false });
       }
-      this.setData({ payError: meterErrText(e) });
+      this.setData({ payError: meterErrText(e), payAnchor: 'pay-failure' });
     } finally { this.setData({ payBusy: false }); }
   },
 
@@ -198,7 +201,7 @@ Page({
 
   onEditArchive() {
     if (!this.data.canEditArchive) return;
-    this.setData({ tab: 'archive', editingArchive: true }, () =>
+    this.setData({ tab: 'archive', editingArchive: true, archiveAnchor: '' }, () =>
       wx.pageScrollTo({ selector: '#meter-archive-edit', duration: 180 }));
   },
 
@@ -238,7 +241,7 @@ Page({
     if (!this.data.canEditArchive || this.data.saving) return;
     const form = this.data.form;
     if (!form.name.trim()) {
-      this.setData({ nameError: '请填写仪表名称' });
+      this.setData({ archiveAnchor: '' }, () => this.setData({ nameError: '请填写仪表名称', archiveAnchor: 'archive-first' }));
       return;
     }
     this.setData({ saving: true });
@@ -265,7 +268,7 @@ Page({
   onReview(event: any) {
     const reading = this.data.detail?.readings.find((row) => row.id === Number(event.currentTarget.dataset.id));
     if (!reading || this.data.reviewBusy) return;
-    this.setData({ reviewTarget: reading, reviewValue: reading.readingValueText, reviewNote: reading.reviewNote || '',
+    this.setData({ reviewAnchor: '', reviewTarget: reading, reviewValue: reading.readingValueText, reviewNote: reading.reviewNote || '',
       reviewValueError: '', reviewError: '', reviewFocus: false }, () => wx.pageScrollTo({ selector: '#meter-review-form', duration: 200 }));
   },
   onReviewValue(event: any) { if (!this.data.reviewBusy) this.setData({ reviewValue: event.detail.value, reviewValueError: '', reviewFocus: false }); },
@@ -276,8 +279,8 @@ Page({
     const target = this.data.reviewTarget;
     if (!target || target.status !== 'pending' || !this.data.canSubmit || this.data.reviewBusy) return;
     const error = readingTextError(this.data.reviewValue);
-    if (error) { this.setData({ reviewValueError: error, reviewFocus: true }); return; }
-    this.setData({ reviewBusy: true, reviewError: '' });
+    if (error) { this.setData({ reviewAnchor: '' }, () => this.setData({ reviewValueError: error, reviewFocus: true, reviewAnchor: 'review-first' })); return; }
+    this.setData({ reviewBusy: true, reviewAnchor: '', reviewError: '' });
     const apply = (row: MeterReadingRow) => this.setData({ reviewTarget: { ...row, captureLocationText: captureLocationLabel(row.captureEvidence), photoTakenAtText: captureTimeLabel(row.captureEvidence), readAtText: formatMeterTime(row.readAt),
       statusLabel: METER_READING_STATUS_LABELS[row.status] }, reviewValue: row.readingValueText });
     try {
@@ -290,7 +293,7 @@ Page({
         const latest = await meters.reading(target.id);
         if (latest.reading.status === 'confirmed') { apply(latest.reading); await this.load(); return; }
       } catch { /* 仍保留原输入 */ }
-      this.setData({ reviewError: meterErrText(error) });
+      this.setData({ reviewError: meterErrText(error), reviewAnchor: 'review-failure' });
     } finally { this.setData({ reviewBusy: false }); }
   },
 

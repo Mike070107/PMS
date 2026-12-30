@@ -1,93 +1,5 @@
 .meter-read-loading { padding: 80rpx 0; text-align: center; color: #718499; }
 
-.meter-head-card { padding: 26rpx 24rpx; }
-.meter-head-card__top { display: flex; align-items: center; gap: 12rpx; flex-wrap: wrap; }
-.meter-type { padding: 2rpx 14rpx; border-radius: 8rpx; font-size: 24rpx; line-height: 40rpx; background: #edf4fa; color: #31558a; }
-.meter-type--water { background: #e8f2fe; color: #1d63b8; }
-.meter-type--electricity { background: #fff7e6; color: #ad6800; }
-.meter-type--gas { background: #fff1f0; color: #c53d45; }
-.meter-type--heat { background: #f4efff; color: #6b4fa8; }
-.meter-head-card__no { font-family: Consolas, 'SF Mono', monospace; font-size: 36rpx; font-weight: 700; color: #1f334a; }
-.meter-head-card__off { margin-left: auto; font-size: 24rpx; color: #8194a8; }
-.meter-head-card__name { margin-top: 12rpx; font-size: 32rpx; font-weight: 600; color: #1f334a; }
-.meter-head-card__addr { margin-top: 6rpx; font-size: 26rpx; color: #536a80; line-height: 1.5; }
-.meter-head-card__last { margin-top: 14rpx; padding: 12rpx 14rpx; background: #f7fafd; border-radius: 12rpx; font-size: 26rpx; color: #536a80; }
-.meter-head-card__last text { font-family: Consolas, 'SF Mono', monospace; font-size: 30rpx; font-weight: 600; color: #1f334a; }
-.meter-head-card__time { float: right; font-family: inherit !important; font-size: 23rpx !important; font-weight: 400 !important; color: #8194a8 !important; }
-.meter-head-card__digits { margin-top: 10rpx; font-size: 23rpx; color: #8194a8; }
-
-.meter-camera-launch { margin-top: 20rpx; padding: 40rpx 32rpx; text-align: center; }
-.meter-camera-launch__icon {
-  width: 96rpx; height: 96rpx; margin: 0 auto 18rpx; border-radius: 28rpx;
-  background: #edf4fa; color: #31558a; font-size: 44rpx; font-weight: 700;
-  display: flex; align-items: center; justify-content: center;
-}
-.meter-camera-launch__title { font-size: 34rpx; font-weight: 700; color: #1f334a; }
-.meter-camera-launch__desc { margin: 14rpx 0 28rpx; font-size: 26rpx; color: #718499; line-height: 1.7; text-align: left; }
-.meter-camera-launch__main { margin-bottom: 18rpx; }
-
-.meter-camera-card { padding: 18rpx 18rpx 12rpx; }
-.meter-camera-wrap--compact { height: 320rpx; margin-bottom: 12rpx; }
-.meter-camera-wrap--compact .meter-camera { height: 320rpx; }
-.meter-camera-wrap--compact .meter-camera-frame { height: 120rpx; }
-.meter-camera-actions { display: flex; align-items: center; justify-content: space-between; padding: 0 24rpx 8rpx; }
-.meter-camera-side {
-  margin: 0; padding: 0 18rpx; height: 64rpx; line-height: 64rpx;
-  border-radius: 32rpx; background: #f2f6fa; color: #31558a; font-size: 23rpx;
-}
-.meter-camera-side::after { border: none; }
-.meter-camera-fallback { text-align: center; padding: 8rpx 0 6rpx; color: #31558a; font-size: 23rpx; }
-
-.meter-camera-wrap { position: relative; width: 100%; height: 760rpx; border-radius: 24rpx; overflow: hidden; background: #0e1722; margin-bottom: 24rpx; }
-.meter-camera { width: 100%; height: 760rpx; }
-.meter-camera-guide { position: absolute; left: 0; right: 0; top: 0; bottom: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
-.meter-camera-frame { width: 78%; height: 210rpx; border: 5rpx solid rgba(255, 255, 255, 0.9); border-radius: 16rpx; box-shadow: 0 0 0 2000rpx rgba(0, 0, 0, 0.35); }
-.meter-camera-tip { margin-top: 24rpx; padding: 8rpx 20rpx; background: rgba(0, 0, 0, 0.55); color: #fff; font-size: 25rpx; border-radius: 24rpx; }
-.meter-camera-error { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16rpx; padding: 40rpx; color: #fff; text-align: center; }
-.meter-camera-error__title { font-size: 34rpx; font-weight: 600; }
-.meter-camera-error__desc { font-size: 25rpx; color: #c9d6e3; line-height: 1.6; }
-.meter-camera-error .btn { margin-top: 20rpx; }
-
-.meter-shutter-row { display: flex; align-items: center; justify-content: space-between; padding: 0 40rpx 16rpx; }
-.meter-shutter { width: 132rpx; height: 132rpx; border-radius: 50%; border: 8rpx solid #fff; box-shadow: 0 0 0 3rpx #c5d2df, 0 8rpx 24rpx rgba(31, 62, 96, 0.18); display: flex; align-items: center; justify-content: center; background: #fff; }
-.meter-shutter__inner { width: 96rpx; height: 96rpx; border-radius: 50%; background: #31558a; }
-.meter-shutter-side { width: 150rpx !important; height: 76rpx !important; line-height: 76rpx; padding: 0; font-size: 25rpx; color: #31558a; background: #edf4fa; border-radius: 38rpx; }
-.meter-camera-hint { margin: 0 24rpx 28rpx; text-align: center; font-size: 24rpx; color: #8194a8; line-height: 1.6; }
-
-.meter-photo-card { padding: 0; overflow: hidden; }
-.meter-photo-rotator { width: 100%; display: flex; justify-content: center; transform-origin: center center; }
-.meter-photo-frame { position: relative; width: 100%; overflow: hidden; background: #0e1722; margin: 0 auto; }
-.meter-photo-full { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; }
-.meter-roi-area { position: absolute; left: 0; top: 0; overflow: hidden; }
-.meter-roi-box {
-  border: 6rpx solid #ff3b30;
-  border-radius: 8rpx;
-  background: rgba(255, 59, 48, 0.08);
-  box-shadow: 0 0 0 2000rpx rgba(0, 0, 0, 0.18);
-  box-sizing: border-box;
-}
-.meter-roi-label {
-  position: absolute;
-  left: -4rpx;
-  top: -42rpx;
-  padding: 2rpx 10rpx;
-  border-radius: 6rpx 6rpx 0 0;
-  background: #ff3b30;
-  color: #fff;
-  font-size: 21rpx;
-  line-height: 34rpx;
-  white-space: nowrap;
-}
-.meter-photo-meta { display: flex; justify-content: space-between; gap: 12rpx; padding: 14rpx 22rpx; font-size: 23rpx; color: #718499; background: #f7fafd; }
-.meter-photo-meta__actions { display: flex; gap: 20rpx; }
-.meter-photo-view { color: #31558a; }
-.meter-photo-loc { padding: 0 22rpx 8rpx; font-size: 22rpx; color: #8194a8; background: #f7fafd; }
-.meter-roi-hint { padding: 10rpx 22rpx 0; font-size: 24rpx; color: #536a80; line-height: 1.5; background: #f7fafd; }
-.meter-roi-tools { display: flex; gap: 14rpx; padding: 12rpx 22rpx; background: #f7fafd; flex-wrap: wrap; }
-.meter-roi-tools .mini-btn { margin: 0; }
-.meter-roi-run { background: #31558a !important; color: #fff !important; }
-.meter-photo-tip { padding: 0 22rpx 16rpx; font-size: 23rpx; color: #8194a8; background: #f7fafd; line-height: 1.5; }
-
 /* 核对后继续：仅正文滚动，操作区和安全区独立占位。 */
 .reading-review { position:fixed; top:0; right:0; bottom:0; left:0; display:flex; flex-direction:column; background:#f2f6fb; color:#18334e; font-size:15px; line-height:1.4; }
 .review-body { flex:1 1 0; height:0; min-height:0; }
@@ -147,18 +59,43 @@
 }
 .meter-readonly { margin: 0 0 16rpx; padding: 14rpx 18rpx; background: #fff7e6; color: #ad6800; border-radius: 12rpx; font-size: 25rpx; }
 
-.meter-done { padding: 40rpx 28rpx 30rpx; text-align: center; }
-.meter-done__icon { width: 96rpx; height: 96rpx; margin: 0 auto 18rpx; border-radius: 50%; background: #edf8f1; position: relative; }
-.meter-done__icon::after { content: ''; position: absolute; left: 28rpx; top: 38rpx; width: 38rpx; height: 20rpx; border-left: 7rpx solid #2f7a54; border-bottom: 7rpx solid #2f7a54; transform: rotate(-45deg); }
-.meter-done__title { font-size: 36rpx; font-weight: 600; color: #1f334a; }
-.meter-done__no { margin-top: 8rpx; font-family: Consolas, 'SF Mono', monospace; font-size: 26rpx; color: #718499; }
-.meter-done__value { margin: 18rpx 0 22rpx; font-family: Consolas, 'SF Mono', monospace; font-size: 72rpx; font-weight: 700; color: #1f334a; }
-.meter-done__value text { font-size: 28rpx; font-weight: 400; color: #718499; margin-left: 6rpx; }
-.meter-done__rows { text-align: left; background: #f7fafd; border-radius: 14rpx; padding: 14rpx 18rpx; }
-.meter-done__row { display: flex; justify-content: space-between; gap: 20rpx; padding: 7rpx 0; font-size: 26rpx; color: #536a80; }
-.meter-done__row text:last-child { color: #1f334a; font-weight: 500; }
-.meter-done__row .is-money { color: #c53d45; font-family: Consolas, 'SF Mono', monospace; font-weight: 700; }
-.meter-done__tip { margin-top: 18rpx; font-size: 23rpx; color: #8194a8; line-height: 1.6; }
+.receipt-body { height:0; min-height:0; flex:1 1 0; }
+.receipt-content { display:flex; flex-direction:column; gap:10px; padding:12px calc(14px + env(safe-area-inset-right)) 12px calc(14px + env(safe-area-inset-left)); }
+.receipt-card, .capture-help, .capture-screen .meter-location-card { min-width:0; padding:14px; margin:0; background:#fff; border-radius:16px; }
+.receipt-heading { display:flex; align-items:center; gap:9px; color:#087051; font-size:19px; font-weight:600; padding-bottom:12px; margin-bottom:12px; border-bottom:1px solid #e1e9ef; }
+.receipt-check { width:32px; height:32px; border-radius:50%; background:#128262; position:relative; }
+.receipt-check::after { content:''; position:absolute; left:9px; top:8px; width:13px; height:7px; border-left:3px solid white; border-bottom:3px solid white; transform:rotate(-45deg); }
+.receipt-status { margin-left:auto; font-size:14px; background:#e0f6ef; padding:4px 9px; border-radius:8px; }
+.receipt-status.pending { color:#8d4904; background:#fff2d8; }
+.receipt-reading, .capture-last { background:#f1f6fd; color:#4f6680; border-radius:10px; font-size:14px; padding:10px 12px; margin:10px 0 6px; }
+.receipt-number { display:block; white-space:nowrap; font:700 32px/1.25 Consolas,monospace; color:#144573; }
+.receipt-number text { font:500 15px/1.2 sans-serif; color:#46637f; }
+.receipt-row { display:flex; justify-content:space-between; align-items:baseline; gap:2px 8px; flex-wrap:wrap; min-height:26px; line-height:1.6; color:#506881; font-size:14px; }
+.receipt-row text:last-child { margin-left:auto; text-align:right; color:#193753; font-weight:500; font-variant-numeric:tabular-nums; }
+.receipt-row text.receipt-money { color:#a13e1d; font-weight:700; font-size:17px; }
+.receipt-proof { display:flex; align-items:center; justify-content:center; min-height:44px; background:#f0f6fe; color:#185895; border-radius:10px; margin:6px 0 0; width:100% !important; font-size:15px; line-height:1.2; }
+.receipt-proof::after { border:none; }
+.capture-place { margin-top:5px; font-size:14px; color:#526b81; overflow-wrap:anywhere; }
+.capture-help { background:#e3effc; color:#214f7d; font-size:14px; line-height:1.55; }
+.capture-help view { font-size:16px; font-weight:600; margin-bottom:3px; }
+.capture-last { margin-bottom:0; }
+.flow-icon { width:22px; height:22px; flex:none; margin-right:7px; }
+.capture-screen .review-actions .btn--primary { flex-grow:1.5; }
+@media (max-height:600px) {
+  .receipt-content { gap:5px; padding-top:4px; padding-bottom:4px; }
+  .receipt-card, .capture-help, .capture-screen .meter-location-card { padding:6px 12px; }
+  .receipt-heading { margin-bottom:6px; padding-bottom:6px; font-size:17px; }
+  .receipt-check { width:30px; height:30px; }
+  .receipt-reading, .capture-last { padding:5px 9px; margin:5px 0; }
+  .receipt-row { min-height:22px; line-height:1.5; }
+  .receipt-number { font-size:27px; }
+  .receipt-proof { margin-top:2px; }
+}
+@media (orientation:landscape) and (min-width:540px) and (max-height:560px) {
+  .receipt-content { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; }
+  .capture-screen .receipt-card { grid-row:1 / 3; }
+  .capture-screen .meter-location-card { grid-column:2; }
+}
 
 /* 全屏固定框裁剪 */
 /* 原生导航栏已预留顶部。操作区先占位，照片只使用剩余高度。 */
@@ -213,8 +150,14 @@
 .meter-location-actions { display:flex; flex-wrap:wrap; gap:14rpx; margin-top:16rpx; }
 
 
-.meter-steps { display:flex; align-items:center; gap:8rpx; margin-bottom:20rpx; font-size:30rpx; color:#536980; }
-.meter-steps text { flex:1; text-align:center; padding:14rpx 0; border-bottom:6rpx solid #dbe5ef; }
-.meter-steps .current { color:#175eae; font-weight:700; border-color:#2369bb; }
-.meter-head-card { word-break:break-all; }
-.meter-camera-launch__desc, .meter-head-card__addr { font-size:30rpx; color:#465e76; }
+
+.capture-screen .meter-location-actions .mini-btn { min-height:44px; line-height:1.25; padding:6px 12px; }
+.capture-screen .meter-location-status { font-size:14px; margin-top:4px; }
+.capture-screen .meter-location-actions { margin-top:6px; }
+.reading-review .mini-btn { display:flex; align-items:center; justify-content:center; margin:0; width:auto !important; min-height:44px; padding:6px 10px; color:#155999; background:#eef5ff; border-radius:10px; font-size:14px; line-height:1.25; }
+.reading-review .mini-btn::after { border:0; }
+.capture-screen .meter-location-card { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; column-gap:8px; }
+.capture-screen .meter-location-head { font-size:15px; }
+.capture-screen .meter-location-actions { grid-column:2; grid-row:1 / 3; flex-direction:column; gap:4px; margin:0; }
+.capture-screen .meter-location-status { grid-column:1; word-break:break-all; }
+.capture-screen .meter-location-icon { width:18px; height:18px; }

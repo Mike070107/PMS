@@ -121,6 +121,7 @@ Page({
     error: '',
     result: null as ReadingResult | null,
     resultChargeYuan: '',
+    receiptTime: '',
     clientRequestId: '',
     canSubmit: false,
     lastReadingText: '',
@@ -164,6 +165,10 @@ Page({
       }
       this.setData({ id });
       const detail = await meters.detail(id);
+      if (!session.canSubmitReading || detail.meter.status !== 'active') {
+        wx.redirectTo({ url: '/pages/meter-detail/meter-detail?id=' + id });
+        return;
+      }
       const lastWithRoi = detail.readings.find((item) => item.roi);
       this.setData({
         meter: detail.meter,
@@ -1016,6 +1021,7 @@ Page({
         submitting: false,
         mode: 'done',
         result,
+        receiptTime: result.reading.readAt ? formatMeterTime(result.reading.readAt) : this.data.readAtText,
         resultChargeYuan: result.charge ? (result.charge.receivableCents / 100).toFixed(2) : '',
       });
       wx.vibrateShort({ type: 'light' });
@@ -1026,10 +1032,16 @@ Page({
   },
 
   onContinue() {
-    wx.navigateBack({ delta: 1 });
+    const stack = getCurrentPages();
+    const index = stack.map(page => page.route).lastIndexOf('pages/meters/meters');
+    if (index >= 0 && index < stack.length - 1) {
+      wx.navigateBack({ delta: stack.length - 1 - index });
+    } else {
+      wx.redirectTo({ url: '/pages/meters/meters' });
+    }
   },
 
   onOpenDetail() {
-    wx.redirectTo({ url: `/pages/meter-detail/meter-detail?id=${this.data.id}` });
+    wx.redirectTo({ url: `/pages/meter-detail/meter-detail?id=${this.data.id}&tab=readings` });
   },
 });

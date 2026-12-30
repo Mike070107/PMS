@@ -5,12 +5,12 @@
     <view class="card meter-detail-head">
       <view class="meter-detail-head__line">
         <view class="meter-type meter-type--{{detail.meter.meterType}}">{{detail.meter.meterTypeLabel}}</view>
-        <view class="meter-detail-head__no">{{detail.meter.meterNo}}</view>
         <view wx:if="{{detail.meter.status !== 'active'}}" class="meter-detail-head__off">停用</view>
       </view>
-      <view class="meter-detail-head__name">{{detail.meter.name || '未命名仪表'}}</view>
-      <view class="meter-detail-head__addr">{{detail.meter.communityName}}{{detail.meter.installAddress ? ' · ' + detail.meter.installAddress : ''}}</view>
-      <view class="meter-latest">上次读数 <text>{{detail.meter.lastReadingValueText || '—'}}</text> {{detail.meter.unit}}</view>
+      <scroll-view scroll-x class="meter-detail-head__name meter-single">{{detail.meter.name || '未命名仪表'}}</scroll-view>
+      <scroll-view scroll-x class="meter-detail-head__no meter-single">表号　{{detail.meter.meterNo}}</scroll-view>
+      <view class="meter-detail-head__addr">{{detail.meter.communityName}}{{detail.meter.communityName && detail.meter.installAddress ? ' · ' : ''}}{{detail.meter.installAddress}}</view>
+      <scroll-view scroll-x class="meter-latest meter-single">上次读数　<text>{{detail.meter.lastReadingValueText || '—'}}</text> {{detail.meter.unit}}</scroll-view>
       <view class="meter-detail-actions">
         <button class="meter-icon" aria-label="导航到表位" disabled="{{detail.meter.latitude === null || detail.meter.longitude === null}}" bindtap="onNavigate"><image class="meter-glyph" src="/assets/location-pin.svg" /></button>
         <button wx:if="{{detail.meter.ownerPhone}}" class="meter-icon meter-phone" aria-label="拨打使用人电话" bindtap="onCall"><image class="meter-glyph" src="./phone.svg" /></button>
@@ -27,9 +27,9 @@
 
     <block wx:if="{{tab === 'archive'}}">
       <view class="meter-detail-stats">
-        <view class="meter-detail-stat" data-tab="readings" bindtap="onTab"><view class="meter-detail-stat__value">{{detail.stats.readingCount}}</view><view class="meter-detail-stat__label">累计抄表 ›</view></view>
-        <view class="meter-detail-stat" data-tab="readings" bindtap="onTab"><view class="meter-detail-stat__value">{{detail.stats.yearUsage}}</view><view class="meter-detail-stat__label">本年用量 {{detail.meter.unit}}</view></view>
-        <view class="meter-detail-stat meter-balance" data-tab="charges" bindtap="onTab"><view class="meter-detail-stat__value {{detail.stats.unpaidCents ? 'is-danger' : ''}}">¥{{detail.stats.unpaidYuan}}</view><view class="meter-detail-stat__label">待收 ›</view></view>
+        <view class="meter-detail-stat" data-tab="readings" bindtap="onTab"><scroll-view scroll-x class="meter-detail-stat__value meter-single">{{detail.stats.readingCount}}</scroll-view><view class="meter-detail-stat__label">累计抄表 ›</view></view>
+        <view class="meter-detail-stat" data-tab="readings" bindtap="onTab"><scroll-view scroll-x class="meter-detail-stat__value meter-single">{{detail.stats.yearUsage}}</scroll-view><view class="meter-detail-stat__label">本年用量 {{detail.meter.unit}}</view></view>
+        <view class="meter-detail-stat meter-balance" data-tab="charges" bindtap="onTab"><scroll-view scroll-x class="meter-detail-stat__value {{detail.stats.unpaidCents ? 'is-danger' : ''}} meter-single">¥{{detail.stats.unpaidYuan}}</scroll-view><view class="meter-detail-stat__label">待收 ›</view></view>
       </view>
 
       <view class="card meter-detail-info">
@@ -46,15 +46,17 @@
 
       <view id="meter-archive-edit" wx:if="{{canEditArchive && editingArchive}}" class="card meter-edit-card">
         <view class="meter-section-title">编辑仪表档案</view>
-        <view class="meter-edit-row"><label for="archive-name">名称</label><input id="archive-name" aria-invalid="{{!!nameError}}" aria-describedby="archive-error" focus="{{!!nameError}}" class="meter-edit-input {{nameError ? 'is-invalid' : ''}}" value="{{form.name}}" data-field="name" bindinput="onField" placeholder="仪表名称" /></view>
-        <view wx:if="{{nameError}}" id="archive-error" class="meter-pay-error">{{nameError}}</view>
-        <view class="meter-edit-row"><label for="archive-ownerName">使用人</label><input id="archive-ownerName" class="meter-edit-input" value="{{form.ownerName}}" data-field="ownerName" bindinput="onField" placeholder="使用人" /></view>
-        <view class="meter-edit-row"><label for="archive-ownerPhone">电话</label><input id="archive-ownerPhone" class="meter-edit-input" type="number" value="{{form.ownerPhone}}" data-field="ownerPhone" bindinput="onField" placeholder="联系电话" /></view>
-        <view class="meter-edit-row"><label for="archive-installAddress">安装地址</label><input id="archive-installAddress" class="meter-edit-input" value="{{form.installAddress}}" data-field="installAddress" bindinput="onField" placeholder="安装地址" /></view>
-        <view class="meter-edit-row"><label for="archive-remark">备注</label><input id="archive-remark" class="meter-edit-input" value="{{form.remark}}" data-field="remark" bindinput="onField" placeholder="备注" /></view>
-        <button class="btn btn--outline btn--sm meter-location-btn" bindtap="onChooseLocation">地图选点</button>
-        <view wx:if="{{form.latitude !== null}}" class="meter-review-meta">选定坐标 {{form.longitude}}, {{form.latitude}}</view>
-        <view class="meter-edit-actions">
+        <scroll-view scroll-y class="form-fields" scroll-into-view="{{archiveAnchor}}">
+          <view id="archive-first" class="meter-edit-row"><label for="archive-name">名称 *</label><input cursor-spacing="88" id="archive-name" aria-invalid="{{!!nameError}}" aria-describedby="archive-error" focus="{{!!nameError}}" class="meter-edit-input {{nameError ? 'is-invalid' : ''}}" value="{{form.name}}" data-field="name" bindinput="onField" placeholder="仪表名称" /></view>
+          <view wx:if="{{nameError}}" id="archive-error" class="meter-pay-error">{{nameError}}</view>
+          <view class="meter-edit-row"><label for="archive-ownerName">使用人</label><input cursor-spacing="88" id="archive-ownerName" class="meter-edit-input" value="{{form.ownerName}}" data-field="ownerName" bindinput="onField" placeholder="使用人" /></view>
+          <view class="meter-edit-row"><label for="archive-ownerPhone">电话</label><input cursor-spacing="88" id="archive-ownerPhone" class="meter-edit-input" type="number" value="{{form.ownerPhone}}" data-field="ownerPhone" bindinput="onField" placeholder="联系电话" /></view>
+          <view class="meter-edit-row"><label for="archive-installAddress">安装地址</label><input cursor-spacing="88" id="archive-installAddress" class="meter-edit-input" value="{{form.installAddress}}" data-field="installAddress" bindinput="onField" placeholder="安装地址" /></view>
+          <view class="meter-edit-row"><label for="archive-remark">备注</label><input cursor-spacing="88" id="archive-remark" class="meter-edit-input" value="{{form.remark}}" data-field="remark" bindinput="onField" placeholder="备注" /></view>
+          <button class="btn btn--outline btn--sm meter-location-btn" bindtap="onChooseLocation">地图选点</button>
+          <view wx:if="{{form.latitude !== null}}" class="meter-review-meta">选定坐标 {{form.longitude}}, {{form.latitude}}</view>
+        </scroll-view>
+        <view class="meter-edit-actions form-dock">
           <button class="btn btn--outline" disabled="{{saving}}" bindtap="onCancelArchive">取消</button>
           <button class="btn btn--primary" loading="{{saving}}" disabled="{{saving}}" bindtap="saveMeter">保存档案</button>
         </view>
@@ -69,35 +71,39 @@
         </view>
         <view wx:if="{{reviewTarget}}" id="meter-review-form" class="meter-review-panel">
           <view class="meter-section-title">{{reviewTarget.status === 'pending' && canSubmit ? '复核抄表' : '抄表详情'}} · {{reviewTarget.statusLabel}}</view>
-          <view wx:if="{{reviewTarget.photoUrl}}" class="meter-evidence" data-url="{{reviewTarget.photoUrl}}" bindtap="onPreviewPhoto" aria-role="button" aria-label="放大本次原图">
-            <image class="meter-review-original" src="{{reviewTarget.photoUrl}}" mode="aspectFit" />
-            <image class="meter-zoom" src="./zoom.svg" />
+          <scroll-view scroll-y class="form-fields" scroll-into-view="{{reviewAnchor}}">
+            <view wx:if="{{reviewTarget.photoUrl}}" class="meter-evidence" data-url="{{reviewTarget.photoUrl}}" bindtap="onPreviewPhoto" aria-role="button" aria-label="放大本次原图">
+              <image class="meter-review-original" src="{{reviewTarget.photoUrl}}" mode="aspectFit" />
+              <image class="meter-zoom" src="./zoom.svg" />
+            </view>
+            <view wx:else class="meter-review-meta">未附原图</view>
+            <view class="meter-review-meta">{{reviewTarget.readAtText}} · {{reviewTarget.operatorName || '—'}}</view>
+            <view class="meter-comparison">
+              <view>上次<text>{{reviewTarget.previousValue === null ? '—' : reviewTarget.previousValue}}</text></view>
+              <view>本次<text>{{reviewTarget.readingValueText}}</text></view>
+              <view>用量 {{reviewTarget.unit}}<text>{{reviewTarget.usageValue === null ? '—' : reviewTarget.usageValue}}</text></view>
+            </view>
+            <view wx:if="{{reviewTarget.anomalyLabels.length}}" class="meter-history-tags">
+              <text wx:for="{{reviewTarget.anomalyLabels}}" wx:key="*this" class="meter-history-tag">{{item}}</text>
+            </view>
+            <button wx:if="{{reviewTarget.latitude !== null && reviewTarget.longitude !== null}}" class="meter-gps-button" aria-label="查看本次抄表定位" data-id="{{reviewTarget.id}}" bindtap="onReadingLocation"><image src="/assets/location-pin.svg" mode="aspectFit" /></button>
+            <view wx:else class="meter-review-meta">未记录定位坐标</view>
+            <view class="meter-review-meta">来源：{{reviewTarget.captureLocationText}}</view>
+            <view class="meter-review-meta">{{reviewTarget.photoTakenAtText}}</view>
+            <block wx:if="{{reviewTarget.status === 'pending' && canSubmit}}">
+              <label id="review-first" for="meter-review-value" class="meter-pay-label">核对后的读数 *</label>
+              <input cursor-spacing="88" id="meter-review-value" class="meter-pay-input {{reviewValueError ? 'is-invalid' : ''}}" aria-label="核对后的读数" aria-invalid="{{!!reviewValueError}}" aria-describedby="meter-review-value-error" focus="{{reviewFocus}}" type="digit" value="{{reviewValue}}" disabled="{{reviewBusy}}" bindinput="onReviewValue" />
+              <view wx:if="{{reviewValueError}}" id="meter-review-value-error" class="meter-pay-error">{{reviewValueError}}</view>
+              <label for="meter-review-note" class="meter-pay-label">复核备注（选填）</label>
+              <textarea id="meter-review-note" class="meter-review-note" cursor-spacing="88" value="{{reviewNote}}" maxlength="1000" disabled="{{reviewBusy}}" bindinput="onReviewNote" />
+              <view wx:if="{{reviewError}}" id="review-failure" class="meter-pay-error" role="alert">{{reviewError}}</view>
+            </block>
+            <view wx:elif="{{reviewTarget.reviewNote}}" class="meter-review-meta">复核备注：{{reviewTarget.reviewNote}}</view>
+          </scroll-view>
+          <view class="form-dock">
+            <button class="btn btn--outline" disabled="{{reviewBusy}}" bindtap="onCloseReview">关闭详情</button>
+            <button wx:if="{{reviewTarget.status === 'pending' && canSubmit}}" class="btn btn--primary" loading="{{reviewBusy}}" disabled="{{reviewBusy}}" bindtap="onSubmitReview">确认复核</button>
           </view>
-          <view wx:else class="meter-review-meta">未附原图</view>
-          <view class="meter-review-meta">{{reviewTarget.readAtText}} · {{reviewTarget.operatorName || '—'}}</view>
-          <view class="meter-comparison">
-            <view>上次<text>{{reviewTarget.previousValue === null ? '—' : reviewTarget.previousValue}}</text></view>
-            <view>本次<text>{{reviewTarget.readingValueText}}</text></view>
-            <view>用量 {{reviewTarget.unit}}<text>{{reviewTarget.usageValue === null ? '—' : reviewTarget.usageValue}}</text></view>
-          </view>
-          <view wx:if="{{reviewTarget.anomalyLabels.length}}" class="meter-history-tags">
-            <text wx:for="{{reviewTarget.anomalyLabels}}" wx:key="*this" class="meter-history-tag">{{item}}</text>
-          </view>
-          <button wx:if="{{reviewTarget.latitude !== null && reviewTarget.longitude !== null}}" class="meter-gps-button" aria-label="查看本次抄表定位" data-id="{{reviewTarget.id}}" bindtap="onReadingLocation"><image src="/assets/location-pin.svg" mode="aspectFit" /></button>
-          <view wx:else class="meter-review-meta">未记录定位坐标</view>
-          <view class="meter-review-meta">来源：{{reviewTarget.captureLocationText}}</view>
-          <view class="meter-review-meta">{{reviewTarget.photoTakenAtText}}</view>
-          <block wx:if="{{reviewTarget.status === 'pending' && canSubmit}}">
-            <label for="meter-review-value" class="meter-pay-label">核对后的读数 *</label>
-            <input id="meter-review-value" class="meter-pay-input {{reviewValueError ? 'is-invalid' : ''}}" aria-label="核对后的读数" aria-invalid="{{!!reviewValueError}}" aria-describedby="meter-review-value-error" focus="{{reviewFocus}}" type="digit" value="{{reviewValue}}" disabled="{{reviewBusy}}" bindinput="onReviewValue" />
-            <view wx:if="{{reviewValueError}}" id="meter-review-value-error" class="meter-pay-error">{{reviewValueError}}</view>
-            <label for="meter-review-note" class="meter-pay-label">复核备注（选填）</label>
-            <textarea id="meter-review-note" class="meter-review-note" value="{{reviewNote}}" maxlength="1000" disabled="{{reviewBusy}}" bindinput="onReviewNote" />
-            <view wx:if="{{reviewError}}" class="meter-pay-error" role="alert">{{reviewError}}</view>
-            <button class="btn btn--primary meter-review-submit" loading="{{reviewBusy}}" disabled="{{reviewBusy}}" bindtap="onSubmitReview">确认复核</button>
-          </block>
-          <view wx:elif="{{reviewTarget.reviewNote}}" class="meter-review-meta">复核备注：{{reviewTarget.reviewNote}}</view>
-          <button class="btn btn--outline meter-review-close" disabled="{{reviewBusy}}" bindtap="onCloseReview">关闭详情</button>
         </view>
         <view wx:if="{{pendingOnly && !pendingCount}}" class="meter-section-empty">暂无待复核记录</view>
         <view wx:elif="{{!detail.readings.length}}" class="meter-section-empty">还没有抄表记录</view>
@@ -113,8 +119,7 @@
           <view wx:else class="meter-history-photo meter-history-photo--none">无图</view>
           <view class="meter-history-body">
             <view class="meter-history-top">
-              <text class="meter-history-value">{{item.readingValueText}}</text>
-              <text class="meter-history-unit">{{item.unit}}</text>
+              <view class="history-number"><text class="meter-history-value">{{item.readingValueText}}</text> <text class="meter-history-unit">{{item.unit}}</text></view>
               <text class="meter-history-pending {{item.status === 'confirmed' ? 'is-reviewed' : item.status === 'void' ? 'is-void' : ''}}">{{item.statusLabel}}</text>
             </view>
             <view class="meter-history-meta">{{item.readAtText}} · {{item.operatorName || '—'}}</view>
@@ -136,38 +141,47 @@
         <view class="meter-section-title"><image src="./bill.svg" />账单收费</view>
         <view wx:if="{{payTarget}}" id="meter-pay-form" class="meter-pay-form">
           <view class="meter-section-title">登记收款 · {{payTarget.period}}</view>
-          <view class="meter-pay-summary">应收 ¥{{payTarget.receivableYuan}} · 已收 ¥{{payTarget.paidYuan}} · 待收 ¥{{payTarget.outstandingYuan}}</view>
-          <view class="meter-pay-help">仅登记已收到的款项，不会发起微信或支付宝扣款。</view>
-          <view wx:if="{{payPending}}" class="meter-pay-warning">本次登记结果待确认。请按原资料查询或重试，同一笔不会重复入账。</view>
-          <label for="meter-pay-amount" class="meter-pay-label">本次收款（元） *</label>
-          <input id="meter-pay-amount" class="meter-pay-input {{payAmountError ? 'is-invalid' : ''}}" aria-label="本次收款（元）" aria-invalid="{{!!payAmountError}}" aria-describedby="meter-pay-amount-error" focus="{{payAmountFocus}}" type="digit" value="{{payAmount}}" disabled="{{payBusy || payPending}}" data-field="payAmount" bindinput="onPayField" />
-          <view wx:if="{{payAmountError}}" id="meter-pay-amount-error" class="meter-pay-error">{{payAmountError}}</view>
-          <view class="meter-pay-label">收款方式 *</view>
-          <view id="meter-pay-methods" class="meter-pay-methods {{payMethodError ? 'is-invalid' : ''}}" role="group" aria-label="收款方式" aria-invalid="{{!!payMethodError}}" aria-describedby="meter-pay-method-error">
-            <button wx:for="{{paymentMethods}}" wx:key="value" class="meter-pay-method {{payMethod === item.value ? 'is-selected' : ''}}" aria-pressed="{{payMethod === item.value}}" disabled="{{payBusy || payPending}}" data-value="{{item.value}}" bindtap="onPayMethod"><image src="/assets/payment/{{item.value}}.svg" mode="aspectFit" aria-hidden="true" /><text>{{item.label}}</text></button>
-          <view class="meter-pay-other-methods">
-            <button wx:for="{{otherPaymentMethods}}" wx:key="value" class="meter-pay-other {{payMethod === item.value ? 'is-selected' : ''}}" aria-pressed="{{payMethod === item.value}}" disabled="{{payBusy || payPending}}" data-value="{{item.value}}" bindtap="onPayMethod">{{item.label}}</button>
+          <scroll-view scroll-y class="form-fields" scroll-into-view="{{payAnchor}}">
+            <view class="meter-pay-summary">
+              <view>应收<text>¥{{payTarget.receivableYuan}}</text></view>
+              <view>已收<text>¥{{payTarget.paidYuan}}</text></view>
+              <view>待收<text>¥{{payTarget.outstandingYuan}}</text></view>
+            </view>
+            <view class="meter-pay-help">仅登记已收到的款项，不会发起微信或支付宝扣款。</view>
+            <view wx:if="{{payPending}}" class="meter-pay-warning">本次登记结果待确认。请按原资料查询或重试，同一笔不会重复入账。</view>
+            <label id="pay-first" for="meter-pay-amount" class="meter-pay-label">本次收款（元） *</label>
+            <input cursor-spacing="88" id="meter-pay-amount" class="meter-pay-input {{payAmountError ? 'is-invalid' : ''}}" aria-label="本次收款（元）" aria-invalid="{{!!payAmountError}}" aria-describedby="meter-pay-amount-error" focus="{{payAmountFocus}}" type="digit" value="{{payAmount}}" disabled="{{payBusy || payPending}}" data-field="payAmount" bindinput="onPayField" />
+            <view wx:if="{{payAmountError}}" id="meter-pay-amount-error" class="meter-pay-error">{{payAmountError}}</view>
+            <view class="meter-pay-label">收款方式 *</view>
+            <view id="meter-pay-methods" class="meter-pay-methods {{payMethodError ? 'is-invalid' : ''}}" role="group" aria-label="收款方式" aria-invalid="{{!!payMethodError}}" aria-describedby="meter-pay-method-error">
+              <button wx:for="{{paymentMethods}}" wx:key="value" class="meter-pay-method {{payMethod === item.value ? 'is-selected' : ''}}" aria-pressed="{{payMethod === item.value}}" disabled="{{payBusy || payPending}}" data-value="{{item.value}}" bindtap="onPayMethod"><image src="/assets/payment/{{item.value}}.svg" mode="aspectFit" aria-hidden="true" /><text>{{item.label}}</text></button>
+            <view class="meter-pay-other-methods">
+              <button wx:for="{{otherPaymentMethods}}" wx:key="value" class="meter-pay-other {{payMethod === item.value ? 'is-selected' : ''}}" aria-pressed="{{payMethod === item.value}}" disabled="{{payBusy || payPending}}" data-value="{{item.value}}" bindtap="onPayMethod">{{item.label}}</button>
+            </view>
+            </view>
+            <view wx:if="{{payMethodError}}" id="meter-pay-method-error" class="meter-pay-error">{{payMethodError}}</view>
+            <label for="meter-pay-receipt" class="meter-pay-label">票据号（选填）</label>
+            <input cursor-spacing="88" id="meter-pay-receipt" class="meter-pay-input" value="{{payReceipt}}" maxlength="60" disabled="{{payBusy || payPending}}" data-field="payReceipt" bindinput="onPayField" />
+            <label for="meter-pay-note" class="meter-pay-label">备注（选填）</label>
+            <input cursor-spacing="88" id="meter-pay-note" class="meter-pay-input" value="{{payNote}}" maxlength="500" disabled="{{payBusy || payPending}}" data-field="payNote" bindinput="onPayField" />
+            <view wx:if="{{payError}}" id="pay-failure" role="alert" class="meter-pay-error">{{payError}}</view>
+          </scroll-view>
+          <view class="form-dock">
+            <button class="btn btn--outline" disabled="{{payBusy}}" bindtap="onClosePay">关闭</button>
+            <button class="btn btn--primary" loading="{{payBusy}}" disabled="{{payBusy}}" bindtap="onSubmitPay">{{payPending ? '查询 / 重试本次登记' : '确认登记收款'}}</button>
           </view>
-          </view>
-          <view wx:if="{{payMethodError}}" id="meter-pay-method-error" class="meter-pay-error">{{payMethodError}}</view>
-          <label for="meter-pay-receipt" class="meter-pay-label">票据号（选填）</label>
-          <input id="meter-pay-receipt" class="meter-pay-input" value="{{payReceipt}}" maxlength="60" disabled="{{payBusy || payPending}}" data-field="payReceipt" bindinput="onPayField" />
-          <label for="meter-pay-note" class="meter-pay-label">备注（选填）</label>
-          <input id="meter-pay-note" class="meter-pay-input" value="{{payNote}}" maxlength="500" disabled="{{payBusy || payPending}}" data-field="payNote" bindinput="onPayField" />
-          <view wx:if="{{payError}}" role="alert" class="meter-pay-error">{{payError}}</view>
-          <button class="btn btn--primary meter-pay-submit" loading="{{payBusy}}" disabled="{{payBusy}}" bindtap="onSubmitPay">{{payPending ? '查询 / 重试本次登记' : '确认登记收款'}}</button>
-          <button class="btn btn--outline meter-pay-close" disabled="{{payBusy}}" bindtap="onClosePay">关闭</button>
         </view>
-        <view wx:if="{{!detail.charges.length}}" class="meter-section-empty">还没有生成账单；抄表复核通过后自动出账</view>
+        <view wx:if="{{!detail.charges.length}}" class="meter-section-empty">{{detail.meter.billingEnabled ? '暂无账单，可在抄表记录中核对复核状态和用量' : '这块表未启用计费'}}</view>
         <view wx:for="{{detail.charges}}" wx:key="id" class="meter-charge-row">
           <view class="meter-charge-main">
             <view class="meter-charge-period">{{item.period}}</view>
             <view class="meter-charge-meta">上次 {{item.previousValueText === null ? '未设置' : item.previousValueText}} · 本次 {{item.readingValueText || '—'}}</view>
-            <view class="meter-charge-meta">用量 {{item.usageValue}} {{item.unit}} · 单价 ¥{{item.unitPriceCents / 100}}</view>
+            <view class="meter-charge-meta">用量 {{item.usageValue}} {{item.unit}} · 单价 ¥{{item.unitPriceYuan}}</view>
           </view>
           <view class="meter-charge-side">
             <view class="meter-charge-money">应收 ¥{{item.receivableYuan}}</view>
-            <view class="meter-charge-meta">已收 ¥{{item.paidYuan}} · 待收 ¥{{item.outstandingYuan}}</view>
+            <view class="meter-charge-meta">已收 ¥{{item.paidYuan}}</view>
+            <view class="meter-charge-meta">待收 ¥{{item.outstandingYuan}}</view>
             <view class="meter-charge-status {{item.status === 'paid' ? 'is-ok' : item.status === 'void' ? 'is-void' : 'is-warn'}}">
               {{item.status === 'paid' ? '已结清' : item.status === 'partial' ? '部分收款' : item.status === 'void' ? '已作废' : '待收'}}
             </view>

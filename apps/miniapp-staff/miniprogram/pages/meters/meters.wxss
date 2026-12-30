@@ -1,11 +1,11 @@
-.meter-summary { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:20rpx; padding:24rpx; font-size:30rpx; color:#35536f; }
+.meter-summary { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:12rpx 18rpx; padding:20rpx 24rpx; font-size:30rpx; color:#35536f; }
 .meter-progress text { font-size:46rpx; color:#174f94; font-weight:700; }
 .meter-bar { margin:12rpx 0; height:10rpx; background:#e1ecf7; border-radius:8rpx; overflow:hidden; }
 .meter-bar view { height:100%; background:#2369bb; }
 .meter-caption { color:#526982; font-size:28rpx; }
 .meter-due { margin:0; display:flex; align-items:center; justify-content:center; box-sizing:border-box; min-height:96rpx; padding:12rpx 20rpx; color:#914b07; background:#fff3de; font-size:32rpx; line-height:1.2; border-radius:16rpx; }
 .meter-due::after { border:0; }
-.meter-money { grid-column:1 / -1; border-top:1px solid #e4ebf2; padding-top:16rpx; display:flex; justify-content:space-between; flex-wrap:wrap; }
+.meter-money { grid-column:1 / -1; border-top:1px solid #e4ebf2; padding-top:12rpx; display:flex; justify-content:space-between; flex-wrap:wrap; }
 .meter-money text { font-weight:600; color:#273e55; font-variant-numeric:tabular-nums; }
 .meter-types { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:8rpx; }
 .meter-types .chip, .meter-reset { display:flex; min-height:88rpx; align-items:center; justify-content:center; font-size:30rpx; padding:0; margin:0; }
@@ -77,3 +77,10 @@
 .meter-scope { display:grid; grid-template-columns:1fr 1.25fr 1fr .85fr; gap:6rpx; padding:8rpx; margin-bottom:16rpx; background:#e4edf7; border-radius:18rpx; }
 .meter-scope-item { display:flex; align-items:center; justify-content:center; min-height:88rpx; font-size:30rpx; color:#395672; border-radius:14rpx; }
 .meter-scope-item.is-selected { color:#fff; background:#24548b; font-weight:600; }
+
+.container { padding-bottom:calc(14px + env(safe-area-inset-bottom)); }
+.meter-money text { white-space:nowrap; }
+.meter-summary, .meter-scan, .meter-search, .meter-scope { margin-bottom:12rpx; }
+.meter-results { justify-content:space-between; }
+.meter-count { font-size:27rpx; color:#506880; }
+.meter-card__actions .btn, .meter-search .btn, .meter-search .input, .meter-scope-item, .meter-types .chip { min-height:44px; }
