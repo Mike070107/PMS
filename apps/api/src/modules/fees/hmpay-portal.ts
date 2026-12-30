@@ -55,8 +55,8 @@ export class HmpayPortal {
       state: server
         ? this.blocked
           ? 'login'
-          : !f || Date.now() - Number(f.checked) > 210000
-            ? 'offline'
+          : !f || (f.state === 'ok' && Date.now() - Number(f.checked) > 210000)
+            ? 'idle'
             : f.state
         : 'pending',
       checked: server && f ? Number(f.checked) : null,
@@ -228,14 +228,16 @@ export class HmpayPortal {
       [sourceKey(c), f.checked, f.state, JSON.stringify(f.rows)],
     );
   }
-  private activeUntil = 0;
+  private requestedUntil = 0;
   requestLatest() {
-    this.activeUntil = Date.now() + 12000;
+    this.requestedUntil = Date.now() + 12000;
   }
   async tick() {
-    if (this.running || this.blocked || Date.now() < this.next) return;
+    // 收银台的并发请求合并成一次查询。无人请求时不查库、不访问河马付。
+    if (!this.requestedUntil || Date.now() >= this.requestedUntil || this.running || this.blocked || Date.now() < this.next) return;
     const c = config();
     if (!c) return;
+    this.requestedUntil = 0;
     this.running = true;
     try {
       const source = sourceKey(c),
@@ -245,10 +247,6 @@ export class HmpayPortal {
         if ((await this.store.enabled(c.tenant)) && !(await this.store.load(c.tenant, source)))
           this.blocked = true;
         return;
-      }
-      if (Date.now() > this.activeUntil) {
-        const [f] = await this.db.query('SELECT checked,state FROM hmpay_feed WHERE source=$1', [source]);
-        if (f && Date.now() - Number(f.checked) < (f.state === 'error' ? 30000 : 180000)) return;
       }
       const client = new MerchantClient(session.jar);
       const before = JSON.stringify([...session.jar]);

@@ -183,7 +183,7 @@ function Account() {
         ? '服务端查询正常'
         : status.state === 'login'
           ? '登录已失效'
-          : '查询异常';
+          : status.state === 'idle' ? '按需查询' : '查询异常';
   const feedback = (
     <>
       {failure && <p role="alert">{failure}</p>}
@@ -245,17 +245,13 @@ function Account() {
                     </div>
                   )}
                   <div>
-                    <dt>最近查询</dt>
+                    <dt>最近收银查账</dt>
                     <dd>{status.checked ? time(status.checked) : '暂无记录'}</dd>
                   </div>
                   <div>
-                    <dt>自动保活</dt>
+                    <dt>查询策略</dt>
                     <dd>
-                      {ok
-                        ? '已开启 · 空闲时每 3 分钟查询'
-                        : status.state === 'login'
-                          ? '已暂停，请重新登录'
-                          : '请人工核对流水'}
+                      {status.state === 'login' ? '已暂停，请重新登录' : '按需查询，空闲时暂停'}
                     </dd>
                   </div>
                 </dl>

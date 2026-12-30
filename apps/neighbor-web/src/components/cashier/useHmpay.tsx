@@ -40,10 +40,13 @@ export function useHmpay(context: string, enabled: boolean, props: CardProps) {
 function HmpayCard({ houseId, due, noBills, suggest }: CardProps) {
   const [r, setReply] = useState<Reply>();
   const [manual, setManual] = useState(false);
+  const collecting = due > 0 && !noBills;
+  const retry = useRef(0);
   const flight = useRef<symbol | undefined>(undefined);
   const refresh = useCallback(
     async (byHand = false) => {
-      if (flight.current) return;
+      if (flight.current || document.hidden) return;
+      if (byHand) retry.current = 0;
       const current = Symbol();
       flight.current = current;
       if (byHand) setManual(true);
@@ -60,6 +63,12 @@ function HmpayCard({ houseId, due, noBills, suggest }: CardProps) {
       }
       if (flight.current !== current) return;
       flight.current = undefined;
+      if (reply.state === 'server_offline' && retry.current < 4) {
+        retry.current++;
+      } else {
+        retry.current = 0;
+        if (reply.state === 'server_offline') reply = { state: 'error' };
+      }
       setReply(reply);
       setManual(false);
     },
@@ -67,13 +76,21 @@ function HmpayCard({ houseId, due, noBills, suggest }: CardProps) {
   );
 
   useEffect(() => {
-    void refresh();
-    const timer = window.setInterval(() => void refresh(), 3000);
+    const resume = () => {
+      retry.current = 0;
+      if (!document.hidden) void refresh();
+    };
+    resume();
+    document.addEventListener('visibilitychange', resume);
+    const timer = window.setInterval(() => {
+      if (collecting || retry.current) void refresh();
+    }, 3000);
     return () => {
+      document.removeEventListener('visibilitychange', resume);
       window.clearInterval(timer);
       flight.current = undefined;
     };
-  }, [refresh]);
+  }, [refresh, collecting]);
 
   const latest = r?.state === 'latest' && r.paid && r.amount && ['wechat', 'alipay'].includes(r.method ?? '');
   const [, tick] = useState(0);
@@ -155,7 +172,7 @@ function HmpayCard({ houseId, due, noBills, suggest }: CardProps) {
           <div className="hm-state"><Icon name="clock" size={17} />{message}</div>
         )}
       </div>
-      <div className="hm-reference-note">每 3 秒自动更新{match ? ' · 金额一致，请核对付款人' : ''}</div>
+      <div className="hm-reference-note">{collecting ? '每 3 秒自动更新' : '可手动刷新'}{match ? ' · 金额一致，请核对付款人' : ''}</div>
     </section>
   );
 }

@@ -68,7 +68,31 @@ test('Hmpay MIS cashier integration', { timeout: 90000 }, async () => {
     await unlinked.locator('#toggle-bill').click();
     await reference.getByText(/尚未选择账单/).waitFor({timeout:1000});
     assert.match(await reference.innerText(), /88.88 元/);
+    await unlinked.evaluate(() => {
+      const value = window.__hmpay;
+      window.reads = 0;
+      Object.defineProperty(window, '__hmpay', {
+        configurable: true,
+        get() { window.reads++; return value; },
+      });
+    });
+    await pause(3300);
+    assert.equal(await unlinked.evaluate(() => window.reads), 0, '无待收金额时不轮询');
     await unlinked.locator('#toggle-bill').click();
+    await unlinked.waitForFunction(() => window.reads >= 2, null, {timeout: 6000});
+    const count = await unlinked.evaluate(() => {
+      Object.defineProperty(document, 'hidden', {configurable:true, value:true});
+      document.dispatchEvent(new Event('visibilitychange'));
+      return window.reads;
+    });
+    await pause(3300);
+    assert.equal(await unlinked.evaluate(() => window.reads), count, '后台标签暂停查询');
+    await unlinked.evaluate(() => {
+      delete document.hidden;
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await unlinked.waitForFunction(n => window.reads > n, count);
+    await unlinked.evaluate(() => { delete window.__hmpay; });
     await reference.getByText(/金额不一致/).waitFor({timeout:1000});
     await unlinked.evaluate(() => (window.__hmpay = { state: 'waiting' }));
     await reference.getByRole('button', { name: /刷新/ }).click();

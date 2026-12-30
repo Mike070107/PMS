@@ -75,7 +75,7 @@ export default function HmpayToday({
       if (!document.hidden) refresh((n) => n + 1);
     };
     document.addEventListener('visibilitychange', resume);
-    timer = window.setTimeout(load, 0);
+    if (!document.hidden) timer = window.setTimeout(load, 0);
     return () => {
       alive = false;
       window.clearTimeout(timer);
