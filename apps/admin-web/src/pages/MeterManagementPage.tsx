@@ -165,7 +165,13 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
   const [meterLoading, setMeterLoading] = useState(false);
   const [meterKeyword, setMeterKeyword] = useState('');
   const [meterType, setMeterType] = useState<string>('');
-  const [meterDue, setMeterDue] = useState(false);
+  const [meterScope, setMeterScope] = useState<'active' | 'due' | 'disabled' | 'all'>('active');
+  const meterFilters = useMemo(() => ({
+    keyword: meterKeyword || undefined,
+    meterType: (meterType || undefined) as MeterType | undefined,
+    status: meterScope === 'all' ? undefined : meterScope === 'due' ? 'active' as const : meterScope,
+    due: meterScope === 'due',
+  }), [meterKeyword, meterType, meterScope]);
 
   const [readings, setReadings] = useState<MeterReadingRow[]>([]);
   const [readingTotal, setReadingTotal] = useState(0);
@@ -260,24 +266,20 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
     const request = ++latest.current.meter;
     setMeterLoading(true);
     try {
-      const data = await meters.list({
-        keyword: meterKeyword || undefined,
-        meterType: (meterType || undefined) as MeterType | undefined,
-        due: meterDue,
-        page,
-        pageSize: meterSize,
-      });
+      const data = await meters.list({ ...meterFilters, page, pageSize: meterSize });
       if (request !== latest.current.meter) return;
       setMeterRows(data.rows);
       setMeterTotal(data.total);
       setMeterPage(data.page);
     } catch (e) {
       if (request !== latest.current.meter) return;
+      setMeterRows([]);
+      setMeterTotal(0);
       message.error(e instanceof Error ? e.message : '读取仪表档案失败');
     } finally {
       if (request === latest.current.meter) setMeterLoading(false);
     }
-  }, [meterSize, meterKeyword, meterType, meterDue, message]);
+  }, [meterSize, meterFilters, message]);
 
   const loadReadings = useCallback(async (page: number) => {
     const request = ++latest.current.reading;
@@ -367,7 +369,8 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
   }, [loadOcrHealth]);
 
   useEffect(() => { void loadSummary(period); }, [period, loadSummary]);
-  useEffect(() => { void loadMeters(1); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [meterSize, meterKeyword, meterType, meterDue]);
+  useEffect(() => { void loadMeters(1); }, [loadMeters]);
+  useEffect(() => { setSelectedMeters([]); }, [meterScope]);
   useEffect(() => { void loadReadings(1); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [readingSize, readingKeyword, readingType, readingAnomalyOnly, readingRange]);
   useEffect(() => { void loadCharges(1); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [chargeSize, chargeKeyword, chargeType, chargeStatus, period]);
   useEffect(() => {
@@ -375,8 +378,8 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
   }, [tab, sampleSize, sampleStatus, sampleType, sampleKeyword]);
 
-  const refreshAll = async () => {
-    await Promise.all([loadSummary(period), loadMeters(meterPage), loadReadings(readingPage), loadCharges(chargePage)]);
+  const refreshAll = async (archivePage = meterPage) => {
+    await Promise.all([loadSummary(period), loadMeters(archivePage), loadReadings(readingPage), loadCharges(chargePage)]);
   };
 
   const openCreate = () => {
@@ -454,13 +457,18 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
       };
       if (meterModal.row) {
         await meters.update(meterModal.row.id, payload);
-        message.success('仪表档案已更新');
+        if (meterModal.row.status !== values.status) {
+          setSelectedMeters(rows => rows.filter(row => row.id !== meterModal.row?.id));
+          message.success(values.status === 'disabled' ? '已停用，可在「已停用」中查看档案和历史' : '已重新启用，可在「启用中」查看');
+        } else {
+          message.success('仪表档案已更新');
+        }
       } else {
         await meters.create(payload);
         message.success('仪表已建档');
       }
       setMeterModal({ open: false });
-      await refreshAll();
+      await refreshAll(meterModal.row && meterModal.row.status !== values.status ? 1 : meterPage);
     } catch (e) {
       if (e instanceof Error && e.message) message.error(e.message);
     } finally {
@@ -515,7 +523,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
       if (scope === 'filtered') {
         rows = [];
         for (let page = 1; ; page += 1) {
-          const result = await meters.list({ keyword:meterKeyword || undefined, meterType:(meterType || undefined) as MeterType | undefined, due:meterDue, page, pageSize:200 });
+          const result = await meters.list({ ...meterFilters, page, pageSize: 200 });
           if (result.total > 500) throw new Error('本次最多下载500张，请用名称或类型缩小筛选范围');
           rows.push(...result.rows);
           if (rows.length >= result.total || !result.rows.length) break;
@@ -1100,12 +1108,12 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
   const monthRange = (month: Dayjs): [Dayjs, Dayjs] => [
     month.startOf('month'), month.isSame(dayjs(), 'month') ? dayjs() : month.endOf('month'),
   ];
-  const showMeters = (due: boolean) => {
+  const showMeters = (scope: typeof meterScope) => {
     setMeterKeyword('');
     setMeterType('');
-    setMeterDue(due);
+    setMeterScope(scope);
     setTab('meters');
-    if (!meterKeyword && !meterType && due === meterDue) void loadMeters(1);
+    if (!meterKeyword && !meterType && scope === meterScope) void loadMeters(1);
   };
   const active = summary?.meters.active ?? 0;
   const covered = active - (summary?.meters.due ?? 0);
@@ -1120,7 +1128,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
               if (!value) return;
               setPeriod(value);
               setReadingRange(monthRange(value));
-              setMeterDue(false);
+              setMeterScope(scope => scope === 'due' ? 'active' : scope);
             }} />
         </Space>
         <Space wrap>
@@ -1140,7 +1148,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
       )}
 
       <section className="meter-overview" aria-label="所选月份汇总">
-        <button type="button" className="meter-coverage" onClick={() => showMeters(currentMonth)}>
+        <button type="button" className="meter-coverage" onClick={() => showMeters(currentMonth ? 'due' : 'all')}>
           <span>{currentMonth ? '本月未抄' : '仪表档案'} <b>{currentMonth ? '查看清单 ›' : '全部仪表 ›'}</b></span>
           <strong>{summary ? currentMonth ? summary.meters.due : summary.meters.total : '—'} <small>块</small></strong>
           {currentMonth && active > 0 && <span className="meter-track"><i style={{ width: `${100 * covered / active}%` }} /></span>}
@@ -1210,11 +1218,16 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
               label: `仪表档案 (${meterTotal})`,
               children: (
                 <div>
+                  <div className="meter-scope" role="group" aria-label="仪表状态">
+                    {([['active', '启用中'], ['due', '本月未抄'], ['disabled', '已停用'], ['all', '全部']] as const).map(([key, label]) => (
+                      <button key={key} type="button" aria-pressed={meterScope === key} onClick={() => setMeterScope(key)}>{label}</button>
+                    ))}
+                  </div>
                   <div className="meter-filters">
                     <Input allowClear prefix={<SearchOutlined />} placeholder="表号 / 名称 / 地点 / 使用人 / 电话" value={meterKeyword} onChange={(e) => setMeterKeyword(e.target.value)} style={{ width: 300 }} />
                     <Select placeholder="全部类型" allowClear style={{ width: 120 }} value={meterType || undefined} onChange={(value) => setMeterType(value || '')} options={TYPE_OPTIONS} />
-                    <Button type={meterDue ? 'primary' : 'default'} onClick={() => setMeterDue((value) => !value)} aria-pressed={meterDue}>本月未抄</Button>
-                    <Button onClick={() => showMeters(false)}>重置筛选</Button>
+
+                    <Button onClick={() => showMeters('active')}>重置筛选</Button>
                   </div>
                   <div className="meter-filters" aria-live="polite">
                     <Button icon={<DownloadOutlined />} disabled={!selectedMeters.length || qrBatchBusy} onClick={()=>void downloadQrBatch('selected')}>下载已选表码（{selectedMeters.length}）</Button>

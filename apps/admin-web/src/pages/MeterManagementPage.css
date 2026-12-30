@@ -167,3 +167,9 @@
 .meter-sheet .ant-drawer-extra .ant-tag { margin:0; }
 .meter-sheet .ant-drawer-header-title { flex:1; }
 .meter-sheet .meter-foot .ant-btn { white-space:normal; height:auto; }
+
+.meter-scope { display:grid; grid-template-columns:1fr 1.25fr 1fr .85fr; max-width:420px; gap:4px; margin-bottom:12px; padding:4px; background:#eef3f9; border-radius:10px; }
+.meter-scope button { min-height:44px; padding:0 2px; border:none; border-radius:7px; background:transparent; font:inherit; color:#435973; cursor:pointer; }
+.meter-scope button:hover { background:#dde9f7; }
+.meter-scope button[aria-pressed=true] { color:white; background:#24548b; font-weight:600; }
+@container (max-width:360px) { .meter-scope button { font-size:14px; } }

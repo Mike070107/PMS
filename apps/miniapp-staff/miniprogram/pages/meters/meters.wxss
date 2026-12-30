@@ -8,11 +8,9 @@
 .meter-money { grid-column:1 / -1; border-top:1px solid #e4ebf2; padding-top:16rpx; display:flex; justify-content:space-between; flex-wrap:wrap; }
 .meter-money text { font-weight:600; color:#273e55; font-variant-numeric:tabular-nums; }
 .meter-types { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:8rpx; }
-.meter-types .chip, .meter-toggle, .meter-reset { display:flex; min-height:88rpx; align-items:center; justify-content:center; font-size:30rpx; padding:0; margin:0; }
+.meter-types .chip, .meter-reset { display:flex; min-height:88rpx; align-items:center; justify-content:center; font-size:30rpx; padding:0; margin:0; }
 .meter-results { display:flex; align-items:center; gap:22rpx; margin:8rpx 0; color:#526982; font-size:28rpx; flex-wrap:wrap; }
 .meter-reset { margin-left:auto; color:#175ca5; }
-.meter-toggle { color:#334f6b; font-weight:600; }
-.meter-toggle.is-due { color:#924606; }
 .meter-card, .meter-summary { overflow-wrap:anywhere; word-break:break-all; }
 .meter-card__actions .btn, .meter-search .btn { min-height:92rpx; font-size:32rpx; }
 .meter-search .input { min-width:0; min-height:92rpx; }
@@ -92,3 +90,7 @@
 .meter-error__retry { margin-top: 10rpx; font-size: 30rpx; color: #31558a; }
 .meter-loading { padding: 40rpx; text-align: center; color: #718499; font-size: 28rpx; }
 .meter-count { margin: 24rpx 0 8rpx; text-align: center; font-size: 24rpx; color: #8194a8; }
+
+.meter-scope { display:grid; grid-template-columns:1fr 1.25fr 1fr .85fr; gap:6rpx; padding:8rpx; margin-bottom:16rpx; background:#e4edf7; border-radius:18rpx; }
+.meter-scope-item { display:flex; align-items:center; justify-content:center; min-height:88rpx; font-size:30rpx; color:#395672; border-radius:14rpx; }
+.meter-scope-item.is-selected { color:#fff; background:#24548b; font-weight:600; }

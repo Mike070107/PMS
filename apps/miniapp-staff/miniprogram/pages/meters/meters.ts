@@ -18,7 +18,13 @@ Page({
     appliedKeyword: '',
     coverage: 0,
     type: '' as '' | MeterType,
-    due: false,
+    scope: 'active' as 'active' | 'due' | 'disabled' | 'all',
+    scopes: [
+      { key: 'active', label: '启用中' },
+      { key: 'due', label: '本月未抄' },
+      { key: 'disabled', label: '已停用' },
+      { key: 'all', label: '全部' },
+    ],
     rows: [] as MeterCard[],
     total: 0,
     page: 1,
@@ -29,7 +35,7 @@ Page({
     canView: true,
     canSubmit: false,
     typeOptions: [
-      { key: '', label: '全部' },
+      { key: '', label: '全类型' },
       { key: 'water', label: '水表' },
       { key: 'electricity', label: '电表' },
       { key: 'gas', label: '燃气' },
@@ -62,13 +68,15 @@ Page({
         this.setData({ canView: false, loading: false });
         return;
       }
+      const { scope } = this.data;
       const type = this.data.type || undefined;
       const page = reset ? 1 : this.data.page + 1;
       const [list, summary] = await Promise.all([
         meters.list({
           keyword: this.data.appliedKeyword || undefined,
           meterType: type,
-          due: this.data.due,
+          status: scope === 'all' ? undefined : scope === 'due' ? 'active' : scope,
+          due: scope === 'due',
           page,
           pageSize: 10,
         }),
@@ -117,7 +125,7 @@ Page({
   },
 
   onClearKeyword() {
-    this.setData({ keyword: '', appliedKeyword: '', type: '', due: false });
+    this.setData({ keyword: '', appliedKeyword: '', type: '', scope: 'active' });
     void this.load(true);
   },
 
@@ -127,13 +135,15 @@ Page({
     void this.load(true);
   },
 
-  onToggleDue() {
-    this.setData({ due: !this.data.due });
+  onScope(event: WechatMiniprogram.BaseEvent) {
+    const scope = event.currentTarget.dataset.scope;
+    if (scope === this.data.scope || !this.data.scopes.some(item => item.key === scope)) return;
+    this.setData({ scope });
     void this.load(true);
   },
 
   onDueList() {
-    this.setData({ due: true, keyword: '', appliedKeyword: '', type: '' });
+    this.setData({ scope: 'due', keyword: '', appliedKeyword: '', type: '' });
     void this.load(true);
   },
 
@@ -160,7 +170,7 @@ Page({
               confirmText: '按表号搜',
             });
             if (modal.confirm) {
-              this.setData({ keyword: code, appliedKeyword: code, type: '', due: false });
+              this.setData({ keyword: code, appliedKeyword: code, type: '', scope: 'all' });
               void this.load(true);
             }
             return;

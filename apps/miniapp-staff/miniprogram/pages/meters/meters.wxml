@@ -35,6 +35,10 @@
       <button class="btn btn--outline btn--sm" bindtap="onSearch">搜索</button>
     </view>
 
+    <view class="meter-scope">
+      <view wx:for="{{scopes}}" wx:key="key" class="meter-scope-item {{scope === item.key ? 'is-selected' : ''}}"
+        aria-role="button" aria-pressed="{{scope === item.key}}" data-scope="{{item.key}}" bindtap="onScope">{{item.label}}</view>
+    </view>
     <view class="meter-types">
       <view
         wx:for="{{typeOptions}}"
@@ -45,9 +49,8 @@
       >{{item.label}}</view>
     </view>
     <view class="meter-results">
-      <view class="meter-toggle {{due ? 'is-due' : ''}}" bindtap="onToggleDue">{{due ? '✓ 只看未抄' : '只看未抄'}}</view>
       <text wx:if="{{!loading && !error}}">{{total}} 块</text>
-      <view wx:if="{{keyword || appliedKeyword || type || due}}" class="meter-reset" bindtap="onClearKeyword">重置筛选</view>
+      <view wx:if="{{keyword || appliedKeyword || type || scope !== 'active'}}" class="meter-reset" bindtap="onClearKeyword">重置筛选</view>
     </view>
 
     <view wx:if="{{error}}" class="card meter-error" bindtap="onRetry">
@@ -85,8 +88,8 @@
     </block>
 
     <view wx:if="{{!loading && !rows.length && !error}}" class="empty-state">
-      <view class="empty-state__title">{{due && !type && !appliedKeyword ? '本月没有待抄仪表' : '没有找到仪表'}}</view>
-      <view wx:if="{{!due || type || appliedKeyword}}" class="empty-state__desc">换个关键词或类型试试；新表需要管理员先在后台「抄表管理 → 仪表档案」建档。</view>
+      <view class="empty-state__title">{{type || appliedKeyword ? '没有找到仪表' : scope === 'due' ? '本月没有待抄仪表' : scope === 'disabled' ? '没有已停用的仪表' : scope === 'active' ? '没有启用中的仪表' : '暂无仪表'}}</view>
+      <view wx:if="{{scope !== 'due' || type || appliedKeyword}}" class="empty-state__desc">{{scope === 'active' ? '查找停用表，请切换到「已停用」或「全部」。' : '请切换仪表状态或调整搜索条件。'}}</view>
     </view>
 
     <view wx:if="{{rows.length}}" class="meter-count">{{hasMore ? '上拉加载更多 · 共 ' + total + ' 块表' : '共 ' + total + ' 块表'}}</view>

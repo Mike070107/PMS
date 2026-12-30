@@ -55,3 +55,25 @@ test('扫码按权限和启停状态打开档案或抄表', () => {
   page.openScanned({id: 3, status: 'active'});
   assert.deepEqual(urls, ['/pages/meter-detail/meter-detail?id=1', '/pages/meter-detail/meter-detail?id=2', '/pages/meter-read/meter-read?id=3']);
 });
+
+test('日常列表只查启用表，停用档案可查；未抄和重置恢复启用范围', async () => {
+  const { page, requests } = fixture();
+  async function check(run, status, due = false) {
+    const index = requests.length;
+    run();
+    await new Promise(setImmediate);
+    const { query, resolve } = requests[index];
+    assert.equal(query.status, status);
+    assert.equal(query.due, due);
+    assert.equal(query.page, 1);
+    resolve({ rows: [], total: 0 });
+    await new Promise(setImmediate);
+  }
+  await check(() => page.onShow(), 'active');
+  const choose = scope => page.onScope({currentTarget: {dataset: {scope}}});
+  await check(() => choose('disabled'), 'disabled');
+  await check(() => page.onSearch(), 'disabled');
+  await check(() => page.onDueList(), 'active', true);
+  await check(() => choose('all'), undefined);
+  await check(() => page.onClearKeyword(), 'active');
+});
