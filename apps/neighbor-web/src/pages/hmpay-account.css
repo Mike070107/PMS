@@ -1,6 +1,10 @@
 .hm-account {
-  max-width: 568px;
-  margin: clamp(8px, 5vh, 58px) auto 36px;
+  width: 100%;
+  min-width: 0;
+  margin: 0 auto 32px;
+  display: grid;
+  gap: 18px;
+  grid-template-columns: minmax(0, 1fr);
   line-height: 1.55;
   color: var(--ink, #172b40);
   overflow-wrap: anywhere;
@@ -60,7 +64,7 @@
 .hm-account .hm-help {
   font-size: 13px;
 }
-.hm-state {
+.hm-account-state {
   margin-left: auto;
   display: flex;
   align-items: center;
@@ -68,18 +72,18 @@
   font-size: 13px;
   color: #506378;
 }
-.hm-state:before {
+.hm-account-state:before {
   content: '';
   width: 7px;
   height: 7px;
   border-radius: 50%;
   background: currentColor;
 }
-.hm-state.good,
+.hm-account-state.good,
 .hm-account .hm-note {
   color: #067550;
 }
-.hm-state.warn {
+.hm-account-state.warn {
   color: #a8540a;
 }
 .hm-body,
@@ -219,7 +223,7 @@
   .hm-account input {
     padding: 0 8px;
   }
-  .hm-state {
+  .hm-account-state {
     font-size: 12px;
   }
 }
@@ -234,5 +238,293 @@
   .hm-body,
   .hm-account fieldset {
     gap: 12px;
+  }
+}
+
+.hm-account .hm-panel {
+  min-width: 0;
+  overflow: hidden;
+}
+.hm-account .hm-top,
+.hm-account .hm-body {
+  padding: 18px 24px;
+}
+.hm-account .hm-top {
+  background: #f8fafc;
+}
+.hm-account .icon {
+  fill: currentColor;
+  flex: none;
+}
+.hm-account .hm-account-state {
+  background: #edf1f6;
+  border-radius: 20px;
+  padding: 5px 12px;
+  font-weight: 600;
+}
+.hm-account .hm-account-state.good {
+  background: #e6f7ef;
+}
+.hm-account .hm-account-state.warn {
+  background: #fff3df;
+}
+.hm-account .hm-actions .btn.p {
+  flex: 0 1 auto;
+}
+.hm-account .hm-help {
+  text-align: left;
+  color: #546378;
+}
+.hm-account fieldset .hm-line {
+  padding: 0;
+  align-self: end;
+  border: 0;
+}
+.hm-account fieldset > .hm-actions,
+.hm-account fieldset > p {
+  grid-column: 1/-1;
+}
+.hm-account .hm-identity {
+  grid-template-columns: minmax(108px, 0.7fr) minmax(0, 1fr);
+}
+.hm-account .hm-code {
+  gap: 8px;
+}
+.hm-account .hm-picture {
+  gap: 6px;
+}
+
+.hm-daily .hm-body {
+  gap: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.hm-totals {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr 1fr;
+  gap: 12px;
+}
+.hm-totals > div {
+  background: #f5f8fb;
+  padding: 14px 18px;
+  border-radius: 12px;
+  min-width: 0;
+}
+.hm-totals > div:first-child {
+  color: #fff;
+  background: #2f5177;
+}
+.hm-totals span,
+.hm-daily td span,
+.hm-pages,
+.hm-account .hm-pages label,
+.hm-empty {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.hm-totals span {
+  font-size: 14px;
+}
+.hm-totals b {
+  display: block;
+  font-size: 24px;
+  margin-top: 4px;
+  line-height: 1.3;
+}
+.hm-daily .hm-wx {
+  color: #09874b;
+}
+.hm-daily .hm-ali {
+  color: #1677e7;
+}
+.hm-daily table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 15px;
+  table-layout: fixed;
+}
+.hm-daily th,
+.hm-daily td {
+  text-align: left;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+  white-space: normal;
+}
+.hm-daily th {
+  color: var(--ink2);
+  background: #f6f8fb;
+  font-weight: 500;
+  font-size: 14px;
+}
+.hm-daily th:last-child,
+.hm-daily td:last-child {
+  text-align: right;
+  font-weight: 600;
+}
+.hm-daily tbody tr:hover {
+  background: #f7fbff;
+}
+.hm-pages {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  font-size: 14px;
+}
+.hm-pages label {
+  margin-right: auto;
+}
+.hm-account .hm-pages select {
+  width: auto;
+  height: 38px;
+}
+.hm-empty {
+  flex-direction: column;
+  min-height: 140px;
+  justify-content: center;
+  color: var(--ink2);
+  text-align: center;
+}
+@container (max-width: 640px) {
+  .hm-account .hm-top,
+  .hm-account .hm-body {
+    padding: 15px 16px;
+  }
+  .hm-top .hm-symbol {
+    display: none;
+  }
+  .hm-account fieldset,
+  .hm-account .hm-identity {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .hm-totals {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .hm-totals > div {
+    padding: 10px;
+  }
+  .hm-totals > div:first-child {
+    grid-column: 1/-1;
+  }
+  .hm-totals b {
+    font-size: 18px;
+  }
+  .hm-totals > div:first-child b {
+    font-size: 24px;
+  }
+  .hm-daily table,
+  .hm-daily tbody {
+    display: block;
+  }
+  .hm-daily thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .hm-daily tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .hm-daily td {
+    border: 0;
+    padding: 0;
+  }
+  .hm-daily td:nth-child(2) {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .hm-daily td:last-child {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .hm-daily td:last-child:before {
+    content: '楼';
+  }
+  .hm-daily td:nth-child(3) {
+    text-align: right;
+  }
+  .hm-daily td:nth-child(3):before {
+    content: '灏惧彿 ';
+  }
+  .hm-daily td:nth-child(1),
+  .hm-daily td:nth-child(3) {
+    font-size: 13px;
+    color: var(--ink2);
+  }
+  .hm-pages {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .hm-pages > span {
+    text-align: right;
+  }
+}
+
+.hm-account .hm-config {
+  width: min(520px, calc(100vw - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  box-sizing: border-box;
+  margin: auto;
+  padding: 0;
+  background: var(--surface, white);
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 16px 70px #15263b33;
+  container-type: inline-size;
+  overflow: auto;
+}
+.hm-config::backdrop {
+  background: #10243c59;
+}
+.hm-config .hm-top {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.hm-config .hm-close {
+  margin-left: auto;
+  padding: 8px;
+  min-width: 40px;
+}
+.hm-config .hm-overview dd {
+  text-align: right;
+}
+.hm-account .hm-config .hm-actions {
+  justify-content: flex-end;
+}
+.hm-daily .hm-top .hm-account-state {
+  margin-left: auto;
+}
+@container (max-width:740px) {
+  .hm-daily .hm-top .hm-symbol {
+    display: none;
+  }
+  .hm-daily .hm-top > div {
+    flex: 1 1 100%;
+  }
+  .hm-daily .hm-top .hm-account-state {
+    margin-left: 0;
+    margin-right: auto;
+  }
+}
+@container (max-width:430px) {
+  .hm-daily .hm-top {
+    gap: 8px;
+  }
+  .hm-daily .hm-top > div {
+    flex: 1 1 155px;
+  }
+  .hm-daily .hm-top .hm-account-state {
+    padding: 4px 8px;
+  }
+  .hm-daily .hm-top button {
+    flex: 1 1 45%;
+    padding-inline: 6px;
   }
 }

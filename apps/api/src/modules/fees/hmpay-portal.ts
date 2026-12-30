@@ -62,6 +62,37 @@ export class HmpayPortal {
       checked: server && f ? Number(f.checked) : null,
     };
   }
+  private daily?: { key: string; result: ReturnType<MerchantClient['today']> };
+
+  async today(c: Source) {
+    const source = sourceKey(c);
+    const session = await this.store.load(c.tenant, source);
+    if (!session || this.blocked) throw new BadRequestException('请先登录河马付，再刷新今日到账');
+    const key = JSON.stringify([source, session.binding.version]);
+    if (this.daily?.key === key) return this.daily.result;
+    const result = (async () => {
+      const client = new MerchantClient(session.jar);
+      const before = JSON.stringify([...session.jar]);
+      try {
+        const data = await client.today(c);
+        const current = await this.store.load(c.tenant, source);
+        if (!current || current.binding.version !== session.binding.version) throw Error('登录已切换');
+        if (JSON.stringify([...session.jar]) !== before && JSON.stringify([...current.jar]) === before)
+          await this.store.rotate(session.binding, session.jar, session.account);
+        return data;
+      } catch (e) {
+        if (e instanceof LoginExpired) throw new BadRequestException('河马付登录已过期，请重新登录');
+        throw new ServiceUnavailableException('未能获取完整的今日到账清单，请刷新重试');
+      }
+    })();
+    this.daily = { key, result };
+    try {
+      return await result;
+    } finally {
+      if (this.daily?.result === result) this.daily = undefined;
+    }
+  }
+
   async login(c: Source, actor: number, b: any) {
     let stage = '获取图形验证码';
     const key = sourceKey(c) + ':' + actor;

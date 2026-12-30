@@ -98,7 +98,12 @@ test('独立认证、短信、终端核验、重启续查及失效保护', async
     assert.equal('feed' in api, false);
     assert.equal((await portal.status(c)).state, 'pending');
     assert.equal(
-      (await api.check({ tenantId: 1, actingOfficeId: 1, id: 3, role: 'user' }, {}, { actingOfficeId: 1, communityIds: [11] } as any)).state,
+      (
+        await api.check({ tenantId: 1, actingOfficeId: 1, id: 3, role: 'user' }, {}, {
+          actingOfficeId: 1,
+          communityIds: [11],
+        } as any)
+      ).state,
       'server_pending',
     );
     terminal = 't';
@@ -118,7 +123,10 @@ test('独立认证、短信、终端核验、重启续查及失效保护', async
       tail: '1234',
     });
     assert.equal((await portal.status(c)).state, 'ok');
-    const ref = await api.check({ tenantId: 1, actingOfficeId: 1, id: 3, role: 'user' }, {}, { actingOfficeId: 1, communityIds: [11] } as any);
+    const ref = await api.check({ tenantId: 1, actingOfficeId: 1, id: 3, role: 'user' }, {}, {
+      actingOfficeId: 1,
+      communityIds: [11],
+    } as any);
     assert.deepEqual(ref, { state: 'latest', paid: ref.paid, amount: 1234, method: 'wechat' });
     assert.ok(ref.paid! < Date.now() - 300000);
     assert.equal((await db.query('select * from hmpay_sessions')).length, 0);
@@ -147,6 +155,14 @@ test('独立认证、短信、终端核验、重启续查及失效保护', async
     assert.equal((await recovered.status(c)).state, 'login');
     await recovered.tick();
     assert.equal(queries, 7);
+    await assert.rejects(recovered.today(c), /请先登录/);
+    expired = false;
+    const shared = new HmpayPortal(db, store);
+    const [one, two] = await Promise.all([shared.today(c), shared.today(c)]);
+    assert.deepEqual(one.rows, two.rows);
+    assert.equal((await db.query('select * from hmpay_sessions')).length, 0);
+    expired = true;
+    await assert.rejects(shared.today(c), /登录已过期/);
   } finally {
     global.fetch = old;
     process.env = env;

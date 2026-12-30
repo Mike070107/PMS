@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { normalize, Source } from './hmpay';
+import { normalize, Payment, Source } from './hmpay';
 
 const root = 'https://hmpay.sandpay.com.cn/merchant/';
 const fmt = (t: number) => new Date(t + 28800000).toISOString().slice(0, 19).replace('T', ' ');
@@ -58,15 +58,15 @@ export class MerchantClient {
   async enter(noid: string) {
     await (await this.call('index?noid=' + encodeURIComponent(noid))).text();
   }
-  async query(now: number, span = 300000) {
+  async query(now: number, span = 300000, offset = 0, daily = false) {
     const body = new URLSearchParams({
       sEcho: '1',
       iColumns: '17',
       sColumns: ','.repeat(16),
-      iDisplayStart: '0',
+      iDisplayStart: String(offset),
       iDisplayLength: '10',
       beginDate: fmt(now - span),
-      endDate: fmt(now + 1000),
+      endDate: fmt(daily ? now : now + 1000),
       beginTime: '',
       endTime: '',
       merchantOrderNo: '',
@@ -119,6 +119,45 @@ export class MerchantClient {
       throw new BadRequestException('近 7 天最新 10 笔未查到绑定商户、门店和终端的成功交易，未启用新会话');
     return row.paySuccessTime as number;
   }
+  // 固定北京时间查询区间，各页共用同一截止时间。对账时不能把截断的第一页当成今日合计。
+  async today(c: Source) {
+    const checked = Date.now();
+    const start = Math.floor((checked + 28800000) / 86400000) * 86400000 - 28800000;
+    const payments = new Map<string, Payment>();
+    const deadline = Date.now() + 20000;
+    let offset = 0;
+    let expected: number | undefined;
+    do {
+      if (Date.now() >= deadline) throw Error('查询超时');
+      const { list, total } = await this.query(checked, checked - start, offset, true);
+      if (
+        !Number.isSafeInteger(total) ||
+        total < 0 ||
+        (expected !== undefined && expected !== total) ||
+        list.length !== Math.min(10, total - offset)
+      )
+        throw Error('流水分页不完整');
+      expected = total;
+      for (const row of normalize(c, list, checked, checked - start)) {
+        if (payments.has(row.trx)) throw Error('流水分页重复');
+        payments.set(row.trx, row);
+      }
+      offset += list.length;
+    } while (offset < expected);
+    if (Date.now() >= start + 86400000) throw Error('已跨日');
+    return {
+      checked,
+      rows: [...payments.values()]
+        .sort((a, b) => b.paid - a.paid)
+        .map(({ paid, method, amount, trx }) => ({
+          paid,
+          method,
+          amount,
+          tail: trx.length > 6 ? trx.slice(-6) : trx.slice(-4),
+        })),
+    };
+  }
+
   async snapshot(c: Source) {
     const checked = Date.now(),
       span = 7 * 86400000;

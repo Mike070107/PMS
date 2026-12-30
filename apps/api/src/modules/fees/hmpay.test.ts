@@ -90,7 +90,10 @@ test('PostgreSQL claim, rollback, retry and concurrent same amount', async () =>
     ]);
     // 河马付登录属于管理处，正常收费人员无需在历史个人名单中。
     assert.deepEqual(await scoped(21, [11], { ...u, id: 3 }), {
-      state: 'latest', paid, amount: 2500, method: 'alipay',
+      state: 'latest',
+      paid,
+      amount: 2500,
+      method: 'alipay',
     });
     process.env.HMPAY_SOURCE = JSON.stringify({ ...c, office: 7, users: undefined });
     assert.equal((await scoped(21, [11], { ...u, id: 3 })).state, 'latest');
@@ -169,5 +172,54 @@ test('PostgreSQL claim, rollback, retry and concurrent same amount', async () =>
     if (old === undefined) delete process.env.HMPAY_SOURCE;
     else process.env.HMPAY_SOURCE = old;
     await pg.close();
+  }
+});
+
+test('今日到账按北京时间跨页、排除退款和其他终端，缺页不展示错误合计', async () => {
+  const { MerchantClient } = await import('./hmpay-client');
+  const client = new MerchantClient();
+  const original = global.fetch;
+  const offsets: number[] = [];
+  const midnight = Math.floor((Date.now() + 28800000) / 86400000) * 86400000 - 28800000;
+  const all = Array.from({ length: 16 }, (_, i) => ({
+    ...trade,
+    trxNo: 'test-order-' + String(i).padStart(6, '0'),
+    paySuccessTime: midnight + i,
+  }));
+  all[2].successRefundAmount = 5;
+  all[3].termNo = 'other';
+  all[4].paySuccessTime = midnight - 1;
+  all[5].status = 'FAILED';
+  all[14].payWayCode = 'ALIPAY';
+  let partial = false;
+  global.fetch = async (_, init) => {
+    const form = Object.fromEntries(
+      JSON.parse(String(init?.body)).map(({ name, value }: any) => [name, value]),
+    );
+    assert.match(form.beginDate, / 00:00:00$/);
+    assert.equal(form.timeDimension, 'PAY_SUCCESS');
+    const start = Number(form.iDisplayStart);
+    offsets.push(start);
+    return Response.json({
+      aaData: all.slice(start, start + 10),
+      iTotalDisplayRecords: all.length + (partial ? 1 : 0),
+    });
+  };
+  try {
+    const result = await client.today(c);
+    assert.deepEqual(offsets, [0, 10]);
+    assert.equal(result.rows.length, 12);
+    assert.deepEqual(result.rows[1], { paid: midnight + 14, amount: 1234, method: 'alipay', tail: '000014' });
+    assert.equal(result.rows.at(-1)?.paid, midnight);
+    assert.ok(!JSON.stringify(result).includes('test-order'));
+    partial = true;
+    await assert.rejects(client.today(c), /分页不完整/);
+    partial = false;
+    all[15].trxNo = all[0].trxNo;
+    await assert.rejects(client.today(c), /分页重复/);
+    all.length = 0;
+    assert.deepEqual((await client.today(c)).rows, []);
+  } finally {
+    global.fetch = original;
   }
 });

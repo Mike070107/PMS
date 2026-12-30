@@ -21,6 +21,12 @@ export class HmpayAccountController {
   status(@CurrentUser() user: AuthUser) {
     return this.portal.status(scope(user));
   }
+  @Get('today')
+  @Header('Cache-Control', 'no-store')
+  @RequirePermission('hmpay', 'edit')
+  today(@CurrentUser() user: AuthUser) {
+    return this.portal.today(scope(user));
+  }
   @Post()
   @Header('Cache-Control', 'no-store')
   @RequirePermission('hmpay', 'edit')

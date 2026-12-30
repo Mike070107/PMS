@@ -1,7 +1,9 @@
-import { useEffect, useState, useRef } from 'react';
+import { useCallback, useEffect, useState, useRef } from 'react';
 import { request } from '@pms/api-client';
 import { can } from '@/lib/perm';
 import { useSession } from '@/lib/auth';
+import HmpayToday from './HmpayToday';
+import Icon from '@/components/Icon';
 import './hmpay-account.css';
 
 type Status = {
@@ -52,10 +54,19 @@ function Account() {
     [left, setLeft] = useState(0);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const form = useRef<HTMLFormElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const expired = useCallback(() => {
+    setStatus((previous) => previous && { ...previous, state: 'login' });
+  }, []);
+  function openSettings() {
+    dialog.current?.showModal();
+    if (!status) void run(read);
+    else if (!status.server || status.state === 'login') start();
+  }
   async function read() {
     const value = await request<Status>({ url, timeout: 10000 });
     setStatus(value);
-    if (!value.server || value.state === 'login') await begin(value);
+    if (dialog.current?.open && (!value.server || value.state === 'login')) await begin(value);
   }
   async function run(fn: () => Promise<void>) {
     setBusy(true);
@@ -187,33 +198,43 @@ function Account() {
   const display = saved && (saved.role === 'admin' ? '管理员' : '操作员') + ' · 尾号 ' + saved?.tail;
   return (
     <main className="hm-account">
-      <section className="card hm-panel">
+      <dialog
+        ref={dialog}
+        className="hm-config"
+        aria-labelledby="hm-config-title"
+        onCancel={(e) => {
+          if (busy) e.preventDefault();
+        }}
+        onClose={() => {
+          setPassword('');
+          setCode('');
+          setMobile('');
+          setChallenge(undefined);
+          setSms(undefined);
+          if (status) setFailure('');
+          setNote('');
+          setErrors({});
+        }}
+      >
         <header className="hm-top">
-          <span className="hm-symbol" aria-hidden="true">
-            <svg
-              width="25"
-              height="25"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <rect x="2" y="4" width="20" height="16" rx="3" />
-              <path d="M2 9h20M6 14h3m4 1 2 2 4-4" />
-            </svg>
-          </span>
           <div>
-            <h1>河马付账号配置</h1>
-            <p>杉德河马付{status && ' · 商户尾号 ' + status.merchantTail}</p>
+            <h2 id="hm-config-title">河马付账号配置</h2>
+            <p>
+              杉德河马付{status && ' · 商户尾号 ' + status.merchantTail} · {label}
+            </p>
           </div>
-          {status && (
-            <span className={'hm-state ' + (ok ? 'good' : status.server ? 'warn' : '')}>{label}</span>
-          )}
+          <button
+            type="button"
+            className="btn hm-close"
+            aria-label="关闭账号配置"
+            disabled={busy}
+            onClick={() => dialog.current?.close()}
+          >
+            <Icon name="x" size={18} />
+          </button>
         </header>
         {!challenge ? (
-          <div className="hm-body">
+          <div className="hm-body hm-overview">
             {status?.server && (
               <>
                 <dl>
@@ -238,7 +259,6 @@ function Account() {
                     </dd>
                   </div>
                 </dl>
-                {ok && <p>由 PMS 服务端自动查询，关闭收费电脑后仍可保活。</p>}
               </>
             )}
             {feedback}
@@ -248,10 +268,12 @@ function Account() {
               <div className="hm-actions">
                 {status && (
                   <button className={ok ? 'btn' : 'btn p'} onClick={start}>
+                    <Icon name="key" size={16} />
                     {status.server ? '重新登录' : '重新获取验证码'}
                   </button>
                 )}
                 <button className="btn" onClick={() => run(read)}>
+                  <Icon name="refresh" size={16} />
                   刷新状态
                 </button>
               </div>
@@ -388,7 +410,31 @@ function Account() {
             )}
           </form>
         )}
-      </section>
+      </dialog>
+      <HmpayToday
+        key={status?.checked ?? 'init'}
+        ready={!!status?.server && status.state !== 'login'}
+        onExpired={expired}
+        pending={!status && busy}
+        errorText={!status ? failure : ''}
+        account={
+          <>
+            <span className={'hm-account-state ' + (ok ? 'good' : status?.server ? 'warn' : '')}>
+              {!status && failure ? '连接失败' : label}
+            </span>
+            <button
+              type="button"
+              className="btn"
+              aria-haspopup="dialog"
+              disabled={!status && busy}
+              onClick={openSettings}
+            >
+              <Icon name="gear" size={17} />
+              账号配置
+            </button>
+          </>
+        }
+      />
     </main>
   );
 }
