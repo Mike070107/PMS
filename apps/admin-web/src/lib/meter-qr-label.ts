@@ -35,23 +35,27 @@ export async function makeMeterQrLabel(row: MeterQrLabel): Promise<string> {
     if (line) lines.push(line);
     return lines;
   };
-  const numberLines = wrap(`表号：${row.meterNo}`, 330, font(34, true));
-  const nameLines = wrap(`名称：${row.name || '未填写'}`, 330, font(34, true));
-  const addressLines = wrap(`安装地点：${row.installAddress || '未填写'}`, 680, font(30));
-  const addressY = 640 + Math.max(numberLines.length, nameLines.length) * 44 + 14;
+  // Keep identifiers intact in both the preview and the downloadable PNG.
+  const captions = [
+    `表号：${row.meterNo}`,
+    `名称：${row.name || '未填写'}`,
+  ].map(text => text.replace(/[\r\n\t]+/g, ' '));
+  context.font = font(34, true);
+  const halfWidth = Math.max(380, ...captions.map(text => Math.ceil(context.measureText(text).width / 2) + 40));
+  const addressLines = wrap(`安装地点：${row.installAddress || '未填写'}`, halfWidth * 2 - 80, font(30));
+  const addressY = 640 + captions.length * 44 + 14;
   const footerY = addressY + addressLines.length * 38 + 16;
-  canvas.width = 760;
+  canvas.width = halfWidth * 2;
   canvas.height = footerY + 48;
   context.fillStyle = '#ffffff'; context.fillRect(0, 0, canvas.width, canvas.height);
   context.imageSmoothingEnabled = false;
-  context.drawImage(image, 80, 16, 600, 600);
+  context.drawImage(image, halfWidth - 300, 16, 600, 600);
   context.textAlign = 'center'; context.textBaseline = 'top';
   context.font = font(34, true); context.fillStyle = '#152c34';
-  numberLines.forEach((line, index) => context.fillText(line, 205, 640 + index * 44));
-  nameLines.forEach((line, index) => context.fillText(line, 555, 640 + index * 44));
+  captions.forEach((line, index) => context.fillText(line, halfWidth, 640 + index * 44));
   context.font = font(30);
-  addressLines.forEach((line, index) => context.fillText(line, 380, addressY + index * 38));
+  addressLines.forEach((line, index) => context.fillText(line, halfWidth, addressY + index * 38));
   context.font = font(24); context.fillStyle = '#536a72';
-  context.fillText(`${row.meterTypeLabel} · 设备码 ${row.shortCode}`, 380, footerY);
+  context.fillText(`${row.meterTypeLabel} · 设备码 ${row.shortCode}`, halfWidth, footerY);
   return canvas.toDataURL('image/png');
 }
