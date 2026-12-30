@@ -1,0 +1,29 @@
+.myDrive { container-type:inline-size; color:#183338; font-size:14px; padding-bottom:32px; }
+.myDrive :is(header,footer,.driveTools,.driveRow,.driveSpace,.driveDrop,.driveDrop b,[role=status]) { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.myDrive header { margin-bottom:16px; }
+.myDrive h1 { margin:0; font-size:23px; }
+.myDrive :is(header span,small,.driveSpace span,p) { color:#526970; font-size:13px; }
+.myDrive header button,.myDrive .driveTools input { margin-left:auto; }
+.myDrive .driveBox { background:white; border:1px solid #dce6e6; border-radius:14px; padding:20px; overflow-wrap:anywhere; }
+.myDrive progress { flex:1; min-width:60px; height:12px; accent-color:#0f766e; }
+.myDrive .driveDrop { border:1px dashed #65aaa3; background:#f3fbf9; padding:22px 12px; border-radius:10px; justify-content:center; width:100%; margin:18px 0; cursor:pointer; color:#416561; font:inherit; line-height:1.65; }
+.myDrive .driveDrop:is(:hover,:focus-visible,.dragging) { background:#def5ef; outline:2px solid #0f766e; }
+.myDrive .driveDrop b { background:#0f766e; color:white; border-radius:8px; padding:9px 15px; gap:6px; }
+.myDrive .driveDrop[aria-disabled=true] { opacity:.65; cursor:wait; }
+.myDrive [role=status] { color:#0f766e; }
+.myDrive [role=alert] { color:#a23022; margin:10px 0; }
+.myDrive .driveTools { margin:16px 0; }
+.myDrive :is(input[type=search],select) { border:1px solid #cbdad9; padding:8px; border-radius:7px; max-width:100%; font:inherit; }
+.myDrive .driveRow { border-top:1px solid #e2ebea; padding:14px 0; }
+.myDrive .driveRow > div { flex:1; min-width:0; }
+.myDrive .driveRow > svg { color:#0f766e; }
+.myDrive small { display:block; margin-top:5px; }
+.myDrive .driveRow button:last-child { color:#a23022; }
+.myDrive footer { justify-content:flex-end; margin-top:14px; }
+@container (max-width:520px) {
+  .myDrive .driveBox { padding:12px; }
+  .myDrive .driveRow > div { flex-basis:calc(100% - 40px); }
+  .myDrive .driveRow button { flex:1; min-height:40px; }
+  .myDrive .driveSpace progress { order:3; flex-basis:100%; }
+  .myDrive .driveTools input { width:100%; }
+}

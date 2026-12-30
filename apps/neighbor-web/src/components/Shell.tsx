@@ -78,6 +78,7 @@ export const NAV: NavItem[] = [
   { key: 'offices', name: '管理处', rail: '管理处', icon: 'building', to: '/offices', group: '档案' },
   { key: 'settings', name: '系统设置', rail: '设置', icon: 'gear', to: '/settings', group: '系统' },
   { key: 'qr', name: '楼栋报修码', rail: '报修码', icon: 'qr', to: '/qr', group: '系统' },
+  { key: 'drive', name: '我的网盘', rail: '网盘', icon: 'file', to: '/drive', group: '系统' },
   { key: 'intranet', name: '内网应用', rail: '内网', icon: 'globe', to: '/intranet', group: '系统' },
   { key: 'logs', permissionKey: 'logs', name: '日志', rail: '日志', icon: 'log', to: '/logs', group: '系统' },
 ];
@@ -95,7 +96,7 @@ export const GROUPS: Array<{ title: string; keys: string[]; icon: IconName; tone
   { title: '库存与盘点', keys: ['purchase', 'stock', 'count', 'sku'], icon: 'box', tone: 'green' },
   { title: '统计分析', keys: ['reports', 'screen', 'screen-settings', 'statistics'], icon: 'chart', tone: 'violet' },
   { title: '档案', keys: ['houses', 'owners', 'people', 'offices'], icon: 'home', tone: 'brown' },
-  { title: '系统', keys: ['devices', 'settings', 'qr', 'intranet', 'logs'], icon: 'cpu', tone: 'slate' },
+  { title: '系统', keys: ['devices', 'settings', 'qr', 'drive', 'intranet', 'logs'], icon: 'cpu', tone: 'slate' },
 ];
 
 const PAGE_OF = (pathname: string) => pathname.split('/').filter(Boolean)[0] || 'today';

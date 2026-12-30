@@ -1,3 +1,4 @@
+import BrowserInvoicePrint from './BrowserInvoicePrint';
 import {useEffect, useRef, useState} from 'react';
 import {request} from '@pms/api-client';
 import {printAttempt} from './printReceipt';
@@ -67,7 +68,7 @@ export default function RecordInvoice({id,txnNo,number,tenant,canPrint,onClose,v
         const result=(saved?'发票打印已发送':'发票打印已发送，办理记录未确认收到回执，请勿重复打印')+' · '+(reply.driverTest?'驱动测试作业':'已送至默认打印机')+' · '+reply.device+' · Windows 作业号 '+reply.job;
         setReceipt(result);localStorage.setItem(key,JSON.stringify({...job,receipt:result}));
       });
-    }catch(e){void report?.('unknown');setError(e instanceof TypeError||e instanceof DOMException?'本机打印服务未返回回执，请核对服务和 Windows 队列后重试。':e instanceof Error?e.message:'请核对原打印作业')}
+    }catch(e){void report?.('unknown');setError(e instanceof TypeError||e instanceof DOMException?'本机打印服务未返回回执，请先检查 Windows 打印队列。确认未送印后可用浏览器打印，或启动本机打印服务后重试。':e instanceof Error?e.message:'请核对原打印作业')}
     finally{running.current=false;setBusy(false)}
   }
   return <dialog className="rec-invoice" ref={dialog} aria-labelledby="rec-invoice-title"
@@ -78,7 +79,7 @@ export default function RecordInvoice({id,txnNo,number,tenant,canPrint,onClose,v
     {pdf&&<InvoiceSheet key={pdf.url} blob={pdf.blob} onReady={setPreview} retry={()=>setRetry(v=>v+1)}/>}
     {error&&<p role="alert">{error} {!loading&&!pdf&&<button className="btn" onClick={()=>setRetry(v=>v+1)}>重新读取原票</button>}</p>}
     {message&&<p role="status">{message}</p>}{receipt&&<p role="status">{receipt}</p>}
-    <footer><div>{pdf&&<a href={pdf.url} target="_blank" rel="noreferrer">在新窗口查看 PDF</a>} {pdf&&<a href={pdf.url} download={number+'.pdf'}>下载原票 PDF</a>}<small>确认后发送到本机默认打印机</small></div>
+    <footer><div>{pdf&&<a href={pdf.url} target="_blank" rel="noreferrer">在新窗口查看 PDF</a>} {pdf&&<a href={pdf.url} download={number+'.pdf'}>下载原票 PDF</a>}{pdf&&canPrint&&!receipt&&<BrowserInvoicePrint url={pdf.url} disabled={busy||preview!==pdf.blob}/>}<small>补打使用本机打印服务</small></div>
       {canPrint&&(receipt?<button className="btn" onClick={()=>{localStorage.removeItem(key);setReceipt('');setMessage('已准备另一份，确认后将再打印一份。')}}>准备再补打一份</button>:
         <button className="btn p" disabled={!pdf||preview!==pdf.blob||busy} onClick={()=>void print()}>{busy?'正在送印…':'确认补打一份'}</button>)}</footer>
   </dialog>;

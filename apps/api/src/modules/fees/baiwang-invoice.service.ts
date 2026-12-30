@@ -78,7 +78,13 @@ export class BaiwangInvoiceService {
     const [cached]=await this.db.query('SELECT default_draft FROM baiwang_cashier_previews WHERE tenant_id=$1 AND txn_id=$2',[tenant,id]);
     const ownerPhone=house?.owner_phone?.trim()||'';
     const phone=/^1[3-9]\d{9}$/.test(ownerPhone)&&(!savedHouse?.ownerName||savedHouse.ownerName.trim()===house?.owner_name?.trim())?ownerPhone:'';
-    return {phone,prepared:cached?.default_draft??null,room,personTitle,project:charge.project,note:charge.note,amountCents:row.amountCents,txnNo:row.txnNo,order:order?status(order):null};
+    const prepared=cached?.default_draft??null;
+    // 旧票面缓存把物业费整单折为一项，不能短暂展示给收银员。
+    const lines=prepared?.invoice?.detailParam;
+    const compatible=charge.project!=='物业费'||(Array.isArray(lines)&&lines.length===charge.items.length&&
+      charge.items.every((item,i)=>lines[i]?.dw==='月'&&Number(lines[i].sl)===item.quantity&&
+        Math.round(Number(lines[i].dj)*100)===item.unitPriceCents&&lines[i].spmc==='物业费'));
+    return {phone,prepared:compatible&&(!charge.billedPeriod||prepared?.invoice?.bz===charge.note)?prepared:null,room,personTitle,billedPeriod:charge.billedPeriod,project:charge.project,note:charge.note,amountCents:row.amountCents,txnNo:row.txnNo,order:order?status(order):null};
   }
   async prepareAfterPayment(id:number,user:AuthUser,access:ResolvedAccess) {
     const tenant=invoiceTenant(user);
@@ -138,6 +144,7 @@ export class BaiwangInvoiceService {
       for(const line of charge.items)verified[line.feeCode]=current;
     } else {
       for(const line of charge.items){
+        if(verified[line.feeCode])continue;
         const configured=catalog[line.feeCode];
         if(!configured?.spmc)throw new BadRequestException('该收费项目尚未绑定商品，请从百旺列表选择');
         verified[line.feeCode]=resolveProduct(await this.client.products(tenant,configured.spmc),{},configured);

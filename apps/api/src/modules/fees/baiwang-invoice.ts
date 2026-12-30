@@ -76,7 +76,11 @@ export function buildOrdinaryInvoice(items: InvoiceItem[], buyer: InvoiceBuyer, 
     const netCents = line.amountCents - taxCents;
     gross += line.amountCents;
     net += netCents;
-    return { serialNumber, spmc:item.spmc, spmcJc:item.spmcJc, spbm:item.spbm, dw:line.unit ?? '',
+    // 保留百旺核验过的分类前缀、税编和税率，仅统一原物业管理费商品的票面名称。
+    const property=line.feeCode==='01' && ['物业费','物业管理费'].includes(item.spmc);
+    const spmc=property?'物业费':item.spmc;
+    const spmcJc=property?item.spmcJc.replace(/物业管理费$/,'物业费'):item.spmcJc;
+    return { serialNumber, spmc, spmcJc, spbm:item.spbm, dw:line.unit ?? '',
       sl:String(qty), dj:money(price), je:money(line.amountCents), se:money(line.amountCents-netCents),
       slv:String(item.rateBps / 10000), hsbz:1, fphxz:0 };
   });

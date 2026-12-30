@@ -8,9 +8,9 @@ import BaiwangSmsLogin from '@/components/cashier/BaiwangSmsLogin';
 import './invoice-account.css';
 
 const url='/fees/baiwang/account';
-const projects=[['01','物业管理费'],['14','车辆管理费'],['04','泊位费'],['access_card','IC卡']];
+const projects=[['01','物业费'],['14','车辆管理费'],['04','泊位费'],['access_card','IC卡']];
 type TaxRow=Omit<ListedProduct,'id'> & {id?:string};
-const defaults:Record<string,string>={'01':'物业管理费','14':'车库管理费','04':'泊位费',access_card:'IC卡'};
+const defaults:Record<string,string>={'01':'物业费','14':'车库管理费','04':'泊位费',access_card:'IC卡'};
 
 // 旧草稿没有商品 ID，分类简称会随百旺更新。仅用完整商品名称匹配，禁止按包含关系取首行。
 async function lookupProduct(key:string,previous?:TaxRow){

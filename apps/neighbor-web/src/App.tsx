@@ -45,6 +45,7 @@ const Stocktakes = lazy(() => import('@/pages/Stocktakes'));
 const Staff = lazy(() => import('@/pages/Staff'));
 const Offices = lazy(() => import('@/pages/Offices'));
 const QrCodes = lazy(() => import('@/pages/QrCodes'));
+const Drive = lazy(() => import('@/pages/Drive'));
 const Intranet = lazy(() => import('@/pages/Intranet'));
 const Logs = lazy(() => import('@/pages/Logs'));
 const Bills = lazy(() => import('@/pages/Bills'));
@@ -250,6 +251,7 @@ export default function App() {
             <Route path="/staff" element={<Staff />} />
             <Route path="/offices" element={<Offices />} />
             <Route path="/qr" element={<QrCodes />} />
+            <Route path="/drive" element={<Drive />} />
             <Route path="/intranet" element={<Intranet />} />
             <Route path="/logs" element={<Logs />} />
             <Route path="/bills" element={<Bills />} />
