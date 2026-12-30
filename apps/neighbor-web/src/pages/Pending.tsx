@@ -326,12 +326,12 @@ function PendingQueues() {
     </>;
   };
   const stats = [
+    ...(canViewIntakes || familyGroup('office')?.total ? [{ icon: 'car' as IconName, tone: 'amber', v: intakeError ? '—' : canViewIntakes && intakes === null ? '…' : (intakes?.length??0) + (familyGroup('office')?.total ?? 0), section: 'office', k: '待审车牌' }] : []),
     ...(canViewMis?[{section:'mis',k:'停车收费',v:misVisible===null?'…':misVisible}]:[]),
     ...(canViewBusiness?[{section:'renewal',k:'单独续期',v:renewalVisible??'…'},{section:'garage',k:'车库授权',v:garageVisible??'…'}]:[]),
     {icon:'key' as IconName,tone:'red',v:cardIssues?.length??0,section:'access-cards',k:'门禁发卡'},
     { icon: 'wallet' as IconName, tone: 'blue', v: awaitingPayment.length, section: 'payment', k: '待收款' },
     ...(familyGroup('returned')?.total ? [{icon: 'file' as IconName, tone: 'amber', v: familyGroup('returned')!.total, section: 'returned', k: '待补正'}] : []),
-    ...(canViewIntakes || familyGroup('office')?.total ? [{ icon: 'car' as IconName, tone: 'amber', v: intakeError ? '—' : canViewIntakes && intakes === null ? '…' : (intakes?.length??0) + (familyGroup('office')?.total ?? 0), section: 'office', k: '待审车牌' }] : []),
     { icon: 'clock' as IconName, tone: 'amber', v: canViewFamily && (familyError || !familyLoaded) ? '—' : managerCount, section: 'manager', k: '待经理审核' },
     { icon: 'file' as IconName, tone: 'amber', v: groups.docs.length + awaitingSubmission.length + (familyGroup('upload')?.total ?? 0), section: 'docs', k: '待提交资料' },
     { icon: 'alert' as IconName, tone: 'red', v: plateReviews.filter(r=>r.status==='failed').length + groups.needHand.length + (familyGroup('blocked')?.total ?? 0), section: 'manual', k: '需人工处理' },
