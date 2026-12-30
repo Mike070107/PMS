@@ -64,6 +64,11 @@ test('独立认证、短信、终端核验、重启续查及失效保护', async
           branchStoreNo: 's',
           termNo: terminal,
           status: 'SUCCESS',
+          trxType: 'EXPENSE',
+          orderAmount: 12.34,
+          trxNo: 'ref1',
+          payWayCode: 'WEIXIN',
+          successRefundAmount: 0,
           paySuccessTime: Date.now() - 600000,
         },
       ],
@@ -76,7 +81,7 @@ test('独立认证、短信、终端核验、重启续查及失效保护', async
     );
     const store = new HmpaySessionStore(db),
       portal = new HmpayPortal(db, store),
-      api = new HmpayController(db, store);
+      api = new HmpayController(db, store, portal);
     const challenge: any = await portal.login(c, 1, { action: 'start' });
     const login = {
       action: 'login',
@@ -93,12 +98,7 @@ test('独立认证、短信、终端核验、重启续查及失效保护', async
     assert.equal('feed' in api, false);
     assert.equal((await portal.status(c)).state, 'pending');
     assert.equal(
-      (
-        await api.check(
-          { tenantId: 1, actingOfficeId: 1, id: 1, role: 'user' },
-          { id: '8449770a-3853-4f41-a2b7-bcf40fb26a32', amount: 1234, target: 'test' },
-        )
-      ).state,
+      (await api.check({ tenantId: 1, actingOfficeId: 1, id: 1, role: 'user' })).state,
       'server_pending',
     );
     terminal = 't';
@@ -118,7 +118,10 @@ test('独立认证、短信、终端核验、重启续查及失效保护', async
       tail: '1234',
     });
     assert.equal((await portal.status(c)).state, 'ok');
-    assert.deepEqual((await db.query('select rows from hmpay_feed'))[0].rows, []);
+    const ref = await api.check({ tenantId: 1, actingOfficeId: 1, id: 1, role: 'user' });
+    assert.deepEqual(ref, { state: 'latest', paid: ref.paid, amount: 1234, method: 'wechat' });
+    assert.ok(ref.paid! < Date.now() - 300000);
+    assert.equal((await db.query('select * from hmpay_sessions')).length, 0);
     assert.ok(!JSON.stringify(await db.query('select * from tenant_configs')).includes('fixture-session'));
     assert.equal(await store.load(1, 'other'), undefined);
     assert.ok(await store.load(1, sourceKey(c)));

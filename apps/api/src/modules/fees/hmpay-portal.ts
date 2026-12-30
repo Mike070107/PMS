@@ -150,7 +150,7 @@ export class HmpayPortal {
         stage = '核对商户和终端流水';
         const verified = await s.client.verify(c);
         const restored = new MerchantClient(new Map(s.client.jar));
-        stage = '查询最近五分钟流水';
+        stage = '查询最近一笔到账';
         const fresh = await restored.snapshot(c);
         if (
           fresh.state !== 'ok' ||
@@ -197,6 +197,10 @@ export class HmpayPortal {
       [sourceKey(c), f.checked, f.state, JSON.stringify(f.rows)],
     );
   }
+  private activeUntil = 0;
+  requestLatest() {
+    this.activeUntil = Date.now() + 12000;
+  }
   async tick() {
     if (this.running || this.blocked || Date.now() < this.next) return;
     const c = config();
@@ -211,11 +215,10 @@ export class HmpayPortal {
           this.blocked = true;
         return;
       }
-      const [f] = await this.db.query(
-        'SELECT checked,state,EXISTS(SELECT 1 FROM hmpay_sessions WHERE source=$1 AND touched>$2) AS active FROM hmpay_feed WHERE source=$1',
-        [source, Date.now() - 12000],
-      );
-      if (f && !f.active && Date.now() - Number(f.checked) < (f.state === 'error' ? 30000 : 180000)) return;
+      if (Date.now() > this.activeUntil) {
+        const [f] = await this.db.query('SELECT checked,state FROM hmpay_feed WHERE source=$1', [source]);
+        if (f && Date.now() - Number(f.checked) < (f.state === 'error' ? 30000 : 180000)) return;
+      }
       const client = new MerchantClient(session.jar);
       const before = JSON.stringify([...session.jar]);
       let snapshot;
@@ -233,11 +236,6 @@ export class HmpayPortal {
         await this.publish(m, c, snapshot);
         if (snapshot.state === 'login') this.blocked = true;
         if (snapshot.state === 'error') this.next = Date.now() + 10000;
-        if (!f?.active)
-          await m.query('DELETE FROM hmpay_sessions WHERE source=$1 AND touched<$2', [
-            source,
-            Date.now() - 600000,
-          ]);
       });
       if (snapshot.state === 'ok' && JSON.stringify([...session.jar]) !== before)
         await this.store.rotate(session.binding, session.jar, session.account);

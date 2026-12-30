@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'crypto';
 import { PGlite } from '@electric-sql/pglite';
 import { Hmpay1798400000000 } from '../../migrations/1798400000000-Hmpay';
-import { bindHmpay, decide, normalize, sourceKey } from './hmpay';
+import { bindHmpay, decide, normalize, sourceKey, targetHash, inspect } from './hmpay';
 import { HmpayController } from './hmpay.controller';
 const c = {
   tenant: 1,
@@ -58,14 +58,18 @@ test('PostgreSQL claim, rollback, retry and concurrent same amount', async () =>
     query: async (sql: string, args: any[]) => (await db.query(sql, args)).rows,
   });
   const db = { ...adapter(pg), transaction: (f: any) => pg.transaction((tx) => f(adapter(tx))) };
-  const api = new HmpayController(db as any, { enabled: async () => true } as any);
+  const api = new HmpayController(
+    db as any,
+    { enabled: async () => true } as any,
+    { requestLatest() {} } as any,
+  );
   const old = process.env.HMPAY_SOURCE;
   process.env.HMPAY_SOURCE = JSON.stringify(c);
   try {
     await new Hmpay1798400000000().up({ query: (sql: string) => pg.exec(sql) } as any);
     const check = { target: 'first', id: randomUUID(), amount: 1234 };
-    assert.equal((await api.check({ ...u, id: 3 }, check)).state, 'disabled');
-    assert.equal((await api.check(u, check)).state, 'server_offline');
+    assert.equal((await api.check({ ...u, id: 3 })).state, 'disabled');
+    assert.equal((await api.check(u)).state, 'server_offline');
     const post = async (row = trade) => {
       const now = Date.now();
       const rows = normalize(c, [{ ...row, paySuccessTime: now }], now);
@@ -75,7 +79,21 @@ test('PostgreSQL claim, rollback, retry and concurrent same amount', async () =>
       );
     };
     await post();
-    assert.equal((await api.check(u, check)).state, 'match');
+    assert.equal((await api.check(u)).state, 'latest');
+    const seed = async (id: string, actor: number, amount: number, target: string, candidate: string) => {
+      const now = Date.now();
+      await db.query('INSERT INTO hmpay_sessions VALUES ($1,$2,$3,$4,$5,$6,$7,$8)', [
+        id,
+        sourceKey(c),
+        actor,
+        amount,
+        now - 1000,
+        now,
+        candidate,
+        targetHash(target),
+      ]);
+    };
+    await seed(check.id, 1, 1234, 'first', 'trx1');
     const bind = (m: any) => bindHmpay(m, u, check.id, 7, 1234, 'wechat', 'first');
     await assert.rejects(
       db.transaction((m: any) => bindHmpay(m, u, check.id, 7, 1234, 'wechat', 'second')),
@@ -90,13 +108,23 @@ test('PostgreSQL claim, rollback, retry and concurrent same amount', async () =>
     );
     await db.transaction(bind);
     await assert.rejects(db.transaction(bind));
-    assert.equal((await api.check(u, check)).state, 'used');
+    assert.equal((await api.check(u)).state, 'latest');
     const b = { target: 'next', id: randomUUID(), amount: 2000 },
       d = { ...b, id: randomUUID() };
-    await api.check(u, b);
-    await api.check({ ...u, id: 2 }, d);
+    await seed(b.id, 1, 2000, 'next', 'trx2');
+    await seed(d.id, 2, 2000, 'next', 'trx2');
     await post({ ...trade, orderAmount: 20, trxNo: 'trx2' });
-    assert.equal((await api.check(u, b)).state, 'ambiguous');
+    assert.equal(
+      (
+        await inspect(
+          db as any,
+          c,
+          (await db.query('select * from hmpay_sessions where id=$1', [b.id]))[0],
+          Date.now(),
+        )
+      ).state,
+      'ambiguous',
+    );
   } finally {
     if (old === undefined) delete process.env.HMPAY_SOURCE;
     else process.env.HMPAY_SOURCE = old;

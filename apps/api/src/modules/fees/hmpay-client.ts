@@ -121,9 +121,16 @@ export class MerchantClient {
   }
   async snapshot(c: Source) {
     const checked = Date.now(),
-      { list, total } = await this.query(checked);
-    if (total !== list.length || list.length > 10) return { state: 'overflow', checked, rows: [] };
-    if (list.some((r) => r?.merchantNo !== c.merchant)) throw Error('商户不一致');
-    return { state: 'ok', checked, rows: normalize(c, list, Date.now()) };
+      span = 7 * 86400000;
+    const { list, total } = await this.query(checked, span);
+    if (!Number.isInteger(total) || total < list.length || (!list.length && total > 0))
+      throw Error('河马付流水不完整');
+    const latest = normalize(c, list, Date.now(), span)[0];
+    if (!latest && total > list.length) throw Error('未能确认绑定终端最近到账');
+    return {
+      state: 'ok',
+      checked,
+      rows: latest ? [{ paid: latest.paid, amount: latest.amount, method: latest.method }] : [],
+    };
   }
 }

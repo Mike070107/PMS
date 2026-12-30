@@ -52,17 +52,14 @@ test('Hmpay MIS cashier integration', { timeout: 90000 }, async () => {
     const page = await browser.newPage();
     await page.addInitScript(() => (window.__hmpay = { state: 'waiting' }));
     await page.goto(url);
-    await page.getByText(/等待扫码付款/).waitFor();
-    async function set(reply) {
-      await page.evaluate((r) => (window.__hmpay = r), reply);
-      await page.getByRole('button', { name: '重新查询', exact: true }).click();
-    }
-    await set({ state: 'different', amount: 12000 });
-    await page.getByText(/少 3.45 元/).waitFor();
-    await set({ state: 'login' });
-    await page.getByText(/登录河马付商户后台/).waitFor();
-    await set({ state: 'match', method: 'alipay', paid: Date.now(), tail: '1234' });
-    await page.getByText(/最新一笔已到账 123.45 元/).waitFor();
+    await page.getByText(/暂无到账记录/).waitFor({ timeout: 4000 });
+    await page.getByText('微信', { exact: true }).first().click();
+    await page.evaluate(
+      () =>
+        (window.__hmpay = { state: 'latest', amount: 12000, method: 'alipay', paid: Date.now() - 600000 }),
+    );
+    await page.getByText(/120.00 元/).waitFor({ timeout: 6000 });
+    assert.match(await page.locator('[data-hmpay]').innerText(), /支付宝/);
     for (const [width, height] of [
       [1440, 900],
       [390, 740],
@@ -76,8 +73,8 @@ test('Hmpay MIS cashier integration', { timeout: 90000 }, async () => {
     await page.waitForFunction(() => window.__calls.some((o) => o.url === '/fees/mis/postings'));
     const sent = await page.evaluate(() => window.__calls.filter((o) => o.url === '/fees/mis/postings'));
     assert.equal(sent.length, 1);
-    assert.equal(sent[0].data.paymentMethod, 'alipay');
-    assert.match(sent[0].data.hmpayId, /^[a-f0-9-]{36}$/);
+    assert.equal(sent[0].data.paymentMethod, 'wechat');
+    assert.equal('hmpayId' in sent[0].data, false);
   } finally {
     await browser?.close();
     await new Promise((r) => server.close(r));

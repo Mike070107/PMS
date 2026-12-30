@@ -38,7 +38,7 @@ export function sourceFor(user: AuthUser) {
 }
 export const sourceKey = (c: Source) => JSON.stringify([c.tenant, c.office, c.merchant, c.store, c.terminal]);
 export type Payment = { trx: string; amount: number; method: 'wechat' | 'alipay'; paid: number };
-export function normalize(c: Source, rows: any[], now: number): Payment[] {
+export function normalize(c: Source, rows: any[], now: number, maxAge = 300000): Payment[] {
   if (!Array.isArray(rows) || rows.length > 10) throw new BadRequestException();
   return rows
     .filter(
@@ -56,7 +56,7 @@ export function normalize(c: Source, rows: any[], now: number): Payment[] {
         /^[\w-]{1,100}$/.test(r.trxNo) &&
         Number.isSafeInteger(r.paySuccessTime) &&
         r.paySuccessTime <= now &&
-        now - r.paySuccessTime <= 300000 &&
+        now - r.paySuccessTime <= maxAge &&
         typeof r.orderAmount === 'number' &&
         r.orderAmount > 0 &&
         r.orderAmount <= 21474836.47 &&
@@ -71,7 +71,7 @@ export function normalize(c: Source, rows: any[], now: number): Payment[] {
     .sort((a, b) => b.paid - a.paid);
 }
 export function decide(feed: any, s: any, now: number) {
-  if(feed?.state==='login')return {state:'login'};
+  if (feed?.state === 'login') return { state: 'login' };
   if (!feed || now - Number(feed.checked) > 10000) return { state: 'offline' };
   if (feed.state !== 'ok') return { state: feed.state as string };
   const rows: Payment[] = feed.rows.filter(
