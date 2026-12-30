@@ -1,7 +1,7 @@
 <view class="container container--tabbar">
   <block wx:if="{{mode === 'more'}}">
     <view class="screen-head screen-head--help">
-      <view class="screen-head__title">更多应用</view>
+      <view class="screen-head__title">更多功能</view>
       <view wx:if="{{guide}}" class="screen-head__desc">常用功能会以图标放在这里，页面保持简单好找</view>
       <view class="head-help {{guide ? 'head-help--on' : ''}}" bindtap="onToggleGuide">?</view>
     </view>

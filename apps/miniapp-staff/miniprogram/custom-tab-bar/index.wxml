@@ -5,16 +5,23 @@
       <view class="tray__header">更多功能
         <view class="tray__close" aria-role="button" aria-label="收起更多功能" bindtap="closeMenu">×</view>
       </view>
-      <view class="tray__grid">
-        <view wx:for="{{overflow}}" wx:key="key" data-key="{{item.key}}" data-index="{{item.index}}"
-          class="tray__entry {{item.active ? 'tabbar__item--on' : ''}}" bindtap="onTap"
-          aria-role="button" aria-selected="{{item.active}}" hover-class="pressed">
-          <view class="tabbar__icon tabbar__icon--{{item.key}}">
-            <text wx:if="{{item.badge}}" class="tabbar__badge">{{item.badge}}</text>
+      <scroll-view class="tray__scroll" scroll-y enhanced>
+        <view class="tray__grid">
+          <view wx:if="{{canSeeMeters}}" class="tray__entry tray__meter" bindtap="onOpenMeters"
+            aria-role="button" aria-label="抄表" hover-class="pressed">
+            <view class="tabbar__icon tabbar__icon--meters"></view>
+            <text>抄表</text>
           </view>
-          <text>{{item.key === 'more' ? '其他应用' : item.text}}</text>
+          <view wx:for="{{overflow}}" wx:key="key" data-key="{{item.key}}" data-index="{{item.index}}"
+            class="tray__entry {{item.active ? 'tabbar__item--on' : ''}}" bindtap="onTap"
+            aria-role="button" aria-selected="{{item.active}}" hover-class="pressed">
+            <view class="tabbar__icon tabbar__icon--{{item.key}}">
+              <text wx:if="{{item.badge}}" class="tabbar__badge">{{item.badge}}</text>
+            </view>
+            <text>{{item.key === 'more' ? '其他应用' : item.text}}</text>
+          </view>
         </view>
-      </view>
+      </scroll-view>
     </view>
     <view class="tabbar">
       <view wx:for="{{primary}}" wx:key="key" data-index="{{item.index}}" data-key="{{item.key}}"

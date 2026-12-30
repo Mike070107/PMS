@@ -176,3 +176,29 @@ test('不同岗位组合下所有授权项可达，更多菜单不会重复或�
     for (const i of all) assert.equal(tabs[i.index].key, i.key);
   }
 });
+
+test('更多功能直接打开抄表，保持底栏原位，撤权或未取得权限时不跳转', () => {
+  const f = fixture();
+  const c = f.component;
+  const grants = Object.fromEntries(f.pages.STAFF_APP_PAGE_KEYS.map(key => [key, { view: true }]));
+  assert.equal(c.data.canSeeMeters, false);
+  f.remember(grants);
+  assert.equal(c.data.canSeeMeters, true);
+  const keys = c.data.primary.map(item => item.key);
+  c.toggleMenu();
+  c.onOpenMeters();
+  assert.equal(c.data.menuOpen, false);
+  assert.equal(f.navigations.length, 1);
+  assert.equal(f.navigations[0].method, 'navigateTo');
+  assert.equal(f.navigations[0].url, '/pages/meters/meters');
+  c.toggleMenu();
+  f.remember({ ...grants, 'app:meters': { view: false } });
+  assert.equal(c.data.canSeeMeters, false);
+  assert.deepEqual(c.data.primary.map(item => item.key), keys);
+  c.onOpenMeters();
+  assert.equal(f.navigations.length, 1);
+  const template = fs.readFileSync(path.join(__dirname, '../miniprogram/custom-tab-bar/index.wxml'), 'utf8');
+  const tray = template.slice(template.indexOf('更多功能'), template.indexOf('<view class="tabbar">'));
+  assert.match(tray, /wx:if="{{canSeeMeters}}"[^>]*bindtap="onOpenMeters"/);
+  assert.match(tray, /<text>抄表<\/text>/);
+});
