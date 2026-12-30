@@ -297,7 +297,9 @@ function PendingQueues() {
   const [renewalVisible,setRenewalVisible]=useState<number|null>(null);
   const [garageVisible,setGarageVisible]=useState<number|null>(null);
   const [misVisible,setMisVisible]=useState<number|null>(null);
-  const [selected,setSelected]=useState(()=>new URLSearchParams(location.search).has('parkingRequest')?'mis':location.hash.replace(/^#pending-/,''));
+  const [entryTab]=useState(()=>new URLSearchParams(location.search).has('parkingRequest')?'mis':location.hash.replace(/^#pending-/,''));
+  const [pickedTab,setPickedTab]=useState<string>();
+  const selected = pickedTab ?? entryTab;
   const [doneFor, setDoneFor] = useState<{ id: number; note: string } | null>(null);
   const markDone = async (t: Txn, note: string) => {
     setBusy(t.id);
@@ -326,12 +328,12 @@ function PendingQueues() {
     </>;
   };
   const stats = [
-    ...(canViewIntakes || familyGroup('office')?.total ? [{ icon: 'car' as IconName, tone: 'amber', v: intakeError ? '—' : canViewIntakes && intakes === null ? '…' : (intakes?.length??0) + (familyGroup('office')?.total ?? 0), section: 'office', k: '待审车牌' }] : []),
+    ...(canViewIntakes || familyGroup('office')?.total || (canViewFamily && pickedTab==='office') ? [{ icon: 'car' as IconName, tone: 'amber', v: intakeError ? '—' : canViewIntakes && intakes === null ? '…' : (intakes?.length??0) + (familyGroup('office')?.total ?? 0), section: 'office', k: '待审车牌' }] : []),
     ...(canViewMis?[{section:'mis',k:'停车收费',v:misVisible===null?'…':misVisible}]:[]),
     ...(canViewBusiness?[{section:'renewal',k:'单独续期',v:renewalVisible??'…'},{section:'garage',k:'车库授权',v:garageVisible??'…'}]:[]),
     {icon:'key' as IconName,tone:'red',v:cardIssues?.length??0,section:'access-cards',k:'门禁发卡'},
     { icon: 'wallet' as IconName, tone: 'blue', v: awaitingPayment.length, section: 'payment', k: '待收款' },
-    ...(familyGroup('returned')?.total ? [{icon: 'file' as IconName, tone: 'amber', v: familyGroup('returned')!.total, section: 'returned', k: '待补正'}] : []),
+    ...(familyGroup('returned')?.total || (canViewFamily && pickedTab==='returned') ? [{icon: 'file' as IconName, tone: 'amber', v: familyGroup('returned')?.total ?? 0, section: 'returned', k: '待补正'}] : []),
     { icon: 'clock' as IconName, tone: 'amber', v: canViewFamily && (familyError || !familyLoaded) ? '—' : managerCount, section: 'manager', k: '待经理审核' },
     { icon: 'file' as IconName, tone: 'amber', v: groups.docs.length + awaitingSubmission.length + (familyGroup('upload')?.total ?? 0), section: 'docs', k: '待提交资料' },
     { icon: 'alert' as IconName, tone: 'red', v: plateReviews.filter(r=>r.status==='failed').length + groups.needHand.length + (familyGroup('blocked')?.total ?? 0), section: 'manual', k: '需人工处理' },
@@ -339,7 +341,10 @@ function PendingQueues() {
     { icon: 'check' as IconName, tone: 'amber', v: groups.dry.length, section: 'dry', k: '演练待正式写入' },
     { icon: 'cpu' as IconName, tone: 'red', v: badAgents.length + (deliyunDown ? 1 : 0), section: 'devices', k: '设备 / 助手异常' },
   ];
-  const tabs=stats.filter(t=>t.v!==0 || (selected===t.section&&['garage','renewal'].includes(selected)) || (t.section==='office'&&canViewIntakes) || (t.section==='docs'&&canViewIntakes&&selected==='docs'));
+  // 手动选中的分类在本页保留，即使最后一笔刚办完或轮询后归零。
+  const tabs = stats.filter(t => t.v !== 0 || t.section === pickedTab
+    || (t.section === 'office' && canViewIntakes)
+    || (t.section === selected && (['garage','renewal'].includes(selected) || (selected === 'docs' && canViewIntakes))));
   const active = tabs.find(t => t.section === selected)?.section
     ?? tabs.find(t => t.section === 'office')?.section
     ?? tabs.find(t => typeof t.v === 'number' && t.v > 0)?.section
@@ -467,22 +472,19 @@ function PendingQueues() {
 
       <nav role="tablist" aria-label="待办类别" className="queue-tabs">
         {tabs.map(t=><button key={t.section} id={'tab-'+t.section} type="button" role="tab" className="stat" aria-controls={'queue-'+t.section}
-          aria-selected={active===t.section} tabIndex={active===t.section?0:-1} onClick={()=>setSelected(t.section)}
+          aria-selected={active===t.section} tabIndex={active===t.section?0:-1} onClick={()=>setPickedTab(t.section)}
           onKeyDown={e=>{
             const i=tabs.indexOf(t);
             const next=({ArrowRight:i+1,ArrowLeft:i-1,Home:0,End:tabs.length-1} as Record<string,number>)[e.key];
             if(next===undefined)return;
             e.preventDefault();
             const id=tabs[(next+tabs.length)%tabs.length].section;
-            setSelected(id);document.getElementById('tab-'+id)?.focus();
+            setPickedTab(id);document.getElementById('tab-'+id)?.focus();
           }}>{t.k}<span className="v">{t.v}</span></button>)}
       </nav>
-
-
-
-
-
-
+      {pickedTab && active === pickedTab && tabs.some(t => t.section === active && t.v === 0)
+        && !(canViewIntakes && (active === 'office' || active === 'docs'))
+        && <p role="status" className="muted">当前分类暂无待处理事项</p>}
 
       <div role="tabpanel" id="queue-renewal" aria-labelledby="tab-renewal" hidden={active!=='renewal'}>
       {canViewBusiness && <PendingStandaloneRenewals onVisible={setRenewalVisible}/>}
@@ -581,7 +583,7 @@ function PendingQueues() {
       ) : null}
       </div>
 
-      {!hasAny ? (
+      {!hasAny && !pickedTab ? (
         <div className="card" style={{ padding: '56px 20px', textAlign: 'center' }}>
           <Icon name="check" size={44} style={{ color: 'var(--ok)', marginBottom: 12 }} />
           <div className="muted" style={{ fontSize: 15 }}>当前可查看的范围内没有待处理事项</div>

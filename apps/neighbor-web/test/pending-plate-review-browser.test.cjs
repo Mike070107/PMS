@@ -34,6 +34,10 @@ async function fixture(query=''){
  if(url==='/access-card-issuance/plate-reviews/987/decision' && method==='POST'){window.__plateApproved=true;return {};}
  if(url==='/access-card-issuance/parking/pending-garages/94/continue'){window.__garageDone=true;return {message:'原人防步骤已核对'};}
  if(url==='/access-card-issuance/parking/pending-garages')return p.has('garage')&&!window.__garageDone?[{id:94,plate:'沪TEST01',legacyId:93,legacyStatus:'completed',civilId:94,civilStatus:'failed',civilError:'到期日期回读不一致',room:'228/1/201',space:'MF12',endDate:'2026-12-31',authorized:'true'}]:[];
+ if(p.has('twoRequests')){
+  if(method==='POST'&&url.endsWith('/decision')){window.__handled=(window.__handled||0)+1;return {};}
+  if(url==='/fees/mis/parking/requests')return ['12','13'].slice(window.__handled||0).map(id=>({id,plate:'沪TEST'+id,state:'review',fee_code:'04',amount_cents:15000,first_month:'202701',last_month:'202701'}));
+ }
  if(url==='/fees/mis/parking/requests'&&p.has('cashier'))return [{id:'12',plate:'沪TEST12',state:'payment_review',fee_code:'04',posting_id:66,amount_cents:15000,first_month:'202701',last_month:'202701',cashierName:'示例收银员',applicantName:'示例申请人'}];
  if(url==='/fees/mis/parking/requests'||url==='/access-card-issuance/parking/pending-renewals')return [];
  if(url==='/business/execution/pending'&&p.has('autoDevice'))return [1,2].map(id=>({id,txnNo:'EXAMPLE'+id,createdAt:seed.createdAt,endDate:'2027-12-31',externalSyncStatus:'queued',snapshot:{vehicle:{plateNo:'示例'+id},execution:{steps:[{key:'local',kind:'local',label:'二期大车库',status:'waiting',deviceWait:true,...(id===1?{deviceTimeoutAt:'2026-12-21T08:50:00Z',deviceNext:Date.parse('2026-12-21T09:50:00Z'),note:'待确认通道 15、17、19、21'}:{note:'有效期已回读，正在等待各授权通道的下载回执。'}),operationId:id,downloadOperationId:id+10}]}}}));
@@ -146,6 +150,14 @@ test('换牌使用统一经理审核入口，核对新旧车牌并审核原申�
   await row.getByRole('button',{name:'审核通过'}).click();
   await row.waitFor({state:'detached'});
   assert.equal(await f.page.evaluate(()=>window.__plateApproved),true);
+  const selected=f.page.locator('#tab-manager');
+  assert.equal(await selected.getAttribute('aria-selected',{timeout:1500}),'true');
+  assert.equal(await selected.locator('.v').textContent(),'0');
+  assert.ok(await f.page.getByText('当前分类暂无待处理事项',{exact:true}).isVisible());
+  await f.page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await f.page.locator('#tab-manager[aria-selected=true]').waitFor({timeout:2000});
+  await f.page.reload();
+  await f.page.locator('#tab-office[aria-selected=true]').waitFor({timeout:5000});
  }finally{await f.close();}
 });
 
@@ -175,6 +187,14 @@ test('人工核对有说明才可办结并从待办消失',async()=>{
   await submit.click();
   await f.page.getByText('需核对 · 需现场核实车位').waitFor({state:'detached'});
   assert.equal(await f.page.evaluate(()=>window.__plateApproved),true);
+  const selected=f.page.locator('#tab-manual');
+  assert.equal(await selected.getAttribute('aria-selected',{timeout:1500}),'true');
+  assert.equal(await selected.locator('.v').textContent(),'0');
+  assert.ok(await f.page.getByText('当前分类暂无待处理事项',{exact:true}).isVisible());
+  await f.page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await f.page.locator('#tab-manual[aria-selected=true]').waitFor({timeout:2000});
+  await f.page.reload();
+  await f.page.locator('#tab-office[aria-selected=true]').waitFor({timeout:5000});
  }finally{await f.close();}
 });
 
@@ -320,5 +340,26 @@ test('待审车牌零条时打开和刷新仍选中，有其他待办也不跳�
    await page.locator('#tab-mis').click();
    await page.locator('#queue-mis').waitFor();
   }
+ }finally{await f.close()}
+});
+
+test('手动切到停车收费，连续办两笔直到归零仍停留，重新进入恢复待审车牌',async()=>{
+ const f=await fixture('?twoRequests=1');
+ const {page}=f;
+ try{
+  page.setDefaultTimeout(5000);
+  await page.setViewportSize({width:375,height:600});
+  const tab=page.locator('#tab-mis');
+  await tab.click();
+  for(const [id,count] of [['12','1'],['13','0']]){
+   await page.locator('#queue-mis').getByText('沪TEST'+id,{exact:false}).first().click();
+   await page.getByRole('button',{name:'审批通过并生成应收'}).click();
+   await tab.locator('.v').filter({hasText:count}).waitFor();
+   assert.equal(await tab.getAttribute('aria-selected'),'true');
+  }
+  await page.getByText('当前分类暂无待处理事项',{exact:true}).waitFor();
+  await page.goto(new URL('/plates',page.url()).href);
+  await page.getByText('返回待处理').click();
+  await page.locator('#tab-office[aria-selected=true]').waitFor();
  }finally{await f.close()}
 });
