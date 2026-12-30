@@ -80,3 +80,7 @@
   .hm-reference-head strong { font-size: 15px; }
   .hm-reference-payment b { font-size: 23px; }
 }
+
+.hm-reference .hm-compare { color: #935214; background: #fff6e6; }
+.hm-reference .hm-idle { color: #50627a; background: #f1f5fa; font-weight: 500; }
+.hm-reference .hm-compare .icon, .hm-reference .hm-idle .icon { color: inherit; }

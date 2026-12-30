@@ -91,7 +91,7 @@ export default function MisCollectionPanel(props:Props){
    try{sessionStorage.removeItem(storageKey);setPending(null)}catch{/* 保留原单核对入口 */}
   }
   setCompleted(null);setPosting({actor,data});setError('');props.onSaved(data)};
- const hmpay=useHmpay(JSON.stringify([context,session.actingOffice?.id]),canEdit&&!currentPending&&!record&&!receipt&&!verified?.parking&&!busy,{houseId:props.houseId,due:validBills&&!props.loading?total:0,suggest:hmChoice.suggest});
+ const hmpay=useHmpay(JSON.stringify([context,session.actingOffice?.id]),canEdit&&!currentPending&&!record&&!receipt&&!verified?.parking&&!busy,{houseId:props.houseId,noBills:!props.bills.length,due:validBills&&!props.loading?total:0,suggest:hmChoice.suggest});
  const review=annualReview(props.bills);
  const confirmYears=(action:string)=>!review||window.confirm(
    '跨年度'+action+'，请再次核对'+props.label+'账期\n'+review+'\n合计 ¥'+(total/100).toFixed(2)+'。确认继续'+action+'吗？');

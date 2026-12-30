@@ -32,12 +32,12 @@ export function useHmpayChoice(scope: string) {
   return { suggest, keepManual, method: choice?.scope === scope ? choice.method : undefined };
 }
 
-type CardProps = { houseId?: number; due: number; suggest: (method: Method) => void };
+type CardProps = { houseId?: number; due: number; noBills?: boolean; suggest: (method: Method) => void };
 export function useHmpay(context: string, enabled: boolean, props: CardProps) {
   return enabled ? <HmpayCard key={context} {...props} /> : null;
 }
 
-function HmpayCard({ houseId, due, suggest }: CardProps) {
+function HmpayCard({ houseId, due, noBills, suggest }: CardProps) {
   const [r, setReply] = useState<Reply>();
   const [manual, setManual] = useState(false);
   const flight = useRef<symbol | undefined>(undefined);
@@ -86,6 +86,11 @@ function HmpayCard({ houseId, due, suggest }: CardProps) {
     const timer = window.setTimeout(() => tick((n) => n + 1), Math.max(1, expires - Date.now() + 1));
     return () => window.clearTimeout(timer);
   }, [match, r?.paid, r?.method, expires, suggest]);
+  const comparison = noBills ? '尚未选择账单，暂不比对'
+    : due <= 0 ? '暂无有效应收金额，暂不比对'
+    : due !== r?.amount ? '金额不一致 · 本次应收 ¥' + (due / 100).toFixed(2)
+    : now > expires ? '金额一致，到账已超过 5 分钟'
+    : '金额一致，请核对到账时间';
   const message = !r
     ? '正在查询…'
     : r.state === 'disabled'
@@ -126,10 +131,15 @@ function HmpayCard({ houseId, due, suggest }: CardProps) {
       <div role="status" aria-live="polite">
         {latest ? (
           <>
-            {match && (
+            {match ? (
               <div className="hm-match">
                 <Icon name="ok-fill" size={19} />
                 当前待收河马付已到账
+              </div>
+            ) : (
+              <div className={due > 0 ? 'hm-match hm-compare' : 'hm-match hm-idle'}>
+                <Icon name={due > 0 ? 'alert' : 'clock'} size={17} />
+                {comparison}
               </div>
             )}
             <div className="hm-reference-payment">
@@ -145,7 +155,7 @@ function HmpayCard({ houseId, due, suggest }: CardProps) {
           <div className="hm-state"><Icon name="clock" size={17} />{message}</div>
         )}
       </div>
-      <div className="hm-reference-note">每 3 秒自动更新{match ? ' · 请核对付款人' : ''}</div>
+      <div className="hm-reference-note">每 3 秒自动更新{match ? ' · 金额一致，请核对付款人' : ''}</div>
     </section>
   );
 }

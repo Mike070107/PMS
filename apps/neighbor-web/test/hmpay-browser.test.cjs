@@ -65,6 +65,11 @@ test('Hmpay MIS cashier integration', { timeout: 90000 }, async () => {
       return card.top > above.bottom && Math.abs(card.left-above.left)<1 && Math.abs(card.right-above.right)<1;
     }));
     assert.equal(await unlinked.getByRole('button', { name: /确认收款/ }).isDisabled(), true);
+    await unlinked.locator('#toggle-bill').click();
+    await reference.getByText(/尚未选择账单/).waitFor({timeout:1000});
+    assert.match(await reference.innerText(), /88.88 元/);
+    await unlinked.locator('#toggle-bill').click();
+    await reference.getByText(/金额不一致/).waitFor({timeout:1000});
     await unlinked.evaluate(() => (window.__hmpay = { state: 'waiting' }));
     await reference.getByRole('button', { name: /刷新/ }).click();
     await reference.getByText(/暂无到账记录/).waitFor({ timeout: 1500 });
@@ -95,7 +100,9 @@ test('Hmpay MIS cashier integration', { timeout: 90000 }, async () => {
     const selected = page.locator('.pm-opt[aria-pressed=true]');
     await update('wechat', 301000);
     assert.equal(await matched.count(), 0);
+    assert.match(await card.innerText(), /到账已超过 5 分钟/);
     await update('alipay', 2000, 12344);
+    assert.match(await card.innerText(), /金额不一致.*123.45/);
     assert.equal(await matched.count(), 0);
     assert.match(await selected.innerText(), /现金/);
     for (const method of ['wechat', 'alipay']) {
