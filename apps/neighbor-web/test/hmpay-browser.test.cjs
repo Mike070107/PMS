@@ -49,6 +49,30 @@ test('Hmpay MIS cashier integration', { timeout: 90000 }, async () => {
   let browser;
   try {
     browser = await chromium.launch({ channel: 'chrome', headless: true });
+    const unlinked = await browser.newPage();
+    await unlinked.addInitScript(() => {
+      window.__mode = 'off';
+      window.__hmpay = { state: 'latest', amount: 8888, paid: Date.now(), method: 'wechat' };
+    });
+    await unlinked.goto(url);
+    const reference = unlinked.locator('[data-hmpay]');
+    await reference.getByText(/88\.88 元/).waitFor({ timeout: 4000 });
+    assert.match(await reference.innerText(), /微信支付/);
+    assert.ok(await reference.evaluate(el => {
+      const panel = el.previousElementSibling;
+      if (!panel?.matches('.mis-collection-panel')) return false;
+      const card = el.getBoundingClientRect(), above = panel.getBoundingClientRect();
+      return card.top > above.bottom && Math.abs(card.left-above.left)<1 && Math.abs(card.right-above.right)<1;
+    }));
+    assert.equal(await unlinked.getByRole('button', { name: /确认收款/ }).isDisabled(), true);
+    await unlinked.evaluate(() => (window.__hmpay = { state: 'waiting' }));
+    await reference.getByRole('button', { name: /刷新/ }).click();
+    await reference.getByText(/暂无到账记录/).waitFor({ timeout: 1500 });
+    assert.equal(
+      await unlinked.evaluate(() => window.__calls.filter((c) => c.url === '/fees/mis/postings').length),
+      0,
+    );
+    await unlinked.close();
     const page = await browser.newPage();
     await page.addInitScript(() => (window.__hmpay = { state: 'waiting' }));
     await page.goto(url);
@@ -57,7 +81,38 @@ test('Hmpay MIS cashier integration', { timeout: 90000 }, async () => {
       await page.evaluate(() => window.__calls.find((o) => o.url === '/fees/hmpay/check').data),
       { houseId: 11 },
     );
-    await page.getByText('微信', { exact: true }).first().click();
+    const card = page.locator('[data-hmpay]');
+    const update = async (method, age, amount = 12345) => {
+      await page.evaluate(
+        ({ method, age, amount }) =>
+          (window.__hmpay = { state: 'latest', amount, paid: Date.now() - age, method }),
+        { method, age, amount },
+      );
+      await card.getByRole('button', { name: /刷新/ }).click();
+      await page.waitForTimeout(250);
+    };
+    const matched = card.getByText('当前待收河马付已到账');
+    const selected = page.locator('.pm-opt[aria-pressed=true]');
+    await update('wechat', 301000);
+    assert.equal(await matched.count(), 0);
+    await update('alipay', 2000, 12344);
+    assert.equal(await matched.count(), 0);
+    assert.match(await selected.innerText(), /现金/);
+    for (const method of ['wechat', 'alipay']) {
+      await update(method, 4000);
+      await matched.waitFor({ timeout: 1500 });
+      assert.match(await selected.innerText(), method === 'wechat' ? /微信/ : /支付宝/);
+    }
+    await page.locator('.pm-opt').filter({ hasText: '现金' }).click();
+    await update('wechat', 3000);
+    assert.match(await selected.innerText(), /现金/);
+    await page.locator('.pm-opt').filter({ hasText: '微信' }).click();
+    await update('alipay', 2000);
+    assert.match(await selected.innerText(), /微信/);
+    assert.equal(
+      await page.evaluate(() => window.__calls.filter((c) => c.url === '/fees/mis/postings').length),
+      0,
+    );
     await page.evaluate(
       () =>
         (window.__hmpay = { state: 'latest', amount: 12000, method: 'alipay', paid: Date.now() - 600000 }),
@@ -71,7 +126,13 @@ test('Hmpay MIS cashier integration', { timeout: 90000 }, async () => {
     ]) {
       await page.setViewportSize({ width, height });
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
-      await page.getByRole('button', { name: /确认收款/ }).scrollIntoViewIfNeeded();
+      const card = page.locator('[data-hmpay]');
+      await card.scrollIntoViewIfNeeded();
+      const box = await card.boundingBox();
+      const confirm = await page.getByRole('button', { name: /确认收款/ }).boundingBox();
+      const above=await page.locator('.mis-collection-panel').boundingBox();
+      assert.ok(box.y > above.y + above.height && box.y >= confirm.y + confirm.height && box.x >= 0 && box.x + box.width <= width + 1 && Math.abs(box.width-above.width)<1,JSON.stringify({width,box,above,confirm}));
+      assert.ok(await card.getByRole('button', { name: /刷新/ }).isVisible());
     }
     await page.getByRole('button', { name: /确认收款/ }).click();
     await page.waitForFunction(() => window.__calls.some((o) => o.url === '/fees/mis/postings'));
