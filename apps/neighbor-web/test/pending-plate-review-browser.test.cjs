@@ -284,6 +284,8 @@ test('分类角标、操作人及标签键盘切换',async()=>{
   for(const size of [{width:1440,height:900},{width:375,height:600},{width:900,height:440}]){
    await f.page.setViewportSize(size);
    const tab=f.page.getByRole('tab',{name:/停车收费.*1/});
+   await tab.waitFor();
+   assert.equal(await f.page.getByRole('tab').first().getAttribute('id'),'tab-office');
    await tab.click();
    await f.page.getByText('收款人 示例收银员',{exact:false}).first().waitFor();
    await f.page.getByText('申请人 示例申请人').waitFor();
@@ -293,5 +295,13 @@ test('分类角标、操作人及标签键盘切换',async()=>{
    assert.equal(await f.page.getByRole('tabpanel').count(),1);
    assert.equal(await f.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
   }
+ }finally{await f.close()}
+});
+
+test('待审车牌排首位，指定车库授权仍直达',async()=>{
+ const f=await fixture('?cashier=1&garage=1#pending-garage');
+ try{
+  await f.page.locator('#tab-garage[aria-selected=true]').waitFor({timeout:5000});
+  assert.equal(await f.page.getByRole('tab').first().getAttribute('id'),'tab-office');
  }finally{await f.close()}
 });
