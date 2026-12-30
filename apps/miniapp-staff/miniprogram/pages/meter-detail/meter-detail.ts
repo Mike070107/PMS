@@ -24,6 +24,19 @@ interface DetailView extends Omit<MeterDetailResp, 'charges' | 'stats' | 'readin
   stats: MeterDetailResp['stats'] & { unpaidYuan: string };
 }
 
+function archiveFields(meter: MeterDetailResp['meter']) {
+  return {
+    name: meter.name || '',
+    ownerName: meter.ownerName || '',
+    ownerPhone: meter.ownerPhone || '',
+    installAddress: meter.installAddress || '',
+    remark: meter.remark || '',
+    latitude: meter.latitude,
+    longitude: meter.longitude,
+    locationName: meter.installAddress || meter.communityName || '',
+  };
+}
+
 Page({
   data: {
     id: 0,
@@ -44,6 +57,10 @@ Page({
     ],
     otherPaymentMethods: [ { value: 'bank', label: '银行转账' }, { value: 'other', label: '其他' } ],
     canEditArchive: false,
+    editingArchive: false,
+    nameError: '',
+    pendingOnly: false,
+    pendingCount: 0,
     tab: 'archive' as 'archive' | 'readings' | 'charges',
     form: {
       name: '',
@@ -93,21 +110,14 @@ Page({
       };
       this.setData({
         detail: view,
+        pendingCount: view.readings.filter(row => row.status === 'pending').length,
         canPay: session.canCharge,
         payScope,
         canSubmit: session.canSubmitReading,
         canEditArchive: session.canSubmitReading,
         loading: false,
-        form: {
-          name: view.meter.name || '',
-          ownerName: view.meter.ownerName || '',
-          ownerPhone: view.meter.ownerPhone || '',
-          installAddress: view.meter.installAddress || '',
-          remark: view.meter.remark || '',
-          latitude: view.meter.latitude,
-          longitude: view.meter.longitude,
-          locationName: view.meter.installAddress || view.meter.communityName || '',
-        },
+        form: this.data.editingArchive && session.canSubmitReading ? this.data.form : archiveFields(view.meter),
+        editingArchive: this.data.editingArchive && session.canSubmitReading,
       });
     } catch (e) {
       this.setData({ loading: false, error: meterErrText(e) });
@@ -182,9 +192,25 @@ Page({
     if (tab) this.setData({ tab });
   },
 
+  onPendingOnly() {
+    this.setData({ pendingOnly: !this.data.pendingOnly });
+  },
+
+  onEditArchive() {
+    if (!this.data.canEditArchive) return;
+    this.setData({ tab: 'archive', editingArchive: true }, () =>
+      wx.pageScrollTo({ selector: '#meter-archive-edit', duration: 180 }));
+  },
+
+  onCancelArchive() {
+    if (!this.data.detail || this.data.saving) return;
+    this.setData({ editingArchive: false, nameError: '', form: archiveFields(this.data.detail.meter) });
+  },
+
   onField(event: any) {
     const field = event.currentTarget.dataset.field;
     if (!field) return;
+    if (field === 'name') this.setData({ nameError: '' });
     this.setData({ [`form.${field}`]: event.detail.value });
   },
 
@@ -212,7 +238,7 @@ Page({
     if (!this.data.canEditArchive || this.data.saving) return;
     const form = this.data.form;
     if (!form.name.trim()) {
-      wx.showToast({ icon: 'none', title: '请填写仪表名称' });
+      this.setData({ nameError: '请填写仪表名称' });
       return;
     }
     this.setData({ saving: true });
@@ -226,6 +252,7 @@ Page({
         latitude: form.latitude === null ? undefined : form.latitude,
         longitude: form.longitude === null ? undefined : form.longitude,
       });
+      this.setData({ editingArchive: false });
       wx.showToast({ icon: 'success', title: '档案已保存' });
       await this.load();
     } catch (e) {
