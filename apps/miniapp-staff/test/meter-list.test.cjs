@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const ts = require('typescript');
 
-function fixture() {
+function fixture(scan) {
   let config;
   const requests = [], urls = [];
   const meters = {
@@ -14,11 +14,11 @@ function fixture() {
   const code = ts.transpileModule(fs.readFileSync(__dirname + '/../miniprogram/pages/meters/meters.ts', 'utf8'),
     { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
   vm.runInNewContext(code, {
-    exports: {}, Page: page => config = page, wx: { navigateTo: ({url}) => urls.push(url) },
+    exports: {}, Page: page => config = page, wx: { scanCode: scan, showLoading() {}, hideLoading() {}, navigateTo: ({url}) => urls.push(url) },
     require: () => ({ meters, getSession: async () => ({canSeeMeters: true, canSubmitReading: true}) }),
   });
   config.setData = patch => Object.assign(config.data, patch);
-  return { page: config, requests, urls };
+  return { page: config, requests, urls, meters };
 }
 
 test('未抄清单清除旧筛选，慢请求不覆盖新清单，翻页沿用已提交的搜索', async () => {
@@ -76,4 +76,31 @@ test('日常列表只查启用表，停用档案可查；未抄和重置恢复�
   await check(() => page.onDueList(), 'active', true);
   await check(() => choose('all'), undefined);
   await check(() => page.onClearKeyword(), 'active');
+});
+
+test('仪表卡片表号和名称独立单行、读数单位同组，停用表不显示抄表按钮',()=>{
+  const root=__dirname+'/../miniprogram/pages/meters/meters';
+  const wxml=fs.readFileSync(root+'.wxml','utf8');
+  const styles=fs.readFileSync(root+'.wxss','utf8');
+  for(const part of ['name','no','reading']){
+    assert.ok(wxml.includes('scroll-view class="meter-card__'+part+' meter-line" scroll-x'));
+  }
+  assert.match(styles,/\.meter-line\s*\{[^}]*white-space:\s*nowrap/);
+  assert.ok(wxml.includes("canSubmit && item.status === 'active'"));
+  assert.ok(wxml.includes('bindtap="onDetail"'));
+});
+
+test('员工端扫码入口读取微信小程序码路径，保留设备码前导零',async()=>{
+  let done;
+  const {page,meters,urls}=fixture(({success})=>{
+    done=success({path:'pages/meter-read/meter-read?scene=m%3DM.42.0015',result:''});
+  });
+  page.data.canSubmit=true;
+  meters.lookup=async code=>{
+    assert.equal(code,'M.42.0015');
+    return {rows:[{id:42,status:'active'}]};
+  };
+  page.onScan();
+  await done;
+  assert.deepEqual(urls,['/pages/meter-read/meter-read?id=42']);
 });

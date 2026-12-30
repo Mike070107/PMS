@@ -157,7 +157,12 @@ Page({
       onlyFromCamera: false,
       scanType: ['qrCode', 'barCode'],
       success: async (res) => {
-        const code = String(res.result || '').trim();
+        // 微信小程序码通过 path 返回页面和 scene，普通二维码和条码仍使用 result。
+        const path = String(res.path || '');
+        const scene = /^\/?pages\/meter-read\/meter-read\?/.test(path)
+          ? /[?&]scene=m(?:=|%3D)(M\.\d{1,10}\.\d{4,5})(?:&|$)/i.exec(path)
+          : null;
+        const code = scene ? scene[1] : String(res.result || '').trim();
         if (!code) return;
         try {
           wx.showLoading({ title: '查找仪表' });

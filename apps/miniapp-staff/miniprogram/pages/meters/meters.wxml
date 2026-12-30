@@ -64,25 +64,34 @@
     <block wx:for="{{rows}}" wx:key="id">
       <view class="card meter-card">
         <view class="meter-card__head">
-          <view class="meter-type meter-type--{{item.meterType}}">{{item.meterTypeLabel}}</view>
-          <view class="meter-card__no">{{item.meterNo}}</view>
+          <view class="meter-type meter-type--{{item.meterType}}">
+            <image wx:if="{{item.meterType === 'electricity'}}" src="./bolt.svg" class="meter-symbol" />
+            {{item.meterTypeLabel}}
+          </view>
+          <view wx:if="{{item.status !== 'active'}}" class="meter-off">已停用</view>
+          <view wx:elif="{{scope === 'due'}}" class="meter-pending">本月未抄</view>
           <view wx:if="{{item.unpaidCents > 0}}" class="meter-unpaid">待收 ¥{{item.unpaidYuan}}</view>
-          <view wx:if="{{item.status !== 'active'}}" class="meter-off">停用</view>
         </view>
-        <view class="meter-card__name">{{item.name || '未命名仪表'}}</view>
-        <view class="meter-card__addr">{{item.communityName}}{{item.installAddress ? ' · ' + item.installAddress : ''}}</view>
+        <scroll-view class="meter-card__name meter-line" scroll-x><text selectable>{{item.name || '未命名仪表'}}</text></scroll-view>
+        <scroll-view class="meter-card__no meter-line" scroll-x><text selectable>表号　{{item.meterNo}}</text></scroll-view>
+        <view class="meter-meta" wx:if="{{item.communityName || item.installAddress}}">
+          <image class="meter-symbol" src="/assets/location-pin.svg" />
+          <text class="meter-card__addr">{{item.communityName}}{{item.communityName && item.installAddress ? ' · ' : ''}}{{item.installAddress}}</text>
+        </view>
+        <view class="meter-meta" wx:if="{{item.ownerName || item.ownerPhone}}">
+          <image class="meter-symbol" src="/assets/repair-person.svg" />
+          <text class="meter-card__owner" selectable>{{item.ownerName}}{{item.ownerName && item.ownerPhone ? ' · ' : ''}}{{item.ownerPhone}}</text>
+        </view>
         <view class="meter-card__last">
-          <text class="meter-card__last-label">上次读数</text>
-          <text class="meter-card__last-value">{{item.lastReadingValueText || '—'}}</text>
-          <text class="meter-card__last-unit">{{item.unit}}</text>
-          <text class="meter-card__last-time">{{item.lastReadingText}}</text>
-        </view>
-        <view class="meter-card__owner" wx:if="{{item.ownerName || item.ownerPhone}}">
-          使用人：{{item.ownerName || '—'}}<text wx:if="{{item.ownerPhone}}"> · {{item.ownerPhone}}</text>
+          <view class="meter-card__legend">
+            <text>上次读数</text>
+            <text class="meter-card__last-time">{{item.lastReadingText}}</text>
+          </view>
+          <scroll-view class="meter-card__reading meter-line" scroll-x><text class="meter-card__last-value">{{item.lastReadingValueText || '—'}}</text><text wx:if="{{item.lastReadingValueText}}" class="meter-card__last-unit">{{item.unit}}</text></scroll-view>
         </view>
         <view class="meter-card__actions">
-          <button class="btn btn--ghost btn--sm" data-id="{{item.id}}" bindtap="onDetail">档案与历史</button>
-          <button wx:if="{{canSubmit && item.status === 'active'}}" class="btn btn--primary btn--sm" data-id="{{item.id}}" bindtap="onRead">去抄表</button>
+          <button class="btn btn--ghost btn--sm" data-id="{{item.id}}" bindtap="onDetail"><image class="meter-action-icon" src="../meter-detail/history.svg" />档案与历史</button>
+          <button wx:if="{{canSubmit && item.status === 'active'}}" class="btn btn--primary btn--sm" data-id="{{item.id}}" bindtap="onRead"><image class="meter-action-icon" src="../meter-detail/camera.svg" />去抄表</button>
         </view>
       </view>
     </block>
