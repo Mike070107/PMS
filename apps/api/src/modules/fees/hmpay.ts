@@ -15,6 +15,8 @@ export function config(): Source | undefined {
   const raw = process.env.HMPAY_SOURCE;
   if (!raw) return;
   const c = JSON.parse(raw);
+  // 个人名单仅供历史流水绑定校验，未配置时不允许旧版绑定。
+  if (c && c.users === undefined) c.users = [];
   if (
     !Number.isSafeInteger(c.tenant) ||
     c.tenant <= 0 ||

@@ -104,7 +104,14 @@ function HmpayCard({ houseId, due, suggest }: CardProps) {
       aria-label="河马付最近到账"
     >
       <div className="hm-reference-head">
-        <strong>河马付最近到账</strong>
+        <strong>
+          <span className="hm-deposit">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 3v11m-4-4 4 4 4-4M3 13v5a3 3 0 0 0 3 3h12a3 3 0 0 0 3-3v-5" />
+            </svg>
+          </span>
+          河马付最近到账
+        </strong>
         <button
           type="button"
           disabled={manual || !r}
@@ -126,12 +133,15 @@ function HmpayCard({ houseId, due, suggest }: CardProps) {
             )}
             <div className="hm-reference-payment">
               <b>{(r.amount! / 100).toFixed(2)} 元</b>
-              <span>{r.method === 'wechat' ? '微信支付' : '支付宝'}</span>
+              <span className={r.method === 'wechat' ? 'hm-wechat' : 'hm-alipay'}>
+                <Icon name={r.method === 'wechat' ? 'wechat' : 'alipay'} size={20} />
+                {r.method === 'wechat' ? '微信支付' : '支付宝'}
+              </span>
             </div>
-            <time dateTime={new Date(r.paid!).toISOString()}>{clock.format(r.paid!)}</time>
+            <time dateTime={new Date(r.paid!).toISOString()}><Icon name="clock" size={15} />{clock.format(r.paid!)}</time>
           </>
         ) : (
-          message
+          <div className="hm-state"><Icon name="clock" size={17} />{message}</div>
         )}
       </div>
       <div className="hm-reference-note">每 3 秒自动查询 · 仅供参考{match ? '，请核对付款人' : ''}</div>

@@ -88,13 +88,19 @@ test('PostgreSQL claim, rollback, retry and concurrent same amount', async () =>
       Date.now(),
       JSON.stringify([{ paid, amount: 2500, method: 'alipay' }]),
     ]);
+    // 河马付登录属于管理处，正常收费人员无需在历史个人名单中。
+    assert.deepEqual(await scoped(21, [11], { ...u, id: 3 }), {
+      state: 'latest', paid, amount: 2500, method: 'alipay',
+    });
+    process.env.HMPAY_SOURCE = JSON.stringify({ ...c, office: 7, users: undefined });
+    assert.equal((await scoped(21, [11], { ...u, id: 3 })).state, 'latest');
     assert.deepEqual(await scoped(21), { state: 'latest', paid, amount: 2500, method: 'alipay' });
     for (const result of [
       await scoped(22),
       await scoped(24),
       await scoped(21, []),
       await scoped(21, [11], { ...u, actingOfficeId: 8 }),
-      await scoped(21, [11], { ...u, id: 3 }),
+      await scoped(21, [], { ...u, id: 3 }),
       await scoped(21, [11], { ...u, tenantId: 2 }),
       await scoped(22, [12], { ...u, actingOfficeId: 7 }),
       await api.check(u),
@@ -102,7 +108,7 @@ test('PostgreSQL claim, rollback, retry and concurrent same amount', async () =>
       assert.equal(result.state, 'disabled');
     process.env.HMPAY_SOURCE = JSON.stringify(c);
     const check = { target: 'first', id: randomUUID(), amount: 1234 };
-    assert.equal((await api.check({ ...u, id: 3 })).state, 'disabled');
+    assert.equal((await api.check({ ...u, id: 3 })).state, 'server_offline');
     assert.equal((await api.check(u)).state, 'server_offline');
     const post = async (row = trade) => {
       const now = Date.now();

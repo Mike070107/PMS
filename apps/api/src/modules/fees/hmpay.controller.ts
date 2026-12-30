@@ -8,7 +8,7 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { PermissionsGuard } from '../access/permissions.guard';
 import { CurrentAccess } from '../access/current-access.decorator';
 import type { ResolvedAccess } from '../access/access.service';
-import { config, sourceFor, sourceKey } from './hmpay';
+import { config, sourceKey } from './hmpay';
 
 @Controller('fees/hmpay')
 export class HmpayController {
@@ -26,7 +26,8 @@ export class HmpayController {
     @CurrentAccess() access?: ResolvedAccess,
   ) {
     const c = config();
-    if (!c || c.tenant !== u.tenantId || !c.users.includes(u.id)) return { state: 'disabled' };
+    // 查账只依据 PMS 收费权限、租户及管理处范围。商户登录由服务端共用。
+    if (!c || c.tenant !== u.tenantId) return { state: 'disabled' };
     const houseId = body?.houseId;
     // 顶栏可以是全部管理处。按实际房屋收窄范围，不能用房屋覆盖显式选择或放宽授权。
     if (c.office && houseId !== undefined) {
@@ -48,7 +49,13 @@ export class HmpayController {
       );
       if (!house || (!access.scopeAll && !access.communityIds?.includes(house.community_id)))
         return { state: 'disabled' };
-    } else if (!sourceFor(u)) return { state: 'disabled' };
+    } else if (c.office) {
+      // 无房屋的收款入口仍需经过 AccessService 核实的管理处范围。
+      if (access?.actingOfficeId !== c.office || !access.communityIds?.length)
+        return { state: 'disabled' };
+    } else if (u.actingOfficeId != null) {
+      return { state: 'disabled' };
+    }
     if (!(await this.store.enabled(c.tenant))) return { state: 'server_pending' };
     this.portal.requestLatest();
     const [feed] = await this.db.query('SELECT checked,state,rows FROM hmpay_feed WHERE source=$1', [
