@@ -29,7 +29,7 @@ test('收银台预检、拒绝提示、核对手工销账和开票入口',{timeo
     return route.continue();
    });
    try{
-    await page.goto(origin);await page.locator('.projTab').filter({hasText:tab}).click();
+    await page.clock.setFixedTime(new Date('2026-01-10T04:00:00Z'));await page.goto(origin);await page.locator('.projTab').filter({hasText:tab}).click();
     const panel=page.locator('.mis-collection-panel:visible');
     await panel.getByText(/收款日期已封帐/).waitFor();
     const confirm=panel.getByRole('button',{name:/^确认实收/});
@@ -90,7 +90,7 @@ test('物业费登记后等待原单回读，再刷新应收和历史，不重�
    if(u.pathname.endsWith('/baiwang/availability')){offers++;return route.fulfill({json:{enabled:false}})}
    return route.continue();
   });
-  await page.goto(origin);
+  await page.clock.setFixedTime(new Date('2026-01-10T04:00:00Z'));await page.goto(origin);
   await page.locator('.projTab').filter({hasText:'物业费'}).click();
   const panel=page.locator('.mis-collection-panel:visible');
   await page.locator('.hist-hd:visible').first().click();
@@ -131,7 +131,7 @@ test('一通成功后停车仍等待，只在独立续期回执到达后打勾�
     if(u.pathname.endsWith('/baiwang/availability'))return route.fulfill({json:{enabled:false}});
     return route.continue();
    });
-   await page.goto(origin);await page.locator('.projTab').filter({hasText:'停车管理费'}).click();
+   await page.clock.setFixedTime(new Date('2026-01-10T04:00:00Z'));await page.goto(origin);await page.locator('.projTab').filter({hasText:'停车管理费'}).click();
    const panel=page.locator('.mis-collection-panel:visible');
    await panel.locator('input[inputmode="decimal"]').fill('37.60');
    await panel.getByRole('button',{name:/^确认实收/}).click();
@@ -168,7 +168,7 @@ test('泊位费开票提示在慢查询期间可见，未受理明确提示且�
    if(u.pathname.endsWith('/reconcile')){queries++;return route.abort()}
    return route.continue();
   });
-  await page.goto(origin);await page.locator('.projTab').filter({hasText:'泊位费'}).click();
+  await page.clock.setFixedTime(new Date('2026-01-10T04:00:00Z'));await page.goto(origin);await page.locator('.projTab').filter({hasText:'泊位费'}).click();
   await page.locator('.mis-collection-panel').getByText('现金',{exact:true}).click();
   await page.locator('input[inputmode="decimal"]:visible').fill('37.60');
   await page.getByRole('button',{name:/^确认实收/}).click();
@@ -204,7 +204,7 @@ test('原申请二次确认、等待出票和等待原票分开显示，关闭�
    if(u.pathname.endsWith('/original.pdf')&&++pdf===1)return route.fulfill({status:503,json:{message:'原票生成中'}});
    return route.continue();
   });
-  await page.goto(origin);await page.locator('.projTab').filter({hasText:'泊位费'}).click();
+  await page.clock.setFixedTime(new Date('2026-01-10T04:00:00Z'));await page.goto(origin);await page.locator('.projTab').filter({hasText:'泊位费'}).click();
   await page.locator('.mis-collection-panel').getByText('现金',{exact:true}).click();
   await page.locator('input[inputmode="decimal"]:visible').fill('37.60');
   await page.getByRole('button',{name:/^确认实收/}).click();
@@ -247,7 +247,7 @@ test('已收停车费只显示补销账，现场确认一次，不再收款或�
     if(req.method()==='POST'&&/postings$|complete$|parking\/requests$/.test(u.pathname))writes++;
     return route.continue();
    });
-   await page.goto(origin);
+   await page.clock.setFixedTime(new Date('2026-01-10T04:00:00Z'));await page.goto(origin);
    await page.locator('.projTab').filter({hasText:'泊位费'}).click();
    const panel=page.locator('.mis-collection-panel');
    const button=panel.getByRole('button',{name:'确认补销账',exact:true});
@@ -278,7 +278,7 @@ test('两类月账单自定义日期直接按原金额收款，只提交一次',
     if(u.pathname.endsWith('/baiwang/availability'))return route.fulfill({json:{enabled:false}});
     return route.continue();
    });
-   await page.goto(origin);await page.locator('.projTab').filter({hasText:label}).click();
+   await page.clock.setFixedTime(new Date('2026-01-10T04:00:00Z'));await page.goto(origin);await page.locator('.projTab').filter({hasText:label}).click();
    const panel=page.locator('.mis-collection-panel:visible');
    await panel.locator('input[inputmode="decimal"]').fill('37.60');
    await panel.getByLabel('自定义车牌续期日期').check();
@@ -315,7 +315,7 @@ test('收银台回执分开显示四项，续期和设备只重试各自的失�
     if(u.pathname.endsWith('/baiwang/availability'))return route.fulfill({json:{enabled:false}});
     return route.continue();
    });
-   await page.goto(origin);await page.locator('.projTab').filter({hasText:'泊位费'}).click();
+   await page.clock.setFixedTime(new Date('2026-01-10T04:00:00Z'));await page.goto(origin);await page.locator('.projTab').filter({hasText:'泊位费'}).click();
    const panel=page.locator('.mis-collection-panel:visible');
    await panel.locator('input[inputmode="decimal"]').fill('37.60');
    await panel.getByRole('button',{name:/^确认实收/}).click();
