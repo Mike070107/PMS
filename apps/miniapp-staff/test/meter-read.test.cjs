@@ -193,3 +193,40 @@ test('档案编辑、复核、收款仅正文可滚动，操作区不覆盖字�
    assert.ok(fields.indexOf('</scroll-view>')<fields.indexOf('form-dock'));
  }
 });
+
+test('取景补光默认关闭，拍摄防重入，拍完关灯并保留现场来源',()=>{
+ const {page,wx}=fixture();
+ let shot,photo,count=0;
+ wx.createCameraContext=()=>({takePhoto(o){shot=o;count++}});
+ page.handlePhoto=(...args)=>photo=args;
+ page.openViewfinder();
+ assert.equal(page.data.torch,false);
+ page.cameraReady();page.toggleTorch();assert.equal(page.data.torch,true);
+ page.captureMeter();page.captureMeter();assert.equal(count,1);
+ shot.success({tempImagePath:'/meter.jpg'});
+ assert.deepEqual(photo,['/meter.jpg','camera']);
+ assert.equal(page.data.torch,false);assert.equal(page.data.viewfinder,false);
+});
+test('切后台、异常和取消释放补光，旧拍照回调不能覆盖新取景',()=>{
+ const {page,wx}=fixture();let shot;
+ wx.createCameraContext=()=>({takePhoto(o){shot=o}});
+ page.handlePhoto=()=>assert.fail('旧照片');
+ page.openViewfinder();page.cameraReady();page.toggleTorch();page.captureMeter();
+ page.onHide();assert.equal(page.data.torch,false);
+ page.openViewfinder();shot.success({tempImagePath:'old.jpg'});assert.equal(page.data.viewfinder,true);
+ page.cameraReady();page.toggleTorch();page.cameraError();
+ assert.equal(page.data.torch,false);assert.equal(page.data.viewfinder,false);
+});
+test('核对页仅展示格式化识别值，手改后保留初始识别结果及后台证据',async()=>{
+ const f=fixture();
+ const raw='{"reading":"00881.20","confidence":80}';
+ f.page.data.meter.decimalDigits=2;
+ f.client.meters.ocr=async()=>({ok:true,value:881.2,digits:'0088120',texts:raw,candidates:[{digits:'0088120',value:881.2}]});
+ await f.page.recognizeRoi();
+ f.page.onCropValueInput({detail:{value:'00881.30'}});
+ assert.equal(f.page.data.recognizedReading,'00881.20');
+ assert.equal(f.page.data.ocr.texts,raw);
+ const view=fs.readFileSync(path.resolve(__dirname,'../miniprogram/pages/meter-read/meter-read.wxml'),'utf8');
+ assert.doesNotMatch(view,/ocr\.texts|识别原文/);
+ assert.match(view,/recognizedReading/);
+});

@@ -62,6 +62,10 @@ Page({
     id: 0,
     meter: null as MeterRow | null,
     loading: true,
+    viewfinder: false,
+    torch: false,
+    readyToShoot: false,
+    shooting: false,
     mode: 'camera' as 'camera' | 'preview' | 'done',
     cropOpen: false,
     frame: { x: 0.1, y: 0.41, w: 0.8, h: 0.18 },
@@ -105,6 +109,7 @@ Page({
     captureEvidence: null as MeterCaptureEvidence | null,
     photoTakenAtText: '照片拍摄时间未记录',
     captureLocationText: '未获取现场定位',
+    recognizedReading: '',
     ocr: null as MeterOcrResp | null,
     recognizing: false,
     uploading: false,
@@ -256,7 +261,55 @@ Page({
     wx.openLocation({ latitude: point.latitude, longitude: point.longitude, name: this.data.photoSource === 'album' ? '照片记录的位置（EXIF）' : '本次抄表现场位置', scale: 18,
       fail: () => wx.showToast({ icon: 'none', title: '地图打开失败，请重试' }) });
   },
+  openViewfinder() {
+    if (!wx.createCameraContext) return this.takeSystemPhoto();
+    this.cameraTimer = setTimeout(() => this.cameraError(), 15000);
+    this.setData({ viewfinder: true, torch: false, readyToShoot: false, shooting: false });
+  },
+  cameraReady() {
+    clearTimeout(this.cameraTimer);
+    if (this.data.viewfinder) this.setData({ readyToShoot: true });
+  },
+  toggleTorch() {
+    if (this.data.readyToShoot && !this.data.shooting) this.setData({ torch: !this.data.torch });
+  },
+  closeViewfinder() {
+    if (!this.data.viewfinder) return;
+    clearTimeout(this.cameraTimer);
+    ++this.cameraSession;
+    this.setData({ viewfinder: false, torch: false, readyToShoot: false, shooting: false });
+  },
+  cameraError() {
+    if (!this.data.viewfinder) return;
+    this.closeViewfinder();
+    wx.showToast({ icon: 'none', title: '相机不可用，请检查权限或改用系统相机' });
+  },
+  captureMeter() {
+    if (!this.data.readyToShoot || this.data.shooting) return;
+    const session = ++this.cameraSession;
+    this.cameraTimer = setTimeout(() => this.cameraError(), 15000);
+    this.setData({ shooting: true });
+    const failed = () => {
+      if (session === this.cameraSession && this.data.viewfinder) this.cameraError();
+    };
+    try {
+      wx.createCameraContext().takePhoto({
+        quality: 'high',
+        success: ({ tempImagePath }) => {
+          if (session !== this.cameraSession || !this.data.viewfinder) return;
+          if (!tempImagePath) return failed();
+          this.closeViewfinder();
+          this.handlePhoto(tempImagePath, 'camera');
+        },
+        fail: failed,
+      });
+    } catch { failed(); }
+  },
+  cameraTimer: 0 as ReturnType<typeof setTimeout>,
+  cameraSession: 0,
+  onHide() { this.closeViewfinder(); },
   onUnload() {
+    this.closeViewfinder();
     (this as any).photoToken = ((this as any).photoToken || 0) + 1;
     (this as any).locationToken = ((this as any).locationToken || 0) + 1;
     (this as any).cropToken = ((this as any).cropToken || 0) + 1;
@@ -637,6 +690,7 @@ Page({
       const preview = previewUsage(meter, valueText);
       this.setData({
         ocr,
+        recognizedReading: ocr.ok ? valueText : '',
         valueText,
         usageText: preview.usageText,
         amountText: preview.amountText,

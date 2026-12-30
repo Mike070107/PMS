@@ -16,7 +16,19 @@
   <view wx:if="{{loading}}" class="meter-read-loading">正在读取仪表档案…</view>
 
   <block wx:elif="{{meter}}">
-    <view wx:if="{{mode === 'camera'}}" class="reading-review capture-screen">
+    <view wx:if="{{viewfinder}}" class="reading-review meter-camera">
+      <scroll-view scroll-x class="camera-number">表号 {{meter.meterNo}}</scroll-view>
+      <camera class="camera-live" device-position="back" resolution="high" flash="{{torch ? 'torch' : 'off'}}"
+        bindinitdone="cameraReady" binderror="cameraError" bindstop="closeViewfinder" />
+      <view class="camera-tools">
+        <button bindtap="closeViewfinder">取消</button>
+        <button class="camera-shutter" disabled="{{!readyToShoot || shooting}}" bindtap="captureMeter">{{shooting ? '拍摄中' : '拍照'}}</button>
+        <button aria-label="{{torch ? '关闭补光灯' : '开启补光灯'}}" class="camera-light {{torch ? 'light-on' : ''}}" disabled="{{!readyToShoot || shooting}}" bindtap="toggleTorch">
+          <image src="./torch.svg" />补光{{torch ? '开' : '关'}}
+        </button>
+      </view>
+    </view>
+    <view wx:elif="{{mode === 'camera'}}" class="reading-review capture-screen">
       <scroll-view scroll-y class="receipt-body">
         <view class="receipt-content">
           <view class="receipt-card">
@@ -39,8 +51,9 @@
       </scroll-view>
       <view class="review-footer">
         <view class="review-actions">
-          <button class="btn btn--ghost" bindtap="chooseFromAlbum">从相册选</button>
-          <button class="btn btn--primary" bindtap="takeSystemPhoto"><image class="flow-icon" src="../meter-detail/camera.svg" />拍照抄表</button>
+          <button class="btn btn--ghost" bindtap="chooseFromAlbum">相册</button>
+          <button class="btn btn--ghost" bindtap="takeSystemPhoto">系统相机</button>
+          <button class="btn btn--primary" bindtap="openViewfinder"><image class="flow-icon" src="../meter-detail/camera.svg" />拍照抄表</button>
         </view>
       </view>
     </view>
@@ -63,7 +76,7 @@
             <view class="review-values" id="review-values">
               <view class="review-label">
                 <label for="meter-reading-value">本次读数</label>
-                <text class="review-source {{ocr && ocr.ok && ocr.confidence < 75 ? 'is-warn' : ''}}">{{recognizing ? '识别中…' : ocr && ocr.ok ? '识别置信度 ' + ocr.confidence + '%' : '手动录入'}}</text>
+                <text class="review-source {{ocr && ocr.ok && ocr.confidence < 75 ? 'is-warn' : ''}}">{{recognizing ? '识别中…' : ocr && ocr.ok && !imgDirty ? (valueText !== recognizedReading ? '已手动修改' : '识别置信度 ' + ocr.confidence + '%') : '手动录入'}}</text>
               </view>
               <view class="meter-input-row {{valueError ? 'is-invalid' : ''}}">
                 <input
@@ -118,7 +131,8 @@
                 <view>上次抄表　{{lastReadingText}}</view>
                 <view wx:if="{{meter.unitPriceCents > 0}}">单价　¥{{meter.unitPriceYuan}}/{{meter.unit}}</view>
                 <view wx:if="{{ocr && ocr.orientation}}">识别时自动旋转 {{ocr.orientation}}°，原图方向不变</view>
-                <view wx:if="{{ocr && ocr.texts}}" class="review-original" selectable>识别原文　{{ocr.texts}}</view>
+                <scroll-view wx:if="{{ocr && ocr.ok && !imgDirty}}" scroll-x class="review-no">初始识别读数　{{recognizedReading}} {{meter.unit}}</scroll-view>
+                <scroll-view wx:if="{{ocr && ocr.meterNo && ocr.meterNoMatched !== false && !imgDirty}}" scroll-x class="review-no">识别表号　{{ocr.meterNo}}</scroll-view>
               </view>
             </view>
             <view class="review-note" id="review-note">
