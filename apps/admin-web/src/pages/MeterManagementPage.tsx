@@ -23,7 +23,6 @@ import {
   Row,
   Select,
   Space,
-  Statistic,
   Switch,
   Table,
   Tabs,
@@ -32,6 +31,8 @@ import {
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
+  CameraOutlined, CheckOutlined, ClockCircleOutlined, EyeOutlined, FullscreenOutlined,
+  HistoryOutlined, ScanOutlined, UserOutlined, WalletOutlined, LineChartOutlined,
   DeleteOutlined,
   DownloadOutlined,
   EditOutlined,
@@ -150,6 +151,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
   const { user, actingTenant } = session;
   const { canEdit, canDelete } = permissions;
 
+  const latest = useRef({ summary: 0, meter: 0, reading: 0, charge: 0, sample: 0 });
   const [tab, setTab] = useState('records');
   const [period, setPeriod] = useState<Dayjs>(dayjs());
   const [summary, setSummary] = useState<MeterSummaryResp | null>(null);
@@ -158,14 +160,22 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
 
   const [meterRows, setMeterRows] = useState<MeterRow[]>([]);
   const [meterTotal, setMeterTotal] = useState(0);
+  const [meterSize, setMeterSize] = useState(10);
   const [meterPage, setMeterPage] = useState(1);
   const [meterLoading, setMeterLoading] = useState(false);
   const [meterKeyword, setMeterKeyword] = useState('');
   const [meterType, setMeterType] = useState<string>('');
-  const [meterDue, setMeterDue] = useState(false);
+  const [meterScope, setMeterScope] = useState<'active' | 'due' | 'disabled' | 'all'>('active');
+  const meterFilters = useMemo(() => ({
+    keyword: meterKeyword || undefined,
+    meterType: (meterType || undefined) as MeterType | undefined,
+    status: meterScope === 'all' ? undefined : meterScope === 'due' ? 'active' as const : meterScope,
+    due: meterScope === 'due',
+  }), [meterKeyword, meterType, meterScope]);
 
   const [readings, setReadings] = useState<MeterReadingRow[]>([]);
   const [readingTotal, setReadingTotal] = useState(0);
+  const [readingSize, setReadingSize] = useState(10);
   const [readingPage, setReadingPage] = useState(1);
   const [readingLoading, setReadingLoading] = useState(false);
   const [readingKeyword, setReadingKeyword] = useState('');
@@ -175,6 +185,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
 
   const [charges, setCharges] = useState<MeterChargeRow[]>([]);
   const [chargeTotal, setChargeTotal] = useState(0);
+  const [chargeSize, setChargeSize] = useState(10);
   const [chargePage, setChargePage] = useState(1);
   const [chargeLoading, setChargeLoading] = useState(false);
   const [chargeStatus, setChargeStatus] = useState<string>('');
@@ -183,6 +194,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
   const [chargeTotals, setChargeTotals] = useState({ receivable: 0, paid: 0, outstanding: 0 });
   const [samples, setSamples] = useState<OcrSampleRow[]>([]);
   const [sampleTotal, setSampleTotal] = useState(0);
+  const [sampleSize, setSampleSize] = useState(10);
   const [samplePage, setSamplePage] = useState(1);
   const [sampleLoading, setSampleLoading] = useState(false);
   const [sampleStatus, setSampleStatus] = useState<OcrSampleStatus | ''>('candidate');
@@ -240,34 +252,37 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
   );
 
   const loadSummary = useCallback(async (target: Dayjs) => {
+    const request = ++latest.current.summary;
+    setSummary(null);
     try {
-      setSummary(await meters.summary(target.format('YYYY-MM')));
+      const result = await meters.summary(target.format('YYYY-MM'));
+      if (request === latest.current.summary) setSummary(result);
     } catch (e) {
-      message.error(e instanceof Error ? e.message : '读取抄表汇总失败');
+      if (request === latest.current.summary) message.error(e instanceof Error ? e.message : '读取抄表汇总失败');
     }
   }, [message]);
 
   const loadMeters = useCallback(async (page: number) => {
+    const request = ++latest.current.meter;
     setMeterLoading(true);
     try {
-      const data = await meters.list({
-        keyword: meterKeyword || undefined,
-        meterType: (meterType || undefined) as MeterType | undefined,
-        due: meterDue,
-        page,
-        pageSize: 30,
-      });
+      const data = await meters.list({ ...meterFilters, page, pageSize: meterSize });
+      if (request !== latest.current.meter) return;
       setMeterRows(data.rows);
       setMeterTotal(data.total);
       setMeterPage(data.page);
     } catch (e) {
+      if (request !== latest.current.meter) return;
+      setMeterRows([]);
+      setMeterTotal(0);
       message.error(e instanceof Error ? e.message : '读取仪表档案失败');
     } finally {
-      setMeterLoading(false);
+      if (request === latest.current.meter) setMeterLoading(false);
     }
-  }, [meterKeyword, meterType, meterDue, message]);
+  }, [meterSize, meterFilters, message]);
 
   const loadReadings = useCallback(async (page: number) => {
+    const request = ++latest.current.reading;
     setReadingLoading(true);
     try {
       const data = await meters.readings({
@@ -277,19 +292,22 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
         dateFrom: readingRange[0].format('YYYY-MM-DD'),
         dateTo: readingRange[1].format('YYYY-MM-DD'),
         page,
-        pageSize: 30,
+        pageSize: readingSize,
       });
+      if (request !== latest.current.reading) return;
       setReadings(data.rows);
       setReadingTotal(data.total);
       setReadingPage(data.page);
     } catch (e) {
+      if (request !== latest.current.reading) return;
       message.error(e instanceof Error ? e.message : '读取抄表记录失败');
     } finally {
-      setReadingLoading(false);
+      if (request === latest.current.reading) setReadingLoading(false);
     }
-  }, [readingKeyword, readingType, readingAnomalyOnly, readingRange, message]);
+  }, [readingSize, readingKeyword, readingType, readingAnomalyOnly, readingRange, message]);
 
   const loadCharges = useCallback(async (page: number) => {
+    const request = ++latest.current.charge;
     setChargeLoading(true);
     try {
       const data = await meters.charges({
@@ -298,20 +316,23 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
         status: (chargeStatus || undefined) as ChargeStatus | undefined,
         period: period.format('YYYY-MM'),
         page,
-        pageSize: 30,
+        pageSize: chargeSize,
       });
+      if (request !== latest.current.charge) return;
       setCharges(data.rows);
       setChargeTotal(data.total);
       setChargePage(data.page);
       setChargeTotals(data.totals);
     } catch (e) {
+      if (request !== latest.current.charge) return;
       message.error(e instanceof Error ? e.message : '读取账单失败');
     } finally {
-      setChargeLoading(false);
+      if (request === latest.current.charge) setChargeLoading(false);
     }
-  }, [chargeKeyword, chargeType, chargeStatus, period, message]);
+  }, [chargeSize, chargeKeyword, chargeType, chargeStatus, period, message]);
 
   const loadSamples = useCallback(async (page: number) => {
+    const request = ++latest.current.sample;
     setSampleLoading(true);
     try {
       const data = await meters.ocrSamples({
@@ -319,17 +340,19 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
         meterType: (sampleType || undefined) as MeterType | undefined,
         keyword: sampleKeyword || undefined,
         page,
-        pageSize: 30,
+        pageSize: sampleSize,
       });
+      if (request !== latest.current.sample) return;
       setSamples(data.rows);
       setSampleTotal(data.total);
       setSamplePage(data.page);
     } catch (e) {
+      if (request !== latest.current.sample) return;
       message.error(e instanceof Error ? e.message : '读取纠错样本失败');
     } finally {
-      setSampleLoading(false);
+      if (request === latest.current.sample) setSampleLoading(false);
     }
-  }, [sampleStatus, sampleType, sampleKeyword, message]);
+  }, [sampleSize, sampleStatus, sampleType, sampleKeyword, message]);
 
   const loadOcrHealth = useCallback(async () => {    try {
       setOcrHealth(await meters.ocrHealth());
@@ -346,16 +369,17 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
   }, [loadOcrHealth]);
 
   useEffect(() => { void loadSummary(period); }, [period, loadSummary]);
-  useEffect(() => { void loadMeters(1); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [meterKeyword, meterType, meterDue]);
-  useEffect(() => { void loadReadings(1); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [readingKeyword, readingType, readingAnomalyOnly, readingRange]);
-  useEffect(() => { void loadCharges(1); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [chargeKeyword, chargeType, chargeStatus, period]);
+  useEffect(() => { void loadMeters(1); }, [loadMeters]);
+  useEffect(() => { setSelectedMeters([]); }, [meterScope]);
+  useEffect(() => { void loadReadings(1); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [readingSize, readingKeyword, readingType, readingAnomalyOnly, readingRange]);
+  useEffect(() => { void loadCharges(1); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [chargeSize, chargeKeyword, chargeType, chargeStatus, period]);
   useEffect(() => {
     if (tab === 'learning') void loadSamples(1);
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
-  }, [tab, sampleStatus, sampleType, sampleKeyword]);
+  }, [tab, sampleSize, sampleStatus, sampleType, sampleKeyword]);
 
-  const refreshAll = async () => {
-    await Promise.all([loadSummary(period), loadMeters(meterPage), loadReadings(readingPage), loadCharges(chargePage)]);
+  const refreshAll = async (archivePage = meterPage) => {
+    await Promise.all([loadSummary(period), loadMeters(archivePage), loadReadings(readingPage), loadCharges(chargePage)]);
   };
 
   const openCreate = () => {
@@ -433,13 +457,18 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
       };
       if (meterModal.row) {
         await meters.update(meterModal.row.id, payload);
-        message.success('仪表档案已更新');
+        if (meterModal.row.status !== values.status) {
+          setSelectedMeters(rows => rows.filter(row => row.id !== meterModal.row?.id));
+          message.success(values.status === 'disabled' ? '已停用，可在「已停用」中查看档案和历史' : '已重新启用，可在「启用中」查看');
+        } else {
+          message.success('仪表档案已更新');
+        }
       } else {
         await meters.create(payload);
         message.success('仪表已建档');
       }
       setMeterModal({ open: false });
-      await refreshAll();
+      await refreshAll(meterModal.row && meterModal.row.status !== values.status ? 1 : meterPage);
     } catch (e) {
       if (e instanceof Error && e.message) message.error(e.message);
     } finally {
@@ -457,15 +486,22 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
     }
   };
 
+  const detailRequest = useRef(0);
+  const [showBox, setShowBox] = useState(true);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [pendingOnly, setPendingOnly] = useState(false);
   const openDetail = async (row: MeterRow) => {
+    const request = ++detailRequest.current;
+    setPendingOnly(false);
     setDetailLoading(true);
     setDetail(null);
     try {
-      setDetail(await meters.detail(row.id));
+      const result = await meters.detail(row.id);
+      if (request === detailRequest.current) setDetail(result);
     } catch (e) {
-      message.error(e instanceof Error ? e.message : '读取详情失败');
+      if (request === detailRequest.current) message.error(e instanceof Error ? e.message : '读取详情失败');
     } finally {
-      setDetailLoading(false);
+      if (request === detailRequest.current) setDetailLoading(false);
     }
   };
 
@@ -487,7 +523,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
       if (scope === 'filtered') {
         rows = [];
         for (let page = 1; ; page += 1) {
-          const result = await meters.list({ keyword:meterKeyword || undefined, meterType:(meterType || undefined) as MeterType | undefined, due:meterDue, page, pageSize:200 });
+          const result = await meters.list({ ...meterFilters, page, pageSize: 200 });
           if (result.total > 500) throw new Error('本次最多下载500张，请用名称或类型缩小筛选范围');
           rows.push(...result.rows);
           if (rows.length >= result.total || !result.rows.length) break;
@@ -522,6 +558,8 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
   };
 
   const openReview = (row: MeterReadingRow) => {
+    setShowBox(true);
+    setPreviewOpen(false);
     setReview(row);
     setReviewEditing(row.status === 'pending' && canEdit);
     setReviewValueError('');
@@ -530,12 +568,20 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
     setReviewNote(row.reviewNote || '');
   };
 
+  const refreshAfterReview = async () => {
+    await Promise.all([refreshAll(), detail && openDetail(detail.meter)]);
+  };
+
   const saveReview = async () => {
     if (!review || reviewBusy || !canEdit || !reviewEditing) return;
+    const invalidPrice = review.status === 'pending' && (reviewPrice === null || !Number.isFinite(reviewPrice) || reviewPrice < 0 || reviewPrice > 10000);
+    setReviewPriceError(invalidPrice ? '请填写 0 至 10000 元的单价' : '');
     if (reviewValue === null || !Number.isFinite(reviewValue) || reviewValue < 0 || reviewValue >= 1e10) {
-      setReviewValueError('请填写有效的核对读数，最多10位整数和3位小数'); reviewInput.current?.focus(); return;
+      setReviewValueError('请填写有效的核对读数，最多10位整数和3位小数');
+      reviewInput.current?.focus();
+      return;
     }
-    if (review.status === 'pending' && (reviewPrice === null || !Number.isFinite(reviewPrice) || reviewPrice < 0 || reviewPrice > 10000)) { setReviewPriceError('请填写 0 至 10000 元的单价'); reviewPriceInput.current?.focus(); return; }
+    if (invalidPrice) { reviewPriceInput.current?.focus(); return; }
     setReviewBusy(true);
     try {
       const result = review.status === 'pending'
@@ -543,14 +589,14 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
         : await meters.updateReading(review.id, { readingValue: reviewValue, reviewNote });
       message.success(review.status === 'pending' ? (result.charge ? '已复核，账单已生成' : '已复核') : '读数已更新');
       setReview(result.reading); setReviewValue(result.reading.readingValue); setReviewEditing(false);
-      await refreshAll();
+      await refreshAfterReview();
     } catch (e) {
       // 返回丢失时先查询原记录，不盲目重复确认。
       try {
         const latest = await meters.reading(review.id);
         if (review.status === 'pending' && latest.reading.status === 'confirmed') {
           setReview(latest.reading); setReviewValue(latest.reading.readingValue); setReviewEditing(false);
-          message.info('记录已复核，已刷新实际结果'); await refreshAll(); return;
+          message.info('记录已复核，已刷新实际结果'); await refreshAfterReview(); return;
         }
       } catch { /* 保留输入，展示原失败原因 */ }
       message.error(e instanceof Error ? e.message : '复核失败，输入已保留');
@@ -564,7 +610,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
       await meters.updateReading(review.id, { status: 'void', reviewNote });
       message.success('记录已作废');
       setReview(null);
-      await refreshAll();
+      await refreshAfterReview();
     } catch (e) {
       message.error(e instanceof Error ? e.message : '作废失败');
     } finally {
@@ -838,7 +884,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
       render: (value: string, row) => (
         <div>
           <span className="meter-reading">{value}</span><span className="meter-unit">{row.unit}</span>
-          <div><Text type="secondary" className="meter-sub">上次 {row.previousValue === null ? '—' : row.previousValue}</Text></div>
+          <div><Text type="secondary" className="meter-sub">上次 {row.previousValue == null ? '—' : row.previousValue}</Text></div>
         </div>
       ),
     },
@@ -850,6 +896,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
     },
     {
       title: '金额',
+      align: 'right',
       dataIndex: 'receivableCents',
       width: 120,
       render: (value: number | null, row) => (
@@ -900,7 +947,7 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
       key: 'actions',
       width: 100,
       fixed: 'right',
-      render: (_: unknown, row) => <Button size="small" onClick={() => openReview(row)}>{canEdit && row.status === 'pending' ? '复核' : '查看详情'}</Button>,
+      render: (_: unknown, row) => <Button size="small" icon={canEdit && row.status === 'pending' ? <ScanOutlined /> : <EyeOutlined />} onClick={() => openReview(row)}>{canEdit && row.status === 'pending' ? '复核' : '查看详情'}</Button>,
     },
   ];
 
@@ -920,11 +967,12 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
     { title: <span title="首次抄表使用期初底数">上次抄表</span>, dataIndex: 'previousValueText', width: 120, render: (value: string | null) => <span className="meter-reading">{value ?? '未设置'}</span> },
     { title: '本次抄表', dataIndex: 'readingValueText', width: 120, render: (value: string | null) => <span className="meter-reading">{value ?? '—'}</span> },
     { title: <span title="用量 =（本次抄表 − 上次抄表）× 倍率；归零换算按表位处理">用量</span>, dataIndex: 'usageValue', width: 100, render: (value: number, row) => `${value} ${row.unit}` },
-    { title: '单价', dataIndex: 'unitPriceCents', width: 90, render: (value: number) => `¥${money(value)}` },
-    { title: '应收', dataIndex: 'receivableCents', width: 100, render: (value: number) => <span className="meter-money">{money(value)}</span> },
-    { title: '已收', dataIndex: 'paidCents', width: 100, render: (value: number) => money(value) },
+    { title: '单价', align: 'right', dataIndex: 'unitPriceCents', width: 90, render: (value: number) => `¥${money(value)}` },
+    { title: '应收', align: 'right', dataIndex: 'receivableCents', width: 100, render: (value: number) => <span className="meter-money">{money(value)}</span> },
+    { title: '已收', align: 'right', dataIndex: 'paidCents', width: 100, render: (value: number) => money(value) },
     {
       title: '待收',
+      align: 'right',
       dataIndex: 'outstandingCents',
       width: 100,
       render: (value: number) => (value > 0 ? <span className="meter-money">{money(value)}</span> : '0.00'),
@@ -1056,11 +1104,34 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
     },
   ];
 
+  const currentMonth = period.isSame(dayjs(), 'month');
+  const monthRange = (month: Dayjs): [Dayjs, Dayjs] => [
+    month.startOf('month'), month.isSame(dayjs(), 'month') ? dayjs() : month.endOf('month'),
+  ];
+  const showMeters = (scope: typeof meterScope) => {
+    setMeterKeyword('');
+    setMeterType('');
+    setMeterScope(scope);
+    setTab('meters');
+    if (!meterKeyword && !meterType && scope === meterScope) void loadMeters(1);
+  };
+  const active = summary?.meters.active ?? 0;
+  const covered = active - (summary?.meters.due ?? 0);
+
   return (
     <div className="meter-page">
       <div className="meter-toolbar">
-        <Space>
-          <DatePicker picker="month" value={period} onChange={(value) => value && setPeriod(value)} allowClear={false} />
+        <Space wrap>
+          <strong>抄表月报</strong>
+          <DatePicker aria-label="汇总月份" picker="month" format="YYYY 年 M 月" value={period} allowClear={false}
+            onChange={value => {
+              if (!value) return;
+              setPeriod(value);
+              setReadingRange(monthRange(value));
+              setMeterScope(scope => scope === 'due' ? 'active' : scope);
+            }} />
+        </Space>
+        <Space wrap>
           <Button icon={<ReloadOutlined />} onClick={() => void refreshAll()}>刷新</Button>
           {canEdit && <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>新增仪表</Button>}
         </Space>
@@ -1076,14 +1147,33 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
         />
       )}
 
-      <div className="meter-stats">
-        <Card size="small"><Statistic title="仪表总数" value={summary?.meters.total ?? 0} suffix="块" /></Card>
-        <Card size="small"><Statistic title={`${period.format('M')} 月已抄`} value={summary?.readings.meters_read ?? 0} suffix={`/ ${summary?.meters.active ?? 0} 块`} /></Card>
-        <Card size="small"><Statistic title="本月未抄" value={summary?.meters.due ?? 0} suffix="块" valueStyle={{ color: (summary?.meters.due ?? 0) > 0 ? '#cf1322' : undefined }} /></Card>
-        <Card size="small"><Statistic title="本月应收" value={money(summary?.charges.receivable)} prefix="¥" /></Card>
-        <Card size="small"><Statistic title="本月已收" value={money(summary?.charges.paid)} prefix="¥" valueStyle={{ color: '#389e0d' }} /></Card>
-        <Card size="small"><Statistic title="本月待收" value={money(summary?.charges.outstanding)} prefix="¥" valueStyle={{ color: '#cf1322' }} /></Card>
-      </div>
+      <section className="meter-overview" aria-label="所选月份汇总">
+        <button type="button" className="meter-coverage" onClick={() => showMeters(currentMonth ? 'due' : 'all')}>
+          <span>{currentMonth ? '本月未抄' : '仪表档案'} <b>{currentMonth ? '查看清单 ›' : '全部仪表 ›'}</b></span>
+          <strong>{summary ? currentMonth ? summary.meters.due : summary.meters.total : '—'} <small>块</small></strong>
+          {currentMonth && active > 0 && <span className="meter-track"><i style={{ width: `${100 * covered / active}%` }} /></span>}
+          <small>启用 {summary ? active : '—'} 块 · 共 {summary?.meters.total ?? '—'} 块</small>
+        </button>
+        <button type="button" onClick={() => {
+          setReadingRange(monthRange(period));
+          setReadingType(''); setReadingKeyword(''); setReadingAnomalyOnly(false); setTab('records');
+        }}>
+          <span>{period.format('M 月')}已抄</span>
+          <strong>{summary?.readings.meters_read ?? '—'} <small>块</small></strong>
+          <small>查看记录 ›</small>
+        </button>
+        <button type="button" className="meter-billing" onClick={() => {
+          setChargeKeyword(''); setChargeType(''); setChargeStatus(''); setTab('charges');
+          if (!chargeKeyword && !chargeType && !chargeStatus) void loadCharges(1);
+        }}>
+          <span>账单明细 ›</span>
+          {(['receivable', 'paid', 'outstanding'] as const).map((key, index) => (
+            <span key={key}><small>{['应收', '已收', '待收'][index]}（元）</small>
+              <strong>{summary ? money(summary.charges[key]) : '—'}</strong>
+            </span>
+          ))}
+        </button>
+      </section>
 
       <Card className="meter-body" styles={{ body: { paddingTop: 8 } }}>
         <Tabs
@@ -1102,13 +1192,12 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
                       onChange={(value) => value && value[0] && value[1] && setReadingRange([value[0], value[1]])}
                     />
                     <Select placeholder="全部类型" allowClear style={{ width: 120 }} value={readingType || undefined} onChange={(value) => setReadingType(value || '')} options={TYPE_OPTIONS} />
-                    <Select
-                      style={{ width: 140 }}
-                      value={readingAnomalyOnly ? 'anomaly' : 'all'}
-                      onChange={(value) => setReadingAnomalyOnly(value === 'anomaly')}
-                      options={[{ value: 'all', label: '全部记录' }, { value: 'anomaly', label: '只看异常' }]}
-                    />
+                    <Button aria-pressed={readingAnomalyOnly} type={readingAnomalyOnly ? 'primary' : 'default'}
+                      onClick={() => setReadingAnomalyOnly(value => !value)}>只看异常</Button>
                     <Input allowClear prefix={<SearchOutlined />} placeholder="表号 / 名称 / 地点 / 抄表人" value={readingKeyword} onChange={(e) => setReadingKeyword(e.target.value)} style={{ width: 260 }} />
+                    <Button onClick={() => {
+                      setReadingType(''); setReadingKeyword(''); setReadingAnomalyOnly(false); setReadingRange(monthRange(period));
+                    }}>重置筛选</Button>
                   </div>
                   <Table
                     rowKey="id"
@@ -1117,7 +1206,9 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
                     columns={readingColumns}
                     dataSource={readings}
                     scroll={{ x: 1280 }}
-                    pagination={{ current: readingPage, pageSize: 30, total: readingTotal, showSizeChanger: false, onChange: (page) => void loadReadings(page) }}
+                    pagination={{ current: readingPage, pageSize: readingSize, total: readingTotal,
+                      showSizeChanger: true, pageSizeOptions: [10, 50, 100], showTotal: total => `共 ${total} 条`,
+                      onChange: (page, size) => size === readingSize ? void loadReadings(page) : setReadingSize(size) }}
                   />
                 </div>
               ),
@@ -1127,10 +1218,16 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
               label: `仪表档案 (${meterTotal})`,
               children: (
                 <div>
+                  <div className="meter-scope" role="group" aria-label="仪表状态">
+                    {([['active', '启用中'], ['due', '本月未抄'], ['disabled', '已停用'], ['all', '全部']] as const).map(([key, label]) => (
+                      <button key={key} type="button" aria-pressed={meterScope === key} onClick={() => setMeterScope(key)}>{label}</button>
+                    ))}
+                  </div>
                   <div className="meter-filters">
                     <Input allowClear prefix={<SearchOutlined />} placeholder="表号 / 名称 / 地点 / 使用人 / 电话" value={meterKeyword} onChange={(e) => setMeterKeyword(e.target.value)} style={{ width: 300 }} />
                     <Select placeholder="全部类型" allowClear style={{ width: 120 }} value={meterType || undefined} onChange={(value) => setMeterType(value || '')} options={TYPE_OPTIONS} />
-                    <Button type={meterDue ? 'primary' : 'default'} onClick={() => setMeterDue((value) => !value)}>本月未抄</Button>
+
+                    <Button onClick={() => showMeters('active')}>重置筛选</Button>
                   </div>
                   <div className="meter-filters" aria-live="polite">
                     <Button icon={<DownloadOutlined />} disabled={!selectedMeters.length || qrBatchBusy} onClick={()=>void downloadQrBatch('selected')}>下载已选表码（{selectedMeters.length}）</Button>
@@ -1145,7 +1242,9 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
                     columns={meterColumns}
                     dataSource={meterRows}
                     scroll={{ x: 1180 }}
-                    pagination={{ current: meterPage, pageSize: 30, total: meterTotal, showSizeChanger: false, onChange: (page) => void loadMeters(page) }}
+                    pagination={{ current: meterPage, pageSize: meterSize, total: meterTotal,
+                      showSizeChanger: true, pageSizeOptions: [10, 50, 100], showTotal: total => `共 ${total} 条`,
+                      onChange: (page, size) => size === meterSize ? void loadMeters(page) : setMeterSize(size) }}
                   />
                 </div>
               ),
@@ -1178,7 +1277,9 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
                     columns={chargeColumns}
                     dataSource={charges}
                     scroll={{ x: 1500 }}
-                    pagination={{ current: chargePage, pageSize: 30, total: chargeTotal, showSizeChanger: false, onChange: (page) => void loadCharges(page) }}
+                    pagination={{ current: chargePage, pageSize: chargeSize, total: chargeTotal,
+                      showSizeChanger: true, pageSizeOptions: [10, 50, 100], showTotal: total => `共 ${total} 条`,
+                      onChange: (page, size) => size === chargeSize ? void loadCharges(page) : setChargeSize(size) }}
                   />
                 </div>
               ),
@@ -1217,7 +1318,9 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
                     columns={sampleColumns}
                     dataSource={samples}
                     scroll={{ x: 1180 }}
-                    pagination={{ current: samplePage, pageSize: 30, total: sampleTotal, showSizeChanger: false, onChange: (page) => void loadSamples(page) }}
+                    pagination={{ current: samplePage, pageSize: sampleSize, total: sampleTotal,
+                      showSizeChanger: true, pageSizeOptions: [10, 50, 100], showTotal: total => `共 ${total} 条`,
+                      onChange: (page, size) => size === sampleSize ? void loadSamples(page) : setSampleSize(size) }}
                   />
                 </div>
               ),
@@ -1309,7 +1412,26 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
 
       <Drawer
         open={!!review}
-        width={860}
+        width={960}
+        rootClassName="meter-sheet meter-audit"
+        footer={review && (
+          <div className="meter-foot">
+            {canEdit && reviewEditing && review.status !== 'void' && (
+              <Popconfirm title="作废这条抄表记录？" description="只能作废最近一次抄表，账单会一并作废。" onConfirm={() => void voidReading()}>
+                <Button danger icon={<DeleteOutlined />} disabled={reviewBusy}>作废</Button>
+              </Popconfirm>
+            )}
+            <Button className="meter-return" disabled={reviewBusy} onClick={() => setReview(null)}>{detail ? '返回档案' : '关闭'}</Button>
+            {canEdit && reviewEditing && review.status !== 'void' && (
+              <Button type="primary" icon={<CheckOutlined />} loading={reviewBusy} onClick={() => void saveReview()} disabled={review.chargeStatus === 'paid'}>
+                {review.status === 'pending' ? '确认复核' : '保存修正'}
+              </Button>
+            )}
+            {canEdit && review.status === 'confirmed' && !reviewEditing && (
+              <Button icon={<EditOutlined />} disabled={review.chargeStatus === 'paid'} onClick={() => setReviewEditing(true)}>修正读数</Button>
+            )}
+          </div>
+        )}
         title={review ? `${review.status === 'pending' ? '复核抄表' : '抄表详情'} · ${review.meterNo}` : '抄表详情'}
         onClose={() => { if (!reviewBusy) setReview(null); }}
         extra={review ? (review.chargeStatus ? <ChargeTag status={review.chargeStatus} /> : <Tag>未计费</Tag>) : null}
@@ -1317,76 +1439,50 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
         {review && (
           <div className="meter-review">
             <div className="meter-review-photo">
+              <div className="meter-group">
+                <strong><CameraOutlined /> 现场原图</strong>
+                {review.photoUrl && <Space size={4}>
+                  {review.roi && <Button aria-label="显示识别框" title={showBox ? '隐藏识别框' : '显示识别框'} aria-pressed={showBox} type={showBox ? 'primary' : 'default'} icon={<ScanOutlined />} onClick={() => setShowBox(!showBox)} />}
+                  <Button aria-label="放大原图" title="放大原图" icon={<FullscreenOutlined />} onClick={() => setPreviewOpen(true)} />
+                </Space>}
+              </div>
               {review.photoUrl
                 ? (
-                  <div className="meter-review-frame">
-                    <Image src={imageSrc(review.photoUrl)} style={{ width: '100%', borderRadius: 8 }} />
-                    {review.roi && (
-                      <span
-                        className="meter-roi"
-                        style={{
-                          left: `${review.roi.x * 100}%`,
-                          top: `${review.roi.y * 100}%`,
-                          width: `${review.roi.w * 100}%`,
-                          height: `${review.roi.h * 100}%`,
-                        }}
-                      />
-                    )}
+                  <div className="meter-photo-scroll">
+                    <div className="meter-review-frame">
+                      <Image alt="本次抄表原图" preview={{ visible: previewOpen, onVisibleChange: setPreviewOpen }} src={imageSrc(review.photoUrl)} style={{ width: '100%', borderRadius: 8 }} />
+                      {review.roi && showBox && (
+                        <span
+                          className="meter-roi"
+                          style={{
+                            left: `${review.roi.x * 100}%`,
+                            top: `${review.roi.y * 100}%`,
+                            width: `${review.roi.w * 100}%`,
+                            height: `${review.roi.h * 100}%`,
+                          }}
+                        />
+                      )}
+                    </div>
                   </div>
                 )
                 : <div className="meter-review-no-photo">这条记录没有原图（人工补录）</div>}
-              <div className="meter-review-hint">
-                原图永久保留，用于事后核对。红框是抄表员框选的识别区域；识别结果只是草稿，账以确认读数为准。
-              </div>
+              {review.photoUrl && <div className="meter-review-hint">点击原图放大{review.roi && showBox ? ' · 红框标出识别区域' : ''}</div>}
             </div>
             <div className="meter-review-side">
-              <div className="meter-review-reading">
-                <div className="meter-review-reading__label">核对后的读数</div>
-                <div className="meter-review-reading__value">
-                  {reviewValue === null ? review.readingValueText : reviewValue}
-                  <span>{review.unit}</span>
-                </div>
-                <div className="meter-review-reading__meta">
-                  <Tag color={review.status === 'pending' ? 'orange' : review.status === 'confirmed' ? 'green' : 'default'}>
-                    {METER_READING_STATUS_LABELS[review.status]}
-                  </Tag>
-                  <span>{review.meterNo} · {timeText(review.readAt)}</span>
-                </div>
+              <div className="meter-group">
+                <strong>{review.meterName || review.meterNo}</strong>
+                <Tag color={review.status === 'pending' ? 'orange' : review.status === 'confirmed' ? 'green' : 'default'}>
+                  {METER_READING_STATUS_LABELS[review.status]}
+                </Tag>
               </div>
-              <Descriptions size="small" column={1} bordered styles={{ label: { width: 92, whiteSpace: 'nowrap' } }}>
-                <Descriptions.Item label="表 / 地点">{review.meterNo} · {review.meterName || '—'}</Descriptions.Item>
-                <Descriptions.Item label="抄表时间">{timeText(review.readAt)}</Descriptions.Item>
-                <Descriptions.Item label="抄表人">{review.operatorName || '—'}</Descriptions.Item>
-                <Descriptions.Item label="上次读数">{review.previousValue === null ? '—' : review.previousValue}</Descriptions.Item>
-                <Descriptions.Item label="用量">{review.usageValue === null ? '首次抄表' : `${review.usageValue} ${review.unit}`}</Descriptions.Item>
-                <Descriptions.Item label="识别">
-                  {confidenceText(review.ocrConfidence)} · {review.ocrProvider === 'sidecar' ? '本地 OCR' : review.ocrProvider === 'llm' ? '大模型' : '人工/无'}
-                  {review.ocrMeterNo ? ` · 识别表号 ${review.ocrMeterNo}` : ''}
-                  {review.orientation ? ` · 自动旋转 ${review.orientation}°` : ''}
-                </Descriptions.Item>
-                <Descriptions.Item label="定位来源">{captureLocationLabel(review.captureEvidence)}</Descriptions.Item>
-                <Descriptions.Item label="照片拍摄时间">{captureTimeLabel(review.captureEvidence)}</Descriptions.Item>
-                <Descriptions.Item label="本次计费单价">¥{money(review.billingUnitPriceCents)} / {review.unit}</Descriptions.Item>
-                <Descriptions.Item label="GPS">
-                  {review.latitude === null || review.longitude === null ? '未记录' : <Button icon={<EnvironmentOutlined />} shape="circle" aria-label="查看本次抄表定位" title="在地图上查看本次抄表位置" style={{ minWidth: 44, height: 44 }} onClick={() => setLocationReading(review)} />}
-                </Descriptions.Item>
-                <Descriptions.Item label="异常">
-                  {review.anomalyLabels?.length ? review.anomalyLabels.map((label) => <Tag key={label} color="red">{label}</Tag>) : '无'}
-                </Descriptions.Item>
-                <Descriptions.Item label="账单">
-                  {review.receivableCents === null ? '未生成' : `应收 ¥${money(review.receivableCents)} / 已收 ¥${money(review.paidCents)}`}
-                </Descriptions.Item>
-                <Descriptions.Item label="备注">{review.note || '—'}</Descriptions.Item>
-              </Descriptions>
-
-              {review.ocrText && (
-                <details className="meter-ocr-text">
-                  <summary>OCR 原文（排障用）</summary>
-                  <pre>{review.ocrText}</pre>
-                </details>
-              )}
-
-              {canEdit && review.status === 'confirmed' && !reviewEditing && <Button onClick={() => setReviewEditing(true)} disabled={review.chargeStatus === 'paid'}>修正读数</Button>}
+              <div className="meter-byline"><ClockCircleOutlined /> {timeText(review.readAt)} <UserOutlined /> {review.operatorName || '—'}</div>
+              <div className="meter-compare">
+                <span>上次读数<b>{review.previousValue ?? '—'}</b></span>
+                <span>本次读数<b>{review.readingValueText}</b></span>
+                <span>记录用量（{review.unit}）<b>{review.usageValue ?? '首次'}</b></span>
+              </div>
+              {!!review.anomalyLabels?.length && <Alert type="warning" showIcon message={review.anomalyLabels.join(' · ')} />}
+              {review.chargeStatus === 'paid' && <Alert type="info" showIcon message="账单已收款，修正读数前请先处理收款。" />}
               {canEdit && reviewEditing && review.status !== 'void' && (
                 <div className="meter-review-edit">
                   <label htmlFor="meter-review-value" className="meter-review-label">核对后的读数 *</label>
@@ -1399,16 +1495,36 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
                     <Text type="secondary">只用于本次算账，不修改仪表档案单价。</Text>
                   </>}
                   <label htmlFor="meter-review-note" className="meter-review-label">复核备注</label>
-                  <Input.TextArea id="meter-review-note" disabled={reviewBusy} rows={3} value={reviewNote} onChange={(e) => setReviewNote(e.target.value)} placeholder="改数原因、现场情况" />
-                  <Space className="meter-review-actions">
-                    <Button type="primary" loading={reviewBusy} onClick={() => void saveReview()} disabled={review.chargeStatus === 'paid'}>{review.status === 'pending' ? '确认复核' : '保存修正'}</Button>
-                    <Popconfirm title="作废这条抄表记录？" description="只能作废最近一次抄表；账单会一并作废。" onConfirm={() => void voidReading()}>
-                      <Button danger loading={reviewBusy}>作废记录</Button>
-                    </Popconfirm>
-                  </Space>
-                  {review.chargeStatus === 'paid' && <Alert type="info" showIcon message="这张账单已收款，修正读数前请先处理收款。" />}
+                  <Input.TextArea id="meter-review-note" disabled={reviewBusy} rows={2} value={reviewNote} onChange={(e) => setReviewNote(e.target.value)} placeholder="改数原因、现场情况" />
                 </div>
               )}
+              <div className="meter-group"><strong><ScanOutlined /> 识别与计费</strong></div>
+              <Descriptions size="small" column={1} bordered styles={{ label: { width: 92, whiteSpace: 'nowrap' } }}>
+                <Descriptions.Item label="识别">
+                  {confidenceText(review.ocrConfidence)} · {review.ocrProvider === 'sidecar' ? '本地 OCR' : review.ocrProvider === 'llm' ? '大模型' : '人工/无'}
+                  {review.ocrMeterNo ? ` · 识别表号 ${review.ocrMeterNo}` : ''}
+                  {review.orientation ? ` · 自动旋转 ${review.orientation}°` : ''}
+                </Descriptions.Item>
+                <Descriptions.Item label="定位来源">{captureLocationLabel(review.captureEvidence)}</Descriptions.Item>
+                <Descriptions.Item label="照片拍摄时间">{captureTimeLabel(review.captureEvidence)}</Descriptions.Item>
+                <Descriptions.Item label="本次计费单价">¥{money(review.billingUnitPriceCents)} / {review.unit}</Descriptions.Item>
+                <Descriptions.Item label="GPS">
+                  {review.latitude === null || review.longitude === null ? '未记录' : <Button icon={<EnvironmentOutlined />} shape="circle" aria-label="查看本次抄表定位" title="在地图上查看本次抄表位置" style={{ minWidth: 44, height: 44 }} onClick={() => setLocationReading(review)} />}
+                </Descriptions.Item>
+                <Descriptions.Item label="账单">
+                  {review.receivableCents === null ? '未生成' : `应收 ¥${money(review.receivableCents)} / 已收 ¥${money(review.paidCents)}`}
+                </Descriptions.Item>
+                <Descriptions.Item label="备注">{review.note || '—'}</Descriptions.Item>
+                {review.reviewNote && <Descriptions.Item label="复核备注">{review.reviewNote}</Descriptions.Item>}
+              </Descriptions>
+
+              {review.ocrText && (
+                <details className="meter-ocr-text">
+                  <summary>OCR 原文（排障用）</summary>
+                  <pre>{review.ocrText}</pre>
+                </details>
+              )}
+
             </div>
           </div>
         )}
@@ -1464,10 +1580,11 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
       </Drawer>
 
       <Drawer
-        open={!!detail || detailLoading}
+        open={!review && (!!detail || detailLoading)}
+        rootClassName="meter-sheet meter-archive"
         width={760}
         title={detail ? `仪表详情 · ${detail.meter.meterNo}` : '仪表详情'}
-        onClose={() => { setDetail(null); setDetailLoading(false); }}
+        onClose={() => { ++detailRequest.current; setDetail(null); setDetailLoading(false); }}
       >
         {detailLoading && <div className="meter-detail-loading">加载中…</div>}
         {detail && (
@@ -1479,42 +1596,54 @@ export function MeterManagementWorkspace({ session, permissions, PhotoUpload = M
                 {detail.meter.status === 'active' ? <Tag color="green">启用</Tag> : <Tag>停用</Tag>}
               </div>
               <Space>
-                <Button icon={<QrcodeOutlined />} onClick={() => void openQr(detail.meter)}>表二维码</Button>
-                <Button icon={<EnvironmentOutlined />} onClick={() => openMap(detail.meter)} disabled={detail.meter.latitude === null}>导航</Button>
-                {canEdit && <Button icon={<EditOutlined />} onClick={() => { setDetail(null); openEdit(detail.meter); }}>编辑</Button>}
+                <Button aria-label="表二维码" title="表二维码" icon={<QrcodeOutlined />} onClick={() => void openQr(detail.meter)} />
+                <Button aria-label="导航到表位" title="导航到表位" icon={<EnvironmentOutlined />} onClick={() => openMap(detail.meter)} disabled={detail.meter.latitude === null || detail.meter.longitude === null} />
+                {canEdit && <Button aria-label="编辑仪表" title="编辑仪表" icon={<EditOutlined />} onClick={() => { setDetail(null); openEdit(detail.meter); }} />}
               </Space>
             </div>
-            {detail.meter.photoUrl && <Image src={imageSrc(detail.meter.photoUrl)} width={160} style={{ borderRadius: 8, objectFit: 'cover' }} />}
-            <Descriptions size="small" column={2} bordered className="meter-detail-desc">
-              <Descriptions.Item label="名称">{detail.meter.name || '—'}</Descriptions.Item>
-              <Descriptions.Item label="小区">{detail.meter.communityName || '—'}</Descriptions.Item>
-              <Descriptions.Item label="安装地点" span={2}>{detail.meter.installAddress || '—'}</Descriptions.Item>
+            <div className="meter-profile">
+              {detail.meter.photoUrl && <Image alt="仪表档案照片" src={imageSrc(detail.meter.photoUrl)} width={88} height={88} style={{ borderRadius: 10, objectFit: 'cover' }} />}
+              <div><strong>{detail.meter.name || '未命名仪表'}</strong>
+                <div><EnvironmentOutlined /> {[detail.meter.communityName, detail.meter.installAddress].filter(Boolean).join(' · ') || '未登记地点'}</div>
+              </div>
+              <div>上次读数 <small>{detail.meter.unit}</small><b>{detail.meter.lastReadingValueText || '—'}</b></div>
+            </div>
+            <div className="meter-compare">
+              <span><HistoryOutlined /> 累计抄表（次）<b>{detail.stats.readingCount}</b></span>
+              <span><LineChartOutlined /> 本年用量（{detail.meter.unit}）<b>{detail.stats.yearUsage}</b></span>
+              <span><WalletOutlined /> 待收（元）<b>{money(detail.stats.unpaidCents)}</b></span>
+            </div>
+            <div className="meter-group"><strong><UserOutlined /> 使用人与表计参数</strong></div>
+            <Descriptions size="small" column={{ xs: 1, sm: 2 }} bordered className="meter-detail-desc">
               <Descriptions.Item label="使用人">{detail.meter.ownerName || '—'}</Descriptions.Item>
               <Descriptions.Item label="电话">{detail.meter.ownerPhone || '—'}</Descriptions.Item>
               <Descriptions.Item label="单价">¥{money(detail.meter.unitPriceCents)} / {detail.meter.unit}</Descriptions.Item>
               <Descriptions.Item label="倍率">{detail.meter.multiplier}</Descriptions.Item>
               <Descriptions.Item label="位数">{detail.meter.integerDigits} 位整数 + {detail.meter.decimalDigits} 位小数</Descriptions.Item>
-              <Descriptions.Item label="上次读数">{detail.meter.lastReadingValueText || '—'} {detail.meter.unit}</Descriptions.Item>
               <Descriptions.Item label="经纬度" span={2}>{detail.meter.latitude === null ? '未记录' : `${detail.meter.longitude}, ${detail.meter.latitude}`}</Descriptions.Item>
               <Descriptions.Item label="备注" span={2}>{detail.meter.remark || '—'}</Descriptions.Item>
             </Descriptions>
-            <div className="meter-detail-stats">
-              <span>累计已抄 <b>{detail.stats.readingCount}</b> 次</span>
-              <span>本年用量 <b>{detail.stats.yearUsage}</b> {detail.meter.unit}</span>
-              <span>未收 <b className="is-warn">¥{money(detail.stats.unpaidCents)}</b></span>
+            <div className="meter-group">
+              <strong><HistoryOutlined /> 最近抄表（{detail.readings.length} 条）</strong>
+              <Button aria-pressed={pendingOnly} type={pendingOnly ? 'primary' : 'default'} onClick={() => setPendingOnly(!pendingOnly)}>只看待复核</Button>
             </div>
-            <h3>最近抄表</h3>
             <Table
               rowKey="id"
               size="small"
-              pagination={false}
-              dataSource={detail.readings}
+              pagination={{ defaultPageSize: 10, showSizeChanger: true, pageSizeOptions: [10, 50, 100], hideOnSinglePage: detail.readings.length <= 10 }}
+              key={String(pendingOnly)}
+              scroll={{ x: 610 }}
+              dataSource={pendingOnly ? detail.readings.filter(row => row.status === 'pending') : detail.readings}
               columns={[
                 { title: '时间', dataIndex: 'readAt', width: 140, render: (value: string) => timeText(value) },
                 { title: '读数', dataIndex: 'readingValueText', width: 100 },
                 { title: '用量', dataIndex: 'usageValue', width: 90, render: (value: number | null) => (value === null ? '首次' : value) },
                 { title: '状态', dataIndex: 'status', width: 80, render: (value: string) => (value === 'pending' ? '待复核' : value === 'confirmed' ? '已复核' : '已作废') },
                 { title: '原图', dataIndex: 'photoUrl', width: 70, render: (value: string) => (value ? <Image src={imageSrc(value)} width={38} height={38} style={{ objectFit: 'cover' }} /> : '—') },
+                { title: '核对', key: 'review', fixed: 'right', width: 68, render: (_, row: MeterReadingRow) => (
+                  <Button aria-label={`查看抄表记录 ${row.readingValueText}`} title={row.status === 'pending' && canEdit ? '复核' : '查看详情'}
+                    icon={row.status === 'pending' && canEdit ? <ScanOutlined /> : <EyeOutlined />} onClick={() => openReview(row)} />
+                ) },
               ]}
             />
           </div>

@@ -94,6 +94,7 @@ Component({
     hidden: false,
     tabs: initialTabs,
     menuOpen: false,
+    canSeeMeters: false,
     ...layout(initialTabs, 'pool'),
   },
 
@@ -135,7 +136,20 @@ Component({
       const tabs = visibleTabs(access).map(tab => ({ ...tab, badge: badges[tab.key] || '' }));
       const unchanged = tabs.length === this.data.tabs.length &&
         tabs.every((tab, i) => tab.key === this.data.tabs[i].key);
-      this.setData({ tabs, ...layout(tabs, this.data.selectedKey), menuOpen: unchanged && this.data.menuOpen });
+      // 抄表是普通页面，只在更多面板提供快捷入口，不占用底栏名额。
+      const canSeeMeters = !!access.pages && canSeeTab('meters', access);
+      this.setData({ tabs, canSeeMeters, ...layout(tabs, this.data.selectedKey), menuOpen: unchanged && this.data.menuOpen });
+    },
+
+    onOpenMeters() {
+      if (!this.data.menuOpen || !this.data.canSeeMeters) return;
+      const access = readCachedAccess();
+      if (!access.pages || !canSeeTab('meters', access)) {
+        this.applyAccess(access);
+        return;
+      }
+      this.closeMenu();
+      wx.navigateTo({ url: '/pages/meters/meters' });
     },
 
     onTap(e: WechatMiniprogram.BaseEvent) {

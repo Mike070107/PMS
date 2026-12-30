@@ -1,9 +1,4 @@
 <view class="container">
-  <view class="screen-head">
-    <view class="screen-head__title">抄表</view>
-    <view class="screen-head__desc">选表后现场拍照，识别结果会回填到输入框；对着原图核对再提交。原图和时间都会留档。</view>
-  </view>
-
   <block wx:if="{{!canView}}">
     <view class="empty-state">
       <view class="empty-state__title">没有抄表权限</view>
@@ -13,28 +8,24 @@
 
   <block wx:else>
     <view wx:if="{{summary}}" class="card meter-summary">
-      <view class="meter-summary__item">
-        <view class="meter-summary__value">{{summary.readings.meters_read}}<text>/{{summary.meters.active}}</text></view>
-        <view class="meter-summary__label">本月已抄 / 启用表</view>
+      <view class="meter-progress">
+        <view>本月已抄 <text>{{summary.readings.meters_read}}</text> 块</view>
+        <view class="meter-bar"><view style="width: {{coverage}}%"></view></view>
+        <view class="meter-caption">启用 {{summary.meters.active}} 块</view>
       </view>
-      <view class="meter-summary__item">
-        <view class="meter-summary__value {{summary.meters.due ? 'is-warn' : ''}}">{{summary.meters.due}}</view>
-        <view class="meter-summary__label">本月未抄</view>
-      </view>
-      <view class="meter-summary__item">
-        <view class="meter-summary__value {{summary.charges.outstanding ? 'is-danger' : ''}}">¥{{summary.charges.outstandingYuan || '0.00'}}</view>
-        <view class="meter-summary__label">本月待收</view>
-      </view>
+      <button class="meter-due" bindtap="onDueList">未抄 {{summary.meters.due}} 块 ›</button>
+      <view class="meter-money">本月待收 <text>¥{{summary.charges.outstandingYuan}}</text></view>
     </view>
 
     <button class="btn btn--primary meter-scan" bindtap="onScan">
       <view class="meter-scan__icon"></view>
-      <text>扫码抄表</text>
+      <text>{{canSubmit ? '扫码抄表' : '扫码查表'}}</text>
     </button>
 
     <view class="meter-search">
       <input
         class="input"
+        aria-label="搜索仪表"
         placeholder="搜表号、地点、使用人或电话"
         value="{{keyword}}"
         confirm-type="search"
@@ -44,7 +35,11 @@
       <button class="btn btn--outline btn--sm" bindtap="onSearch">搜索</button>
     </view>
 
-    <scroll-view class="chips" scroll-x enhanced show-scrollbar="{{false}}">
+    <view class="meter-scope">
+      <view wx:for="{{scopes}}" wx:key="key" class="meter-scope-item {{scope === item.key ? 'is-selected' : ''}}"
+        aria-role="button" aria-pressed="{{scope === item.key}}" data-scope="{{item.key}}" bindtap="onScope">{{item.label}}</view>
+    </view>
+    <view class="meter-types">
       <view
         wx:for="{{typeOptions}}"
         wx:key="key"
@@ -52,8 +47,11 @@
         data-type="{{item.key}}"
         bindtap="onType"
       >{{item.label}}</view>
-      <view class="chip {{due ? 'chip--warn' : ''}}" bindtap="onToggleDue">本月未抄</view>
-    </scroll-view>
+    </view>
+    <view class="meter-results">
+      <text wx:if="{{!loading && !error}}">{{total}} 块</text>
+      <view wx:if="{{keyword || appliedKeyword || type || scope !== 'active'}}" class="meter-reset" bindtap="onClearKeyword">重置筛选</view>
+    </view>
 
     <view wx:if="{{error}}" class="card meter-error" bindtap="onRetry">
       <view class="meter-error__title">读取失败</view>
@@ -84,14 +82,14 @@
         </view>
         <view class="meter-card__actions">
           <button class="btn btn--ghost btn--sm" data-id="{{item.id}}" bindtap="onDetail">档案与历史</button>
-          <button class="btn btn--primary btn--sm" data-id="{{item.id}}" bindtap="onRead">去抄表</button>
+          <button wx:if="{{canSubmit && item.status === 'active'}}" class="btn btn--primary btn--sm" data-id="{{item.id}}" bindtap="onRead">去抄表</button>
         </view>
       </view>
     </block>
 
     <view wx:if="{{!loading && !rows.length && !error}}" class="empty-state">
-      <view class="empty-state__title">没有找到仪表</view>
-      <view class="empty-state__desc">换个关键词或类型试试；新表需要管理员先在后台「抄表管理 → 仪表档案」建档。</view>
+      <view class="empty-state__title">{{type || appliedKeyword ? '没有找到仪表' : scope === 'due' ? '本月没有待抄仪表' : scope === 'disabled' ? '没有已停用的仪表' : scope === 'active' ? '没有启用中的仪表' : '暂无仪表'}}</view>
+      <view wx:if="{{scope !== 'due' || type || appliedKeyword}}" class="empty-state__desc">{{scope === 'active' ? '查找停用表，请切换到「已停用」或「全部」。' : '请切换仪表状态或调整搜索条件。'}}</view>
     </view>
 
     <view wx:if="{{rows.length}}" class="meter-count">{{hasMore ? '上拉加载更多 · 共 ' + total + ' 块表' : '共 ' + total + ' 块表'}}</view>

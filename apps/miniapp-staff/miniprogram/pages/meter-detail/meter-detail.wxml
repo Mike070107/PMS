@@ -10,10 +10,12 @@
       </view>
       <view class="meter-detail-head__name">{{detail.meter.name || '未命名仪表'}}</view>
       <view class="meter-detail-head__addr">{{detail.meter.communityName}}{{detail.meter.installAddress ? ' · ' + detail.meter.installAddress : ''}}</view>
+      <view class="meter-latest">上次读数 <text>{{detail.meter.lastReadingValueText || '—'}}</text> {{detail.meter.unit}}</view>
       <view class="meter-detail-actions">
-        <button class="btn btn--ghost btn--sm" bindtap="onNavigate">导航到表位</button>
-        <button wx:if="{{detail.meter.ownerPhone}}" class="btn btn--ghost btn--sm" bindtap="onCall">打电话</button>
-        <button wx:if="{{canSubmit}}" class="btn btn--primary btn--sm" bindtap="onRead">去抄表</button>
+        <button class="meter-icon" aria-label="导航到表位" disabled="{{detail.meter.latitude === null || detail.meter.longitude === null}}" bindtap="onNavigate"><image class="meter-glyph" src="/assets/location-pin.svg" /></button>
+        <button wx:if="{{detail.meter.ownerPhone}}" class="meter-icon meter-phone" aria-label="拨打使用人电话" bindtap="onCall"><image class="meter-glyph" src="./phone.svg" /></button>
+        <button wx:if="{{canEditArchive}}" class="meter-icon meter-pencil" aria-label="编辑仪表档案" bindtap="onEditArchive"><image class="meter-glyph" src="./edit.svg" /></button>
+        <button wx:if="{{canSubmit && detail.meter.status === 'active'}}" class="btn btn--primary btn--sm" bindtap="onRead"><image class="meter-glyph" src="./camera.svg" />抄表</button>
       </view>
     </view>
 
@@ -24,46 +26,64 @@
     </view>
 
     <block wx:if="{{tab === 'archive'}}">
+      <view class="meter-detail-stats">
+        <view class="meter-detail-stat" data-tab="readings" bindtap="onTab"><view class="meter-detail-stat__value">{{detail.stats.readingCount}}</view><view class="meter-detail-stat__label">累计抄表 ›</view></view>
+        <view class="meter-detail-stat" data-tab="readings" bindtap="onTab"><view class="meter-detail-stat__value">{{detail.stats.yearUsage}}</view><view class="meter-detail-stat__label">本年用量 {{detail.meter.unit}}</view></view>
+        <view class="meter-detail-stat meter-balance" data-tab="charges" bindtap="onTab"><view class="meter-detail-stat__value {{detail.stats.unpaidCents ? 'is-danger' : ''}}">¥{{detail.stats.unpaidYuan}}</view><view class="meter-detail-stat__label">待收 ›</view></view>
+      </view>
+
       <view class="card meter-detail-info">
+        <image wx:if="{{detail.meter.photoUrl}}" class="meter-archive-photo" mode="aspectFit" src="{{detail.meter.photoUrl}}" data-url="{{detail.meter.photoUrl}}" aria-label="放大档案照片" bindtap="onPreviewPhoto" />
         <view class="meter-detail-info__row"><text>使用人</text><text>{{detail.meter.ownerName || '—'}}</text></view>
         <view class="meter-detail-info__row"><text>电话</text><text>{{detail.meter.ownerPhone || '—'}}</text></view>
         <view class="meter-detail-info__row"><text>单价</text><text>¥{{detail.meter.unitPriceYuan}} / {{detail.meter.unit}}</text></view>
         <view class="meter-detail-info__row"><text>倍率</text><text>{{detail.meter.multiplier}}</text></view>
         <view class="meter-detail-info__row"><text>读数位数</text><text>{{detail.meter.integerDigits}} 位整数 + {{detail.meter.decimalDigits}} 位小数</text></view>
-        <view class="meter-detail-info__row"><text>上次读数</text><text class="is-mono">{{detail.meter.lastReadingValueText || '—'}} {{detail.meter.unit}}</text></view>
-        <view class="meter-detail-info__row"><text>现场定位</text><text>{{form.locationName || detail.meter.installAddress || '未定位'}}</text></view>
-        <view class="meter-detail-info__row"><text>经纬度</text><text>{{form.latitude === null ? '未记录' : form.longitude + ', ' + form.latitude}}</text></view>
+        <view class="meter-detail-info__row"><text>现场定位</text><text>{{detail.meter.installAddress || detail.meter.communityName || '未定位'}}</text></view>
+        <view class="meter-detail-info__row"><text>经纬度</text><text>{{detail.meter.latitude === null ? '未记录' : detail.meter.longitude + ', ' + detail.meter.latitude}}</text></view>
         <view wx:if="{{detail.meter.remark}}" class="meter-detail-info__row"><text>备注</text><text>{{detail.meter.remark}}</text></view>
       </view>
 
-      <view class="meter-detail-stats">
-        <view class="meter-detail-stat"><view class="meter-detail-stat__value">{{detail.stats.readingCount}}</view><view class="meter-detail-stat__label">累计抄表</view></view>
-        <view class="meter-detail-stat"><view class="meter-detail-stat__value">{{detail.stats.yearUsage}}</view><view class="meter-detail-stat__label">本年用量 {{detail.meter.unit}}</view></view>
-        <view class="meter-detail-stat"><view class="meter-detail-stat__value {{detail.stats.unpaidCents ? 'is-danger' : ''}}">¥{{detail.stats.unpaidYuan}}</view><view class="meter-detail-stat__label">待收</view></view>
-      </view>
-
-      <view wx:if="{{canEditArchive}}" class="card meter-edit-card">
-        <view class="meter-section-title">修改档案 / 现场定位</view>
-        <view class="meter-edit-row"><text>名称</text><input class="meter-edit-input" value="{{form.name}}" data-field="name" bindinput="onField" placeholder="仪表名称" /></view>
-        <view class="meter-edit-row"><text>使用人</text><input class="meter-edit-input" value="{{form.ownerName}}" data-field="ownerName" bindinput="onField" placeholder="使用人" /></view>
-        <view class="meter-edit-row"><text>电话</text><input class="meter-edit-input" type="number" value="{{form.ownerPhone}}" data-field="ownerPhone" bindinput="onField" placeholder="联系电话" /></view>
-        <view class="meter-edit-row"><text>安装地址</text><input class="meter-edit-input" value="{{form.installAddress}}" data-field="installAddress" bindinput="onField" placeholder="安装地址" /></view>
-        <view class="meter-edit-row"><text>备注</text><input class="meter-edit-input" value="{{form.remark}}" data-field="remark" bindinput="onField" placeholder="备注" /></view>
-        <button class="btn btn--outline btn--sm meter-location-btn" bindtap="onChooseLocation">地图选点修改现场定位</button>
-        <button class="btn btn--primary meter-save-btn" loading="{{saving}}" bindtap="saveMeter">保存档案</button>
+      <view id="meter-archive-edit" wx:if="{{canEditArchive && editingArchive}}" class="card meter-edit-card">
+        <view class="meter-section-title">编辑仪表档案</view>
+        <view class="meter-edit-row"><label for="archive-name">名称</label><input id="archive-name" aria-invalid="{{!!nameError}}" aria-describedby="archive-error" focus="{{!!nameError}}" class="meter-edit-input {{nameError ? 'is-invalid' : ''}}" value="{{form.name}}" data-field="name" bindinput="onField" placeholder="仪表名称" /></view>
+        <view wx:if="{{nameError}}" id="archive-error" class="meter-pay-error">{{nameError}}</view>
+        <view class="meter-edit-row"><label for="archive-ownerName">使用人</label><input id="archive-ownerName" class="meter-edit-input" value="{{form.ownerName}}" data-field="ownerName" bindinput="onField" placeholder="使用人" /></view>
+        <view class="meter-edit-row"><label for="archive-ownerPhone">电话</label><input id="archive-ownerPhone" class="meter-edit-input" type="number" value="{{form.ownerPhone}}" data-field="ownerPhone" bindinput="onField" placeholder="联系电话" /></view>
+        <view class="meter-edit-row"><label for="archive-installAddress">安装地址</label><input id="archive-installAddress" class="meter-edit-input" value="{{form.installAddress}}" data-field="installAddress" bindinput="onField" placeholder="安装地址" /></view>
+        <view class="meter-edit-row"><label for="archive-remark">备注</label><input id="archive-remark" class="meter-edit-input" value="{{form.remark}}" data-field="remark" bindinput="onField" placeholder="备注" /></view>
+        <button class="btn btn--outline btn--sm meter-location-btn" bindtap="onChooseLocation">地图选点</button>
+        <view wx:if="{{form.latitude !== null}}" class="meter-review-meta">选定坐标 {{form.longitude}}, {{form.latitude}}</view>
+        <view class="meter-edit-actions">
+          <button class="btn btn--outline" disabled="{{saving}}" bindtap="onCancelArchive">取消</button>
+          <button class="btn btn--primary" loading="{{saving}}" disabled="{{saving}}" bindtap="saveMeter">保存档案</button>
+        </view>
       </view>
     </block>
 
     <block wx:elif="{{tab === 'readings'}}">
       <view class="card meter-history">
-        <view class="meter-section-title">抄表历史</view>
+        <view class="meter-history-filter">
+          <view class="meter-section-title"><image src="./history.svg" />最近抄表</view>
+          <button class="meter-filter {{pendingOnly ? 'is-active' : ''}}" aria-pressed="{{pendingOnly}}" bindtap="onPendingOnly">待复核 {{pendingCount}}</button>
+        </view>
         <view wx:if="{{reviewTarget}}" id="meter-review-form" class="meter-review-panel">
           <view class="meter-section-title">{{reviewTarget.status === 'pending' && canSubmit ? '复核抄表' : '抄表详情'}} · {{reviewTarget.statusLabel}}</view>
-          <image wx:if="{{reviewTarget.photoUrl}}" class="meter-review-original" src="{{reviewTarget.photoUrl}}" mode="widthFix" data-url="{{reviewTarget.photoUrl}}" bindtap="onPreviewPhoto" />
+          <view wx:if="{{reviewTarget.photoUrl}}" class="meter-evidence" data-url="{{reviewTarget.photoUrl}}" bindtap="onPreviewPhoto" aria-role="button" aria-label="放大本次原图">
+            <image class="meter-review-original" src="{{reviewTarget.photoUrl}}" mode="aspectFit" />
+            <image class="meter-zoom" src="./zoom.svg" />
+          </view>
+          <view wx:else class="meter-review-meta">未附原图</view>
           <view class="meter-review-meta">{{reviewTarget.readAtText}} · {{reviewTarget.operatorName || '—'}}</view>
-          <view class="meter-review-meta">上次 {{reviewTarget.previousValue === null ? '未设置' : reviewTarget.previousValue}} · 本次 {{reviewTarget.readingValueText}} {{reviewTarget.unit}}</view>
-          <view class="meter-review-meta">用量 {{reviewTarget.usageValue === null ? '无底数，未计算' : reviewTarget.usageValue + ' ' + reviewTarget.unit}}</view>
-          <button wx:if="{{reviewTarget.latitude !== null && reviewTarget.longitude !== null}}" class="meter-gps-button" aria-label="查看本次抄表定位" data-id="{{reviewTarget.id}}" bindtap="onReadingLocation"><image src="/assets/location-pin.svg" mode="aspectFit" />定位</button>
+          <view class="meter-comparison">
+            <view>上次<text>{{reviewTarget.previousValue === null ? '—' : reviewTarget.previousValue}}</text></view>
+            <view>本次<text>{{reviewTarget.readingValueText}}</text></view>
+            <view>用量 {{reviewTarget.unit}}<text>{{reviewTarget.usageValue === null ? '—' : reviewTarget.usageValue}}</text></view>
+          </view>
+          <view wx:if="{{reviewTarget.anomalyLabels.length}}" class="meter-history-tags">
+            <text wx:for="{{reviewTarget.anomalyLabels}}" wx:key="*this" class="meter-history-tag">{{item}}</text>
+          </view>
+          <button wx:if="{{reviewTarget.latitude !== null && reviewTarget.longitude !== null}}" class="meter-gps-button" aria-label="查看本次抄表定位" data-id="{{reviewTarget.id}}" bindtap="onReadingLocation"><image src="/assets/location-pin.svg" mode="aspectFit" /></button>
           <view wx:else class="meter-review-meta">未记录定位坐标</view>
           <view class="meter-review-meta">来源：{{reviewTarget.captureLocationText}}</view>
           <view class="meter-review-meta">{{reviewTarget.photoTakenAtText}}</view>
@@ -79,8 +99,9 @@
           <view wx:elif="{{reviewTarget.reviewNote}}" class="meter-review-meta">复核备注：{{reviewTarget.reviewNote}}</view>
           <button class="btn btn--outline meter-review-close" disabled="{{reviewBusy}}" bindtap="onCloseReview">关闭详情</button>
         </view>
-        <view wx:if="{{!detail.readings.length}}" class="meter-section-empty">还没有抄表记录</view>
-        <view wx:for="{{detail.readings}}" wx:key="id" class="meter-history-row">
+        <view wx:if="{{pendingOnly && !pendingCount}}" class="meter-section-empty">暂无待复核记录</view>
+        <view wx:elif="{{!detail.readings.length}}" class="meter-section-empty">还没有抄表记录</view>
+        <view wx:for="{{detail.readings}}" wx:key="id" class="meter-history-row {{pendingOnly && item.status !== 'pending' ? 'meter-hidden' : ''}}">
           <image
             wx:if="{{item.photoUrl}}"
             class="meter-history-photo"
@@ -94,13 +115,12 @@
             <view class="meter-history-top">
               <text class="meter-history-value">{{item.readingValueText}}</text>
               <text class="meter-history-unit">{{item.unit}}</text>
-              <text wx:if="{{item.status === 'void'}}" class="meter-history-void">已作废</text>
-              <text class="meter-history-pending {{item.status === 'confirmed' ? 'is-reviewed' : ''}}">{{item.statusLabel}}</text>
+              <text class="meter-history-pending {{item.status === 'confirmed' ? 'is-reviewed' : item.status === 'void' ? 'is-void' : ''}}">{{item.statusLabel}}</text>
             </view>
             <view class="meter-history-meta">{{item.readAtText}} · {{item.operatorName || '—'}}</view>
             <view class="meter-history-meta">
               用量 {{item.usageValue === null ? '首次' : item.usageValue + ' ' + item.unit}}
-              <button wx:if="{{item.latitude !== null && item.longitude !== null}}" class="meter-gps-button" aria-label="查看本次抄表定位" data-id="{{item.id}}" bindtap="onReadingLocation"><image src="/assets/location-pin.svg" mode="aspectFit" />定位</button>
+              <button wx:if="{{item.latitude !== null && item.longitude !== null}}" class="meter-gps-button" aria-label="查看本次抄表定位" data-id="{{item.id}}" bindtap="onReadingLocation"><image src="/assets/location-pin.svg" mode="aspectFit" /></button>
             </view>
             <view wx:if="{{item.anomalyLabels.length}}" class="meter-history-tags">
               <text wx:for="{{item.anomalyLabels}}" wx:for-item="label" wx:key="*this" class="meter-history-tag">{{label}}</text>
@@ -113,7 +133,7 @@
 
     <block wx:else>
       <view class="card meter-history">
-        <view class="meter-section-title">账单收费</view>
+        <view class="meter-section-title"><image src="./bill.svg" />账单收费</view>
         <view wx:if="{{payTarget}}" id="meter-pay-form" class="meter-pay-form">
           <view class="meter-section-title">登记收款 · {{payTarget.period}}</view>
           <view class="meter-pay-summary">应收 ¥{{payTarget.receivableYuan}} · 已收 ¥{{payTarget.paidYuan}} · 待收 ¥{{payTarget.outstandingYuan}}</view>

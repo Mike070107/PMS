@@ -3,10 +3,6 @@
 .meter-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .meter-head h2 { margin: 0 0 4px; font-size: 22px; line-height: 1.3; color: #1f334a; }
 .meter-head p { margin: 0; color: #6b7c90; font-size: 13px; max-width: 760px; line-height: 1.6; }
-.meter-stats { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
-.meter-stats .ant-card { border-radius: 10px; border-color: #e5eaf1; }
-.meter-stats .ant-statistic-title { font-size: 13px; color: #6b7c90; }
-.meter-stats .ant-statistic-content { font-size: 24px; color: #1f334a; }
 .meter-body { border-radius: 10px; border-color: #e5eaf1; }
 .meter-filters { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
 .meter-filters--between { justify-content: space-between; }
@@ -60,10 +56,120 @@
 .meter-qr p { margin: 0; color: #6b7c90; font-size: 13px; line-height: 1.6; }
 .meter-qr .ant-typography { font-size: 12px; }
 @media (max-width: 1280px) {
-  .meter-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .meter-review { grid-template-columns: 1fr; }
   .meter-review-photo { position: static; }
 }
 @media (max-width: 720px) {
-  .meter-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+.meter-page { container-type: inline-size; min-width: 0; }
+.meter-toolbar { justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+.meter-overview { display: grid; grid-template-columns: 1.3fr 1fr 3.5fr; border: 1px solid #dae4ef; background: white; border-radius: 12px; overflow: hidden; }
+.meter-overview button { min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 6px; padding: 16px 20px; border: 0; background: white; color: #435b74; text-align: left; font: inherit; cursor: pointer; }
+.meter-overview button:hover { background: #f1f7ff; }
+.meter-overview button:focus-visible { outline: 3px solid #1971be; outline-offset: -3px; }
+.meter-overview strong { display: block; color: #142e49; font-size: 24px; line-height: 1.25; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.meter-overview small, .meter-overview b { font-size: 13px; font-weight: 400; }
+.meter-overview .meter-coverage { background: #edf6ff; color: #195494; }
+.meter-coverage > span { display: flex; flex-wrap: wrap; justify-content: space-between; width: 100%; }
+.meter-coverage strong { color: #105ba7; }
+.meter-track { height: 5px; background: #cfdfef; border-radius: 4px; overflow: hidden; }
+.meter-track i { background: #2376ca; }
+.meter-overview .meter-billing { border-left: 1px solid #e1e9f1; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); align-content: center; text-align: right; gap: 10px; }
+.meter-billing > span:first-child { grid-column: 1 / -1; text-align: left; }
+.meter-billing strong { font-size: clamp(18px, 1.8cqw, 24px); margin-top: 4px; }
+.meter-billing span:last-child strong { color: #ac510c; }
+.meter-body, .meter-filters > * { min-width: 0; max-width: 100%; }
+@container (max-width: 900px) {
+  .meter-overview { grid-template-columns: 1.4fr 1fr; }
+  .meter-overview .meter-billing { grid-column: 1 / -1; border: 0; border-top: 1px solid #e1e9f1; }
+  .meter-overview button { padding: 12px; }
+  .meter-body > .ant-card-body { padding: 12px; }
+}
+@container (max-width: 510px) {
+  .meter-overview .meter-billing { display: flex; }
+  .meter-billing span { display: flex; justify-content: space-between; align-items: baseline; }
+  .meter-billing strong { margin: 0; }
+  .meter-filters .ant-picker, .meter-filters .ant-input-affix-wrapper { width: 100% !important; }
+}
+
+.meter-page .meter-filters .ant-input-affix-wrapper { height: 44px; }
+.meter-page .meter-filters .ant-input-affix-wrapper input.ant-input { min-height: 0; height: 100%; padding-block: 0; }
+.meter-page .meter-filters .ant-btn { white-space: normal; height: auto; min-height: 44px; }
+.meter-body .ant-table-cell { font-variant-numeric: tabular-nums; }
+
+/* 仪表档案与复核共用抽屉边界 */
+.meter-sheet { --inset: 24px; }
+.meter-sheet .ant-drawer-header, .meter-sheet .ant-drawer-body, .meter-sheet .ant-drawer-footer {
+  padding-inline: var(--inset); overflow-wrap: anywhere;
+}
+.meter-sheet .ant-drawer-header { padding-block: 14px; }
+.meter-sheet .ant-drawer-body { padding-block: 18px; container-type: inline-size; }
+.meter-sheet .ant-drawer-footer { padding-block: 10px max(10px, env(safe-area-inset-bottom)); }
+.meter-sheet .ant-drawer-close { order: 2; margin: 0 0 0 auto; width: 44px; height: 44px; }
+.meter-sheet .ant-drawer-title { min-width: 0; font-size: 18px; line-height: 1.35; }
+.meter-sheet .ant-drawer-header-title { min-width: 0; }
+.meter-sheet .ant-btn { min-height: 44px; }
+.meter-sheet .ant-btn-icon-only { width: 44px; color: #175fa7; background: #edf5ff; border-color: transparent; font-size: 19px; }
+.meter-sheet .ant-btn-icon-only:disabled { color: #8996a4; background:#f2f4f6; }
+.meter-sheet .ant-btn-icon-only.ant-btn-primary { background: #175fa7; color: white; }
+.meter-detail-head .ant-space-item:nth-child(2) button:enabled { background:#e4f7ef; color:#087457; }
+.meter-detail-head .ant-space-item:nth-child(3) button { background:#f2edff; color:#7149ac; }
+.meter-group, .meter-foot, .meter-byline, .meter-profile { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.meter-group { justify-content:space-between; margin:20px 0 12px; color:#193854; font-size:17px; }
+.meter-group:first-child { margin-top:0; min-height:44px; }
+.meter-group strong .anticon { color:#1a70ba; margin-right:4px; }
+.meter-byline { color:#50667c; font-size:14px; margin-bottom:14px; }
+.meter-foot .meter-return { margin-left:auto; }
+.meter-sheet .meter-review { grid-template-columns:minmax(0,1fr) minmax(0,1.06fr); }
+.meter-sheet .meter-review-photo { position:sticky; top:0; min-width:0; }
+.meter-sheet .meter-photo-scroll { max-height:62vh; overflow:auto; border-radius:10px; background:#edf3fa; }
+.meter-sheet .meter-review-frame .ant-image { display:block; }
+.meter-sheet .meter-review-hint { color:#51677b; font-size:14px; }
+.meter-sheet .meter-review-label { display:block; margin:14px 0 6px; font-size:15px; color:#263f58; }
+.meter-sheet .meter-review-edit { margin:14px 0 0; padding:16px; background:#f7fafd; border-color:#dae6f1; }
+.meter-sheet .meter-review-edit .ant-input-number-input { font-weight:600; font-size:20px; font-variant-numeric:tabular-nums; }
+.meter-sheet .ant-descriptions-item-content { overflow-wrap:anywhere; }
+.meter-sheet .meter-ocr-text { font-size:15px; }
+.meter-sheet .meter-ocr-text summary { padding:12px 0; }
+.meter-profile { padding:16px; background:#f0f6fc; border-radius:12px; color:#425c75; }
+.meter-profile > div:nth-last-child(2) { flex:1 1 180px; min-width:0; }
+.meter-profile strong, .meter-profile b { display:block; font-size:19px; color:#173753; }
+.meter-profile b { font:700 28px/1.3 Consolas, monospace; color:#125da6; }
+.meter-compare { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin:14px 0; }
+.meter-compare > span { padding:12px; border-radius:10px; background:#eef3fa; color:#405b79; font-size:14px; }
+.meter-compare b { display:block; margin-top:6px; font-size:21px; line-height:1.3; font-variant-numeric:tabular-nums; }
+.meter-compare > span:nth-child(2) { color:#115eac; background:#e5f2ff; }
+.meter-compare > span:last-child { color:#087256; background:#e5f7f0; }
+.meter-archive .meter-compare > span:last-child { color:#995010; background:#fff3de; }
+.meter-sheet .meter-detail-no { overflow-wrap:anywhere; }
+@container (max-width: 710px) {
+  .meter-sheet .meter-review { grid-template-columns:minmax(0,1fr); gap:14px; }
+  .meter-sheet .meter-review-photo { position:static; }
+  .meter-sheet .meter-photo-scroll { max-height:40vh; }
+  .meter-sheet .meter-compare > span { padding:10px 8px; font-size:13px; }
+  .meter-sheet .meter-compare b { font-size:18px; }
+}
+@media(max-width:540px) {
+  .meter-sheet { --inset:16px; }
+  .meter-sheet .meter-foot { gap:6px; }
+  .meter-sheet .meter-foot .ant-btn { padding-inline:8px; gap:4px; }
+  .meter-sheet .ant-drawer-title { font-size:16px; }
+  .meter-sheet .meter-detail-head { gap:8px; }
+}
+@media(max-height:520px) {
+  .meter-sheet .ant-drawer-header { padding-block:4px; }
+  .meter-sheet .meter-review-photo { position:static; }
+}
+.meter-sheet .meter-review-edit > label:first-child { margin-top:0; }
+.meter-sheet .meter-compare > span { display:flex; flex-direction:column; }
+.meter-sheet .meter-compare b { margin-top:auto; padding-top:6px; }
+.meter-sheet .meter-compare > span > .anticon { align-self:flex-start; font-size:18px; margin-bottom:6px; }
+.meter-sheet .ant-drawer-extra .ant-tag { margin:0; }
+.meter-sheet .ant-drawer-header-title { flex:1; }
+.meter-sheet .meter-foot .ant-btn { white-space:normal; height:auto; }
+
+.meter-scope { display:grid; grid-template-columns:1fr 1.25fr 1fr .85fr; max-width:420px; gap:4px; margin-bottom:12px; padding:4px; background:#eef3f9; border-radius:10px; }
+.meter-scope button { min-height:44px; padding:0 2px; border:none; border-radius:7px; background:transparent; font:inherit; color:#435973; cursor:pointer; }
+.meter-scope button:hover { background:#dde9f7; }
+.meter-scope button[aria-pressed=true] { color:white; background:#24548b; font-weight:600; }
+@container (max-width:360px) { .meter-scope button { font-size:14px; } }

@@ -97,8 +97,14 @@
 
 .tabbar__icon--cashier { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%23576b82' stroke-width='1.8'%3E%3Cpath d='M6 3h12v18l-3-2-3 2-3-2-3 2V3Z M9 7h6 M9 11h6 M9 15h3'/%3E%3C/svg%3E"); }
 .tabbar__item--on .tabbar__icon--cashier { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%2331558a' stroke-width='1.8'%3E%3Cpath d='M6 3h12v18l-3-2-3 2-3-2-3 2V3Z M9 7h6 M9 11h6 M9 15h3'/%3E%3C/svg%3E"); }
-/* 横屏或低窗口限制纵向尺寸，保留安全区和完整两行入口。 */
-@media (max-height: 420px) {
+/* 入口最多三行，横屏高度不足时仅滚动入口区。 */
+.tray__scroll { max-height: calc(100vh - 280rpx - env(safe-area-inset-bottom)); }
+.tray__meter { background: #eaf4ff; color: #155da4; }
+.tabbar__icon--meters {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23155da4' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 15a8 8 0 1 1 16 0 M12 15l4-4 M6 19h12'/%3E%3C/svg%3E");
+}
+@media (orientation: landscape), (max-height: 420px) {
+  .tray__scroll { max-height: calc(100vh - 126px - env(safe-area-inset-bottom)); }
   .tabbar { height: 58px; }
   .tabbar__item { font-size: 13px; line-height: 18px; }
   .indicator { width: 48px; height: 28px; margin-bottom: 1px; }

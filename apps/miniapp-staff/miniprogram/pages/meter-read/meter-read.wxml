@@ -3,6 +3,11 @@
   <view wx:if="{{loading}}" class="meter-read-loading">正在读取仪表档案…</view>
 
   <block wx:elif="{{meter}}">
+    <view class="meter-steps">
+      <text class="{{mode === 'camera' ? 'current' : ''}}">1 拍照</text>
+      <text class="{{mode === 'preview' ? 'current' : ''}}">2 核对读数</text>
+      <text class="{{mode === 'done' ? 'current' : ''}}">3 已提交</text>
+    </view>
     <view class="card meter-head-card">
       <view class="meter-head-card__top">
         <view class="meter-type meter-type--{{meter.meterType}}">{{meter.meterTypeLabel}}</view>
@@ -36,15 +41,14 @@
     <!-- 拍照走系统相机：这条链路在真机/体验版最稳；闪光灯用系统相机顶部的控制 -->
     <block wx:if="{{mode === 'camera'}}">
       <view class="card meter-camera-launch">
-        <view class="meter-camera-launch__icon">表</view>
         <view class="meter-camera-launch__title">拍一张仪表全景照</view>
         <view class="meter-camera-launch__desc">
-          点「拍照」会打开手机系统相机；把整块表拍进去，读数放中间。闪光灯在系统相机界面里开。
+          拍全表号和表盘，读数放在画面中间。光线暗时可打开相机闪光灯。
         </view>
         <button class="btn btn--primary meter-camera-launch__main" bindtap="takeSystemPhoto">拍照</button>
         <button class="btn btn--outline" bindtap="chooseFromAlbum">从相册选照片</button>
       </view>
-      <view class="meter-camera-hint">拍完只在小图里看红框是否套住读数；高清原图会保留，后台可放大人工比对。</view>
+      <view class="meter-camera-hint">拍完后将全部数字和小数点框入红框。原图会保存供复核。</view>
     </block>
 
     <block wx:elif="{{mode === 'preview'}}">
@@ -61,7 +65,6 @@
           识别到表号 {{ocr.meterNo}}，与档案 {{meter.meterNo}} 不一致，请重点核对
         </view>
         <view wx:if="{{digitWarning}}" class="meter-ocr-warn">{{digitWarning}}</view>
-        <view wx:if="{{error}}" class="meter-ocr-error">{{error}}</view>
         <view class="meter-ocr-actions">
           <button wx:if="{{ocr && !ocr.ok}}" class="mini-btn" bindtap="onRetryRecognize">再识别一次</button>
           <button wx:if="{{ocr && ocr.texts}}" class="mini-btn" bindtap="toggleOcrText">{{showOcrText ? '收起原文' : '查看识别原文'}}</button>
@@ -70,13 +73,17 @@
       </view>
 
       <view class="card meter-input-card">
+        <view class="meter-proof" bindtap="onPreviewPhoto" aria-role="button" aria-label="放大查看仪表原图">
+          <image src="{{photoPath}}" mode="aspectFit" />
+          <text>放大原图核对 ›</text>
+        </view>
         <label for="meter-reading-value" class="meter-input-label">
           本次读数
           <text class="meter-input-sub">（{{meter.integerDigits}} 位整数{{meter.decimalDigits ? ' + ' + meter.decimalDigits + ' 位小数' : ''}}）</text>
         </label>
         <view class="meter-input-row {{valueError ? 'is-invalid' : ''}}">
           <input
-            id="meter-reading-value"
+            id="meter-reading-value" disabled="{{confirming || submitting}}"
             class="meter-value-input"
             focus="{{valueFocus}}"
             aria-label="本次读数"
@@ -108,9 +115,9 @@
       </view>
 
       <view class="card">
-        <view class="meter-input-label">备注（选填）</view>
+        <label for="meter-note" class="meter-input-label">备注（选填）</label>
         <textarea
-          class="meter-note"
+          id="meter-note" disabled="{{confirming || submitting}}" class="meter-note"
           value="{{note}}"
           bindinput="onNote"
           placeholder="如表盘脏、换表、住户不在等情况"
@@ -120,10 +127,11 @@
       </view>
 
       <view wx:if="{{!canSubmit}}" class="meter-readonly">你的角色只有查看权限，不能提交读数。</view>
-      <button class="btn btn--primary meter-submit" disabled="{{submitting || !canSubmit}}" bindtap="submit">
-        {{submitting ? '提交中…' : '确认提交'}}
+      <view wx:if="{{error}}" class="meter-ocr-error" aria-live="polite">{{error}}</view>
+      <button class="btn btn--primary meter-submit" disabled="{{confirming || submitting || !canSubmit}}" bindtap="submit">
+        {{submitting ? '提交中…' : confirming ? '正在核对…' : '确认提交'}}
       </button>
-      <button class="btn btn--ghost meter-retake" bindtap="onRetake">重拍</button>
+      <button class="btn btn--ghost meter-retake" disabled="{{confirming || submitting}}" bindtap="onRetake">重拍</button>
     </block>
 
     <!-- 成功 -->
