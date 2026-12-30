@@ -207,6 +207,7 @@ export interface AccessCardReadiness {
   standardWorkstations?: Array<{ id: string; name: string; resourceId: string; resourceName: string }>;
   agents: Array<{
     id: string;
+    revision?: string;
     kind: 'issuer' | 'access_gateway' | 'legacy_sync' | 'parking_gateway';
     name: string;
     version: string;

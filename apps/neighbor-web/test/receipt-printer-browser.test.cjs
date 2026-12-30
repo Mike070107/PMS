@@ -23,6 +23,9 @@ test('系统与设备登记打印机、授权与隐藏绑定码，桌面及手�
         };
       const printers = [];
       let granted = false;
+      let removeCalls = 0;
+      const revision = '2026-12-30T01:00:00.000Z';
+      const offline = {kind:'issuer',name:'测试电脑发卡器',id:'issuer-off',status:'offline',revision,capabilities:{}};
       await page.addInitScript(
         ({ user, access }) => {
           sessionStorage.setItem(
@@ -41,8 +44,14 @@ test('系统与设备登记打印机、授权与隐藏绑定码，桌面及手�
         if (u.origin !== 'https://isolated.test') return r.abort();
         const endpoint = u.pathname.split('/api/v1/')[1];
         if (endpoint) {
+          if(endpoint==='access-card-issuance/agents/issuer-off/remove'){
+            assert.equal(r.request().method(),'POST');
+            assert.deepEqual(r.request().postDataJSON(),{revision});
+            removeCalls++;
+            return width===390 ? r.abort() : r.fulfill({json:{removed:true}});
+          }
           if(endpoint==='access-card-issuance/readiness')return r.fulfill({json:{
-            agents:[{kind:'issuer',name:'合成发卡助手',id:'a',status:'online',capabilities:{}}],
+            agents:[{kind:'issuer',name:'合成发卡助手',id:'a',status:'online',revision,capabilities:{}},...(removeCalls?[]:[offline])],
             features:{cardWrite:true},doorControlBuildings:Array.from({length:13},(_,i)=>({id:i+1,buildingNo:'楼栋'+(i+1),accessSystem:'合成门禁',routeReady:i!==12}))
           }});
           if (endpoint === 'auth/me')
@@ -93,6 +102,38 @@ test('系统与设备登记打印机、授权与隐藏绑定码，桌面及手�
       assert.equal(await doors.getAttribute('aria-expanded'),'false');
       await doors.click();
       await page.getByText('合成发卡助手').waitFor();
+      assert.equal(await page.getByLabel('移除合成发卡助手').count(),0);
+      const remove = page.getByRole('button',{name:'移除测试电脑发卡器'});
+      await remove.scrollIntoViewIfNeeded();
+      if(process.env.DEVICE_PREVIEW) await page.screenshot({path:process.env.DEVICE_PREVIEW+'/device-list-'+width+'.png'});
+      await remove.click();
+      const dialog = page.getByRole('dialog',{name:'移除离线助手'});
+      await dialog.getByText(/历史办理记录保留/).waitFor();
+      if(process.env.DEVICE_PREVIEW) await page.screenshot({path:process.env.DEVICE_PREVIEW+'/device-confirm-'+width+'.png'});
+      assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth));
+      if(width===390) await page.setViewportSize({width,height:280});
+      for(const button of ['取消','确认移除']){
+        const control=dialog.getByText(button,{exact:true});
+        await control.scrollIntoViewIfNeeded();
+        assert.ok(await control.evaluate(el=>{
+          const r=el.getBoundingClientRect();
+          return r.bottom<=innerHeight && el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+        }));
+      }
+      const edges=await dialog.locator('h2,.dv-remove-info,footer').evaluateAll(nodes=>nodes.map(n=>{
+        const r=n.getBoundingClientRect();
+        return [r.left,r.right];
+      }));
+      assert.deepEqual(edges,[edges[0],edges[0],edges[0]]);
+      await dialog.getByText('取消').click();
+      if(width===390) await page.setViewportSize({width,height:900});
+      assert.equal(removeCalls,0);
+      await remove.click();
+      await dialog.getByText('确认移除').click();
+      await dialog.waitFor({state:'hidden'});
+      await page.getByText('合成发卡助手').waitFor();
+      assert.equal(await page.getByText('测试电脑发卡器',{exact:true}).count(),0);
+      assert.equal(removeCalls,1);
       await page.getByText('楼栋13',{exact:true}).waitFor();
       await page.getByLabel('只看不可达').check();
       assert.equal(await page.getByText('楼栋1',{exact:true}).count(),0);

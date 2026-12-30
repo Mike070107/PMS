@@ -7,6 +7,13 @@ import { join, resolve } from 'node:path';
 import ts from 'typescript';
 import { LEGACY_ACTION_CODES } from './business-action-compatibility-fixture';
 
+test('移除助手记录撤销连接动作', () => {
+  const action = resolveBusinessAction('POST', '/access-card-issuance/agents/issuer-demo/remove');
+  assert.equal(action.known, true);
+  assert.equal(action.label, '移除离线助手并撤销连接');
+  assert.equal(action.area, '门禁与停车');
+});
+
 test('收银打印回执与原单关联，单独归入收费动作',()=>{
   const action=resolveBusinessAction('POST','/fees/baiwang/cashier/81/print-receipt');
   assert.equal(action.known,true);
@@ -144,6 +151,7 @@ test('所有 Controller 写接口均有明确中文业务动作及筛选模块�
     ["PATCH", "/settings/notice-template"],
     ["PATCH", "/settings/collection-followup"],
     ["POST", "/telemetry/page-views"],
+    ["POST", "/access-card-issuance/agents/:key/remove"],
   );
   assert.equal(routes.length, LEGACY_ACTION_CODES.length+added.length);
   assert.deepEqual(new Set(routes.map((r) => `${r.method} ${r.path}`)), new Set([...LEGACY_ACTION_CODES,...added].map(([m, p]) => `${m} ${p}`)));

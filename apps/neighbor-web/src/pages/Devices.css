@@ -25,3 +25,18 @@
 .dv-sub label{padding:8px 0;cursor:pointer}
 .dv-body .ant-pagination{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:4px}
 @media(max-width:600px){.dv-toggle{gap:8px;padding:14px 12px}.dv-toggle .ic{width:32px;height:32px}.dv-body .lrow,.dv-sub,.dv-empty,.dv-switches,.dv-body .ant-pagination{padding:12px}.dv-title{gap:4px}.device-hub .act{width:100%}.device-hub .act .btn{min-height:42px}.device-hub .act .btn.p{flex:1}.dv-toggle .tag{font-size:12px}}
+
+.dv-agent-actions { display:flex;align-items:center;gap:10px;flex:none }
+.dv-agent-actions .dv-remove { color:#af352e;border-color:#efd0cb;gap:5px }
+.dv-remove-dialog { padding:clamp(16px,4vw,24px); margin:auto; border:1px solid var(--line);
+  width:min(440px,calc(100vw - 24px)); max-height:calc(100dvh - 24px); overflow:auto; overscroll-behavior:contain;
+  border-radius:16px; color:var(--ink); background:var(--surface,#fff); overflow-wrap:anywhere }
+.dv-remove-dialog::backdrop { background:#172a4359 }
+.dv-remove-dialog h2 { font-size:19px;margin:0 }
+.dv-remove-dialog p { line-height:1.65;margin:14px 0 }
+.dv-remove-dialog [role=alert] { color:var(--dang) }
+.dv-remove-info { padding:14px; background:#f3f6fb; border-radius:10px;margin-top:16px }
+.dv-remove-info p { margin:3px 0;color:var(--ink2) }
+.dv-remove-dialog footer { display:flex;justify-content:flex-end;gap:10px;margin-top:20px }
+.dv-remove-dialog .btn.d {background:#b63830;color:#fff}
+@media(max-width:600px){.dv-agent-actions{flex-direction:column;gap:6px;align-items:end}}

@@ -1,5 +1,5 @@
 import IntegrationRegistration from '@/components/access/IntegrationRegistration';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { PrinterContext, type Inventory } from '@/components/access/ReceiptPrinters';
 import { useSession, auth } from '@/lib/auth';
 import { can } from '@/lib/perm';
@@ -92,12 +92,48 @@ function DevicePanel({allowed}:{allowed:boolean}) {
   const [data, setData] = useState<AccessCardReadiness | null>(null);
   const [err, setErr] = useState('');
 
+  const [target,setTarget] = useState<AccessCardReadiness['agents'][number]>();
+  const [removing,setRemoving]=useState(false);
+  const [feedback,setFeedback]=useState('');
+  const modal=useRef<HTMLDialogElement>(null);
+  const sequence=useRef(0);
   const load = useCallback(async () => {
-    try { setData(await accessCardIssuance.readiness()); setErr(''); return true; }
-    catch (e) { setErr(e instanceof Error ? e.message : '设备状态读取失败'); return false; }
+    const seq=++sequence.current;
+    try {
+      const next=await accessCardIssuance.readiness();
+      if(seq!==sequence.current)return null;
+      setData(next);setErr('');return next;
+    } catch(e){
+      if(seq===sequence.current)setErr(e instanceof Error ? e.message : '设备状态读取失败');
+      return null;
+    }
   }, []);
   useEffect(() => { void load(); }, [load]);
 
+  useEffect(()=>{ if(target)modal.current?.showModal(); },[target]);
+  async function remove(){
+    if(!allowed||removing||!target?.revision||target.status!=='offline')return;
+    const identity=auth.captureIdentity();
+    setRemoving(true);
+    let failure='';
+    try{
+      const reply=await request<{removed:boolean}>({
+        url:'/access-card-issuance/agents/'+encodeURIComponent(target.id)+'/remove',
+        method:'POST',data:{revision:target.revision},timeout:15000,
+      });
+      if(!reply?.removed)failure='没有收到移除回执';
+    }catch(e){failure=e instanceof Error?e.message:'移除请求未确认'}
+    if(!auth.isCurrent(identity))return;
+    const current=await load();
+    if(!auth.isCurrent(identity))return;
+    setRemoving(false);
+    if(current&&!current.agents.some(a=>a.id===target.id)){
+      toast(failure?'列表中已无该助手，未重复提交':'已移除助手并撤销连接');
+      modal.current?.close();
+      return;
+    }
+    setFeedback((failure||'已收到移除回执，尚未核实列表变化')+'。请关闭弹窗并刷新设备列表，核对后再操作。');
+  }
   if (!data && !err) return <Loading />;
 
   const agents = data?.agents ?? [];
@@ -119,7 +155,15 @@ function DevicePanel({allowed}:{allowed:boolean}) {
         <div className="lt"><b>{a.name||kind.label}</b>
           <small>{kind.label} · 版本 {a.version||'—'} · 最近心跳 {a.lastSeenAt?ago(a.lastSeenAt):'未知'}</small>
           {Object.entries(a.capabilities||{}).some(([,v])=>v)&&<small>支持 {Object.entries(a.capabilities).filter(([,v])=>v).map(([k])=>k).join('、')}</small>}
-        </div><span className={'tag '+st.tag}>{st.text}</span>
+        </div><div className="dv-agent-actions">
+          <span className={'tag '+st.tag}>{st.text}</span>
+          {allowed && a.status==='offline' && a.revision &&
+            <button type="button" className="btn sm dv-remove" disabled={!!err||removing}
+              aria-label={'移除'+(a.name||kind.label)} aria-haspopup="dialog"
+              onClick={()=>{setFeedback('');setTarget(a)}}>
+              <Icon name="trash" size={15}/>移除
+            </button>}
+        </div>
       </div>;
     });
   }
@@ -131,6 +175,25 @@ function DevicePanel({allowed}:{allowed:boolean}) {
     </div>;
   }
   return <div className="device-hub">
+    <dialog ref={modal} className="dv-remove-dialog" aria-labelledby="dv-remove-title"
+      onCancel={e=>{if(removing)e.preventDefault()}} onClose={()=>setTarget(undefined)}>
+      {target&&<>
+        <h2 id="dv-remove-title">移除离线助手</h2>
+        <div className="dv-remove-info">
+          <b>{target.name||target.id}</b>
+          <p>{KIND[target.kind]?.label||target.kind} · {target.lastSeenAt?'最近心跳 '+ago(target.lastSeenAt):'未收到心跳'}</p>
+          <small>设备编号 {target.id}</small>
+        </div>
+        <p>移除后，原连接凭据立即失效，历史办理记录保留。如需再次使用，请重新登记并配对。</p>
+        {feedback&&<p role="alert">{feedback}</p>}
+        <footer>
+          <button type="button" className="btn" disabled={removing} onClick={()=>modal.current?.close()}>{feedback?'关闭':'取消'}</button>
+          {!feedback&&<button type="button" className="btn d" disabled={removing} onClick={()=>void remove()}>
+            <Icon name="trash" size={16}/>{removing?'正在核对…':'确认移除'}
+          </button>}
+        </footer>
+      </>}
+    </dialog>
     <div className="ph">
       <div><div className="h1row"><ToneIcon kind="devices"/><h1>系统与设备</h1></div>
         <p>查看现场连接状态，展开系统核对设备与服务</p></div>

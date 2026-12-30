@@ -148,6 +148,13 @@ export class AccessCardIssuanceController {
     return this.service.bindShopCard(shopId, cardId, user, access);
   }
 
+  @Post('agents/:key/remove')
+  @RequirePermission('business', 'edit')
+  removeOfflineAgent(@Param('key') key: string, @Body() body: { revision?: string },
+    @CurrentUser() user: AuthUser, @CurrentAccess() access: ResolvedAccess) {
+    return this.service.removeOfflineAgent(key, body, user, access);
+  }
+
   @Post('agents')
   @RequirePermission('business', 'edit')
   enrollAgent(@Body() dto: EnrollAccessCardAgentDto, @CurrentUser() user: AuthUser) {

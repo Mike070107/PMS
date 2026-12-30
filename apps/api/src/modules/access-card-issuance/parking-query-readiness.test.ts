@@ -43,7 +43,13 @@ function harness(agents: AccessCardAgent[]) {
     agentRepo: { find: async ({ where }: any) => {
       agentFinds.push(where);
       assert.equal(where.tenantId, user.tenantId, 'agent discovery must remain tenant-scoped');
-      return agents.filter((item) => Object.entries(where).every(([key, value]) => (item as any)[key] === value));
+      return agents.filter((item) => Object.entries(where).every(([key, value]) => {
+        if (key === 'tokenHash') {
+          assert.equal((value as any).type, 'not');
+          return item.tokenHash !== (value as any).value;
+        }
+        return (item as any)[key] === value;
+      }));
     } },
     parkingQueryRepo: repo,
     communityRepo: { find: async () => [] },

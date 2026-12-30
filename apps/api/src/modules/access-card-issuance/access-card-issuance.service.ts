@@ -38,7 +38,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomBytes } from 'node:crypto';
-import { Brackets, EntityManager, In, Raw, Repository } from 'typeorm';
+import { Brackets, EntityManager, In, Not, Raw, Repository } from 'typeorm';
 import { AuthUser } from '../../common/current-user.decorator';
 import { UserRole, UserStatus } from '../../common/enums';
 import {
@@ -118,7 +118,7 @@ import {
 } from './dto';
 import { agentTokenMatches, hashAgentToken, issueAgentSecret } from './agent-auth';
 import { prepareFamilyRegistration, validateRegistrationGarageNumbers, supportsFamilyActivation } from './parking-family';
-import { effectiveAgentStatus, orderAgentsByAvailability } from './agent-status';
+import { AGENT_OFFLINE_AFTER_MS, effectiveAgentStatus, orderAgentsByAvailability } from './agent-status';
 import { DeliyunParkingService } from './deliyun-parking.service';
 import {
   formatParkingGarageAuthorization,
@@ -1730,7 +1730,7 @@ export class AccessCardIssuanceService {
   private async loadReadiness(user: AuthUser, access?: ResolvedAccess) {
     const tenantId = this.requireTenant(user);
     const [agents, communities] = await Promise.all([
-      this.agentRepo.find({ where: { tenantId }, order: { id: 'ASC' } }),
+      this.agentRepo.find({ where: { tenantId, tokenHash: Not('') }, order: { id: 'ASC' } }),
       this.communityRepo.find({ where: { tenantId, enabled: true } }),
     ]);
     const scope = scopeCommunityIds(access);
@@ -1797,6 +1797,7 @@ export class AccessCardIssuanceService {
       standardWorkstations,
       agents: orderAgentsByAvailability(agents).map((agent) => ({
         id: agent.agentKey,
+        revision: agent.updatedAt?.toISOString(),
         kind: agent.kind,
         name: agent.name,
         version: agent.version,
@@ -1834,7 +1835,7 @@ export class AccessCardIssuanceService {
 
   private async assertParkingQueryReady(tenantId: number, requirement?: ParkingQueryRequirement) {
     // 保留禁用记录用于准确解释失败；是否允许查询仍由共用判定严格检查 enabled。
-    const agents = await this.agentRepo.find({ where: { tenantId, kind: 'parking_gateway' } });
+    const agents = await this.agentRepo.find({ where: { tenantId, kind: 'parking_gateway', tokenHash: Not('') } });
     const readiness = parkingQueryReadiness(agents, tenantId, requirement);
     if (!readiness.ready) throw new ServiceUnavailableException(readiness.message!);
   }
@@ -4245,6 +4246,28 @@ export class AccessCardIssuanceService {
     });
   }
 
+  async removeOfflineAgent(agentKey: string, body: {revision?: string}, user: AuthUser, access: ResolvedAccess) {
+    const tenantId = this.requireTenant(user);
+    if (!access?.scopeAll || !access.isTenantAdmin) throw new ForbiddenException('仅限全公司范围的企业管理员移除助手');
+    if (!agentKey || typeof body?.revision !== 'string' || !Number.isFinite(Date.parse(body.revision)))
+      throw new BadRequestException('缺少助手版本，请刷新设备列表');
+
+    // 清空凭据作为永久移除标记。保留原身份供历史办理记录关联，重新登记分配新身份。
+    // 在同一次更新中核对租户、版本与心跳，避免确认期间恢复在线仍被移除。
+    const rows = await this.agentRepo.query(
+      `WITH removed AS (
+         UPDATE access_card_agents SET enabled=false,token_hash='',status='offline',updated_at=now(),updated_by=$4
+         WHERE tenant_id=$1 AND agent_key=$2 AND token_hash<>''
+           AND date_trunc('milliseconds',updated_at)=$3::timestamptz
+           AND (last_seen_at IS NULL OR last_seen_at < now() - $5::int * interval '1 millisecond')
+         RETURNING id
+       ) SELECT id FROM removed`,
+      [tenantId,agentKey,body.revision,user.id,AGENT_OFFLINE_AFTER_MS],
+    );
+    if (!rows.length) throw new ConflictException('助手已恢复连接、已移除或登记信息有变化，请刷新设备列表后核对');
+    return { removed: true };
+  }
+
   async enrollAgent(dto: EnrollAccessCardAgentDto, user: AuthUser) {
     const tenantId = this.requireTenant(user);
     const issued = issueAgentSecret();
@@ -4252,12 +4275,13 @@ export class AccessCardIssuanceService {
     // 发卡工作站允许同租户多台，因此按名称复用对应工作站。
     const existing = await this.agentRepo.findOne({
       where: dto.kind === 'issuer'
-        ? { tenantId, kind: dto.kind, name: dto.name.trim() }
-        : { tenantId, kind: dto.kind },
+        ? { tenantId, kind: dto.kind, name: dto.name.trim(), tokenHash: Not('') }
+        : { tenantId, kind: dto.kind, tokenHash: Not('') },
       // 历史版本曾重复注册同类服务；优先接管最近真正心跳过的身份，避免轮换密钥时
       // 又退回早已离线的旧 ID。
       order: { lastSeenAt: 'DESC', id: 'DESC' },
     });
+    const previousHash = existing?.tokenHash;
     const agent = existing ?? this.agentRepo.create({
       tenantId,
       agentKey: `${dto.kind}-${randomBytes(8).toString('hex')}`,
@@ -4275,7 +4299,16 @@ export class AccessCardIssuanceService {
     agent.status = 'offline';
     agent.capabilities = {};
     agent.updatedBy = user.id;
-    const saved = await this.agentRepo.save(agent);
+    if (existing) {
+      const result = await this.agentRepo.update({id: existing.id, tenantId, tokenHash:previousHash}, {
+        name:agent.name, version:agent.version, tokenHash:agent.tokenHash, enabled:true,
+        status:'offline', capabilities:{}, updatedBy:user.id,
+      });
+      if (!result.affected) throw new ConflictException('助手登记已变化，请刷新后重试');
+    } else {
+      await this.agentRepo.save(agent);
+    }
+    const saved = agent;
     return {
       id: saved.agentKey,
       kind: saved.kind,
@@ -4307,13 +4340,13 @@ export class AccessCardIssuanceService {
 
   async heartbeat(agentKey: string, token: string, dto: AgentHeartbeatDto) {
     const agent = await this.authenticateAgent(agentKey, token);
-    agent.version = dto.version;
-    agent.capabilities = dto.capabilities;
-    agent.status = 'online';
-    agent.lastSeenAt = new Date();
-    agent.updatedBy = null;
-    await this.agentRepo.save(agent);
-    const deskPending=agent.capabilities?.cardDesk===true && await this.desk(agent.tenantId).pending(agent.kind,agent.agentKey);
+    // 迟到的心跳不可通过 save 把旧密钥或已撤销的连接写回。
+    const updated = await this.agentRepo.update(
+      {id: agent.id, tenantId: agent.tenantId, enabled: true, tokenHash: agent.tokenHash},
+      {version:dto.version, capabilities:dto.capabilities, status:'online', lastSeenAt:new Date(), updatedBy:null},
+    );
+    if (!updated.affected) throw new UnauthorizedException('代理凭据已失效');
+    const deskPending=dto.capabilities?.cardDesk===true && await this.desk(agent.tenantId).pending(agent.kind,agent.agentKey);
     return { ok: true, serverTime: new Date().toISOString(),deskPending };
   }
 
@@ -5490,7 +5523,7 @@ export class AccessCardIssuanceService {
     const tenantId = this.requireTenant(user);
     // 与待处理页共用租户级助手状态，只读停车云的连接缓存。
     const [agents, cloud] = await Promise.all([
-      this.agentRepo.find({ where: { tenantId }, select: { enabled: true, status: true, lastSeenAt: true } }), this.deliyun.status(),
+      this.agentRepo.find({ where: { tenantId, tokenHash: Not('') }, select: { enabled: true, status: true, lastSeenAt: true } }), this.deliyun.status(),
     ]);
     return agents.filter(agent => !agent.enabled || effectiveAgentStatus(agent) !== 'online').length
       + Number(cloud.configured && !cloud.connected);
