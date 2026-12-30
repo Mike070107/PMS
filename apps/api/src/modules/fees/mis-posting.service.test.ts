@@ -96,3 +96,16 @@ test('提交成功后独立回查，断线只查原凭证，核实后刷新镜�
   assert.deepEqual(calls,['post','inspect','inspect','mirror']);
  }finally{if(old==null)delete process.env.MIS_POSTING_MODE;else process.env.MIS_POSTING_MODE=old}
 });
+
+test('未关联一通操作员时提示联系一通MIS管理员且禁止收费',()=>{
+ const env={MIS_POSTING_MODE:'on',MIS_FEES_TENANT_ID:'1',MIS_FEES_USER:'fixture',MIS_FEES_PASSWORD:'fixture',MIS_POSTING_MAPPING:mapping};
+ const before={...process.env};
+ try{
+  Object.assign(process.env,env);
+  const service=new MisPostingService({} as any,{} as any,{});
+  const result=service.readiness({id:8,tenantId:1} as any,{scopeAll:true} as any);
+  assert.equal(result.enabled,false);
+  assert.equal(result.reason,'当前操作员账号没有一通MIS权限，联系一通MIS管理员开通账号');
+  assert.equal(service.readiness({id:7,tenantId:1} as any,{scopeAll:true} as any).enabled,true);
+ }finally{for(const key of Object.keys(env))if(before[key]===undefined)delete process.env[key];else process.env[key]=before[key];}
+});

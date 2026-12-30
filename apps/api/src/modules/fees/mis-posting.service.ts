@@ -109,7 +109,7 @@ export class MisPostingService{
  readiness(user:AuthUser,access?:ResolvedAccess){
   const scope=this.scope(user,access);const configured=process.env.MIS_POSTING_MODE==='on'&&Number(process.env.MIS_FEES_TENANT_ID)===user.tenantId&&!!process.env.MIS_FEES_USER&&!!process.env.MIS_FEES_PASSWORD&&(!scope||scope.length>0);
   const methods=['cash','wechat','alipay','bank','card','other'].filter(method=>{try{resolveMisCollector(process.env.MIS_POSTING_MAPPING,user.tenantId!,user.id,method);return true}catch{return false}});
-  return {enabled:configured&&methods.length>0,methods:configured?methods:[],sourceLabel:'一通MIS',reason:!configured?'MIS正式收款尚未启用，本页仅核对应收，请在物业系统收款':!methods.length?(this.hasCollector(user)?'当前收款员尚未配置可用的一通 MIS 收款方式，请联系管理员':'当前收款员尚未关联一通 MIS 操作员账号，请联系管理员核对账号'):'本次仍会核对源账单、本人收款映射与封帐，确认前不会登记收款'};
+  return {enabled:configured&&methods.length>0,methods:configured?methods:[],sourceLabel:'一通MIS',reason:!configured?'MIS正式收款尚未启用，本页仅核对应收，请在物业系统收款':!methods.length?(this.hasCollector(user)?'当前收款员尚未配置可用的一通 MIS 收款方式，请联系管理员':'当前操作员账号没有一通MIS权限，联系一通MIS管理员开通账号'):'本次仍会核对源账单、本人收款映射与封帐，确认前不会登记收款'};
  }
  private hasCollector(user:AuthUser){
   try{const c=JSON.parse(process.env.MIS_POSTING_MAPPING||'{}')?.tenants?.[String(user.tenantId)]?.collectors?.[String(user.id)];return !!c?.id&&!!c?.name;}catch{return false;}
