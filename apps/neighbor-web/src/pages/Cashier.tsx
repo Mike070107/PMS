@@ -15,7 +15,7 @@ import RegistrationPermit from '@/components/cashier/RegistrationPermit';
 import { HouseholdCardHistory } from './AccessCards';
 import { useContext, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import OwnerBusinessContact from '@/components/OwnerBusinessContact';
-import {useHmpay} from '@/components/cashier/useHmpay';
+import {useHmpay,useHmpayChoice} from '@/components/cashier/useHmpay';
 import ParkingTab, { payCode, type ParkHouse, type ParkingCart } from '@/components/cashier/ParkingTab';
 import {ReceiptDialog,paymentSteps,type Step,type PaymentProof} from '@/components/cashier/ReceiptProgress';
 import PaidHistory, { invalidatePaid } from '@/components/cashier/PaidHistory';
@@ -196,7 +196,7 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
   const onParkCart = useCallback((items: ParkingCart[], ready: boolean) => { setParkCarts(items); setParkReady(ready); }, []);
   const [cardEst, setCardEst] = useState<Estimate | null>(null);
 
-  const [pay, setPay] = useState('现金');
+  const [chosenPay, setPay] = useState('现金');
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const charging = useRef(false);
@@ -682,13 +682,15 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
   }, [tab, house, cardRule, cardQty, cardFree]);
 
   const cartTotal = isBillTab ? selBillTotal : tab === 'pk' ? parkCarts.reduce((t, x) => t + x.estimate.amountCents, 0) : (cardFree ? 0 : (cardEst?.amountCents ?? 0));
+  const hmChoice=useHmpayChoice(JSON.stringify([invoiceScope,session.generation,tab,house?.id,cartTotal,tab==='pk'?parkCarts.map(x=>[x.plate,x.months]):cardQty]));
+  const pay=hmChoice.method==='wechat'?'微信':hmChoice.method==='alipay'?'支付宝':chosenPay;
   const cashPayment = payCode(pay) === 'cash';
 
   // MIS 月账单由 MisCollectionPanel 独立确认实收。
   const canCharge = deepReady && !(tab === 'pk' && linkedBlocked) && (isBillTab ? false : tab === 'pk'
     ? parkReady && parkCarts.every(item => item.collectionDate === collectionDate) : (!!station && !!cardRule && (cardFree || !!cardEst)));
 
-  const hmpay=useHmpay(JSON.stringify([invoiceScope,session.generation,tab,house?.id]),canCharge&&!done&&!isBillTab&&cartTotal>0&&!busy,house?.id);
+  const hmpay=useHmpay(JSON.stringify([invoiceScope,session.generation,tab,house?.id]),canCharge&&!done&&!isBillTab&&cartTotal>0&&!busy,{houseId:house?.id,due:cartTotal,suggest:hmChoice.suggest});
   const paymentReady = zeroCard || (!!pay.trim() && (!cashPayment || cartTotal === 0 || confirmed));
   const switchToRenewal = useContext(RegistrationRenewal);
   const charge = async () => {
@@ -1142,17 +1144,17 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
                     onChange={event => setSelectedCollectionDate(event.target.value)} />
                 </div>
               ) : null}
-              {hmpay}
               {!zeroCard && <div className="payPick">
-                <PayMethods value={pay} onChange={v=>{setPay(v)}} options={PAYMENTS.map((p) => ({ value: p.k, label: p.k }))} />
+                <PayMethods value={pay} onChange={v=>{hmChoice.keepManual();setPay(v)}} options={PAYMENTS.map((p) => ({ value: p.k, label: p.k }))} />
               </div>}
               {cashPayment && cartTotal > 0 ? (
-                <ReceivedAmount key={JSON.stringify([house?.id,tab,pay,cartTotal,collectionDate])} due={cartTotal} onValid={setConfirmed}/>
+                <ReceivedAmount key={JSON.stringify([house?.id,tab,pay,cartTotal,collectionDate])} due={cartTotal} onEdit={hmChoice.keepManual} onValid={setConfirmed}/>
               ) : null}
               <button className="btn p lg" style={{ width: '100%', minHeight:64, fontSize:23, justifyContent: 'center' }} disabled={busy || !canCharge || !paymentReady} onClick={() => void charge()}>
                 <Icon name="check" size={20} />{busy ? '处理中…' : zeroCard ? `确认发卡 · 0 元 × ${cardQty} 张` : isBillTab ? `应收 ${money(cartTotal / 100)} · 请在物业系统收款` : `${cashPayment ? '确认实收' : '确认收款'} · ${money(cartTotal / 100)}`}
               </button>
               <div className="muted" style={{ fontSize: 12.5, textAlign: 'center', marginTop: 10 }}>{zeroCard ? '确认后打开写卡窗口，按提示放卡' : tab==='ac'?'收款后打开写卡窗口，写卡成功后可开票':'收款后自动办理停车续期，可在办理记录中核对'}</div>
+              {hmpay}
             </div>
           </div>}
         </div>

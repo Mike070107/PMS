@@ -1,7 +1,7 @@
 import type {PaymentProof} from './ReceiptProgress';
 import Icon from '@/components/Icon';
 import ReceivedAmount from './ReceivedAmount';
-import {useHmpay} from './useHmpay';
+import {useHmpay,useHmpayChoice} from './useHmpay';
 import {useEffect,useRef,useState} from 'react';import {request} from '@pms/api-client';import {useSession} from '@/lib/auth';import {can} from '@/lib/perm';import {money,payLabel} from '@/lib/format';import PayMethods from '@/components/PayMethods';import FeeIcon from '@/components/FeeIcon';import MisPostingStatus from './MisPostingStatus';
 interface Props{houseId:number;label:string;bills:Array<{id:string;amountCents:number;feeName:string;period:string}>;loading?:boolean;onInvoice?:(id:number)=>void;onSaved:(posting?:Posting)=>void;onSynced?:()=>void;onProgress?:(row:PaymentProof)=>void}
 interface Readiness{enabled:boolean;methods:string[];reason:string}
@@ -17,7 +17,7 @@ function rejection(err:unknown){
 }
 export default function MisCollectionPanel(props:Props){
  const session=useSession(),actor=JSON.stringify([session.actingTenant?.id,session.user?.id,props.houseId]),context=JSON.stringify([actor,session.generation,session.access?.scopeAll,session.access?.communityIds]),storageKey='pms.mis.pending:'+actor;
- const [ready,setReady]=useState<{context:string;data:Readiness}|null>(null),[error,setError]=useState(''),[retry,setRetry]=useState(0),[pay,setPay]=useState(''),[confirmedStamp,setConfirmedStamp]=useState(''),[busy,setBusy]=useState(false),[posting,setPosting]=useState<{actor:string;data:Posting}|null>(null);
+ const [ready,setReady]=useState<{context:string;data:Readiness}|null>(null),[error,setError]=useState(''),[retry,setRetry]=useState(0),[chosenPay,setPay]=useState(''),[confirmedStamp,setConfirmedStamp]=useState(''),[busy,setBusy]=useState(false),[posting,setPosting]=useState<{actor:string;data:Posting}|null>(null);
  const [pending,setPending]=useState<{actor:string;command:Command}|null>(()=>{try{const raw=sessionStorage.getItem(storageKey);if(!raw)return null;const command=JSON.parse(raw);if(command.houseId!==props.houseId||!Array.isArray(command.billIds)||!command.billIds.every((s:unknown)=>typeof s==='string'&&/^[1-9]\d{0,17}$/.test(s))||typeof command.idempotencyKey!=='string'||!/^[a-f0-9-]{36}$/.test(command.idempotencyKey)||!Number.isSafeInteger(command.amountCents))throw Error('invalid');return{actor,command}}catch{return{actor,command:null as unknown as Command}}});
  const [refusal,setRefusal]=useState<{key:string;reason:string}|null>(null);
  const [check,setCheck]=useState<{key:string;result?:CheckResult;failure?:string}|null>(null);
@@ -26,6 +26,8 @@ export default function MisCollectionPanel(props:Props){
  const running=useRef(false),generation=useRef({context,n:0});if(generation.current.context!==context)generation.current={context,n:generation.current.n+1};
  const currentPending=pending?.actor===actor?pending:null,record=posting?.actor===actor?posting.data:null,readiness=ready?.context===context?ready.data:null;
  const total=props.bills.reduce((s,b)=>s+b.amountCents,0),validBills=props.bills.length>0&&props.bills.length<=120&&new Set(props.bills.map(b=>b.id)).size===props.bills.length&&props.bills.every(b=>/^[1-9]\d{0,17}$/.test(b.id)&&Number.isSafeInteger(b.amountCents)&&b.amountCents>=0)&&Number.isSafeInteger(total)&&total<=2147483647;
+ const hmChoice=useHmpayChoice(JSON.stringify([context,session.actingOffice?.id,props.bills.map(b=>[b.id,b.amountCents])]));
+ const pay=hmChoice.method&&readiness?.methods.includes(hmChoice.method)?hmChoice.method:chosenPay;
  const stamp=JSON.stringify([context,props.bills.map(b=>[b.id,b.amountCents]),pay]),cashPayment=pay==='cash',confirmed=!cashPayment||confirmedStamp===stamp,canEdit=can('fees','edit'),enabled=!!readiness?.enabled&&canEdit&&!props.loading&&validBills&&readiness.methods.includes(pay);
  useEffect(()=>{let alive=true;const n=++generation.current.n;request<Readiness>({url:'/fees/mis/postings/readiness'}).then(r=>{if(alive&&generation.current.context===context&&generation.current.n===n){setReady({context,data:r});setPay(v=>r.methods.includes(v)?v:r.methods.includes('cash')?'cash':r.methods[0]||'')}}).catch(()=>{if(alive&&generation.current.context===context)setError('MIS收款条件读取失败，请重试')});return()=>{alive=false;generation.current.n++}},[context,retry]);
  const canCheck=enabled&&!currentPending&&!record;
@@ -88,7 +90,7 @@ export default function MisCollectionPanel(props:Props){
    try{sessionStorage.removeItem(storageKey);setPending(null)}catch{/* 保留原单核对入口 */}
   }
   setCompleted(null);setPosting({actor,data});setError('');props.onSaved(data)};
- const hmpay=useHmpay(JSON.stringify([context,session.actingOffice?.id]),!!readiness?.enabled&&canEdit&&validBills&&!props.loading&&!currentPending&&!record&&!verified?.parking&&!busy,props.houseId);
+ const hmpay=useHmpay(JSON.stringify([context,session.actingOffice?.id]),canEdit&&!currentPending&&!record&&!receipt&&!verified?.parking&&!busy,{houseId:props.houseId,due:validBills&&!props.loading?total:0,suggest:hmChoice.suggest});
  const submit=async()=>{if(!dateValid||running.current||verified?.parking||!verified||!confirmed||currentPending)return;running.current=true;setBusy(true);setError('');const n=generation.current.n;let saved=false;
   try{const command:Command={...(renewal?{renewalKey:renewal.key}:{}),...(custom?{renewalEndDate:choice!.date}:{}),houseId:props.houseId,billIds:props.bills.map(b=>b.id),amountCents:total,paymentMethod:pay,confirmed:true,idempotencyKey:crypto.randomUUID()};sessionStorage.setItem(storageKey,JSON.stringify(command));saved=true;setPending({actor,command});const data=await request<Posting>({method:'POST',url:'/fees/mis/postings',data:command,timeout:25000});if(generation.current.context===context&&generation.current.n===n)accept(data)}
   catch(err){
@@ -205,18 +207,19 @@ export default function MisCollectionPanel(props:Props){
      </small></>}
      {dateValid&&<small>一通 MIS 销账核实后续至 {custom?choice!.date:renewal.endDate}</small>}
    </div>}
-   {hmpay}
    {readiness?.enabled&&canEdit?<div className="payPick"><div className="counter-pay-title">收款方式</div><PayMethods value={pay} options={readiness.methods.map(value=>({value,label:payLabel(value)}))} onChange={v=>{
      if (busy) return;
+     hmChoice.keepManual();
      if (v === pay && failure) { setError(''); recheck(n=>n+1); }
      if (v !== pay) { setConfirmedStamp(''); setPay(v); }
    }}/></div>:null}
-   {verified&&cashPayment?<ReceivedAmount key={stamp} due={total} onValid={ok=>setConfirmedStamp(ok?stamp:'')}/>:null}
+   {verified&&cashPayment?<ReceivedAmount key={stamp} onEdit={hmChoice.keepManual} due={total} onValid={ok=>setConfirmedStamp(ok?stamp:'')}/>:null}
    {failure && !cashPayment && <div role="alert" className="note">
      {payLabel(pay)}核验未通过。{failure}
      <button className="btn" disabled={busy} onClick={()=>{setError('');recheck(n=>n+1)}}>重新核验</button>
    </div>}
    <button className="btn p lg" style={{width:'100%',minHeight:64,fontSize:23,justifyContent:'center'}} disabled={!verified||!dateValid||!confirmed||busy} onClick={()=>void submit()}><Icon name="check" size={19}/>{busy?'保存本次收款…':!cashPayment && canCheck && !verified && !failure ? `正在核验${payLabel(pay)}…` :`${cashPayment?'确认实收':'确认收款'} · ${money(total/100)}`}</button>
+   {hmpay}
    {!readiness?<button className="btn" onClick={()=>setRetry(n=>n+1)}>重新核对收款条件</button>:null}
    {props.bills.length&&!validBills?<p>账单含负数、重复或无法确认的金额/标识，请先在MIS核对，不会猜金额或登记收款。</p>:null}
   </>}
