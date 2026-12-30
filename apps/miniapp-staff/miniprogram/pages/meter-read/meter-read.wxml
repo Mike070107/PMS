@@ -165,97 +165,71 @@
   </view>
 
   <view wx:if="{{cropOpen}}" class="crop-screen">
-    <view class="crop-top">
-      <text class="crop-top__btn" bindtap="onRetakeCrop">重拍</text>
-      <text class="crop-top__title">把读数放进红框</text>
-      <view class="crop-top__actions">
-        <text class="crop-top__btn" bindtap="onPreviewPhoto">查看原图</text>
+    <view class="crop-workspace">
+      <view class="crop-top">
+        <text class="crop-top__btn" bindtap="onRetakeCrop">重拍</text>
+        <text class="crop-top__title">把读数放进红框</text>
+        <view class="crop-top__actions">
+          <text class="crop-top__btn" bindtap="onPreviewPhoto">查看原图</text>
+        </view>
       </view>
-    </view>
-    <view class="crop-archive">{{photoKey ? '全景原图已留档' : '全景原图保存中'}} · AI 只读取红框图片</view>
-    <view class="crop-stage-wrap">
-      <view
-        class="crop-stage"
-        style="width:{{photoDisplayWidth}}px;height:{{photoDisplayHeight}}px"
-        bindtouchstart="onPhotoTouchStart"
-        catchtouchmove="onPhotoTouchMove"
-        bindtouchend="onPhotoTouchEnd"
-      >
-        <image
-          class="crop-image"
-          src="{{photoPath}}"
-          mode="scaleToFill"
-          style="transform: translate({{imgX}}px,{{imgY}}px) scale({{imgScale}}) rotate({{imgRotate}}deg)"
-        />
+      <view class="crop-archive">{{photoKey ? '全景原图已留档' : '全景原图保存中'}} · AI 只读取红框图片</view>
+      <view class="crop-stage-wrap">
         <view
-          class="crop-frame"
-          style="left:{{frame.x * 100}}%;top:{{frame.y * 100}}%;width:{{frame.w * 100}}%;height:{{frame.h * 100}}%"
-        ></view>
-      </view>
-    </view>
-    <view class="crop-tools">
-      <button class="crop-tool" disabled="{{recognizing}}" data-step="-90" bindtap="onRotateStep">左转90°</button>
-      <button class="crop-tool" disabled="{{recognizing}}" data-step="90" bindtap="onRotateStep">右转90°</button>
-      <button class="crop-tool" disabled="{{recognizing}}" bindtap="onResetView">重置画面</button>
-    </view>
-    <view class="crop-hint">{{autoBoxText || '单指拖动 · 双指缩放/旋转 · 框不动'}}</view>
-    <scroll-view scroll-y class="crop-sheet" style="height:{{recognizing ? 240 : (digitWarning || error || valueError ? 420 : 340)}}rpx;">
-      <view class="crop-location-state" aria-live="polite"><image src="/assets/location-pin.svg" mode="aspectFit" />{{locationText}}</view>
-      <view wx:if="{{recognizing}}">
-        <view class="crop-sheet__hint">{{recognitionStatus || '正在保存全景原图…'}}</view>
-        <button class="btn btn--ghost crop-cancel" bindtap="onCancelRecognition">取消等待</button>
-      </view>
-      <block wx:elif="{{ocr && ocr.ok && !imgDirty}}">
-        <label for="meter-crop-value" class="crop-input-label">核对本次读数</label>
-        <view class="crop-input-row {{valueError ? 'is-invalid' : ''}}">
-          <input
-            id="meter-crop-value"
-            class="crop-input"
-            focus="{{cropValueFocus}}"
-            aria-label="核对本次读数"
-            aria-invalid="{{!!valueError}}"
-            aria-describedby="meter-crop-error"
-            type="digit"
-            value="{{valueText}}"
-            bindinput="onCropValueInput"
-            placeholder="识别不对，直接改这里"
-            confirm-type="done"
+          class="crop-stage"
+          style="width:{{photoDisplayWidth}}px;height:{{photoDisplayHeight}}px"
+          bindtouchstart="onPhotoTouchStart"
+          catchtouchmove="onPhotoTouchMove"
+          bindtouchend="onPhotoTouchEnd"
+        >
+          <image
+            class="crop-image"
+            src="{{photoPath}}"
+            mode="scaleToFill"
+            style="transform: translate({{imgX}}px,{{imgY}}px) scale({{imgScale}}) rotate({{imgRotate}}deg)"
           />
-          <text class="crop-unit">{{meter.unit}}</text>
+          <view
+            class="crop-frame"
+            style="left:{{frame.x * 100}}%;top:{{frame.y * 100}}%;width:{{frame.w * 100}}%;height:{{frame.h * 100}}%"
+          ></view>
         </view>
-        <view wx:if="{{valueError}}" id="meter-crop-error" class="meter-field-error">{{valueError}}</view>
-        <view wx:if="{{digitWarning}}" class="crop-warn">{{digitWarning}}</view>
-        <view wx:else class="crop-sheet__hint">识别不准可以直接改数字，改完点使用</view>
-        <view class="crop-actions">
-          <button class="btn btn--ghost" bindtap="onRecognizeRoi">重新识别</button>
-          <button class="btn btn--primary" disabled="{{recognizing || uploading}}" bindtap="onUseCropResult">核对后继续</button>
-        </view>
-      </block>
+      </view>
+      <view class="crop-tools">
+        <button class="crop-tool" disabled="{{recognizing}}" data-step="-90" bindtap="onRotateStep">左转90°</button>
+        <button class="crop-tool" disabled="{{recognizing}}" data-step="90" bindtap="onRotateStep">右转90°</button>
+        <button class="crop-tool" disabled="{{recognizing}}" bindtap="onResetView">重置画面</button>
+      </view>
+      <view class="crop-hint">{{autoBoxText || '单指拖动 · 双指缩放/旋转 · 框不动'}}</view>
+    </view>
+    <view class="crop-sheet">
+      <scroll-view scroll-x class="crop-location-state" aria-live="polite"><image src="/assets/location-pin.svg" mode="aspectFit" />{{locationText}}</scroll-view>
+      <view wx:if="{{recognizing}}" class="crop-progress">
+        <view class="crop-sheet__hint">{{recognitionStatus || '正在保存全景原图…'}}</view>
+      </view>
       <block wx:else>
         <label for="meter-crop-value" class="crop-input-label">核对本次读数</label>
         <view class="crop-input-row {{valueError ? 'is-invalid' : ''}}">
-          <input
-            id="meter-crop-value"
-            class="crop-input"
-            focus="{{cropValueFocus}}"
-            aria-label="核对本次读数"
-            aria-invalid="{{!!valueError}}"
-            aria-describedby="meter-crop-error"
-            type="digit"
-            value="{{valueText}}"
-            bindinput="onCropValueInput"
-            placeholder="也可以直接手输读数"
-            confirm-type="done"
-          />
+          <input id="meter-crop-value" class="crop-input" focus="{{cropValueFocus}}"
+            aria-label="核对本次读数" aria-invalid="{{!!valueError}}" aria-describedby="meter-crop-error"
+            type="digit" value="{{valueText}}" bindinput="onCropValueInput"
+            placeholder="可手动输入读数" placeholder-class="crop-placeholder" confirm-type="done" />
           <text class="crop-unit">{{meter.unit}}</text>
         </view>
-        <view wx:if="{{valueError}}" id="meter-crop-error" class="meter-field-error">{{valueError}}</view>
-        <view class="crop-warn">{{error || (imgDirty ? '画面已调整，请点识别' : '还没读出数字，调整画面后再试')}}</view>
-        <view class="crop-actions">
-          <button class="btn btn--ghost" bindtap="onRecognizeRoi">{{recognizing ? '识别中…' : '识别'}}</button>
-          <button class="btn btn--primary" disabled="{{recognizing || uploading}}" bindtap="onUseCropResult">核对后继续</button>
-        </view>
+        <scroll-view scroll-y class="crop-feedback" aria-live="polite">
+          <view wx:if="{{valueError}}" id="meter-crop-error" class="crop-warn">{{valueError}}</view>
+          <view wx:elif="{{error}}" class="crop-warn">{{error}}</view>
+          <view wx:elif="{{ocr && ocr.ok && !imgDirty && digitWarning}}" class="crop-warn">{{digitWarning}}</view>
+          <view wx:elif="{{ocr && ocr.ok && !imgDirty}}" class="crop-sheet__hint">请逐位核对，可直接修改读数</view>
+          <view wx:else class="crop-sheet__hint">{{imgDirty ? '画面已调整，请点识别' : '对准读数后点识别，也可以手动填写'}}</view>
+        </scroll-view>
       </block>
-    </scroll-view>
+      <view class="crop-actions">
+        <button wx:if="{{recognizing}}" class="btn btn--ghost" bindtap="onCancelRecognition">取消等待</button>
+        <block wx:else>
+          <button class="btn btn--ghost" bindtap="onRecognizeRoi">{{ocr && ocr.ok && !imgDirty ? '重新识别' : '识别'}}</button>
+          <button class="btn btn--primary" disabled="{{uploading}}" bindtap="onUseCropResult">核对后继续</button>
+        </block>
+      </view>
+    </view>
   </view>
 </view>

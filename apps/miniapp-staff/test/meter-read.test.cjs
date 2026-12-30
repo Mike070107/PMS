@@ -103,3 +103,20 @@ test('微信扫一扫传入编码的 scene，按设备码定位唯一仪表并�
   assert.equal(page.data.meter.id,42);
   assert.equal(page.data.canSubmit,true);
 });
+
+test('裁剪页主操作始终在滚动内容外，预览按容器实测并保持红框比例',()=>{
+ const {page}=fixture();
+ const root=__dirname+'/../miniprogram/pages/meter-read/meter-read';
+ const markup=fs.readFileSync(root+'.wxml','utf8').split('class="crop-screen"')[1];
+ assert.equal(markup.split('class="crop-actions"').length,2);
+ assert.ok(markup.lastIndexOf('</scroll-view>')<markup.indexOf('class="crop-actions"'));
+ assert.match(fs.readFileSync(root+'.wxss','utf8'),/env\(safe-area-inset-bottom/);
+ Object.assign(page.data,{photoDisplayWidth:300,photoDisplayHeight:500,imgX:42,imgY:-32,imgScale:1.5,imgRotate:90});
+ const before=page.frameRoi();
+ page.fitCropStage(320,250);
+ assert.equal(page.data.photoDisplayWidth,150);
+ assert.equal(page.data.photoDisplayHeight,250);
+ assert.equal(page.data.imgX,21);
+ assert.equal(page.data.imgY,-16);
+ assert.deepEqual(page.frameRoi(),before);
+});

@@ -50,6 +50,13 @@ function previewUsage(meter: MeterRow | null, text: string) {
   return { usageText, amountText };
 }
 
+// 首帧先按窗口保守估算，渲染后以工具栏和安全区之间的实际空间为准。
+function initialCropSize(width: number, height: number) {
+  const win = wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync();
+  const scale = Math.min((win.windowWidth || 375) / width, (win.windowHeight || 700) * 0.4 / height);
+  return { displayWidth: width * scale, displayHeight: height * scale };
+}
+
 Page({
   data: {
     id: 0,
@@ -298,16 +305,7 @@ Page({
       success: (info) => {
         if ((this as any).photoToken !== token) return;
         const now = new Date();
-        const win = wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync();
-        const maxWidth = Math.max(220, Number(win.windowWidth || 375));
-        // 全屏裁剪页：图片尽量大，但给顶部/底部操作留空间
-        const maxHeight = Math.max(260, Math.min(500, Math.round(Number(win.windowHeight || 700) * 0.55)));
-        let displayWidth = maxWidth;
-        let displayHeight = Math.round((displayWidth * info.height) / Math.max(1, info.width));
-        if (displayHeight > maxHeight) {
-          displayHeight = maxHeight;
-          displayWidth = Math.max(180, Math.round((displayHeight * info.width) / Math.max(1, info.height)));
-        }
+        const { displayWidth, displayHeight } = initialCropSize(info.width, info.height);
         const roi = this.data.templateRoi || { ...DEFAULT_ROI };
         this.setData(
           {
@@ -344,16 +342,13 @@ Page({
             amountText: '',
             error: '',
           },
-          () => this.syncRoiPx(roi),
+          () => this.measureCropStage(),
         );
         void this.uploadAndLocate(path);
       },
       fail: () => {
         if ((this as any).photoToken !== token) return;
-        const win = wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync();
-        const maxWidth = Math.max(220, Number(win.windowWidth || 375));
-        const maxHeight = Math.max(260, Math.min(500, Math.round(Number(win.windowHeight || 700) * 0.55)));
-        const displayWidth = Math.min(maxWidth, Math.round(maxHeight * 0.7));
+        const { displayWidth, displayHeight } = initialCropSize(5, 7);
         this.setData(
           {
             mode: 'preview',
@@ -364,7 +359,7 @@ Page({
             recognitionRoi: null,
             recognitionTransform: null,
             photoDisplayWidth: displayWidth,
-            photoDisplayHeight: Math.round(displayWidth * 1.4),
+            photoDisplayHeight: displayHeight,
             imgScale: 1,
             imgX: 0,
             imgY: 0,
@@ -379,11 +374,36 @@ Page({
             roiTouched: false,
             readAt: new Date().toISOString(),
           },
-          () => this.syncRoiPx(this.data.roi),
+          () => this.measureCropStage(),
         );
         void this.uploadAndLocate(path);
       },
     });
+  },
+
+  onResize() {
+    if (this.data.cropOpen) wx.nextTick(() => this.measureCropStage());
+  },
+
+  measureCropStage() {
+    const path = this.data.photoPath;
+    wx.createSelectorQuery().in(this).select('.crop-stage-wrap').boundingClientRect(rect => {
+      if (!rect || !this.data.cropOpen || path !== this.data.photoPath) return;
+      this.fitCropStage(rect.width, rect.height);
+    }).exec();
+  },
+
+  fitCropStage(width: number, height: number) {
+    const { photoDisplayWidth, photoDisplayHeight, imgX, imgY } = this.data;
+    if (!width || !height || !photoDisplayWidth || !photoDisplayHeight) return;
+    // 预览和位移同比缩放，识别仍按原图坐标裁切。
+    const scale = Math.min(width / photoDisplayWidth, height / photoDisplayHeight);
+    this.setData({
+      photoDisplayWidth: photoDisplayWidth * scale,
+      photoDisplayHeight: photoDisplayHeight * scale,
+      imgX: imgX * scale,
+      imgY: imgY * scale,
+    }, () => this.syncRoiPx(this.data.roi));
   },
 
   /** 把归一化 ROI 换成 movable-view 需要的像素坐标 */
@@ -515,7 +535,7 @@ Page({
         cropCanUse: false,
         recognizing: false,
         imgDirty: true,
-        autoBoxText: '全景原图已留档。拖动、缩放、旋转图片，把完整读数放进红框后点识别',
+        autoBoxText: '单指拖动 · 双指缩放或旋转',
       });
     } catch (e) {
       if (token !== (this as any).cropToken) return;
@@ -617,7 +637,7 @@ Page({
         recognizing: false,
         imgDirty: false,
         cropCanUse: !readingTextError(valueText),
-        autoBoxText: result.ok ? '识别仅供参考，请逐位核对；原图可随时查看' : '请调整红框后重试，或直接手工填写读数',
+        autoBoxText: result.ok ? '查看红框，核对读数和小数点' : '调整画面重试，或手动填写',
         error,
       });
     } catch (e) {
@@ -655,7 +675,7 @@ Page({
       imgRotate: 0,
       imgTouched: true,
       imgDirty: true,
-      autoBoxText: '手动模式：拖动/缩放/旋转图片，把读数放进红框后点识别',
+      autoBoxText: '单指拖动 · 双指缩放或旋转',
     });
   },
 
@@ -741,7 +761,7 @@ Page({
 
   onCancelRecognition() {
     (this as any).cropToken = ((this as any).cropToken || 0) + 1;
-    this.setData({ recognizing: false, recognitionStatus: '', autoBoxText: '已停止等待识别，原图和填写内容保留，可调整后重试' });
+    this.setData({ recognizing: false, recognitionStatus: '', autoBoxText: '已取消识别，原图和输入已保留' });
   },
 
   onRotateStep(event: any) {
