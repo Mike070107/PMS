@@ -487,7 +487,9 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
         }
         machines = states.failed;
         if (!machines.length) {
-          const reason = f.pmsmeta__deviceread == null ? '请将停车网关助手升级至 2.6.25 后复查'
+          const reason = states.confirmed.length && !states.pending.length && !states.unknown.length && String(f.car_zt) === '1'
+            ? '当前授权通道已确认，但车辆仍待下载，请核对历史通道'
+            : f.pmsmeta__deviceread == null ? '请将停车网关助手升级至 2.6.25 后复查'
             : states.unknown.length ? '回执不完整，请核对车辆档案及现场队列' : '现场队列仍在处理';
           return wait('有效期已回读，'+reason+'，未补发。', Date.now()+120_000);
         }
@@ -664,8 +666,8 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
     const retrying = steps.some((s) => s.status === 'pending');
     const finalStatus: ExternalSyncStatus = retrying ? (attempts >= 3 ? 'failed' : 'retry') : status;
     const problems = steps.filter((s) => ['manual', 'failed', 'pending'].includes(s.status)).map((s) => `[${s.label}] ${s.note || s.status}`);
-    // 等现场助手：放回队列，一分钟后的扫描再来读结果（不算一次失败）
-    const wake = steps.filter(s=>s.status==='waiting').map(s=>s.deviceNext ?? Date.now()+30_000);
+    // 等待现场助手时按设备指定时间复查，未指定则五秒后允许复查，不增加失败次数
+    const wake = steps.filter(s=>s.status==='waiting').map(s=>s.deviceNext ?? Date.now()+5000);
     const nextAt = waiting ? new Date(Math.min(...wake)).toISOString() : retrying ? nextRetryAt(attempts).toISOString() : null;
     return this.finish(txn, finalStatus, {
       ...prev, mode, attempts: waiting && !retrying ? attempts - 1 : attempts, steps, nextAt,
@@ -779,7 +781,7 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
         if (database === 'parking2') registrationPhone = String(result.ownerPhone || result.phone || intake.contactPhone || registrationPhone || '');
         let download: (Pick<ParkingOperation, 'id' | 'status' | 'result'> & { lastError?: string | null }) | null = await this.opRepo.findOne({ where: { tenantId: txn.tenantId, idempotencyKey: `biz:${txn.txnNo}:register-download:${database}` } });
         if (!download) download = await this.issuance.createParkingOperation({ database, kind: 'download_vehicle', sourceRecordId: String(result.issueId),
-          idempotencyKey: `biz:${txn.txnNo}:register-download:${database}`, payload: { plate, effective: bits, endDate, businessTxnNo: txn.txnNo } }, user);
+          idempotencyKey: `biz:${txn.txnNo}:register-download:${database}`, payload: { plate, effective: bits, endDate, businessTxnNo: txn.txnNo, selectiveDownload: true } }, user);
         step.operationId = download.id; step.note = '旧库已新增并回读，等待停车设备下发确认';
         if (database === 'parking2' && mode === 'on' && download.status === 'failed' &&
             /队列和车辆下载位|未确认通道|超时/.test(download.lastError ?? '')) {

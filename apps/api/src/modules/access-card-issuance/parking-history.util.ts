@@ -27,7 +27,8 @@ const PARKING_GARAGE_CHANNELS = [
 export function phaseTwoReceipts(fields: Record<string, unknown>) {
   const effective = String(fields.p_effective ?? '');
   const download = String(fields.p_download ?? '');
-  const valid = fields.pmsmeta__deviceread === 'v1' && /^[01]+$/.test(effective) &&
+  const valid = /^\d{4}-\d{2}-\d{2}[ T]23:59:59$/.test(String(fields.end_time ?? '')) &&
+    fields.pmsmeta__deviceread === 'v1' && /^[01]+$/.test(effective) &&
     download.length === effective.length && /^[01]+$/.test(download);
   const channels = PARKING_GARAGE_CHANNELS.filter(g => g.database === 'parking2')
     .flatMap(g => [...g.channels]).filter(n => effective[n - 1] === '1');
@@ -39,7 +40,7 @@ export function phaseTwoReceipts(fields: Record<string, unknown>) {
     else if (state === 'pending') pending.push(n);
     else unknown.push(n);
   }
-  return { confirmed, failed, pending, unknown, complete: valid && channels.length > 0 && confirmed.length === channels.length };
+  return { confirmed, failed, pending, unknown, complete: valid && String(fields.car_zt) === '0' && channels.length > 0 && confirmed.length === channels.length };
 }
 
 export function parkingDownloadsCovered(database: string, effective: unknown, download: unknown): boolean {

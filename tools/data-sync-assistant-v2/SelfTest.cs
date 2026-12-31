@@ -62,8 +62,8 @@ namespace Pms.DataSyncAssistant
             var expiry = ParkingDatabase.FamilyTypeExpiry(family, "住户车", policy);
             var expired = new Dictionary<string, object>(family);
             expired["Car_Beand"] = "住户车";
-            expired["End_Time"] = new DateTime(2026, 11, 22);
-            if (expiry != new DateTime(2026, 11, 22) || ParkingDatabase.FamilyTypeExpiry(family, "亲情车", policy).HasValue ||
+            expired["End_Time"] = new DateTime(2026, 11, 22, 23, 59, 59);
+            if (expiry != new DateTime(2026, 11, 22, 23, 59, 59) || ParkingDatabase.FamilyTypeExpiry(family, "亲情车", policy).HasValue ||
                 ParkingDatabase.FamilyTypeExpiry(expired, "租户车", policy).HasValue || ParkingDatabase.FamilyTypeExpiry(family, "住户车", null).HasValue)
                 throw new InvalidOperationException("只有亲情车转出使用 API 固定的昨日日期");
             ParkingDatabase.AssertVehiclePreserved(family, expired, true, expiry);
@@ -318,6 +318,18 @@ namespace Pms.DataSyncAssistant
             if (ParkingDatabase.RequiredDay(validityDays, "startDate") != new DateTime(2028, 2, 29) ||
                 ParkingDatabase.RequiredDay(validityDays, "endDate") != new DateTime(2028, 2, 29, 23, 59, 59))
                 throw new InvalidOperationException("Parking validity must include the last second of the end date");
+            foreach (var day in new[] { "2026-12-31", "2027-01-01", "2027-02-28", "2028-02-29" })
+            {
+                foreach (var key in new[] { "endDate", "restoreEndDate", "familyTypeExpiryDate" })
+                {
+                    var actual = ParkingDatabase.RequiredDay(new Dictionary<string, object> { { key, day } }, key);
+                    if (actual.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture) != day + " 23:59:59")
+                        throw new InvalidOperationException("截止日必须包含当天最后一秒：" + key);
+                }
+            }
+            if (!ParkingDatabase.AllDownloadsConfirmed(0,0,0) || ParkingDatabase.AllDownloadsConfirmed(1,0,0) ||
+                ParkingDatabase.AllDownloadsConfirmed(0,1,0) || ParkingDatabase.AllDownloadsConfirmed(0,0,1))
+                throw new InvalidOperationException("设备确认必须同时满足总状态、同牌全部任务和授权通道");
             Hmpay.Verify();
             if (TrayApplication.ShouldHandoff("2.6.35", "2.6.35") ||
                 TrayApplication.ShouldHandoff("2.6.35.0", "2.6.35") ||

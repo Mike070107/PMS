@@ -976,12 +976,14 @@ ORDER BY q.Download_ID,q.Car_Zt,q.D_State,q.Car_ID";
                 if (task.kind == "add_vehicle")
                 {
                     var effective = Value(payload, "effective") ?? ZeroBits();
-                    var download = Value(payload, "download") ?? ZeroBits();
+                    var download = ZeroBits();
+                    var registrationStart = payload.ContainsKey("startDate") ? RequiredDay(payload, "startDate") : DateTime.Today;
                     var registrationEnd = RequiredDay(payload, "endDate");
                     using (var transaction = connection.BeginTransaction(IsolationLevel.Serializable))
                     {
                         if (TryReadBindingVehicle(connection, transaction, plate) != null)
                             throw new InvalidOperationException("车牌已存在，请核对原登记记录");
+                        PrepareRegistration(connection, transaction, task.database, plate, effective, payload, registrationStart, registrationEnd);
                         using (var command = Procedure(connection, transaction, "AddIssue"))
                         {
                             Add(command, "@owner_Name", SqlDbType.VarChar, 20, LegacyOwnerRoom(payload));
@@ -993,8 +995,7 @@ ORDER BY q.Download_ID,q.Car_Zt,q.D_State,q.Car_ID";
                             Add(command, "@P_plate", SqlDbType.VarChar, 50, plate);
                             Add(command, "@P_Color", SqlDbType.VarChar, 10, Value(payload, "color") ?? "蓝");
                             Add(command, "@Car_Lei", SqlDbType.Int, 0, Number(payload, "carType", 1));
-                            if (payload.ContainsKey("startDate"))
-                                Add(command, "@Sart_Time", SqlDbType.DateTime, 0, RequiredDay(payload, "startDate"));
+                            Add(command, "@Sart_Time", SqlDbType.DateTime, 0, registrationStart);
                             Add(command, "@End_Time", SqlDbType.DateTime, 0, registrationEnd);
                             Add(command, "@Car_ID", SqlDbType.VarChar, 20, Value(payload, "carId") ?? "0000000000");
                             Add(command, "@Car_Brand", SqlDbType.VarChar, 20, Value(payload, "identity") ?? "住户车");
@@ -1006,21 +1007,11 @@ ORDER BY q.Download_ID,q.Car_Zt,q.D_State,q.Car_ID";
                             Add(command, "@P_Spaces", SqlDbType.VarChar, 20, Value(payload, "spaces") ?? "");
                             Add(command, "@P_Effective", SqlDbType.VarChar, 256, effective);
                             Add(command, "@P_Download", SqlDbType.VarChar, 256, download);
-                            try { command.ExecuteNonQuery(); }
-                            catch (SqlException error)
-                            {
-                                // Some AddIssue definitions require an explicit argument even for an unspecified start.
-                                // Error 201 on this parameter occurs before SQL Server enters the procedure.
-                                if (payload.ContainsKey("startDate") || error.Number != 201 ||
-                                    error.Message.IndexOf("@Sart_Time", StringComparison.OrdinalIgnoreCase) < 0 ||
-                                    !String.Equals(error.Procedure.Split('.').Last(), "AddIssue", StringComparison.OrdinalIgnoreCase)) throw;
-                                Add(command, "@Sart_Time", SqlDbType.DateTime, 0, DBNull.Value);
-                                command.ExecuteNonQuery();
-                            }
+                            command.ExecuteNonQuery();
                         }
                         var added = VerifyVehicle(connection, plate, "新增车牌", transaction, registrationEnd);
                         if (Value(added, "endDate") != Value(payload, "endDate") ||
-                            (payload.ContainsKey("startDate") && Value(added, "startDate") != Value(payload, "startDate")))
+                            Value(added, "effective") != effective || Value(added, "startDate") != SqlDay(registrationStart))
                             throw new InvalidOperationException("新增有效期回读不一致，已撤销登记");
                         transaction.Commit();
                         return effective.IndexOf('1') >= 0 ? FinishStandaloneDispatch(connection, task, added, plate, admin) : added;
@@ -1049,7 +1040,7 @@ ORDER BY q.Download_ID,q.Car_Zt,q.D_State,q.Car_ID";
                         if (receipt != null)
                         {
                             if (priorCharge != null && Value(priorCharge, "id") == Value(receipt, "legacyAuditId") &&
-                                SqlDay(before["End_Time"]) == Value(receipt, "endDate") && SqlDay(before["Sart_Time"]) == Value(receipt, "startDate") &&
+                                Object.Equals(before["End_Time"], end) && SqlDay(end) == Value(receipt, "endDate") && SqlDay(before["Sart_Time"]) == Value(receipt, "startDate") &&
                                 Convert.ToString(RawVehicleIdentity(before)) == Value(receipt, "identity"))
                             {
                                 transaction.Rollback();
@@ -1072,6 +1063,12 @@ ORDER BY q.Download_ID,q.Car_Zt,q.D_State,q.Car_ID";
                                 change.ExecuteNonQuery();
                             }
                             AssertVehiclePreserved(before, ReadBindingVehicle(connection, transaction, plate), true);
+                        }
+                        if (renewalType == 5)
+                        {
+                            if ((start ?? Convert.ToDateTime(before["Sart_Time"])) > end)
+                                throw new InvalidOperationException("续期截止日早于开始日期");
+                            RetireStaleChannels(connection, transaction, plate, Value(before, "P_Effective"));
                         }
                         using (var command = Procedure(connection, transaction, "Palte_extend"))
                         {
@@ -1112,6 +1109,7 @@ ORDER BY q.Download_ID,q.Car_Zt,q.D_State,q.Car_ID";
                             SqlDay(final["Sart_Time"]) != (start.HasValue ? Value(payload, "startDate") : SqlDay(before["Sart_Time"])) ||
                             (identity != null && Value(result, "identity") != identity))
                             throw new InvalidOperationException("续期后有效期或车辆类别回读不一致，已撤销");
+                        if (renewalType == 5) PrepareCurrentChannels(connection, transaction, task.database, plate, final);
                         SaveVehicleSnapshot(journal, result);
                         transaction.Commit();
                         return FinishStandaloneDispatch(connection, task, result, plate, admin);
@@ -1154,6 +1152,7 @@ ORDER BY q.Download_ID,q.Car_Zt,q.D_State,q.Car_ID";
                             var count = Convert.ToInt32(check.ExecuteScalar());
                             if (count != 0) throw new InvalidOperationException("注销存储过程执行后旧库仍存在该车牌");
                             transaction.Commit();
+                            WaitForWithdrawal(connection, plate);
                             if (before != null)
                                 before["garages"] = (Value(before, "garageList") ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
                             return new Dictionary<string, object> { { "verified", true }, { "remaining", count }, { "beforeDeletion", before } };
@@ -1857,6 +1856,11 @@ SELECT id FROM @created;";
                 var afterIdentity = Convert.ToString(RawVehicleIdentity(after), CultureInfo.InvariantCulture);
                 if (!String.Equals(afterIdentity, identity, StringComparison.Ordinal))
                     throw new InvalidOperationException("车辆授权类型写入后读回不一致，已撤销本次操作");
+                if (expiry.HasValue && Value(after, "P_Effective") != ZeroBits())
+                {
+                    RetireStaleChannels(connection, transaction, plate, Value(after, "P_Effective"));
+                    PrepareCurrentChannels(connection, transaction, task.database, plate, after);
+                }
                 transaction.Commit();
                 return VehicleTypeReceipt(task, before, after, afterIdentity, expiry);
             }
@@ -2359,7 +2363,8 @@ SELECT id FROM @created;";
                 throw new InvalidOperationException("日期格式错误：" + key);
             // The vendor accepts an inclusive end day. Never let SQL datetime
             // rounding carry the last instant into the following day.
-            return key == "endDate" ? result.AddHours(23).AddMinutes(59).AddSeconds(59) : result;
+            return key == "endDate" || key == "restoreEndDate" || key == "familyTypeExpiryDate"
+                ? result.AddHours(23).AddMinutes(59).AddSeconds(59) : result;
         }
 
         private static Dictionary<string, object> VerifyVehicle(SqlConnection connection, string plate, string label, SqlTransaction transaction = null, DateTime? expectedEnd = null)
@@ -2374,7 +2379,7 @@ SELECT id FROM @created;";
                     if (!reader.Read()) throw new InvalidOperationException(label + "存储过程执行后未读回车牌");
                     var result = new Dictionary<string, object> { { "verified", true }, { "plate", Convert.ToString(reader["P_plate"]) }, { "issueId", Convert.ToString(reader["P_id"]) } };
                     if (expectedEnd.HasValue && !Object.Equals(reader["End_Time"], expectedEnd.Value))
-                        throw new InvalidOperationException(label + "截止时间回读不一致，已撤销登记");
+                        throw new InvalidOperationException(label + "截止时间回读不一致，已停止本次操作");
                     result["startDate"] = SqlDay(reader["Sart_Time"]);
                     if (!reader.IsDBNull(reader.GetOrdinal("End_Time"))) result["endDate"] = Convert.ToDateTime(reader["End_Time"]).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
                     if (!reader.IsDBNull(reader.GetOrdinal("P_Effective"))) result["effective"] = Convert.ToString(reader["P_Effective"]);
@@ -2411,7 +2416,7 @@ SELECT id FROM @created;";
                 var current = SqlDay(before["End_Time"]);
                 if (current != SqlDay(applied) && current != SqlDay(end))
                     throw new InvalidOperationException("现场到期日与原续期写入值不一致，请人工核对有效期");
-                if (current != SqlDay(end))
+                if (!Object.Equals(before["End_Time"], end))
                 {
                     using (var update = connection.CreateCommand())
                     {
@@ -2429,6 +2434,11 @@ SELECT id FROM @created;";
                 {
                     if (!after.ContainsKey(key) || !VehicleValueEquals(key.Equals("End_Time", StringComparison.OrdinalIgnoreCase) ? (object)end : before[key], after[key]))
                         throw new InvalidOperationException("有效期回退读回不一致：" + key);
+                }
+                if (Value(after, "P_Effective") != ZeroBits())
+                {
+                    RetireStaleChannels(connection, transaction, plate, Value(after, "P_Effective"));
+                    PrepareCurrentChannels(connection, transaction, task.database, plate, after);
                 }
                 transaction.Commit();
                 return new Dictionary<string, object> { { "verified", true }, { "validityRestored", true }, { "plate", plate },
@@ -2485,7 +2495,9 @@ ORDER BY ID DESC";
             try
             {
                 var sent = new HashSet<int>();
-                var issue = ExecuteDownloadVehicle(connection, task.payload, plate, admin, Value(receipt, "issueId"), null, sent, task.database);
+                var verification = new Dictionary<string, object>(task.payload);
+                verification["selectiveDownload"] = true;
+                var issue = ExecuteDownloadVehicle(connection, verification, plate, admin, Value(receipt, "issueId"), null, sent, task.database);
                 var confirmed = WaitForDownloadConfirmation(connection, plate, task.database, 60000, task.payload, admin, issue, sent);
                 foreach (var field in confirmed) receipt[field.Key] = field.Value;
             }
@@ -2528,10 +2540,12 @@ ORDER BY ID DESC";
                 var expectedEffective = Value(payload, "effective");
                 if (!String.IsNullOrEmpty(expectedEffective) && expectedEffective != Value(vehicle, "P_Effective"))
                     throw new InvalidOperationException("旧库授权通道与本次任务不一致，已停止下发");
-                if (Value(payload, "endDate") != null && Value(payload, "endDate") != SqlDay(vehicle["End_Time"]))
+                if (Value(payload, "endDate") != null && !Object.Equals(RequiredDay(payload, "endDate"), vehicle["End_Time"]))
                     throw new InvalidOperationException("到期日已变更，已停止本次设备下发");
                 var channels = ManagedDownloadChannels(Value(vehicle, "P_Effective"), database);
                 var requested = Value(payload, "receiptRetryMachines");
+                if (requested == null && retryCandidates == null)
+                    RetireStaleChannels(connection, transaction, plate, Value(vehicle, "P_Effective"));
                 var scoped = requested != null;
                 if (scoped && (database != "parking2" || String.IsNullOrEmpty(expectedEffective) ||
                     String.IsNullOrEmpty(Value(payload, "endDate")) || String.IsNullOrEmpty(originalIssue)))
@@ -2564,6 +2578,124 @@ ORDER BY ID DESC";
 
         // The legacy UI creates the plate release and a dated per-machine queue entry.
         // Add_DownloadCard by itself only resets state on existing rows, leaving stale dates.
+        // Palte_extend reactivates every row for a plate, even retired channels.
+        // Never consume a withdrawal, loss or cancellation as a successful download.
+        internal const string RetireSql = @"
+IF EXISTS (SELECT 1 FROM Car_Download WITH(UPDLOCK,HOLDLOCK) WHERE Plate=@plate AND
+  (ISNULL(Car_Zt,-1) NOT IN (0,1) OR Download_ID IS NULL OR Download_ID NOT BETWEEN 1 AND LEN(@bits)))
+BEGIN RAISERROR('Pending withdrawal or unknown channel',16,1); RETURN; END;
+DELETE FROM Car_Download WHERE Plate=@plate AND Car_Zt IN (0,1) AND SUBSTRING(@bits,Download_ID,1)='0';";
+
+        private static void RetireStaleChannels(SqlConnection connection, SqlTransaction transaction, string plate, string bits)
+        {
+            if (String.IsNullOrWhiteSpace(plate) || bits == null || bits.Length != 256 || bits.Any(x => x != '0' && x != '1'))
+                throw new InvalidOperationException("车牌或原授权不完整，未处理历史队列");
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText = RetireSql;
+                Add(command, "@plate", SqlDbType.VarChar, 50, plate);
+                Add(command, "@bits", SqlDbType.VarChar, 256, bits);
+                try { command.ExecuteNonQuery(); }
+                catch (SqlException error)
+                {
+                    if (error.Number != 50000) throw;
+                    throw new InvalidOperationException("存在待撤销任务或未知通道，请核对原车牌撤销回执，未覆盖旧任务");
+                }
+            }
+        }
+
+        // A registration is not visible to the field service until all steps commit.
+        internal const string RegistrationChannelSql = @"
+DECLARE @park int,@code int,@card varchar(20);
+IF (SELECT COUNT(*) FROM Card_temp WHERE Card_ID=@cardId)<>1
+BEGIN RAISERROR('Ambiguous plate card',16,1); RETURN; END;
+SELECT @card=Card_IC FROM Card_temp WHERE Card_ID=@cardId;
+IF NULLIF(@card,'') IS NULL OR LEFT(@card,2)='DE' OR
+ (SELECT COUNT(*) FROM (SELECT DISTINCT c.Pak_ID,s.P_ID FROM P_System s JOIN P_syscom c ON c.PakUser=s.P_userID WHERE s.K_ID=@machine) mapping)<>1
+BEGIN RAISERROR('Invalid card or machine mapping',16,1); RETURN; END;
+SELECT @park=c.Pak_ID,@code=s.P_ID-1 FROM P_System s JOIN P_syscom c ON c.PakUser=s.P_userID WHERE s.K_ID=@machine;
+EXEC dbo.Add_Release @plate,1,@machine,@park;
+IF NOT EXISTS (SELECT 1 FROM Car_Release WHERE Pak_plate=@plate AND Pak_Release=@machine AND Pak_ID=@park AND Pak_CoedID=@code AND Pak_Status=1)
+ OR EXISTS (SELECT 1 FROM Car_Release WHERE Pak_plate=@plate AND Pak_Release=@machine AND (ISNULL(Pak_ID,-1)<>@park OR ISNULL(Pak_CoedID,-1)<>@code OR ISNULL(Pak_Status,-1)<>1))
+BEGIN RAISERROR('Invalid channel release',16,1); RETURN; END;
+EXEC dbo.H_Add_DownloadCard @plate,@card,1,@machine,@starts,@ends,@type;
+IF (SELECT COUNT(*) FROM Car_Download WHERE Plate=@plate AND Download_ID=@machine)<>1 OR NOT EXISTS
+ (SELECT 1 FROM Car_Download WHERE Plate=@plate AND Download_ID=@machine AND Car_ID=@card AND Car_Zt=1 AND D_Stratime=@starts AND D_Endtime=@ends AND Car_Type=@type)
+BEGIN RAISERROR('Registration queue mismatch',16,1); RETURN; END;";
+
+        private static void PrepareRegistration(SqlConnection connection, SqlTransaction transaction, string database,
+            string plate, string effective, Dictionary<string, object> payload, DateTime start, DateTime end)
+        {
+            if (start > end || effective.Length != 256 || effective.Any(x => x != '0' && x != '1') ||
+                (effective.Contains("1") && DownloadMachineIds(effective).Except(ManagedGarageChannels(database)).Any()))
+                throw new InvalidOperationException("日期范围或登记通道不正确，请核对");
+            RetireStaleChannels(connection, transaction, plate, ZeroBits());
+            using (var clear = connection.CreateCommand())
+            {
+                clear.Transaction = transaction;
+                clear.CommandText = "DELETE FROM Car_Release WHERE Pak_plate=@plate";
+                Add(clear, "@plate", SqlDbType.VarChar, 50, plate);
+                clear.ExecuteNonQuery();
+            }
+            if (!effective.Contains("1")) return;
+            foreach (var channel in DownloadMachineIds(effective))
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText = RegistrationChannelSql;
+                Add(command, "@cardId", SqlDbType.VarChar, 20, Value(payload, "carId") ?? "0000000000");
+                Add(command, "@plate", SqlDbType.VarChar, 50, plate);
+                Add(command, "@machine", SqlDbType.Int, 0, channel);
+                Add(command, "@starts", SqlDbType.DateTime, 0, start);
+                Add(command, "@ends", SqlDbType.DateTime, 0, end);
+                Add(command, "@type", SqlDbType.Int, 0, Number(payload, "carType", 1));
+                command.ExecuteNonQuery();
+            }
+        }
+
+        private static void PrepareCurrentChannels(SqlConnection connection, SqlTransaction transaction, string database,
+            string plate, Dictionary<string, object> row)
+        {
+            var bits = Value(row, "P_Effective");
+            if (bits == ZeroBits()) return;
+            foreach (var channel in ManagedDownloadChannels(bits, database))
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText = PrepareChannelSql;
+                Add(command, "@selective", SqlDbType.Bit, 0, true);
+                Add(command, "@plate", SqlDbType.VarChar, 50, plate);
+                Add(command, "@id", SqlDbType.Int, 0, row["P_id"]);
+                Add(command, "@machine", SqlDbType.Int, 0, channel);
+                command.ExecuteNonQuery();
+            }
+        }
+
+        private static void WaitForWithdrawal(SqlConnection connection, string plate)
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(45);
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandTimeout = 5;
+                command.CommandText = @"SELECT (SELECT COUNT(*) FROM Car_Issue WHERE P_plate=@plate)
+                   + (SELECT COUNT(*) FROM Car_Release WHERE Pak_plate=@plate)
+                   + (SELECT COUNT(*) FROM Car_Download WHERE Plate=@plate)";
+                Add(command, "@plate", SqlDbType.VarChar, 50, plate);
+                do
+                {
+                    if (Convert.ToInt32(command.ExecuteScalar()) == 0) return;
+                    Thread.Sleep(750);
+                } while (DateTime.UtcNow < deadline);
+            }
+            throw new InvalidOperationException("登记已注销，但设备撤销尚未全部确认，请核对原任务，勿重复注销或新增");
+        }
+
+        internal static bool AllDownloadsConfirmed(int state, int outstanding, int missing)
+        {
+            return state == 0 && outstanding == 0 && missing == 0;
+        }
+
         internal const string PrepareChannelSql = @"
 DECLARE @park int,@code int,@card varchar(20),@starts datetime,@ends datetime,@type int;
 IF (SELECT COUNT(*) FROM (SELECT DISTINCT c.Pak_ID,s.P_ID FROM P_System s JOIN P_syscom c ON c.PakUser=s.P_userID WHERE s.K_ID=@machine) mapping)<>1
@@ -2763,11 +2895,13 @@ UPDATE Car_Issue SET P_Download=STUFF(P_Download,@machine,1,'1') WHERE P_id=@id 
                             if (reader.GetInt32(2) == 1) exhausted.Add(channel);
                         }
                 }
+                var outstanding = -1;
                 if (sent.All(confirmed.Contains))
                 {
                     using (var transaction = connection.BeginTransaction(IsolationLevel.Serializable))
                     {
-                        var current = VerifyVehicle(connection, plate, "设备回执", transaction);
+                        var current = VerifyVehicle(connection, plate, "设备回执", transaction,
+                            Value(payload, "endDate") == null ? (DateTime?)null : RequiredDay(payload, "endDate"));
                         if (issue != Value(current, "issueId") || Value(vehicle, "effective") != Value(current, "effective") ||
                             (Value(payload, "endDate") != null && Value(payload, "endDate") != Value(current, "endDate")))
                             throw new InvalidOperationException("登记、期限或通道已变更，设备回执未确认");
@@ -2782,11 +2916,18 @@ UPDATE Car_Issue SET P_Download=STUFF(P_Download,@machine,1,'1') WHERE P_id=@id 
                             command.ExecuteNonQuery();
                         }
                         vehicle = VerifyVehicle(connection, plate, "逐机下载位", transaction);
+                        using (var aggregate = connection.CreateCommand())
+                        {
+                            aggregate.Transaction = transaction;
+                            aggregate.CommandText = "SELECT COUNT(*) FROM Car_Download WHERE Plate=@plate AND ISNULL(Car_Zt,-1)<>0";
+                            Add(aggregate, "@plate", SqlDbType.VarChar, 50, plate);
+                            outstanding = Convert.ToInt32(aggregate.ExecuteScalar());
+                        }
                         transaction.Commit();
                     }
                 }
                 missing = MissingDownloadMachineIds(Value(vehicle, "effective"), confirmed, Value(vehicle, "download"), database);
-                if (missing.Length == 0)
+                if (AllDownloadsConfirmed(Number(vehicle, "state", -1), outstanding, missing.Length))
                     return new Dictionary<string, object>
                     {
                         { "verified", true },
@@ -2802,6 +2943,8 @@ UPDATE Car_Issue SET P_Download=STUFF(P_Download,@machine,1,'1') WHERE P_id=@id 
                 pendingDetails = missing.Select(channel => channel + "号机：队列" +
                     (confirmed.Contains(channel) ? "已处理" : "未确认") + "，下载位=" +
                     (channel <= bits.Length ? bits[channel - 1].ToString() : "缺失")).ToArray();
+                if (missing.Length == 0)
+                    pendingDetails = new[] { "车辆总状态或历史通道仍待处理，请核对同牌全部任务" };
                 // A scoped repair never retries a second time inside the same task.
                 if (Value(payload, "receiptRetryMachines") != null) exhausted.Clear();
                 exhausted = RetryDownloadChannels(missing, sent, exhausted, retried);
