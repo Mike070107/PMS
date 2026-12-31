@@ -314,6 +314,10 @@ namespace Pms.DataSyncAssistant
 
         public static void Run()
         {
+            var validityDays = new Dictionary<string, object> { { "startDate", "2028-02-29" }, { "endDate", "2028-02-29" } };
+            if (ParkingDatabase.RequiredDay(validityDays, "startDate") != new DateTime(2028, 2, 29) ||
+                ParkingDatabase.RequiredDay(validityDays, "endDate") != new DateTime(2028, 2, 29, 23, 59, 59))
+                throw new InvalidOperationException("Parking validity must include the last second of the end date");
             Hmpay.Verify();
             if (TrayApplication.ShouldHandoff("2.6.35", "2.6.35") ||
                 TrayApplication.ShouldHandoff("2.6.35.0", "2.6.35") ||

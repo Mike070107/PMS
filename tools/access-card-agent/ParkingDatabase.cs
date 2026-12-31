@@ -644,7 +644,11 @@ FROM dbo.Car_Issue v
 CROSS JOIN (SELECT 9 n UNION ALL SELECT 11 UNION ALL SELECT 13 UNION ALL SELECT 15 UNION ALL SELECT 17 UNION ALL SELECT 19 UNION ALL SELECT 21) m
 LEFT JOIN dbo.Card_temp c ON c.Card_ID=v.Car_ID
 LEFT JOIN dbo.Car_Download q ON q.Plate=v.P_plate AND q.Download_ID=m.n
-LEFT JOIN dbo.Car_Release r ON r.Pak_plate=v.P_plate AND r.Pak_Release=m.n
+-- Multiple workstations can supply the same release. Only collapse identical
+-- release facts, never distinct permissions, card bindings or queue records.
+LEFT JOIN (SELECT DISTINCT Pak_plate,Pak_Release,Pak_ID,Pak_CoedID,Pak_Status
+           FROM dbo.Car_Release WHERE Pak_plate=@plate) r
+  ON r.Pak_plate=v.P_plate AND r.Pak_Release=m.n
 OUTER APPLY (SELECT COUNT(*) cnt, MIN(d.park) park, MIN(d.code) code FROM
   (SELECT DISTINCT pc.Pak_ID park,s.P_ID-1 code FROM dbo.P_System s JOIN dbo.P_syscom pc ON pc.PakUser=s.P_userID WHERE s.K_ID=m.n) d) mapping
 WHERE v.P_id=@issue AND v.P_plate=@plate AND SUBSTRING(v.P_Effective,m.n,1)='1'";
@@ -973,6 +977,7 @@ ORDER BY q.Download_ID,q.Car_Zt,q.D_State,q.Car_ID";
                 {
                     var effective = Value(payload, "effective") ?? ZeroBits();
                     var download = Value(payload, "download") ?? ZeroBits();
+                    var registrationEnd = RequiredDay(payload, "endDate");
                     using (var transaction = connection.BeginTransaction(IsolationLevel.Serializable))
                     {
                         if (TryReadBindingVehicle(connection, transaction, plate) != null)
@@ -990,7 +995,7 @@ ORDER BY q.Download_ID,q.Car_Zt,q.D_State,q.Car_ID";
                             Add(command, "@Car_Lei", SqlDbType.Int, 0, Number(payload, "carType", 1));
                             if (payload.ContainsKey("startDate"))
                                 Add(command, "@Sart_Time", SqlDbType.DateTime, 0, RequiredDay(payload, "startDate"));
-                            Add(command, "@End_Time", SqlDbType.DateTime, 0, RequiredDay(payload, "endDate"));
+                            Add(command, "@End_Time", SqlDbType.DateTime, 0, registrationEnd);
                             Add(command, "@Car_ID", SqlDbType.VarChar, 20, Value(payload, "carId") ?? "0000000000");
                             Add(command, "@Car_Brand", SqlDbType.VarChar, 20, Value(payload, "identity") ?? "住户车");
                             Add(command, "@Car_Money", SqlDbType.Float, 0, NumberDecimal(payload, "amount", 0));
@@ -1013,7 +1018,7 @@ ORDER BY q.Download_ID,q.Car_Zt,q.D_State,q.Car_ID";
                                 command.ExecuteNonQuery();
                             }
                         }
-                        var added = VerifyVehicle(connection, plate, "新增车牌", transaction);
+                        var added = VerifyVehicle(connection, plate, "新增车牌", transaction, registrationEnd);
                         if (Value(added, "endDate") != Value(payload, "endDate") ||
                             (payload.ContainsKey("startDate") && Value(added, "startDate") != Value(payload, "startDate")))
                             throw new InvalidOperationException("新增有效期回读不一致，已撤销登记");
@@ -1103,7 +1108,7 @@ ORDER BY q.Download_ID,q.Car_Zt,q.D_State,q.Car_ID";
                         result["identity"] = RawVehicleIdentity(final);
                         result["previousStartDate"] = SqlDay(before["Sart_Time"]);
                         result["previousEndDate"] = SqlDay(before["End_Time"]);
-                        if (SqlDay(final["End_Time"]) != Value(payload, "endDate") ||
+                        if (!Object.Equals(final["End_Time"], end) ||
                             SqlDay(final["Sart_Time"]) != (start.HasValue ? Value(payload, "startDate") : SqlDay(before["Sart_Time"])) ||
                             (identity != null && Value(result, "identity") != identity))
                             throw new InvalidOperationException("续期后有效期或车辆类别回读不一致，已撤销");
@@ -2347,15 +2352,17 @@ SELECT id FROM @created;";
             return date == null || date == DBNull.Value ? null : Convert.ToDateTime(date).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         }
 
-        private static DateTime RequiredDay(Dictionary<string, object> payload, string key)
+        internal static DateTime RequiredDay(Dictionary<string, object> payload, string key)
         {
             DateTime result;
             if (!DateTime.TryParseExact(Value(payload, key), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out result))
                 throw new InvalidOperationException("日期格式错误：" + key);
-            return result;
+            // The vendor accepts an inclusive end day. Never let SQL datetime
+            // rounding carry the last instant into the following day.
+            return key == "endDate" ? result.AddHours(23).AddMinutes(59).AddSeconds(59) : result;
         }
 
-        private static Dictionary<string, object> VerifyVehicle(SqlConnection connection, string plate, string label, SqlTransaction transaction = null)
+        private static Dictionary<string, object> VerifyVehicle(SqlConnection connection, string plate, string label, SqlTransaction transaction = null, DateTime? expectedEnd = null)
         {
             using (var check = connection.CreateCommand())
             {
@@ -2366,6 +2373,8 @@ SELECT id FROM @created;";
                 {
                     if (!reader.Read()) throw new InvalidOperationException(label + "存储过程执行后未读回车牌");
                     var result = new Dictionary<string, object> { { "verified", true }, { "plate", Convert.ToString(reader["P_plate"]) }, { "issueId", Convert.ToString(reader["P_id"]) } };
+                    if (expectedEnd.HasValue && !Object.Equals(reader["End_Time"], expectedEnd.Value))
+                        throw new InvalidOperationException(label + "截止时间回读不一致，已撤销登记");
                     result["startDate"] = SqlDay(reader["Sart_Time"]);
                     if (!reader.IsDBNull(reader.GetOrdinal("End_Time"))) result["endDate"] = Convert.ToDateTime(reader["End_Time"]).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
                     if (!reader.IsDBNull(reader.GetOrdinal("P_Effective"))) result["effective"] = Convert.ToString(reader["P_Effective"]);
