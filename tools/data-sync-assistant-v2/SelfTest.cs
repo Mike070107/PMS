@@ -1391,6 +1391,23 @@ namespace Pms.DataSyncAssistant
             var confirmed = new HashSet<int> { 9, 23, 25 };
             if (!ParkingDatabase.MissingDownloadMachineIds(new String(effectiveChannels), confirmed, new String(effectiveChannels), "parking2").SequenceEqual(new[] { 11, 13 }))
                 throw new InvalidOperationException("控制器确认必须逐一覆盖二期现行授权通道，并忽略已退役人防通道23/25");
+            var garageOnly = "000000000000001010101".PadRight(256, '0');
+            var historical = "000000001010101010101".PadRight(256, '0');
+            var gates = new[] { 9, 11, 13 };
+            if (!ParkingDatabase.CameraChannels("parking2", garageOnly, historical, gates).SequenceEqual(new[] {9,11,13,15,17,19,21}) ||
+                ParkingDatabase.CameraChannels("parking2", garageOnly, historical, new int[0]).Length != 4 ||
+                ParkingDatabase.CameraChannels("parking2", garageOnly, garageOnly, gates).Length != 4 ||
+                ParkingDatabase.CameraChannels("parking2", "0000000010101".PadRight(256,'0'), historical, new[] {15,17,19,21}).Length != 3 ||
+                ParkingDatabase.CameraChannels("parking1", "0000101".PadRight(256,'0'), historical, gates).Length != 2)
+                throw new InvalidOperationException("大车库续期应覆盖已有大门放行，禁止反向授予大车库权限");
+            foreach (var day in new[] {"2027-01-02","2027-04-30","2027-12-31","2028-02-29"})
+            {
+                var end = ParkingDatabase.RequiredDay(new Dictionary<string,object>{{"endDate",day}}, "endDate");
+                if (!ParkingDatabase.CameraTimeMatches(day.Replace('-','/'),"23:59:59",end) ||
+                    ParkingDatabase.CameraTimeMatches(day.Replace('-','/'),"00:00:00",end) ||
+                    ParkingDatabase.CameraTimeMatches("2026/12/31","23:59:59",end))
+                    throw new InvalidOperationException("相机白名单核对须精确到秒");
+            }
             if (ParkingDatabase.ReceiptState(true, 0, 0, true) != "confirmed" ||
                 ParkingDatabase.ReceiptState(true, 0, 0, false) != "unverified" ||
                 ParkingDatabase.ReceiptState(true, 1, 2, true) != "pending" ||
