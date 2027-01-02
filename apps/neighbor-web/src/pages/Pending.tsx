@@ -374,6 +374,12 @@ function PendingQueues() {
     const deviceWait = ex?.steps?.some(step => step.deviceWait && step.status === 'waiting');
     const timeout = ex?.steps?.some(needsGarageCheck);
     let why = '';
+    const localProblem = !t.snapshot?.intake && ['manual','failed'].includes(t.externalSyncStatus) &&
+      ex?.steps?.find(step=>step.kind==='local' && ['manual','failed'].includes(step.status) &&
+        /Ambiguous withdrawal|待撤销任务|旧库到期日/.test(step.note || ex.lastError || ''));
+    const sameRenewal = localProblem && plate && t.endDate && txns?.some(other=>other.id!==t.id &&
+      other.snapshot?.vehicle?.plateNo===plate && other.endDate===t.endDate &&
+      other.snapshot.execution?.steps?.some(step=>step.kind==='local' && step.label===localProblem.label));
     const rv = t.snapshot?.review;
     if (t.externalSyncStatus === 'awaiting_docs') why = '新办车牌：款已收，等业主扫码填车牌、上传资料，办公室审核通过后自动办理';
     else if (t.externalSyncStatus === 'review' && rv) why = `非标准续期 ${rv.startDate}~${rv.endDate} · 实收 ${money((rv.manualAmountCents ?? t.amountCents) / 100)}（按标准 ${money((rv.standardAmountCents ?? 0) / 100)}）· 原因：${rv.reason || '—'}`;
@@ -389,9 +395,21 @@ function PendingQueues() {
         <div className={`pi ic ${s.tone}`}><Icon name="car" /></div>
         <div className="pm">
           <b>{t.snapshot?.intake ? '新办车牌' : '停车续期'} {plate} <span className={`tag ${timeout ? 'warn' : s.tag}`}>{timeout ? '设备确认超时' : deviceWait ? '等待设备确认' : s.t}</span></b>
+          {localProblem ? <>
+            <div className="pending-next">{localProblem.label}续期未完成，申请续至 {t.endDate || '待核对'}。</div>
+            <small>{t.amountCents===0?'本次无需缴费':t.status==='paid'?'已收款，请勿再次收费':'请先核对收款记录'} · 办理时间 {formatBeijingDateTime(t.createdAt,'MM-DD HH:mm')}</small>
+            {sameRenewal && <div className="pending-next">同一车牌和日期有多笔申请，请先核对，只选一笔继续。</div>}
+          </> : <>
           <div className="pending-next">下一步 · {deviceWait ? '系统先核对各通道回执，二期只补发明确失败的设备，无需重复续费' : nextStep[t.externalSyncStatus]}</div>
           <small>{t.txnNo} · 续至 {t.endDate || '—'} · 收款 {formatBeijingDateTime(t.createdAt, 'MM-DD HH:mm')}{why ? <> · <span className="why"><CellDetail text={parkingReceiptNote(why)} title="办理说明"/></span></> : null}</small>
-          {ex?.steps?.map(step=><div key={step.key} className="pending-next"><b>{step.label}</b> · {{
+          </>}
+          {ex?.steps?.map(step=>localProblem && step===localProblem ?
+            <div key={step.key}>
+              <small>{/旧库到期日/.test(step.note || '') ?
+                '上次查询时，停车系统显示的到期日为 '+(step.note?.match(/旧库到期日\s*(\d{4}-\d{2}-\d{2})/)?.[1] || '待核对')+'，与申请日期不一致。' :
+                '停车系统里有旧的通行权限撤销记录。为避免误开通其他车库，系统暂停了续期。'}</small>
+              <small>请先查看车辆档案。车库正确、日期还没更新时，点“继续续期”。日期已更新时，请勿再办。</small>
+            </div> : <div key={step.key} className="pending-next"><b>{step.label}</b> · {{
             done:'已完成',waiting:'等待原任务回执',pending:'待执行',manual:'需人工核对',failed:'执行未完成',dry_run:'演练完成'
           }[step.status] || step.status}{step.operationId?' · 原任务 #'+step.operationId:''}{step.downloadOperationId?' · 通道下发 #'+step.downloadOperationId:''}
             {step.note && <small>{parkingReceiptNote(step.note)}</small>}
@@ -412,7 +430,7 @@ function PendingQueues() {
             <Link className="btn sm" to={'/vehicles?receipts=1&plate='+encodeURIComponent(plate)}><Icon name="search" size={15}/>只查设备回执</Link>}
           {plate && canViewBusiness && <Link className="btn sm" to={'/vehicles?plate='+encodeURIComponent(plate)}>核对 / 修改车辆档案</Link>}
           {t.externalSyncStatus==='rejected' && <Link className="btn sm" to={'/records?q='+encodeURIComponent(t.txnNo)}>核对原收款与退款</Link>}
-          <small>收款人 {t.operatorName||'未记录'}</small><RecentAction entry={ex?.finishedAt ? { at: ex.finishedAt, action: ex.lastError || s.t } : { at: t.createdAt, action: '登记收款' }} />
+          {localProblem ? <small>办理人 {t.operatorName||'未记录'} · <Link to={'/records?q='+encodeURIComponent(t.txnNo)}>查看办理记录</Link></small> : <><small>收款人 {t.operatorName||'未记录'}</small><RecentAction entry={ex?.finishedAt ? { at: ex.finishedAt, action: ex.lastError || s.t } : { at: t.createdAt, action: '登记收款' }} /></>}
         </div>
         {t.externalSyncStatus === 'review' && canReview ? (
           rejecting?.id === t.id ? (
@@ -428,7 +446,7 @@ function PendingQueues() {
             </div>
           )
         ) : null}
-        {canRetry && can('business','edit') ? <button className="btn sm" disabled={busy === t.id} onClick={() => retry(t)}><Icon name="refresh" size={16} />{t.externalSyncStatus === 'dry_run' ? '按原单正式执行' : '继续未完成步骤'}</button> : null}
+        {canRetry && can('business','edit') ? <button className="btn sm" disabled={busy === t.id} onClick={() => retry(t)}><Icon name="refresh" size={16} />{t.externalSyncStatus === 'dry_run' ? '按原单正式执行' : localProblem ? '继续续期' : '继续未完成步骤'}</button> : null}
         {can('business','edit') && !ex?.steps?.some(step=>step.kind==='local' && step.status!=='done') && ['manual', 'failed'].includes(t.externalSyncStatus) ? (doneFor?.id === t.id ? (
           <div className="desk-manual">
             <input className="in" aria-label="人工办结说明" style={{ height: 36, width: 240 }} autoFocus placeholder="在哪个系统怎么办好的（记入日志）" value={doneFor.note} onChange={(e) => setDoneFor({ id: t.id, note: e.target.value })} />

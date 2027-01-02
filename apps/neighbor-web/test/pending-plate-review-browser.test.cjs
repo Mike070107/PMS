@@ -40,6 +40,7 @@ async function fixture(query=''){
  }
  if(url==='/fees/mis/parking/requests'&&p.has('cashier'))return [{id:'12',plate:'沪TEST12',state:'payment_review',fee_code:'04',posting_id:66,amount_cents:15000,first_month:'202701',last_month:'202701',cashierName:'示例收银员',applicantName:'示例申请人'}];
  if(url==='/fees/mis/parking/requests'||url==='/access-card-issuance/parking/pending-renewals')return [];
+ if(url==='/business/execution/pending'&&p.has('ambiguous'))return [1,2].map(id=>{const note=id===1?'续期任务 #2354：Ambiguous withdrawal。':'旧库到期日 2026-12-31，原单到期日 2027-12-31。';return {id,txnNo:'PKEXAMPLE'+id,createdAt:seed.createdAt,amountCents:0,endDate:'2027-12-31',externalSyncStatus:'manual',snapshot:{vehicle:{plateNo:'示例退权车'},execution:{lastError:note,steps:[{key:'local',kind:'local',label:'二期地面车库',status:'manual',note}]}}}});
  if(url==='/business/execution/pending'&&p.has('autoDevice'))return [1,2].map(id=>({id,txnNo:'EXAMPLE'+id,createdAt:seed.createdAt,endDate:'2027-12-31',externalSyncStatus:'queued',snapshot:{vehicle:{plateNo:'示例'+id},execution:{steps:[{key:'local',kind:'local',label:'二期大车库',status:'waiting',deviceWait:true,...(id===1?{deviceTimeoutAt:'2026-12-21T08:50:00Z',deviceNext:Date.parse('2026-12-21T09:50:00Z'),receiptRead:{queryId:99,at:seed.createdAt,confirmed:[9,11],pending:[13],failed:[15],unknown:[]},note:'待确认通道 15、17、19、21'}:{note:'有效期已回读，正在等待各授权通道的下载回执。'}),operationId:id,downloadOperationId:id+10}]}}}));
  if(url==='/business/execution/pending')return p.has('noTxn')?[]:[{id:9,txnNo:'EXAMPLE',serviceType:'parking',amountCents:100,createdAt:seed.createdAt,endDate:null,externalSyncStatus:'awaiting_docs',snapshot:{intake:{id:61}}}];
  if(url==='/family-cars/87/manager-review' && method==='POST' && data.expectedVersion===2){window.familyApproved=true;return {};}
@@ -261,6 +262,21 @@ test('授权原单显示两套回执，宽屏和窄屏均可核对人防并修�
     assert.equal(await f.page.getByRole('button',{name:'查看 / 继续授权'}).count(),0);
     assert.deepEqual(f.errors,[]);
   } finally {await f.close();}
+});
+
+test('重复续期说明实际日期、免收费和操作，隐藏原始报错',async()=>{
+ const f=await fixture('?ambiguous');try{
+  await f.page.locator('#tab-manual').click();
+  for(const width of [1440,375]){
+   await f.page.setViewportSize({width,height:640});
+   const rows=f.page.locator('.pendRow').filter({hasText:'示例退权车'});
+   assert.equal(await rows.count(),2);
+   const text=(await rows.allInnerTexts()).join(' ');
+   assert.doesNotMatch(text,/Ambiguous|PKEXAMPLE|原流水|原任务|原单到期日/);
+   for(const expected of ['无需缴费','2026-12-31','2027-12-31','只选一笔','撤销'])assert.ok(text.includes(expected),expected);
+   assert.ok(await rows.evaluateAll(items=>items.every(i=>i.scrollWidth<=i.clientWidth+1)));
+  }
+ }finally{await f.close();}
 });
 
 test('续费已生效的设备待确认单按车库集中展示，不要求收费员重办',async()=>{
