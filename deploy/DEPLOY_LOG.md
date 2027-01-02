@@ -9911,3 +9911,12 @@
 - 自上次（1b858e8d）以来上线的相关提交：
   - 3468731b Preserve inactive parking removals across renewals and verify named camera channels independently
 
+## 2027-01-03 01:02 · web · 89958f1d
+
+- 包：`pms-web-20270103-005710.tar.gz`
+- 提交：89958f1d Clarify unresolved legacy tasks require no new permission revocation
+- 自上次（91751ead）以来上线的相关提交：
+  - 89958f1d Clarify unresolved legacy tasks require no new permission revocation
+  - b86229ac Explain paused parking renewals and flag same-plate same-date requests in plain language
+  - 3468731b Preserve inactive parking removals across renewals and verify named camera channels independently
+
