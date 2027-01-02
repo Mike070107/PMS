@@ -1394,6 +1394,13 @@ namespace Pms.DataSyncAssistant
             var garageOnly = "000000000000001010101".PadRight(256, '0');
             var historical = "000000001010101010101".PadRight(256, '0');
             var gates = new[] { 9, 11, 13 };
+            var slow = ParkingDatabase.ProbeCameras(new[]{15,17,19}, n => {
+                if (n==15) System.Threading.Thread.Sleep(1500);
+                return true;
+            }, 600);
+            if(slow[15]!="timeout" || slow[17]!="confirmed" || slow[19]!="confirmed")
+                throw new Exception("单台相机超时不能阻断其他通道");
+            System.Threading.Thread.Sleep(1050);
             var probes = ParkingDatabase.ProbeCameras(new[]{15,17,19,21}, n => {
                 if (n==15) throw new System.IO.IOException();
                 return n!=19;

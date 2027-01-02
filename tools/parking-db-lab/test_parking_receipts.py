@@ -24,14 +24,20 @@ class ReceiptTest(unittest.TestCase):
         INSERT INTO Card_temp VALUES ('card','ic');
         INSERT INTO Car_Issue VALUES (1,'TEST','card',0,1,'start','end','000000001010101010101','000000001010101010101');
         """)
-        for n, code in [(9,0),(11,2),(13,1),(15,0),(17,1),(19,2),(21,3)]:
+        for n, code in [(5,0),(7,1),(9,0),(11,2),(13,1),(15,0),(17,1),(19,2),(21,3)]:
             db.execute("INSERT INTO mapping VALUES (?,1,?,1)", (n, code))
             db.execute("INSERT INTO Car_Download VALUES ('TEST',?,'ic',0,0,1,'start','end')", (n,))
             for _ in range(3 if n >= 15 else 1):
                 db.execute("INSERT INTO Car_Release VALUES ('TEST',?,1,?,1)", (n, code))
 
-    def read(self, machine):
-        return [r[6] for r in self.db.execute(SQL, {"issue":1, "plate":"TEST"}) if r[0] == machine]
+    def test_first_phase_and_scoped_read(self):
+        self.db.execute("UPDATE Car_Issue SET P_Effective='0000101', P_Download='0000101'")
+        self.assertEqual(self.read(5,'0000101'), [1])
+        self.assertEqual(self.read(7,'0000101'), [1])
+        self.assertEqual(self.read(9,'0000101'), [])
+
+    def read(self, machine, scope="000000001010101010101"):
+        return [r[6] for r in self.db.execute(SQL, {"issue":1, "plate":"TEST", "scope":scope}) if r[0] == machine]
 
     def test_equivalent_release_rows(self):
         for n in (9,11,13,15,17,19,21):

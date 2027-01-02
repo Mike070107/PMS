@@ -129,6 +129,33 @@ export function parkingChannelName(id: number) {
   return channelNames[id] ?? '通道名称待核对';
 }
 
+const receiptLabels: Record<string,string> = {
+  confirmed:'已确认', unreachable:'相机连接失败', timeout:'相机响应超时', cameraMismatch:'未查到匹配有效期',
+  failed:'下载失败', pending:'处理中', missing:'未找到队列', unverified:'队列已处理，下载位未确认',
+  mismatch:'档案或授权不符', unknown:'回执不明',
+};
+
+export function parkingChannelResults(db: string, fields: Fields) {
+  const effective=rawBits(fields,'effective'), download=rawBits(fields,'download');
+  const ready=fields.PmsMeta__DeviceRead==='v1';
+  return GARAGES.filter(g=>g.db===db).flatMap(g=>g.channels)
+    .filter(n=>effective[n-1]==='1' || (db==='parking2' && [9,11,13].includes(n) && ready &&
+      download[n-1]==='1' && fields['PmsMeta__Device'+n]!=null))
+    .map(n=>{
+      const camera=fields['PmsMeta__Camera'+n];
+      const raw=ready ? String(fields['PmsMeta__Device'+n] ?? 'unknown') : 'unknown';
+      const state=raw==='confirmed' && download[n-1]!=='1' ? 'unverified' :
+        raw==='confirmed' && camera && camera!=='confirmed' ? String(camera) : raw;
+      const offline=[camera,state].some(x=>x==='unreachable' || x==='timeout');
+      const detail=camera==='unreachable' && state!==camera ? ' · 相机连接失败'
+        : camera==='timeout' && state!==camera ? ' · 相机响应超时'
+        : camera==='cameraMismatch' && state!==camera ? ' · 有效期未匹配'
+        : camera==='confirmed' && state!=='confirmed' ? ' · 相机日期相符' : '';
+      return {n,name:parkingChannelName(n),state,offline,done:state==='confirmed',
+        label:(receiptLabels[state] ?? '回执不明')+detail};
+    });
+}
+
 // 旧流水的说明里可能包含通道列表。只转换通道字段，保留日期与任务号。
 export function parkingReceiptNote(note: string) {
   return note.replace(/(通道[：: ]*)(\d+(?:、\d+)*)(?![\d-])/g,

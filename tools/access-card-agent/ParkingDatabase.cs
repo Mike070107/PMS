@@ -7,6 +7,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Runtime.InteropServices;
 
 namespace Pms.AccessCardAgent
@@ -621,12 +622,15 @@ ORDER BY COALESCE([out_Time], [Int_Time]) DESC;";
                     if (includeHistory && String.Equals(database, config.ParkingPhase2Database, StringComparison.OrdinalIgnoreCase))
                     {
                         foreach (var row in rows.Where(r => Value(r.fields, "P_plate") == plan.ExactPlate))
-                            AttachPhaseTwoReceipts(connection, row);
+                            AttachCameraReceipts(connection, row, "parking2");
                     }
                     if (includeHistory && String.Equals(database, config.ParkingPhase1Database, StringComparison.OrdinalIgnoreCase))
                     {
                         foreach (var row in rows.Where(r => Value(r.fields, "P_plate") == plan.ExactPlate))
+                        {
                             AttachPhaseOneDownloadDetails(connection, row);
+                            AttachCameraReceipts(connection, row, "parking1");
+                        }
                     }
                     return rows;
                 }
@@ -642,7 +646,7 @@ SELECT m.n, v.P_Effective, v.P_Download, v.End_Time,
     AND r.Pak_Status=1 AND r.Pak_ID=mapping.park AND r.Pak_CoedID=mapping.code AND mapping.cnt=1
     THEN 1 ELSE 0 END AS matched, q.Download_ID
 FROM dbo.Car_Issue v
-CROSS JOIN (SELECT 9 n UNION ALL SELECT 11 UNION ALL SELECT 13 UNION ALL SELECT 15 UNION ALL SELECT 17 UNION ALL SELECT 19 UNION ALL SELECT 21) m
+CROSS JOIN (SELECT 5 n UNION ALL SELECT 7 UNION ALL SELECT 9 UNION ALL SELECT 11 UNION ALL SELECT 13 UNION ALL SELECT 15 UNION ALL SELECT 17 UNION ALL SELECT 19 UNION ALL SELECT 21) m
 LEFT JOIN dbo.Card_temp c ON c.Card_ID=v.Car_ID
 LEFT JOIN dbo.Car_Download q ON q.Plate=v.P_plate AND q.Download_ID=m.n
 -- Multiple workstations can supply the same release. Only collapse identical
@@ -652,7 +656,7 @@ LEFT JOIN (SELECT DISTINCT Pak_plate,Pak_Release,Pak_ID,Pak_CoedID,Pak_Status
   ON r.Pak_plate=v.P_plate AND r.Pak_Release=m.n
 OUTER APPLY (SELECT COUNT(*) cnt, MIN(d.park) park, MIN(d.code) code FROM
   (SELECT DISTINCT pc.Pak_ID park,s.P_ID-1 code FROM dbo.P_System s JOIN dbo.P_syscom pc ON pc.PakUser=s.P_userID WHERE s.K_ID=m.n) d) mapping
-WHERE v.P_id=@issue AND v.P_plate=@plate AND SUBSTRING(v.P_Effective,m.n,1)='1'";
+WHERE v.P_id=@issue AND v.P_plate=@plate AND SUBSTRING(@scope,m.n,1)='1'";
 
         internal static string ReceiptState(bool matches, int queue, int state, bool marked)
         {
@@ -663,7 +667,7 @@ WHERE v.P_id=@issue AND v.P_plate=@plate AND SUBSTRING(v.P_Effective,m.n,1)='1'"
         }
 
         private static Dictionary<int, string> ReadReceipts(SqlConnection connection, SqlTransaction transaction,
-            string plate, string issue, string effective, string endDate)
+            string plate, string issue, string effective, string endDate, string scope=null)
         {
             var states = new Dictionary<int, string>();
             using (var cmd = connection.CreateCommand())
@@ -671,6 +675,7 @@ WHERE v.P_id=@issue AND v.P_plate=@plate AND SUBSTRING(v.P_Effective,m.n,1)='1'"
                 cmd.Transaction = transaction;
                 cmd.CommandTimeout = 5;
                 cmd.CommandText = ReceiptSql;
+                Add(cmd,"@scope",SqlDbType.VarChar,256,scope ?? effective);
                 Add(cmd, "@plate", SqlDbType.VarChar, 50, plate);
                 Add(cmd, "@issue", SqlDbType.Int, 0, Int32.Parse(issue, CultureInfo.InvariantCulture));
                 using (var reader = cmd.ExecuteReader())
@@ -692,7 +697,7 @@ WHERE v.P_id=@issue AND v.P_plate=@plate AND SUBSTRING(v.P_Effective,m.n,1)='1'"
             return states;
         }
 
-        private static void AttachPhaseTwoReceipts(SqlConnection connection, ParkingSearchRow row)
+        private static void AttachCameraReceipts(SqlConnection connection, ParkingSearchRow row, string database)
         {
             var fields = row.fields;
             try
@@ -701,8 +706,13 @@ WHERE v.P_id=@issue AND v.P_plate=@plate AND SUBSTRING(v.P_Effective,m.n,1)='1'"
                 var issue = Value(fields, "P_id");
                 int id;
                 if (end.Length < 10 || !Int32.TryParse(issue, out id)) return;
-                var receipts = ReadReceipts(connection, null, Value(fields, "P_plate"), issue,
-                    Value(fields, "P_Effective") ?? "", end.Substring(0, 10));
+                var plate=Value(fields,"P_plate");
+                var bits=Value(fields,"P_Effective") ?? "";
+                if(bits.Length!=256 || bits==ZeroBits()) return;
+                var mapped=MappedCameras(connection,null,database,plate,bits,Value(fields,"P_Download"));
+                var scope=ZeroBits().ToCharArray();
+                foreach(var n in mapped) scope[n-1]='1';
+                var receipts = ReadReceipts(connection,null,plate,issue,bits,end.Substring(0,10),new String(scope));
                 foreach (var item in receipts) fields["PmsMeta__Device" + item.Key] = item.Value;
                 if (receipts.Count>0)
                 {
@@ -710,12 +720,12 @@ WHERE v.P_id=@issue AND v.P_plate=@plate AND SUBSTRING(v.P_Effective,m.n,1)='1'"
                     {
                         var start=Convert.ToDateTime(fields["Sart_Time"],CultureInfo.InvariantCulture);
                         var finish=Convert.ToDateTime(fields["End_Time"],CultureInfo.InvariantCulture);
-                        var plate=Value(fields,"P_plate");
-                        var bits=Value(fields,"P_Effective");
-                        var mapped=MappedCameras(connection,null,"parking2",plate,bits,Value(fields,"P_Download"));
                         var probes=ProbeCameras(receipts.Keys.Intersect(mapped),n=>CameraSdk.Matches(n,plate,start,finish));
                         var snapshot=ReadBindingVehicle(connection,null,plate);
                         CheckCameraSnapshot(snapshot,issue,bits,start,finish,true);
+                        if(Value(snapshot,"P_Download")!=Value(fields,"P_Download") ||
+                           !mapped.SequenceEqual(MappedCameras(connection,null,database,plate,bits,Value(snapshot,"P_Download"))))
+                            throw new InvalidOperationException("授权已变化，请重新查询");
                         foreach(var item in receipts)
                         {
                             string status;
@@ -733,6 +743,7 @@ WHERE v.P_id=@issue AND v.P_plate=@plate AND SUBSTRING(v.P_Effective,m.n,1)='1'"
                 fields["PmsMeta__DeviceRead"] = "v1";
             }
             catch (SqlException error) { fields["PmsMeta__DeviceRead"] = "SQL " + error.Number; }
+            catch (InvalidOperationException) { fields["PmsMeta__DeviceRead"] = "configuration"; }
         }
 
         private static void AttachPhaseOneDownloadDetails(SqlConnection connection, ParkingSearchRow row)
@@ -2587,8 +2598,13 @@ ORDER BY ID DESC";
                     throw new InvalidOperationException("到期日已变更，已停止本次设备下发");
                 var channels = ManagedDownloadChannels(Value(vehicle, "P_Effective"), database);
                 var requested = Value(payload, "receiptRetryMachines");
+                var dispatch=channels;
                 if (requested == null && retryCandidates == null)
-                    RetireStaleChannels(connection, transaction, plate, DispatchBits(connection, transaction, database, plate, vehicle), database=="parking2" ? issue : null);
+                {
+                    var scope=DispatchBits(connection,transaction,database,plate,vehicle);
+                    RetireStaleChannels(connection,transaction,plate,scope,database=="parking2" ? issue : null);
+                    dispatch=ManagedDownloadChannels(scope,database);
+                }
                 var scoped = requested != null;
                 if (scoped && (database != "parking2" || String.IsNullOrEmpty(expectedEffective) ||
                     String.IsNullOrEmpty(Value(payload, "endDate")) || String.IsNullOrEmpty(originalIssue)))
@@ -2596,7 +2612,7 @@ ORDER BY ID DESC";
                 var eligible = scoped ? ParseRetryMachines(requested, channels) : null;
                 var receipts = database == "parking2" && (scoped || retryCandidates != null)
                     ? ReadReceipts(connection, transaction, plate, issue, Value(vehicle, "P_Effective"), SqlDay(vehicle["End_Time"])) : null;
-                foreach (var channel in channels)
+                foreach (var channel in dispatch)
                 {
                     if (scoped) sent.Add(channel); // Verify all authorized channels, even those not written.
                     if (receipts != null && !ShouldRepairChannel(receipts, eligible, channel)) continue;
@@ -2606,14 +2622,14 @@ ORDER BY ID DESC";
                     {
                         command.Transaction = transaction;
                         command.CommandText = PrepareChannelSql;
-                        Add(command, "@linked", SqlDbType.Bit, 0, false);
+                        Add(command, "@linked", SqlDbType.Bit, 0, !channels.Contains(channel));
                         Add(command, "@selective", SqlDbType.Bit, 0, String.Equals(Value(payload, "selectiveDownload"), "true", StringComparison.OrdinalIgnoreCase));
                         Add(command, "@plate", SqlDbType.VarChar, 50, plate);
                         Add(command, "@id", SqlDbType.Int, 0, vehicle["P_id"]);
                         Add(command, "@machine", SqlDbType.Int, 0, channel);
                         command.ExecuteNonQuery();
                     }
-                    sent.Add(channel);
+                    if(channels.Contains(channel)) sent.Add(channel);
                 }
                 transaction.Commit();
                 return issue;
@@ -3031,21 +3047,21 @@ UPDATE Car_Issue SET P_Download=STUFF(P_Download,@machine,1,'1') WHERE P_id=@id 
                         ICE_IPCSDK_Init();
                         ready = true;
                     }
-                    if (String.IsNullOrWhiteSpace(plate) || plate.IndexOf('\0')>=0 ||
-                        System.Text.Encoding.Default.GetString(System.Text.Encoding.Default.GetBytes(plate))!=plate)
-                        throw new InvalidOperationException("车牌编码无效");
-                    var handle = ICE_IPCSDK_OpenDevice(CameraIp(n));
-                    if (handle == IntPtr.Zero) throw new System.IO.IOException("相机暂时无法连接");
-                    try
-                    {
-                        var b = Enumerable.Range(0,8).Select(_ => new byte[4096]).ToArray();
-                        var rc = ICE_IPCSDK_FindWhiteItem(handle,plate,b[0],b[1],b[2],b[3],b[4],b[5],b[6],b[7]);
-                        if (rc!=1) return false;
-                        var s = b.Take(4).Select(x => System.Text.Encoding.ASCII.GetString(x,0,Array.IndexOf(x,(byte)0))).ToArray();
-                        return CameraTimeMatches(s[0],s[2],start) && CameraTimeMatches(s[1],s[3],end);
-                    }
-                    finally { ICE_IPCSDK_Close(handle); }
                 }
+                if (String.IsNullOrWhiteSpace(plate) || plate.IndexOf('\0')>=0 ||
+                    System.Text.Encoding.Default.GetString(System.Text.Encoding.Default.GetBytes(plate))!=plate)
+                    throw new InvalidOperationException("车牌编码无效");
+                var handle = ICE_IPCSDK_OpenDevice(CameraIp(n));
+                if (handle == IntPtr.Zero) throw new System.IO.IOException("相机暂时无法连接");
+                try
+                {
+                    var b = Enumerable.Range(0,8).Select(_ => new byte[4096]).ToArray();
+                    var rc = ICE_IPCSDK_FindWhiteItem(handle,plate,b[0],b[1],b[2],b[3],b[4],b[5],b[6],b[7]);
+                    if (rc!=1) return false;
+                    var s = b.Take(4).Select(x => System.Text.Encoding.ASCII.GetString(x,0,Array.IndexOf(x,(byte)0))).ToArray();
+                    return CameraTimeMatches(s[0],s[2],start) && CameraTimeMatches(s[1],s[3],end);
+                }
+                finally { ICE_IPCSDK_Close(handle); }
             }
         }
 
@@ -3058,16 +3074,20 @@ UPDATE Car_Issue SET P_Download=STUFF(P_Download,@machine,1,'1') WHERE P_id=@id 
             return new String(expanded);
         }
 
-        internal static Dictionary<int,string> ProbeCameras(IEnumerable<int> channels, Func<int,bool> matches)
+        // SDK calls may block on one address. At most one live native read per camera;
+        // no SQL lock during I/O and no forced close of an in-flight native handle.
+        private static readonly object[] ProbeLocks = Enumerable.Range(0,257).Select(_=>new object()).ToArray();
+        internal static Dictionary<int,string> ProbeCameras(IEnumerable<int> channels, Func<int,bool> matches, int timeoutMs=4500)
         {
-            var results=new Dictionary<int,string>();
-            foreach(var n in channels)
-            {
-                try { results[n]=matches(n) ? "confirmed" : "cameraMismatch"; }
-                catch(System.IO.IOException) { results[n]="unreachable"; }
-                catch(Exception) { results[n]="unknown"; }
-            }
-            return results;
+            var tasks = channels.Distinct().ToDictionary(n=>n,n=>Task.Factory.StartNew(()=>{
+                if(!Monitor.TryEnter(ProbeLocks[n])) return "timeout";
+                try { return matches(n) ? "confirmed" : "cameraMismatch"; }
+                catch(System.IO.IOException) { return "unreachable"; }
+                catch(Exception) { return "unknown"; }
+                finally { Monitor.Exit(ProbeLocks[n]); }
+            },CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default));
+            Task.WaitAll(tasks.Values.Cast<Task>().ToArray(),timeoutMs);
+            return tasks.ToDictionary(x=>x.Key,x=>x.Value.IsCompleted ? x.Value.Result : "timeout");
         }
 
         private static void CheckCameraSnapshot(Dictionary<string,object> row, string id, string bits, DateTime start, DateTime end, bool allowPending=false)
@@ -3108,7 +3128,8 @@ UPDATE Car_Issue SET P_Download=STUFF(P_Download,@machine,1,'1') WHERE P_id=@id 
             {
                 var probes=ProbeCameras(waiting,n=>CameraSdk.Matches(n,plate,start,end));
                 foreach(var item in probes) if(item.Value=="confirmed") waiting.Remove(item.Key);
-                if(waiting.Count>0 && (!repair || DateTime.UtcNow>=deadline)) break;
+                if(waiting.Count>0 && (!repair || DateTime.UtcNow>=deadline ||
+                    !waiting.Any(n=>probes[n]=="cameraMismatch"))) break;
                 using(var tx=cn.BeginTransaction(IsolationLevel.Serializable))
                 {
                     var row=ReadBindingVehicle(cn,tx,plate);
@@ -3165,7 +3186,8 @@ UPDATE Car_Issue SET P_Download=STUFF(P_Download,@machine,1,'1') WHERE P_id=@id 
             }
             var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
             int[] missing = new int[0];
-            var pendingDetails = new string[0];
+            var checkAt=DateTime.UtcNow.AddSeconds(4);
+            var probedPartial=false;
             do
             {
                 var vehicle = VerifyVehicle(connection, plate, "设备下载确认");
@@ -3245,12 +3267,14 @@ UPDATE Car_Issue SET P_Download=STUFF(P_Download,@machine,1,'1') WHERE P_id=@id 
                         { "message", "已逐台核对相机白名单及授权有效期" }
                     };
                 }
-                var bits = Value(vehicle, "download") ?? "";
-                pendingDetails = missing.Select(channel => channel + "号机：队列" +
-                    (confirmed.Contains(channel) ? "已处理" : "未确认") + "，下载位=" +
-                    (channel <= bits.Length ? bits[channel - 1].ToString() : "缺失")).ToArray();
-                if (missing.Length == 0)
-                    pendingDetails = new[] { "车辆总状态或历史通道仍待处理，请核对同牌全部任务" };
+                // A failed lane cannot keep a successfully queued but stale neighbour from
+                // being checked and corrected. Never expand an explicitly scoped retry.
+                if(!probedPartial && DateTime.UtcNow>=checkAt && Value(payload,"receiptRetryMachines")==null)
+                {
+                    probedPartial=true;
+                    var partial=CheckPartialDownloads(connection,database,plate,issue,vehicle);
+                    if(partial) break;
+                }
                 // A scoped repair never retries a second time inside the same task.
                 if (Value(payload, "receiptRetryMachines") != null) exhausted.Clear();
                 exhausted = RetryDownloadChannels(missing, sent, exhausted, retried);
@@ -3258,7 +3282,41 @@ UPDATE Car_Issue SET P_Download=STUFF(P_Download,@machine,1,'1') WHERE P_id=@id 
                     ExecuteDownloadVehicle(connection, payload, plate, admin, issue, exhausted, retried, database);
                 if (DateTime.UtcNow < deadline) Thread.Sleep(2000);
             } while (DateTime.UtcNow < deadline);
-            throw new InvalidOperationException("旧库队列和车辆下载位在60秒内未全部确认，未确认通道：" + String.Join("、", missing) + "（" + String.Join("；", pendingDetails) + "）" + (retried.Count == 0 ? "" : "；已补发一次的通道：" + String.Join("、", retried.OrderBy(id => id))) + "；任务已保留，可排查现场下载服务后重新下发");
+            throw new InvalidOperationException("部分通道尚未确认。其他通道已独立下发，请查各通道回执，恢复连接后只重试未完成通道。");
+        }
+
+        private static bool CheckPartialDownloads(SqlConnection cn,string db,string plate,string id,Dictionary<string,object> snapshot)
+        {
+            var bits=Value(snapshot,"effective");
+            var channels=MappedCameras(cn,null,db,plate,bits,Value(snapshot,"download"));
+            var scope=ZeroBits().ToCharArray();
+            foreach(var n in channels) scope[n-1]='1';
+            var start=RequiredDay(snapshot,"startDate");
+            var end=RequiredDay(snapshot,"endDate");
+            var probes=ProbeCameras(channels,n=>CameraSdk.Matches(n,plate,start,end));
+            using(var tx=cn.BeginTransaction(IsolationLevel.Serializable))
+            {
+                var row=ReadBindingVehicle(cn,tx,plate);
+                CheckCameraSnapshot(row,id,bits,start,end,true);
+                if(!channels.SequenceEqual(MappedCameras(cn,tx,db,plate,bits,Value(row,"P_Download"))))
+                    throw new InvalidOperationException("授权通道已变化，请重新核对");
+                var receipts=ReadReceipts(cn,tx,plate,id,bits,SqlDay(end),new String(scope));
+                foreach(var n in channels.Where(n=>probes[n]=="cameraMismatch" &&
+                    receipts.ContainsKey(n) && receipts[n]=="confirmed"))
+                using(var cmd=cn.CreateCommand())
+                {
+                    cmd.Transaction=tx;
+                    cmd.CommandText=PrepareChannelSql;
+                    Add(cmd,"@plate",SqlDbType.VarChar,50,plate);
+                    Add(cmd,"@id",SqlDbType.Int,0,row["P_id"]);
+                    Add(cmd,"@machine",SqlDbType.Int,0,n);
+                    Add(cmd,"@linked",SqlDbType.Bit,0,bits[n-1]=='0');
+                    Add(cmd,"@selective",SqlDbType.Bit,0,false);
+                    cmd.ExecuteNonQuery();
+                }
+                tx.Commit();
+            }
+            return probes.Values.Any(x=>x=="unreachable" || x=="timeout");
         }
 
         internal static HashSet<int> RetryDownloadChannels(int[] missing, HashSet<int> sent, HashSet<int> exhausted, HashSet<int> retried)

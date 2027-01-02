@@ -582,3 +582,35 @@ for (const width of [1440,390]) test('二期通道回执只读刷新 '+width, as
   await noOverflow(page);assert.deepEqual(f.errors,[]);
  }finally{await f.close()}
 });
+
+for(const width of [1440,375])test('部分离线时另一库照常下发，恢复仅重试未完成项 '+width,async()=>{
+ const f=await fixture(width),{page}=f;
+ try{
+  await page.goto(f.origin+'/vehicles');
+  await page.evaluate(()=>{
+   const fields={P_plate:'沪ATEST01',End_Time:'2027-12-31 23:59:59',Car_Brand:'住户车',PmsMeta__DeviceRead:'v1'};
+   const a='0000101'.padEnd(256,'0'),b='0000000010101'.padEnd(256,'0');
+   window.__offline=true;
+   window.__queryResults={'沪ATEST01':{rows:[
+    {database:'parking1',fields:{...fields,P_id:11,P_Effective:a,P_Download:a,PmsMeta__Device5:'unreachable',PmsMeta__Device7:'confirmed'}},
+    {database:'parking2',fields:{...fields,P_id:12,P_Effective:b,P_Download:b,PmsMeta__Device9:'confirmed',PmsMeta__Device11:'confirmed',PmsMeta__Device13:'confirmed'}}]}};
+  });
+  const search=page.locator('.hsearch input');await search.fill('沪ATEST01');await search.press('Enter');
+  await page.getByText('展开',{exact:true}).first().click();
+  await page.getByRole('button',{name:'下发设备',exact:true}).click();
+  const dialog=page.getByRole('dialog');
+  await dialog.getByRole('button',{name:'下发设备',exact:true}).click();
+  const sent=()=>page.evaluate(()=>window.__calls.filter(x=>x.url==='/mock/parking-operations').map(x=>x.data));
+  await dialog.getByText(/需要人工检查/).first().waitFor({timeout:3500});
+  assert.deepEqual((await sent()).map(x=>x.database),['parking1','parking2']);
+  assert.ok((await sent()).every(x=>x.payload.selectiveDownload && x.payload.endDate==='2027-12-31' && x.sourceRecordId));
+  assert.match(await dialog.innerText(),/已完成 4/);
+  await noOverflow(page);
+  await page.evaluate(()=>{window.__offline=false;window.__queryResults['沪ATEST01'].rows[0].fields.PmsMeta__Device5='confirmed'});
+  await dialog.getByRole('button',{name:'重试未完成通道'}).click();
+  await dialog.getByText(/已完成 5/).waitFor({timeout:3500});
+  assert.deepEqual((await sent()).map(x=>x.database),['parking1','parking2','parking1']);
+  assert.equal(await dialog.getByRole('button',{name:'重试未完成通道'}).count(),0);
+  await noOverflow(page);assert.deepEqual(f.errors,[]);
+ }finally{await f.close()}
+});

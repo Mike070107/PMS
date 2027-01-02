@@ -13,7 +13,8 @@ import HousePicker, { type PickedHouse } from '@/components/HousePicker';
 import type { PickedAddress } from '@/components/HouseAddressPicker';
 import Icon from '@/components/Icon';
 
-import { parkingChannelName, rawBits, field, vehicleIdentity, identityTone, deliyunVehicleIdentity, GARAGES, garageState, groupByPlate, plateMatchScore, normPlate } from '@/lib/parking-fields';
+import { can } from '@/lib/perm';
+import { parkingChannelResults, field, vehicleIdentity, identityTone, deliyunVehicleIdentity, GARAGES, garageState, groupByPlate, plateMatchScore, normPlate } from '@/lib/parking-fields';
 import { RenewalCheckout } from '@/components/vehicle-ops/RenewSheet';
 import OwnerBusinessContact from '@/components/OwnerBusinessContact';
 import VehicleActions from '@/components/vehicle-ops/VehicleActions';
@@ -297,45 +298,45 @@ export default function Vehicles() {
   );
 }
 
-const receiptLabels: Record<string,string> = {
-  confirmed:'已确认', unreachable:'相机连接失败', cameraMismatch:'未查到匹配有效期', failed:'下载失败', pending:'处理中', missing:'未找到队列',
-  unverified:'队列已处理，下载位未确认', mismatch:'档案或授权不符', unknown:'回执不明',
-};
-
-function PhaseTwoReceipts({rows, refresh}: {rows: ParkingQueryRow[]; refresh:()=>void}) {
-  const matches = rows.filter(row=>row.database==='parking2');
-  if (!matches.length) return null;
-  const fields = matches[0].fields;
-  const ready = fields.PmsMeta__DeviceRead === 'v1';
-  const effective = rawBits(fields,'effective');
-  const download = rawBits(fields,'download');
-  const channels = GARAGES.filter(g=>g.db==='parking2').flatMap(g=>g.channels.filter(n=>effective[n-1]==='1'));
-  return <section className="veh-receipts" aria-label="二期设备下发回执">
-    <header><b><Icon name="cpu" size={17}/>二期设备下发回执</b>
-      <button className="btn sm" onClick={refresh}><Icon name="refresh" size={15}/>只查回执</button>
-    </header>
-    {matches.length !== 1 ? <p>二期有多条同车牌登记，请先核对车辆档案。</p>
-      : !ready ? <p>{fields.PmsMeta__DeviceRead ? '现场下载队列查询失败，请检查停车网关的读取权限并重查。' :
-        '未取得各通道回执。请点“只查回执”按完整车牌查询，仍无结果请确认停车网关助手已升级至 2.6.25。'}</p>
-      : !channels.length ? <p>未查到现行授权通道。</p>
-      : <><p>停车系统回执 · 当前档案有效期至 {field(fields,'expiry').slice(0,10) || '待核对'} · 查询不会下发设备</p>
-        <ul>{channels.map(n=>{
-          const value = String(fields['PmsMeta__Device'+n] ?? 'unknown');
-          const camera = fields['PmsMeta__Camera'+n];
-          const state = value==='confirmed' && download[n-1]!=='1' ? 'unverified' : value;
-          const detail = camera==='unreachable' && state!=='unreachable' ? ' · 相机连接失败'
-            : camera==='cameraMismatch' && state!=='cameraMismatch' ? ' · 有效期未匹配'
-            : camera==='confirmed' && state!=='confirmed' ? ' · 相机日期相符' : '';
-          return <li key={n}><span>{parkingChannelName(n)}</span>
-            <span className={'tag '+(state==='confirmed'?'ok':state==='failed'?'dang':'warn')}>{receiptLabels[state] ?? '回执不明'}{detail}</span>
-          </li>;
-        })}</ul></>}
-  </section>;
+function DeviceReceipts({rows,refresh,retry}: {rows:ParkingQueryRow[];refresh:()=>void;retry:()=>void}) {
+  const databases=(['parking1','parking2'] as const).filter(db=>rows.some(row=>row.database===db));
+  const retryable=databases.some(db=>{
+    const matches=rows.filter(row=>row.database===db);
+    return matches.length===1 && matches[0].fields.PmsMeta__DeviceRead==='v1' &&
+      parkingChannelResults(db,matches[0].fields).some(item=>!item.done);
+  });
+  return <>{databases.map(db=>{
+    const matches=rows.filter(row=>row.database===db);
+    if(!matches.length) return null;
+    const fields=matches[0].fields, phase=db==='parking1'?'一期':'二期';
+    const channels=parkingChannelResults(db,fields);
+    const ready=fields.PmsMeta__DeviceRead==='v1';
+    const remaining=channels.filter(item=>!item.done);
+    const title=phase+'设备下发回执';
+    return <section key={db} className="veh-receipts" aria-label={title}>
+      <header><b><Icon name="cpu" size={17}/>{title}</b>
+        {db===databases[0] && <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+          <button className="btn sm" onClick={refresh}><Icon name="refresh" size={15}/>只查回执</button>
+          {retryable && can('business','edit') && <button className="btn sm" onClick={retry}>重试未完成通道</button>}
+        </div>}
+      </header>
+      {matches.length!==1 ? <p>{phase}有多条同车牌登记，请先核对车辆档案。</p>
+        : !ready ? <p>{fields.PmsMeta__DeviceRead==='configuration'?'通道配置有变化，请联系现场人员核对。':
+          '未取得各通道回执。请点“只查回执”按完整车牌查询。'}</p>
+        : !channels.length ? <p>未查到现行授权通道。</p>
+        : <><p>当前档案有效期至 {field(fields,'expiry').slice(0,10)||'待核对'} · 已确认 {channels.length-remaining.length}/{channels.length} · 查询不会下发设备</p>
+          <ul>{channels.map(item=><li key={item.n}><span>{item.name}</span>
+            <span className={'tag '+(item.done?'ok':item.offline||item.state==='failed'?'dang':'warn')}>{item.label}</span>
+          </li>)}</ul>
+          {remaining.some(item=>item.offline) && <p>连接失败或超时的通道需要人工检查电源和网络，恢复后再重试。已完成的通道不受影响。</p>}
+        </>}
+    </section>;
+  })}</>;
 }
 
 /** 单张车牌的完整档案卡：车库授权清单 + 旧库 vs PMS 信息 + 写操作入口 */
 function VehicleCard({ plate, rows, cloud, onChanged, expanded, onToggle, onReceipts }: { onReceipts:()=>void; expanded: boolean; onToggle: () => void; plate: string; rows: ParkingQueryRow[]; cloud: CloudState; onChanged: (requeryTerm?: string) => void }) {
-  const [op, setOp] = useState<'renew' | 'download' | 'pmsOwner' | null>(null);  const first = rows[0];
+  const [op, setOp] = useState<'renew' | 'download' | 'retryDownload' | 'pmsOwner' | null>(null);  const first = rows[0];
   const identity = vehicleIdentity(field(first?.fields, 'identity'));
   const family = identity === '亲情车' && rows.every(r => vehicleIdentity(field(r.fields, 'identity')) === '亲情车');
   const note = rows.map((r) => field(r.fields, 'note', true)).find(Boolean) || '';
@@ -401,7 +402,7 @@ function VehicleCard({ plate, rows, cloud, onChanged, expanded, onToggle, onRece
         })}
       </div>
 
-      {family ? <details><summary>设备诊断</summary><PhaseTwoReceipts rows={rows} refresh={onReceipts}/></details> : <PhaseTwoReceipts rows={rows} refresh={onReceipts}/>}
+      {family ? <details><summary>设备诊断</summary><DeviceReceipts rows={rows} refresh={onReceipts} retry={()=>setOp('retryDownload')}/></details> : <DeviceReceipts rows={rows} refresh={onReceipts} retry={()=>setOp('retryDownload')}/>}
       <div className="veh-panels">
         <div className="veh-panel">
           <div className="veh-panel-t">旧停车系统信息</div>
@@ -452,10 +453,10 @@ function VehicleCard({ plate, rows, cloud, onChanged, expanded, onToggle, onRece
         <button className="btn p sm" onClick={() => setOp('renew')}><Icon name="cash" size={15} />续期收费</button>
         <VehicleActions plate={plate} rows={rows} cloud={cloud} onChanged={onChanged}>
           <button className="btn sm" onClick={() => setOp('pmsOwner')}><Icon name="plus" size={15} />补建PMS业主</button>
-          <button className="btn sm" onClick={() => setOp('download')}><Icon name="download" size={15} />下发设备</button>
+          <button className="btn sm" disabled={!can('business','edit')} onClick={() => setOp('download')}><Icon name="download" size={15} />下发设备</button>
         </VehicleActions>
       </div>
-      {!family && <div className="veh-hint">核对二期同步状态请用“只查回执”。“下发设备”会写入现场下载队列。</div>}
+      {!family && <div className="veh-hint">核对设备同步状态请用“只查回执”。“下发设备”会写入现场下载队列。</div>}
 
       {op === 'renew' ? (
         <RenewalCheckout plate={plate} rows={rows} cloud={cloud}
@@ -464,8 +465,8 @@ function VehicleCard({ plate, rows, cloud, onChanged, expanded, onToggle, onRece
       {op === 'pmsOwner' ? (
         <CreatePmsOwnerSheet plate={plate} rows={rows} onClose={() => setOp(null)} onDone={() => { setOp(null); onChanged(); }} />
       ) : null}
-      {op === 'download' ? (
-        <DownloadSheet plate={plate} rows={rows} cloud={cloud}
+      {op === 'download' || op === 'retryDownload' ? (
+        <DownloadSheet retryOnly={op==='retryDownload'} plate={plate} rows={rows} cloud={cloud}
           onClose={() => setOp(null)} onDone={(term) => { setOp(null); if (term) onReceipts(); else onChanged(); }} />
       ) : null}
       </>}
