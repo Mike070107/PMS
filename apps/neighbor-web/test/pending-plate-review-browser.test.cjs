@@ -273,7 +273,7 @@ test('重复续期说明实际日期、免收费和操作，隐藏原始报错',
    assert.equal(await rows.count(),2);
    const text=(await rows.allInnerTexts()).join(' ');
    assert.doesNotMatch(text,/Ambiguous|PKEXAMPLE|原流水|原任务|原单到期日/);
-   for(const expected of ['无需缴费','2026-12-31','2027-12-31','只选一笔','撤销'])assert.ok(text.includes(expected),expected);
+   for(const expected of ['无需缴费','2026-12-31','2027-12-31','只选一笔','无需撤销现有权限'])assert.ok(text.includes(expected),expected);
    assert.ok(await rows.evaluateAll(items=>items.every(i=>i.scrollWidth<=i.clientWidth+1)));
   }
  }finally{await f.close();}

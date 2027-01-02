@@ -407,7 +407,7 @@ function PendingQueues() {
             <div key={step.key}>
               <small>{/旧库到期日/.test(step.note || '') ?
                 '上次查询时，停车系统显示的到期日为 '+(step.note?.match(/旧库到期日\s*(\d{4}-\d{2}-\d{2})/)?.[1] || '待核对')+'，与申请日期不一致。' :
-                '停车系统里有旧的通行权限撤销记录。为避免误开通其他车库，系统暂停了续期。'}</small>
+                '停车系统里有未处理完的旧记录。为避免误开通其他车库，系统暂停了续期。无需撤销现有权限。'}</small>
               <small>请先查看车辆档案。车库正确、日期还没更新时，点“继续续期”。日期已更新时，请勿再办。</small>
             </div> : <div key={step.key} className="pending-next"><b>{step.label}</b> · {{
             done:'已完成',waiting:'等待原任务回执',pending:'待执行',manual:'需人工核对',failed:'执行未完成',dry_run:'演练完成'
