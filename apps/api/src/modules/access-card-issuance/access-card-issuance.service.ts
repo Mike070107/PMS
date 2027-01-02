@@ -2844,6 +2844,14 @@ export class AccessCardIssuanceService {
     return { reviewStatus: 'approved' as const, operation, cloudOperation };
   }
 
+  // A fresh original-order check authorizes exactly one more lease. A stale or
+  // already claimed lease must still hit the automatic retry limit.
+  private isVerifiedRenewalResume(op: ParkingOperation) {
+    return op.kind==='renew_vehicle' && op.status==='pending' && !!op.expected?.renewalAgentKey &&
+      !!op.expected.resumeToken && op.expected.resumeAttempt===op.attempt &&
+      !!op.payload?.resumePreviousEnd && op.payload.resumePreviousEnd===op.payload.previousEndDate;
+  }
+
   async resumeOriginalRenewal(id:number,tenantId:number,sourceId:string,plate:string,currentEnd:string,targetEnd:string,token:string,operator:number,manager?:EntityManager) {
     const repo=manager?.getRepository(ParkingOperation) ?? this.parkingOperationRepo;
     const op=await repo.findOneBy({id,tenantId,kind:'renew_vehicle',status:'failed'});
@@ -2852,9 +2860,9 @@ export class AccessCardIssuanceService {
     const agent=await this.agentRepo.findOneBy({tenantId,agentKey:String(op.expected.renewalAgentKey),enabled:true});
     if(!agent || effectiveAgentStatus(agent)!=='online' || agent.capabilities?.parkingSelectiveDownloadV1!==true)
       throw new ConflictException('请将执行原续期的现场助手更新到 2.6.24 并恢复在线，再继续原任务');
-    const updated=await repo.update({id,tenantId,status:'failed'}, {
+    const updated=await repo.update({id,tenantId,status:'failed',attempt:op.attempt}, {
       status:'pending',leaseAgentKey:null,leaseExpiresAt:null,completedAt:null,updatedBy:operator,
-      expected:{...op.expected,resumeToken:token,previousError:op.lastError || ''},
+      expected:{...op.expected,resumeToken:token,resumeAttempt:op.attempt,previousError:op.lastError || ''},
       payload:{...op.payload,selectiveDownload:true,resumePreviousEnd:currentEnd}});
     return !!updated.affected;
   }
@@ -3223,7 +3231,7 @@ export class AccessCardIssuanceService {
         item.status = 'failed'; item.lastError = LATER_PARKING_PAYMENT; item.completedAt = now;
         item.leaseAgentKey = null; item.leaseExpiresAt = null; await repo.save(item); return null;
       }
-      if (item.attempt >= 3 && !requiresVehiclePreservation(item.kind)) {
+      if (item.attempt >= 3 && !requiresVehiclePreservation(item.kind) && !this.isVerifiedRenewalResume(item)) {
         item.status = 'failed'; item.lastError = item.lastError || '停车操作连续失败，请检查旧库日志后重试'; item.completedAt = now;
         item.leaseAgentKey = null; item.leaseExpiresAt = null; await repo.save(item); return null;
       }

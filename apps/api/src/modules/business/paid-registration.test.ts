@@ -231,12 +231,17 @@ test('仅补办原人防授权，保留后续续到的较晚日期',async()=>{
 test('原续期只能由原助手按原车、原日期恢复一次',async()=>{
   const s:any=Object.create(AccessCardIssuanceService.prototype);
   const op:any={sourceRecordId:'42',payload:{plate:'沪TEST01',endDate:'2027-01-31',previousEndDate:'2026-12-31'},
-    expected:{renewalAgentKey:'original-agent'},lastError:'回执超时'};
+    attempt:3,expected:{renewalAgentKey:'original-agent'},lastError:'回执超时'};
   let count=0;s.parkingOperationRepo={findOneBy:async()=>op,update:async(_:any,change:any)=>{count++;Object.assign(op,change);return {affected:1};}};
   s.agentRepo={findOneBy:async()=>({status:'online',enabled:true,lastSeenAt:new Date(),capabilities:{parkingSelectiveDownloadV1:true}})};
   const run=(end:string)=>s.resumeOriginalRenewal(1,1,'42','沪TEST01',end,'2027-01-31','once',9);
   assert.equal(await run('2026-11-30'),false);assert.equal(await run('2026-12-31'),true);
   assert.equal(await run('2026-12-31'),false);assert.equal(count,1);assert.equal(op.payload.selectiveDownload,true);
+  assert.equal(op.attempt,3);
+  assert.equal(op.expected.resumeAttempt,3);
+  assert.equal(s.isVerifiedRenewalResume({...op,kind:'renew_vehicle'}),true);
+  for(const patch of [{attempt:4},{status:'running'},{kind:'download_vehicle'},{expected:{}},{payload:{}}])
+    assert.equal(s.isVerifiedRenewalResume({...op,kind:'renew_vehicle',...patch}),false);
 });
 
 test('超时后现场队列自行完成，按原单逐机复查办结且不补发',async()=>{
