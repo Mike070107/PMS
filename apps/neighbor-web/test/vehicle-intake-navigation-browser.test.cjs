@@ -12,7 +12,7 @@ let built;
 async function fixture(width = 1440) {
   built ||= await esbuild.build({ entryPoints: [path.join(__dirname, 'vehicle-intake-navigation-fixture.tsx')], bundle: true, write: false, format: 'iife', jsx: 'automatic', outfile: 'fixture.js', alias: { '@': path.join(app, 'src'), '@pms/api-client': path.join(__dirname, 'vehicle-intake-navigation-transport.ts'), '@pms/shared-types': path.resolve(app, '../../packages/shared-types/src/index.ts') }, define: { 'import.meta.env.VITE_API_BASE_URL': '"/api/v1"', 'import.meta.env.BASE_URL': '"/"', 'import.meta.env.VITE_LEGACY_BASE': '""', 'process.env.NODE_ENV': '"development"' }, plugins: [{ name: 'only-auth-and-permission', setup(build) {
     build.onResolve({ filter: /^@\/lib\/(auth|perm)$/ }, a => ({ path: a.path, namespace: 'auth-fixture' }));
-    build.onLoad({ filter: /.*/, namespace: 'auth-fixture' }, a => ({ contents: a.path.endsWith('/perm') ? 'export const can=()=>true;' : `import {session} from '${path.join(__dirname, 'vehicle-intake-navigation-transport.ts').replace(/\\/g, '/')}';export const useSession=()=>session;`, loader: 'js', resolveDir: app }));
+    build.onLoad({ filter: /.*/, namespace: 'auth-fixture' }, a => ({ contents: a.path.endsWith('/perm') ? 'export const can=()=>true;' : `import {session} from '${path.join(__dirname, 'vehicle-intake-navigation-transport.ts').replace(/\\/g, '/')}';export const useSession=()=>session;export const auth={captureIdentity:()=>session,isCurrent:v=>v===session};`, loader: 'js', resolveDir: app }));
   } }] });
   fs.mkdirSync(evidence, { recursive: true });
   const server = http.createServer((req, res) => {
@@ -514,6 +514,22 @@ for (const width of [1440,390]) test('office plate legibility '+width, async () 
     assert.ok(await plate.isVisible(), '关闭灯箱应返回登记抽屉');
     await noOverflow(f.page);
   } finally { await f.close(); }
+});
+
+for (const width of [1920, 390]) test('亲情车查询直接显示两期日期 '+width, async () => {
+  const f=await fixture(width), {page}=f;
+  try {
+    await page.goto(f.origin+'/vehicles');
+    await page.evaluate(()=>{window.__queryResults={'6157':{rows:['parking1','parking2'].map((database,i)=>({
+      database, fields:{P_plate:'沪TEST6157', Car_Brand:'亲情车',End_Time:'2027-12-'+(30+i)+' 23:59:59',Car_Zt:1,P_Effective:'0000000010101'}
+    }))}}});
+    const search=page.locator('.hsearch input');
+    await search.fill('6157');await search.press('Enter');
+    for(const day of [30,31]) await page.locator('.veh-head').getByText('授权至 2027-12-'+day).waitFor({timeout:5000});
+    await page.getByText('展开',{exact:true}).first().click();
+    assert.equal(await page.getByText('只查回执',{exact:true}).isVisible(),false);
+    await noOverflow(page);
+  } finally {await f.close()}
 });
 
 for (const width of [1920, 390]) test('旧库下载状态与注销操作位置 ' + width, async () => {

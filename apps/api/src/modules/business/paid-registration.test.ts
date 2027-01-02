@@ -68,10 +68,10 @@ test('演练不建写任务，缺车位号及未支持云场不乱写',async()=>
 test('一期二期新办同一笔收款只分配一次金额，大车库自动包括二期入口授权',async()=>{const h=fixture();h.intake.garages=['local:phase1_parking','local:phase2_main_garage'];h.intake.garageNumbers={main:'B-12'};await h.s.runOne(90);assert.equal(h.ops.length,2);assert.equal(h.ops[0].payload.amount,300);assert.equal(h.ops[1].payload.amount,0);assert.equal(h.ops[1].payload.effective[8],'1');assert.equal(h.ops[1].payload.effective[14],'1');assert.equal(h.ops[1].payload.spaces,'B-12');});
 
 test('枫桦人防新办复用专用接口，仅本地设备完成后开通并核对云归属/车位/日期',async()=>{
- const h=fixture();h.intake.garages=['local:phase2_parking','deliyun:枫桦景苑'];h.txn.startDate=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());h.intake.garageNumbers={civil:'MF12'};let calls=0,found:any[]=[];
- h.s.deliyun={findVehiclesByPlate:async()=>({rows:found}),setCivilDefenseAuthorization:async(p:any)=>{calls++;assert.equal(p.ownerRoom,'228/3/502');assert.equal(p.parkingSpace,'MF12');found=[{id:'88',plate:'沪TEST01',ownerName:'228/3/502',cardNo:'MF12',endDate:'2026-12-31',civilDefenseAuthorized:true}];return {vehicleId:'88',plate:'沪TEST01',authorized:true,created:true,verified:true}}};
+ const h=fixture();h.txn.endDate='2099-12-31';h.intake.garages=['local:phase2_parking','deliyun:枫桦景苑'];h.txn.startDate=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());h.intake.garageNumbers={civil:'MF12'};let calls=0,found:any[]=[];
+ h.s.deliyun={findVehiclesByPlate:async()=>({rows:found}),setCivilDefenseAuthorization:async(p:any)=>{calls++;assert.equal(p.ownerRoom,'228/3/502');assert.equal(p.parkingSpace,'MF12');found=[{id:'88',plate:'沪TEST01',ownerName:'228/3/502',cardNo:'MF12',endDate:'2099-12-31',civilDefenseAuthorized:true}];return {vehicleId:'88',plate:'沪TEST01',authorized:true,created:true,verified:true}}};
  h.s.opRepo.create=(v:any)=>v;h.s.opRepo.save=async(v:any)=>{if(!v.id){v.id=h.ops.length+1;h.ops.push(v)}return v};
- await h.s.runOne(90);assert.equal(h.ops[0]?.kind,'add_vehicle');assert.equal(calls,0);h.ops[0].status='completed';h.ops[0].result={verified:true,plate:'沪TEST01',issueId:'301',endDate:'2026-12-31',effective:h.ops[0].payload.effective,state:1};await h.s.runOne(90);assert.equal(calls,0);h.ops[1].status='completed';h.ops[1].result={verified:true,deviceVerification:'confirmed',effective:h.ops[0].payload.effective,download:h.ops[0].payload.effective,plate:'沪TEST01',issueId:'301',endDate:'2026-12-31',channelEvidenceVersion:1};await h.s.runOne(90);assert.equal(calls,1);assert.equal(h.txn.externalSyncStatus,'synced');await h.s.runOne(90);assert.equal(calls,1);
+ await h.s.runOne(90);assert.equal(h.ops[0]?.kind,'add_vehicle');assert.equal(calls,0);h.ops[0].status='completed';h.ops[0].result={verified:true,plate:'沪TEST01',issueId:'301',endDate:'2099-12-31',effective:h.ops[0].payload.effective,state:1};await h.s.runOne(90);assert.equal(calls,0);h.ops[1].status='completed';h.ops[1].result={verified:true,deviceVerification:'confirmed',effective:h.ops[0].payload.effective,download:h.ops[0].payload.effective,plate:'沪TEST01',issueId:'301',endDate:'2099-12-31',channelEvidenceVersion:1};await h.s.runOne(90);assert.equal(calls,1);assert.equal(h.txn.externalSyncStatus,'synced');await h.s.runOne(90);assert.equal(calls,1);
 });
 
 test('civil registration preserves uncertain operations and never blindly resubmits',async()=>{const h=fixture();h.txn.startDate=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());let writes=0;h.s.opRepo.create=(v:any)=>v;h.s.opRepo.save=async(v:any)=>{if(!v.id){v.id=h.ops.length+1;h.ops.push(v)}return v};h.s.deliyun={findVehiclesByPlate:async()=>({rows:[]}),setCivilDefenseAuthorization:async()=>{writes++;throw Error('fixture unknown outcome')}};const a=await h.s.runCivilRegistration(h.txn,'\u6caaTEST01','228/3/502','MF12','2026-12-31');assert.equal(a.status,'manual');const b=await h.s.runCivilRegistration(h.txn,'\u6caaTEST01','228/3/502','MF12','2026-12-31');assert.equal(b.status,'manual');assert.equal(writes,1);assert.equal(h.ops.length,1);});
@@ -180,13 +180,26 @@ test('已续期且下载未确认时只复用一笔设备任务，保留续费�
  assert.equal(h.txn.externalSyncStatus,'synced');
 });
 
+for (const clock of ['23:59:59','00:00:00']) test('亲情车原单只读核对已下载的二期授权 '+clock,async()=>{
+  const h=fixture(),plate='沪TEST01',end='2026-12-31',bits='0000000010101';
+  h.txn.snapshot.parking={vehicleClass:'亲情车'};
+  h.ops.push({id:1,kind:'renew_vehicle',status:'failed'});
+  h.setQuery({id:7,completedAt:new Date(),status:'completed',term:plate,rows:[{database:'parking2',fields:{
+    P_plate:plate,P_id:42,End_Time:end+' '+clock,Car_Zt:0,Car_Brand:'亲情车',P_Effective:bits,P_Download:bits,
+    PmsMeta__DeviceRead:'v1',PmsMeta__Device9:'confirmed',PmsMeta__Device11:'confirmed',PmsMeta__Device13:'confirmed'}}]});
+  await h.s.runSystems(h.txn,{recheckRegistrationDownload:true,steps:[{key:'local:parking2:42',operationId:1,status:'pending'}]},
+    'on',1,plate,end,[{kind:'local',label:'二期',database:'parking2',sourceRecordId:'42'}]);
+  assert.equal(h.ops.length,1);
+  assert.equal(h.txn.externalSyncStatus,clock==='23:59:59'?'synced':'manual');
+});
+
 test('续办保留成功车库，原续期报错但日期已生效时只补设备步骤',async()=>{
   const h=fixture(), plate='沪TEST01', end='2026-12-31', bits='0000101';
   const systems=[{kind:'local',label:'一期',database:'parking1',sourceRecordId:'42'},
     {kind:'deliyun',label:'人防',park:'枫桦景苑'}];
   h.ops.push({id:1,kind:'renew_vehicle',status:'failed',lastError:'回执超时'});
   h.setQuery({id:7,status:'completed',term:plate,rows:[{database:'parking1',fields:{
-    P_plate:plate,P_id:42,End_Time:end,Car_Zt:1,P_Effective:bits}}]});
+    P_plate:plate,P_id:42,End_Time:end+' 23:59:59',Car_Zt:1,P_Effective:bits}}]});
   const state={recheckRegistrationDownload:true,resumeToken:'operator-1',steps:[
     {key:'local:parking1:42',operationId:1,status:'pending'},
     {key:'deliyun:枫桦景苑',status:'done',operationId:66}]};

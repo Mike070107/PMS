@@ -35,6 +35,16 @@ class ParkingFlow(unittest.TestCase):
         self.assertEqual(db.execute('SELECT * FROM Car_Download ORDER BY Plate').fetchall(),
                          [('A', 3, 1), ('B', 4, 1)])
 
+    def test_family_renewal_preserves_inactive_withdrawals(self):
+        renew = SRC.split('if (task.kind == "renew_vehicle")',1)[1].split('if (task.kind == "delete_vehicle")',1)[0]
+        self.assertIn('FamilyRenewalSql', renew)
+        sql = SRC.split('const string FamilyRenewalSql = @"',1)[1].split('";',1)[0]
+        self.assertLess(sql.index('WITH(UPDLOCK,HOLDLOCK)'), sql.index('EXEC dbo.Palte_extend'))
+        self.assertIn('NOT EXISTS', sql)
+        self.assertIn('Pak_Release', sql)
+        self.assertIn('SUBSTRING(@bits', sql)
+        self.assertIn('Car_Zt=2', sql.split('EXEC dbo.Palte_extend')[1])
+
     def test_delete_waits_after_commit(self):
         delete = SRC.split('if (task.kind == "delete_vehicle")',1)[1].split('if (task.kind == "download_vehicle")',1)[0]
         self.assertLess(delete.index('transaction.Commit()'), delete.index('WaitForWithdrawal('))

@@ -333,6 +333,7 @@ function PhaseTwoReceipts({rows, refresh}: {rows: ParkingQueryRow[]; refresh:()=
 function VehicleCard({ plate, rows, cloud, onChanged, expanded, onToggle, onReceipts }: { onReceipts:()=>void; expanded: boolean; onToggle: () => void; plate: string; rows: ParkingQueryRow[]; cloud: CloudState; onChanged: (requeryTerm?: string) => void }) {
   const [op, setOp] = useState<'renew' | 'download' | 'pmsOwner' | null>(null);  const first = rows[0];
   const identity = vehicleIdentity(field(first?.fields, 'identity'));
+  const family = identity === '亲情车' && rows.every(r => vehicleIdentity(field(r.fields, 'identity')) === '亲情车');
   const note = rows.map((r) => field(r.fields, 'note', true)).find(Boolean) || '';
   const expiry = rows.map((r) => field(r.fields, 'expiry')).find(Boolean) || '';
   const shop = rows.find(row => row.matchedShop)?.matchedShop;
@@ -347,8 +348,10 @@ function VehicleCard({ plate, rows, cloud, onChanged, expanded, onToggle, onRece
       <button type="button" className="veh-head" aria-expanded={expanded} onClick={onToggle} style={{ width: '100%', background: 'transparent', border: 0, cursor: 'pointer', textAlign: 'left' }}>
         <span className="veh-plate">{plate}</span>
         <span className={`tag ${identityTone(identity)}`}>{identity}</span>
-        {rows.map((r) => <span key={r.database} className="veh-db">{dbLabel(r.database)}</span>)}
-        {expireDays !== null ? (
+        {rows.map((r) => <span key={r.database} className="veh-db">{dbLabel(r.database)}
+          {family && (field(r.fields, 'expiry') ? ' · 授权至 ' + field(r.fields, 'expiry').slice(0,10) : ' · 授权日期待核对')}
+        </span>)}
+        {!family && expireDays !== null ? (
           <span className={`pill ${expireDays < 0 ? 's-dang' : expireDays <= 30 ? 's-pend' : 's-done'}`} style={{ marginLeft: 'auto' }}>
             {expireDays < 0 ? `已过期 ${-expireDays} 天` : `剩 ${expireDays} 天到期`}
           </span>
@@ -369,6 +372,8 @@ function VehicleCard({ plate, rows, cloud, onChanged, expanded, onToggle, onRece
                 : { text: '德立云未授权', cls: '' };
           } else if (!st.present) {
             tag = { text: '该库无此车牌', cls: '' };
+          } else if (family && st.authorized) {
+            tag = { text: '已授权', cls: 's-done' };
           } else if (st.authorized && gdef.db==='parking2' && rows.some(r=>r.database==='parking2' && r.fields.PmsMeta__DeviceRead)) {
             tag = { text: '已授权 · 见下方设备回执', cls: 's-pend' };
           } else if (st.authorized && st.legacyDownloadStatus === 'normal') {
@@ -392,7 +397,7 @@ function VehicleCard({ plate, rows, cloud, onChanged, expanded, onToggle, onRece
         })}
       </div>
 
-      <PhaseTwoReceipts rows={rows} refresh={onReceipts}/>
+      {family ? <details><summary>设备诊断</summary><PhaseTwoReceipts rows={rows} refresh={onReceipts}/></details> : <PhaseTwoReceipts rows={rows} refresh={onReceipts}/>}
       <div className="veh-panels">
         <div className="veh-panel">
           <div className="veh-panel-t">旧停车系统信息</div>
@@ -446,7 +451,7 @@ function VehicleCard({ plate, rows, cloud, onChanged, expanded, onToggle, onRece
           <button className="btn sm" onClick={() => setOp('download')}><Icon name="download" size={15} />下发设备</button>
         </VehicleActions>
       </div>
-      <div className="veh-hint">核对二期同步状态请用“只查回执”。“下发设备”会写入现场下载队列。</div>
+      {!family && <div className="veh-hint">核对二期同步状态请用“只查回执”。“下发设备”会写入现场下载队列。</div>}
 
       {op === 'renew' ? (
         <RenewalCheckout plate={plate} rows={rows} cloud={cloud}

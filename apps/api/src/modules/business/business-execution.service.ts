@@ -517,7 +517,7 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
     }
     if (!prior && mode !== 'on') { step.status = 'dry_run'; step.note = '将核对续期后的设备下发'; return; }
     let task = prior ?? await this.issuance.createParkingOperation({ database, kind: 'download_vehicle', sourceRecordId: issue,
-      idempotencyKey, payload: { plate, endDate, ...(effective ? { effective } : {}), ...(purpose === 'registration-recheck' ? { selectiveDownload: true } : {}), businessTxnNo: txn.txnNo } },
+      idempotencyKey, payload: { plate, endDate, ...(effective ? { effective } : {}), ...(manualRenewalCheck || purpose === 'registration-recheck' ? { selectiveDownload: true } : {}), businessTxnNo: txn.txnNo } },
       { id: txn.createdBy ?? 0, tenantId: txn.tenantId } as AuthUser);
     if (resumeToken && mode === 'on' && (task.status === 'failed' ||
         (task.status === 'completed' && !(task.result?.verified === true && task.result.channelEvidenceVersion === 1 &&
@@ -559,6 +559,7 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
       const step: ExecutionStep = { ...was, key, label: sys.label, kind: sys.kind, status: 'pending', operationId: was?.operationId ?? null, note: null };
       steps.push(step);
       if (was?.status === 'done') { Object.assign(step, was); continue; }
+      delete step.verifiedFamilyEnd;
       try {
         if (sys.kind === 'deliyun') {
           const found = await this.deliyun.findVehiclesByPlate(plate, sys.park);
@@ -598,6 +599,7 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
               step.status = 'manual';
               step.note = `现场助手回读到期日 ${actual || '未返回'}，本次提交到期日 ${targetEndDate || '未填写'}，请核对旧库有效期和车辆类别`;
             } else {
+              if (renewalIdentity === '亲情车' && op.result?.verified === true) step.verifiedFamilyEnd = targetEndDate;
               await this.confirmDatedDownload(txn, step, sys.database, plate, sys.sourceRecordId, targetEndDate, mode,
                 typeof op.result?.effective === 'string' ? op.result.effective : undefined, 'renew-download', prev.resumeToken);
             }
@@ -623,7 +625,11 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
               .map(r => Object.fromEntries(Object.entries(r.fields).map(([k,v]) => [k.toLowerCase(),v])))
               .filter(f => String(f.p_plate || '').trim().toUpperCase() === plate);
             const fields = matches.length === 1 ? matches[0] : null;
-            if (!fields || String(fields.p_id) !== sys.sourceRecordId || Number(fields.car_zt) !== 1) {
+            const receipts = fields && sys.database === 'parking2' ? phaseTwoReceipts(fields) : null;
+            const readAt = new Date(query.completedAt ?? 0);
+            const downloaded = receipts?.complete && Date.now() - readAt.getTime() <= 180000 &&
+              (!op.completedAt || readAt >= new Date(op.completedAt));
+            if (!fields || String(fields.p_id) !== sys.sourceRecordId || (String(fields.car_zt) !== '1' && !downloaded)) {
               step.note = '原车辆登记已变化，请在车辆档案核对车牌、状态及归属'; continue;
             }
             const actual = String(fields.end_time || '').slice(0,10);
@@ -631,9 +637,17 @@ export class BusinessExecutionService implements OnModuleInit, OnModuleDestroy {
                 await this.issuance.resumeOriginalRenewal(op.id,txn.tenantId,sys.sourceRecordId,plate,actual,targetEndDate,prev.resumeToken,txn.updatedBy ?? txn.createdBy ?? 0)){
               step.status='waiting';step.note=`仍为原到期日，已恢复原续期任务 #${op.id}`;continue;
             }
-            if (actual !== targetEndDate || (legacyStart && String(fields.sart_time || '').slice(0,10) !== legacyStart)
+            if (String(fields.end_time).replace('T',' ') !== targetEndDate+' 23:59:59' || (legacyStart && String(fields.sart_time || '').slice(0,10) !== legacyStart)
               || (renewalIdentity && (fields.car_beand ?? fields.car_brand) !== renewalIdentity)) {
               step.note = `旧库到期日 ${actual || '未知'}，原单到期日 ${targetEndDate}。请在车辆档案核对日期、类别和原收费回执，修正后继续核对。`; continue;
+            }
+            if (renewalIdentity === '亲情车') step.verifiedFamilyEnd = targetEndDate;
+            if (downloaded && receipts) {
+              const { confirmed, failed, pending, unknown } = receipts;
+              step.receiptRead = { queryId:query.id, at:readAt.toISOString(), confirmed, failed, pending, unknown };
+              step.status='done';
+              step.note='已核对授权，有效至 '+targetEndDate;
+              continue;
             }
             await this.confirmDatedDownload(txn, step, sys.database, plate, sys.sourceRecordId, targetEndDate, mode, String(fields.p_effective || ''), 'renew-download', prev.resumeToken, true);
             continue;

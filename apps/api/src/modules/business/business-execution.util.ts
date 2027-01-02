@@ -129,6 +129,7 @@ export interface ExecutionStep {
   status: 'pending' | 'waiting' | 'done' | 'manual' | 'failed' | 'dry_run';
   operationId?: number | null;
   downloadOperationId?: number;
+  verifiedFamilyEnd?: string;
   deviceWait?: boolean;
   deviceAttempts?: number;
   deviceNext?: number;

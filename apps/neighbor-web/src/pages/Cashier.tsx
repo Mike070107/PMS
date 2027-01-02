@@ -818,12 +818,18 @@ function CashierForm({ embeddedIntakeId, embeddedRenewalPlate, onBusyChange }: C
     };
     const tick = () => {
       const waited = Math.round((Date.now() - started) / 1000);
-      request<Array<{ id: number; externalSyncStatus: string; snapshot?: { execution?: { finishedAt?:string; manualDone?:unknown; lastError?: string | null; steps?: Array<{ label: string; status: string }> } } }>>({ url: '/business/transactions' })
+      request<Array<{ id: number; externalSyncStatus: string; snapshot?: { execution?: { finishedAt?:string; manualDone?:unknown; lastError?: string | null; steps?: Array<{ label: string; status: string; verifiedFamilyEnd?: string }> } } }>>({ url: '/business/transactions' })
         .then((list) => {
           const t = list.find((x) => x.id === id);
           if (!t) throw Error('未读取到本次停车办理单');
           const st = t.snapshot?.execution?.manualDone?'manual':t.externalSyncStatus;
           const steps = t.snapshot?.execution?.steps ?? [];
+          const familyEnd = steps[0]?.verifiedFamilyEnd;
+          if (familyEnd && steps.every(x => x.verifiedFamilyEnd === familyEnd) && ['queued','running','synced'].includes(st)) {
+            setTaskNote({ state:'done', at:t.snapshot?.execution?.finishedAt,
+              note:'授权已核对，有效至 '+familyEnd+(st === 'synced' ? '。' : '，后台继续同步。') });
+            return;
+          }
           const doing = steps.find((x) => x.status === 'pending' || x.status === 'waiting');
           const final = ['review', 'awaiting_docs', 'synced', 'manual', 'failed', 'dry_run', 'mocked'].includes(st);
           if (final) {

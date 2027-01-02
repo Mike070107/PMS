@@ -1064,14 +1064,27 @@ ORDER BY q.Download_ID,q.Car_Zt,q.D_State,q.Car_ID";
                             }
                             AssertVehiclePreserved(before, ReadBindingVehicle(connection, transaction, plate), true);
                         }
+                        var familyRenewal = renewalType == 5 && !String.IsNullOrEmpty(task.sourceRecordId) &&
+                            Convert.ToString(RawVehicleIdentity(before)).Trim() == "亲情车" &&
+                            (identity == null || identity == "亲情车") && NumberDecimal(payload, "amount", 0) == 0;
                         if (renewalType == 5)
                         {
                             if ((start ?? Convert.ToDateTime(before["Sart_Time"])) > end)
                                 throw new InvalidOperationException("续期截止日早于开始日期");
-                            RetireStaleChannels(connection, transaction, plate, Value(before, "P_Effective"));
+                            if (!familyRenewal) RetireStaleChannels(connection, transaction, plate, Value(before, "P_Effective"));
                         }
                         using (var command = Procedure(connection, transaction, "Palte_extend"))
                         {
+                            if (familyRenewal)
+                            {
+                                var bits = Value(before, "P_Effective");
+                                if (bits == null || bits.Length != 256 || bits.Any(x => x != '0' && x != '1'))
+                                    throw new InvalidOperationException("原授权不完整，未续期");
+                                command.CommandType = CommandType.Text;
+                                command.CommandText = FamilyRenewalSql;
+                                Add(command, "@bits", SqlDbType.VarChar, 256, bits);
+                                Add(command, "@issue", SqlDbType.Int, 0, issueId);
+                            }
                             Add(command, "@P_plate", SqlDbType.VarChar, 50, plate);
                             Add(command, "@type", SqlDbType.Int, 0, renewalType);
                             Add(command, "@P_money", SqlDbType.Float, 0, NumberDecimal(payload, "amount", 0));
@@ -2580,6 +2593,29 @@ ORDER BY ID DESC";
         // Add_DownloadCard by itself only resets state on existing rows, leaving stale dates.
         // Palte_extend reactivates every row for a plate, even retired channels.
         // Never consume a withdrawal, loss or cancellation as a successful download.
+        // Palte_extend rewrites every queue row. Keep inactive withdrawals locked and
+        // restore their original expiry and removal intent before the serializable commit.
+        internal const string FamilyRenewalSql = @"
+DECLARE @withdrawals TABLE(id int PRIMARY KEY, machine int, ends datetime);
+INSERT INTO @withdrawals
+SELECT q.ID,q.Download_ID,q.D_Endtime FROM Car_Download q WITH(UPDLOCK,HOLDLOCK)
+WHERE q.Plate=@P_plate AND q.Car_Zt=2 AND SUBSTRING(@bits,q.Download_ID,1)='0'
+ AND EXISTS(SELECT 1 FROM P_System WHERE K_ID=q.Download_ID)
+ AND EXISTS(SELECT 1 FROM Car_Issue v JOIN Card_temp c ON v.Car_ID=c.Card_ID
+     WHERE v.P_id=@issue AND v.P_plate=@P_plate AND c.Card_IC=q.Car_ID AND v.P_Effective=@bits)
+ AND NOT EXISTS(SELECT 1 FROM Car_Release WHERE Pak_plate=@P_plate AND Pak_Release=q.Download_ID);
+IF EXISTS(SELECT 1 FROM Car_Download q WHERE q.Plate=@P_plate AND
+ (q.Download_ID IS NULL OR q.Download_ID NOT BETWEEN 1 AND LEN(@bits) OR
+ (ISNULL(q.Car_Zt,-1) NOT IN (0,1) AND NOT EXISTS(SELECT 1 FROM @withdrawals w WHERE w.id=q.ID))))
+ OR EXISTS(SELECT Download_ID FROM Car_Download WHERE Plate=@P_plate GROUP BY Download_ID HAVING COUNT(*)>1)
+BEGIN RAISERROR('Ambiguous withdrawal',16,1); RETURN; END;
+DELETE FROM Car_Download WHERE Plate=@P_plate AND Car_Zt IN(0,1) AND SUBSTRING(@bits,Download_ID,1)='0';
+EXEC dbo.Palte_extend @P_plate=@P_plate,@type=@type,@P_money=@P_money,@End_Time=@End_Time,@P_Admin=@P_Admin;
+UPDATE q SET Car_Zt=2,D_State=0,D_Endtime=w.ends FROM Car_Download q JOIN @withdrawals w
+ ON w.id=q.ID AND w.machine=q.Download_ID WHERE q.Plate=@P_plate;
+IF @@ROWCOUNT<>(SELECT COUNT(*) FROM @withdrawals)
+BEGIN RAISERROR('Withdrawal changed',16,1); RETURN; END;";
+
         internal const string RetireSql = @"
 IF EXISTS (SELECT 1 FROM Car_Download WITH(UPDLOCK,HOLDLOCK) WHERE Plate=@plate AND
   (ISNULL(Car_Zt,-1) NOT IN (0,1) OR Download_ID IS NULL OR Download_ID NOT BETWEEN 1 AND LEN(@bits)))
