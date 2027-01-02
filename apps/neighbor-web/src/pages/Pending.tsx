@@ -1,3 +1,4 @@
+import { parkingChannelName, parkingReceiptNote } from '@/lib/parking-fields';
 import CellDetail from '@/components/CellDetail';
 import './pending-tabs.css';
 import { startVisiblePolling } from '@/lib/visible-polling';
@@ -389,15 +390,16 @@ function PendingQueues() {
         <div className="pm">
           <b>{t.snapshot?.intake ? '新办车牌' : '停车续期'} {plate} <span className={`tag ${timeout ? 'warn' : s.tag}`}>{timeout ? '设备确认超时' : deviceWait ? '等待设备确认' : s.t}</span></b>
           <div className="pending-next">下一步 · {deviceWait ? '系统先核对各通道回执，二期只补发明确失败的设备，无需重复续费' : nextStep[t.externalSyncStatus]}</div>
-          <small>{t.txnNo} · 续至 {t.endDate || '—'} · 收款 {formatBeijingDateTime(t.createdAt, 'MM-DD HH:mm')}{why ? <> · <span className="why"><CellDetail text={why} title="办理说明"/></span></> : null}</small>
+          <small>{t.txnNo} · 续至 {t.endDate || '—'} · 收款 {formatBeijingDateTime(t.createdAt, 'MM-DD HH:mm')}{why ? <> · <span className="why"><CellDetail text={parkingReceiptNote(why)} title="办理说明"/></span></> : null}</small>
           {ex?.steps?.map(step=><div key={step.key} className="pending-next"><b>{step.label}</b> · {{
             done:'已完成',waiting:'等待原任务回执',pending:'待执行',manual:'需人工核对',failed:'执行未完成',dry_run:'演练完成'
           }[step.status] || step.status}{step.operationId?' · 原任务 #'+step.operationId:''}{step.downloadOperationId?' · 通道下发 #'+step.downloadOperationId:''}
-            {step.note && <small>{step.note}</small>}
+            {step.note && <small>{parkingReceiptNote(step.note)}</small>}
             {step.receiptRead && <small className="garage-recheck">
               <span>只读复查 #{step.receiptRead.queryId} · {formatBeijingDateTime(step.receiptRead.at, 'MM-DD HH:mm:ss')}</span>
               {([['已确认',step.receiptRead.confirmed],['处理中',step.receiptRead.pending],['失败',step.receiptRead.failed],['待核对',step.receiptRead.unknown]] as const)
-                .map(([label, ids])=>ids.length ? <span key={label}>{label} {ids.join('、')} 号机</span> : null)}
+                .map(([label, ids])=>ids.map(id=>
+                  <span key={id} style={{whiteSpace:'nowrap'}}>{parkingChannelName(id)} · {label}</span>))}
             </small>}
             {needsGarageCheck(step) && <small className="garage-recheck">
               {step.deviceTimeoutAt && <span>上次超时 {formatBeijingDateTime(step.deviceTimeoutAt, 'MM-DD HH:mm:ss')}</span>}

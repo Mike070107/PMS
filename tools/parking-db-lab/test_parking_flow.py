@@ -45,6 +45,12 @@ class ParkingFlow(unittest.TestCase):
         self.assertIn('SUBSTRING(@bits', sql)
         self.assertIn('Car_Zt=2', sql.split('EXEC dbo.Palte_extend')[1])
 
+    def test_paid_renewal_with_retired_channels(self):
+        self.assertIn("protectWithdrawals", SRC)
+        self.assertIn("D_State=w.attempts", SRC)
+        self.assertIn("q.Download_ID IN (23,25)", SRC)
+        self.assertIn("sent.Where(confirmed.Contains)", SRC)
+
     def test_delete_waits_after_commit(self):
         delete = SRC.split('if (task.kind == "delete_vehicle")',1)[1].split('if (task.kind == "download_vehicle")',1)[0]
         self.assertLess(delete.index('transaction.Commit()'), delete.index('WaitForWithdrawal('))

@@ -112,6 +112,29 @@ export interface GarageDef {
   channels: number[];
 }
 
+// 按现场相机位置命名。旧库的二期临时车和月租车入口名称相反。
+const channelNames: Readonly<Partial<Record<number, string>>> = {
+  5: '一期大门入口',
+  7: '一期大门出口',
+  9: '二期大门入口临时车通道',
+  11: '二期大门入口月租车通道',
+  13: '二期大门出口',
+  15: '大车库3号入口',
+  17: '大车库3号出口',
+  19: '大车库10号入口',
+  21: '大车库10号出口',
+};
+
+export function parkingChannelName(id: number) {
+  return channelNames[id] ?? '通道名称待核对';
+}
+
+// 旧流水的说明里可能包含通道列表。只转换通道字段，保留日期与任务号。
+export function parkingReceiptNote(note: string) {
+  return note.replace(/(通道[：: ]*)(\d+(?:、\d+)*)(?![\d-])/g,
+    (_, prefix, ids: string) => prefix + ids.split('、').map(id => parkingChannelName(Number(id))).join('、'));
+}
+
 /** 车库 → 通道映射（三方一致：phase1=5,7 / phase2=9,11,13 / main=15,17,19,21；人防在德立云不走位串） */
 export const GARAGES: GarageDef[] = [
   { key: 'phase1', label: '一期地面车库', db: 'parking1', channels: [5, 7] },

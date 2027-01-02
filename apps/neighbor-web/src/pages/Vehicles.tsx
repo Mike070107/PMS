@@ -13,7 +13,7 @@ import HousePicker, { type PickedHouse } from '@/components/HousePicker';
 import type { PickedAddress } from '@/components/HouseAddressPicker';
 import Icon from '@/components/Icon';
 
-import { rawBits, field, vehicleIdentity, identityTone, deliyunVehicleIdentity, GARAGES, garageState, groupByPlate, plateMatchScore, normPlate } from '@/lib/parking-fields';
+import { parkingChannelName, rawBits, field, vehicleIdentity, identityTone, deliyunVehicleIdentity, GARAGES, garageState, groupByPlate, plateMatchScore, normPlate } from '@/lib/parking-fields';
 import { RenewalCheckout } from '@/components/vehicle-ops/RenewSheet';
 import OwnerBusinessContact from '@/components/OwnerBusinessContact';
 import VehicleActions from '@/components/vehicle-ops/VehicleActions';
@@ -298,7 +298,7 @@ export default function Vehicles() {
 }
 
 const receiptLabels: Record<string,string> = {
-  confirmed:'已确认', failed:'下载失败', pending:'处理中', missing:'未找到队列',
+  confirmed:'已确认', unreachable:'相机连接失败', cameraMismatch:'未查到匹配有效期', failed:'下载失败', pending:'处理中', missing:'未找到队列',
   unverified:'队列已处理，下载位未确认', mismatch:'档案或授权不符', unknown:'回执不明',
 };
 
@@ -316,14 +316,18 @@ function PhaseTwoReceipts({rows, refresh}: {rows: ParkingQueryRow[]; refresh:()=
     </header>
     {matches.length !== 1 ? <p>二期有多条同车牌登记，请先核对车辆档案。</p>
       : !ready ? <p>{fields.PmsMeta__DeviceRead ? '现场下载队列查询失败，请检查停车网关的读取权限并重查。' :
-        '未取得逐机回执。请点“只查回执”按完整车牌查询，仍无结果请确认停车网关助手已升级至 2.6.25。'}</p>
+        '未取得各通道回执。请点“只查回执”按完整车牌查询，仍无结果请确认停车网关助手已升级至 2.6.25。'}</p>
       : !channels.length ? <p>未查到现行授权通道。</p>
-      : <><p>停车系统回执 · 有效期至 {field(fields,'expiry').slice(0,10) || '待核对'} · 查询不会下发设备</p>
+      : <><p>停车系统回执 · 当前档案有效期至 {field(fields,'expiry').slice(0,10) || '待核对'} · 查询不会下发设备</p>
         <ul>{channels.map(n=>{
           const value = String(fields['PmsMeta__Device'+n] ?? 'unknown');
+          const camera = fields['PmsMeta__Camera'+n];
           const state = value==='confirmed' && download[n-1]!=='1' ? 'unverified' : value;
-          return <li key={n}><span>{n<15?'地面':'大车库'} · {n} 号机</span>
-            <span className={'tag '+(state==='confirmed'?'ok':state==='failed'?'dang':'warn')}>{receiptLabels[state] ?? '回执不明'}</span>
+          const detail = camera==='unreachable' && state!=='unreachable' ? ' · 相机连接失败'
+            : camera==='cameraMismatch' && state!=='cameraMismatch' ? ' · 有效期未匹配'
+            : camera==='confirmed' && state!=='confirmed' ? ' · 相机日期相符' : '';
+          return <li key={n}><span>{parkingChannelName(n)}</span>
+            <span className={'tag '+(state==='confirmed'?'ok':state==='failed'?'dang':'warn')}>{receiptLabels[state] ?? '回执不明'}{detail}</span>
           </li>;
         })}</ul></>}
   </section>;

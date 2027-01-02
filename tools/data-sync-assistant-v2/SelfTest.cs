@@ -1394,6 +1394,12 @@ namespace Pms.DataSyncAssistant
             var garageOnly = "000000000000001010101".PadRight(256, '0');
             var historical = "000000001010101010101".PadRight(256, '0');
             var gates = new[] { 9, 11, 13 };
+            var probes = ParkingDatabase.ProbeCameras(new[]{15,17,19,21}, n => {
+                if (n==15) throw new System.IO.IOException();
+                return n!=19;
+            });
+            if (probes[15]!="unreachable" || probes[17]!="confirmed" || probes[19]!="cameraMismatch" || probes[21]!="confirmed")
+                throw new Exception("相机故障不得阻断其余通道核验");
             if (!ParkingDatabase.CameraChannels("parking2", garageOnly, historical, gates).SequenceEqual(new[] {9,11,13,15,17,19,21}) ||
                 ParkingDatabase.CameraChannels("parking2", garageOnly, historical, new int[0]).Length != 4 ||
                 ParkingDatabase.CameraChannels("parking2", garageOnly, garageOnly, gates).Length != 4 ||

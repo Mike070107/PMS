@@ -517,6 +517,7 @@
 .veh-receipts p{margin:6px 0 0;color:#52657b;font-size:14px}
 .veh-receipts ul{margin:10px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:6px 18px}
 .veh-receipts li{padding:8px 0;border-top:1px solid #dbe4ef;font-size:14px;font-variant-numeric:tabular-nums}
+.veh-receipts li > span:first-child{white-space:nowrap}
 .veh-receipts .tag{white-space:normal}
 .veh-garages{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;margin-bottom:16px}
 .veh-garage{display:flex;align-items:center;gap:8px;padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}

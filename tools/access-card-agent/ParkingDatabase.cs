@@ -704,19 +704,30 @@ WHERE v.P_id=@issue AND v.P_plate=@plate AND SUBSTRING(v.P_Effective,m.n,1)='1'"
                 var receipts = ReadReceipts(connection, null, Value(fields, "P_plate"), issue,
                     Value(fields, "P_Effective") ?? "", end.Substring(0, 10));
                 foreach (var item in receipts) fields["PmsMeta__Device" + item.Key] = item.Value;
-                if (receipts.Count>0 && receipts.Values.All(x=>x=="confirmed") && Number(fields,"Car_Zt",-1)==0)
+                if (receipts.Count>0)
                 {
                     try
                     {
                         var start=Convert.ToDateTime(fields["Sart_Time"],CultureInfo.InvariantCulture);
                         var finish=Convert.ToDateTime(fields["End_Time"],CultureInfo.InvariantCulture);
-                        VerifyCameras(connection,"parking2",Value(fields,"P_plate"),issue,Value(fields,"P_Effective"),start,finish,false);
+                        var plate=Value(fields,"P_plate");
+                        var bits=Value(fields,"P_Effective");
+                        var mapped=MappedCameras(connection,null,"parking2",plate,bits,Value(fields,"P_Download"));
+                        var probes=ProbeCameras(receipts.Keys.Intersect(mapped),n=>CameraSdk.Matches(n,plate,start,finish));
+                        var snapshot=ReadBindingVehicle(connection,null,plate);
+                        CheckCameraSnapshot(snapshot,issue,bits,start,finish,true);
+                        foreach(var item in receipts)
+                        {
+                            string status;
+                            if (!probes.TryGetValue(item.Key,out status)) status="unknown";
+                            fields["PmsMeta__Camera"+item.Key]=status;
+                            if(item.Value=="confirmed") fields["PmsMeta__Device"+item.Key]=status;
+                        }
                     }
                     catch (Exception)
                     {
-                        fields["PmsMeta__DeviceRead"]="camera-unconfirmed";
-                        foreach(var n in receipts.Keys) fields["PmsMeta__Device"+n]="unverified";
-                        return;
+                        foreach(var item in receipts.Where(r=>r.Value=="confirmed"))
+                            fields["PmsMeta__Device"+item.Key]="unknown";
                     }
                 }
                 fields["PmsMeta__DeviceRead"] = "v1";
@@ -1080,24 +1091,27 @@ ORDER BY q.Download_ID,q.Car_Zt,q.D_State,q.Car_ID";
                             }
                             AssertVehiclePreserved(before, ReadBindingVehicle(connection, transaction, plate), true);
                         }
-                        var familyRenewal = renewalType == 5 && !String.IsNullOrEmpty(task.sourceRecordId) &&
-                            Convert.ToString(RawVehicleIdentity(before)).Trim() == "亲情车" &&
-                            (identity == null || identity == "亲情车") && NumberDecimal(payload, "amount", 0) == 0;
+                        // The vendor procedure rewrites every queue row, including old removals.
+                        var protectWithdrawals = renewalType == 5 && !String.IsNullOrEmpty(task.sourceRecordId) &&
+                            (task.database == "parking2" || (Convert.ToString(RawVehicleIdentity(before)).Trim() == "亲情车" &&
+                            (identity == null || identity == "亲情车") && NumberDecimal(payload, "amount", 0) == 0));
                         if (renewalType == 5)
                         {
                             if ((start ?? Convert.ToDateTime(before["Sart_Time"])) > end)
                                 throw new InvalidOperationException("续期截止日早于开始日期");
-                            if (!familyRenewal) RetireStaleChannels(connection, transaction, plate, DispatchBits(connection, transaction, task.database, plate, before));
+                            if (!protectWithdrawals) RetireStaleChannels(connection, transaction, plate, DispatchBits(connection, transaction, task.database, plate, before));
                         }
                         using (var command = Procedure(connection, transaction, "Palte_extend"))
                         {
-                            if (familyRenewal)
+                            if (protectWithdrawals)
                             {
                                 var bits = Value(before, "P_Effective");
                                 if (bits == null || bits.Length != 256 || bits.Any(x => x != '0' && x != '1'))
                                     throw new InvalidOperationException("原授权不完整，未续期");
                                 command.CommandType = CommandType.Text;
                                 command.CommandText = FamilyRenewalSql;
+                                Add(command, "@phase2", SqlDbType.Bit, 0, task.database=="parking2");
+                                Add(command, "@dispatch", SqlDbType.VarChar, 256, DispatchBits(connection,transaction,task.database,plate,before));
                                 Add(command, "@bits", SqlDbType.VarChar, 256, bits);
                                 Add(command, "@issue", SqlDbType.Int, 0, issueId);
                             }
@@ -2574,7 +2588,7 @@ ORDER BY ID DESC";
                 var channels = ManagedDownloadChannels(Value(vehicle, "P_Effective"), database);
                 var requested = Value(payload, "receiptRetryMachines");
                 if (requested == null && retryCandidates == null)
-                    RetireStaleChannels(connection, transaction, plate, DispatchBits(connection, transaction, database, plate, vehicle));
+                    RetireStaleChannels(connection, transaction, plate, DispatchBits(connection, transaction, database, plate, vehicle), database=="parking2" ? issue : null);
                 var scoped = requested != null;
                 if (scoped && (database != "parking2" || String.IsNullOrEmpty(expectedEffective) ||
                     String.IsNullOrEmpty(Value(payload, "endDate")) || String.IsNullOrEmpty(originalIssue)))
@@ -2613,11 +2627,13 @@ ORDER BY ID DESC";
         // Palte_extend rewrites every queue row. Keep inactive withdrawals locked and
         // restore their original expiry and removal intent before the serializable commit.
         internal const string FamilyRenewalSql = @"
-DECLARE @withdrawals TABLE(id int PRIMARY KEY, machine int, ends datetime);
+DECLARE @withdrawals TABLE(id int PRIMARY KEY, machine int, ends datetime, attempts int);
 INSERT INTO @withdrawals
-SELECT q.ID,q.Download_ID,q.D_Endtime FROM Car_Download q WITH(UPDLOCK,HOLDLOCK)
+SELECT q.ID,q.Download_ID,q.D_Endtime,q.D_State FROM Car_Download q WITH(UPDLOCK,HOLDLOCK)
 WHERE q.Plate=@P_plate AND q.Car_Zt=2 AND SUBSTRING(@bits,q.Download_ID,1)='0'
- AND EXISTS(SELECT 1 FROM P_System WHERE K_ID=q.Download_ID)
+ AND SUBSTRING(@dispatch,q.Download_ID,1)='0'
+ AND (EXISTS(SELECT 1 FROM P_System WHERE K_ID=q.Download_ID)
+   OR (@phase2=1 AND q.Download_ID IN (23,25) AND q.D_State>=3))
  AND EXISTS(SELECT 1 FROM Car_Issue v JOIN Card_temp c ON v.Car_ID=c.Card_ID
      WHERE v.P_id=@issue AND v.P_plate=@P_plate AND c.Card_IC=q.Car_ID AND v.P_Effective=@bits)
  AND NOT EXISTS(SELECT 1 FROM Car_Release WHERE Pak_plate=@P_plate AND Pak_Release=q.Download_ID);
@@ -2626,12 +2642,19 @@ IF EXISTS(SELECT 1 FROM Car_Download q WHERE q.Plate=@P_plate AND
  (ISNULL(q.Car_Zt,-1) NOT IN (0,1) AND NOT EXISTS(SELECT 1 FROM @withdrawals w WHERE w.id=q.ID))))
  OR EXISTS(SELECT Download_ID FROM Car_Download WHERE Plate=@P_plate GROUP BY Download_ID HAVING COUNT(*)>1)
 BEGIN RAISERROR('Ambiguous withdrawal',16,1); RETURN; END;
-DELETE FROM Car_Download WHERE Plate=@P_plate AND Car_Zt IN(0,1) AND SUBSTRING(@bits,Download_ID,1)='0';
+DELETE FROM Car_Download WHERE Plate=@P_plate AND Car_Zt IN(0,1) AND SUBSTRING(@dispatch,Download_ID,1)='0';
 EXEC dbo.Palte_extend @P_plate=@P_plate,@type=@type,@P_money=@P_money,@End_Time=@End_Time,@P_Admin=@P_Admin;
-UPDATE q SET Car_Zt=2,D_State=0,D_Endtime=w.ends FROM Car_Download q JOIN @withdrawals w
+UPDATE q SET Car_Zt=2,D_State=w.attempts,D_Endtime=w.ends FROM Car_Download q JOIN @withdrawals w
  ON w.id=q.ID AND w.machine=q.Download_ID WHERE q.Plate=@P_plate;
 IF @@ROWCOUNT<>(SELECT COUNT(*) FROM @withdrawals)
 BEGIN RAISERROR('Withdrawal changed',16,1); RETURN; END;";
+
+        // Never grant access, discard a removal, or treat it as an active download.
+        private const string InactiveRemoval = @"(ISNULL(q.Car_Zt,-1)=2 AND SUBSTRING(@bits,q.Download_ID,1)='0'
+ AND (EXISTS(SELECT 1 FROM P_System WHERE K_ID=q.Download_ID) OR (q.Download_ID IN (23,25) AND ISNULL(q.D_State,-1)>=3))
+ AND EXISTS(SELECT 1 FROM Car_Issue v JOIN Card_temp c ON c.Card_ID=v.Car_ID
+ WHERE v.P_id=@issue AND v.P_plate=q.Plate AND c.Card_IC=q.Car_ID AND SUBSTRING(v.P_Effective,q.Download_ID,1)='0')
+ AND NOT EXISTS(SELECT 1 FROM Car_Release WHERE Pak_plate=q.Plate AND Pak_Release=q.Download_ID))";
 
         internal const string RetireSql = @"
 IF EXISTS (SELECT 1 FROM Car_Download WITH(UPDLOCK,HOLDLOCK) WHERE Plate=@plate AND
@@ -2639,7 +2662,7 @@ IF EXISTS (SELECT 1 FROM Car_Download WITH(UPDLOCK,HOLDLOCK) WHERE Plate=@plate 
 BEGIN RAISERROR('Pending withdrawal or unknown channel',16,1); RETURN; END;
 DELETE FROM Car_Download WHERE Plate=@plate AND Car_Zt IN (0,1) AND SUBSTRING(@bits,Download_ID,1)='0';";
 
-        private static void RetireStaleChannels(SqlConnection connection, SqlTransaction transaction, string plate, string bits)
+        private static void RetireStaleChannels(SqlConnection connection, SqlTransaction transaction, string plate, string bits, string dispatchIssue=null)
         {
             if (String.IsNullOrWhiteSpace(plate) || bits == null || bits.Length != 256 || bits.Any(x => x != '0' && x != '1'))
                 throw new InvalidOperationException("车牌或原授权不完整，未处理历史队列");
@@ -2647,6 +2670,15 @@ DELETE FROM Car_Download WHERE Plate=@plate AND Car_Zt IN (0,1) AND SUBSTRING(@b
             {
                 command.Transaction = transaction;
                 command.CommandText = RetireSql;
+                if (dispatchIssue!=null)
+                {
+                    command.CommandText = @"IF EXISTS(SELECT 1 FROM Car_Download q WITH(UPDLOCK,HOLDLOCK)
+ WHERE q.Plate=@plate AND (q.Download_ID IS NULL OR q.Download_ID NOT BETWEEN 1 AND LEN(@bits)
+ OR (ISNULL(q.Car_Zt,-1) NOT IN(0,1) AND NOT " + InactiveRemoval + @")))
+BEGIN RAISERROR('Unresolved removal',16,1); RETURN; END;
+DELETE FROM Car_Download WHERE Plate=@plate AND Car_Zt IN(0,1) AND SUBSTRING(@bits,Download_ID,1)='0';";
+                    Add(command,"@issue",SqlDbType.Int,0,Int32.Parse(dispatchIssue,CultureInfo.InvariantCulture));
+                }
                 Add(command, "@plate", SqlDbType.VarChar, 50, plate);
                 Add(command, "@bits", SqlDbType.VarChar, 256, bits);
                 try { command.ExecuteNonQuery(); }
@@ -3003,7 +3035,7 @@ UPDATE Car_Issue SET P_Download=STUFF(P_Download,@machine,1,'1') WHERE P_id=@id 
                         System.Text.Encoding.Default.GetString(System.Text.Encoding.Default.GetBytes(plate))!=plate)
                         throw new InvalidOperationException("车牌编码无效");
                     var handle = ICE_IPCSDK_OpenDevice(CameraIp(n));
-                    if (handle == IntPtr.Zero) throw new InvalidOperationException("相机暂时无法连接");
+                    if (handle == IntPtr.Zero) throw new System.IO.IOException("相机暂时无法连接");
                     try
                     {
                         var b = Enumerable.Range(0,8).Select(_ => new byte[4096]).ToArray();
@@ -3026,19 +3058,47 @@ UPDATE Car_Issue SET P_Download=STUFF(P_Download,@machine,1,'1') WHERE P_id=@id 
             return new String(expanded);
         }
 
-        private static void CheckCameraSnapshot(Dictionary<string,object> row, string id, string bits, DateTime start, DateTime end)
+        internal static Dictionary<int,string> ProbeCameras(IEnumerable<int> channels, Func<int,bool> matches)
+        {
+            var results=new Dictionary<int,string>();
+            foreach(var n in channels)
+            {
+                try { results[n]=matches(n) ? "confirmed" : "cameraMismatch"; }
+                catch(System.IO.IOException) { results[n]="unreachable"; }
+                catch(Exception) { results[n]="unknown"; }
+            }
+            return results;
+        }
+
+        private static void CheckCameraSnapshot(Dictionary<string,object> row, string id, string bits, DateTime start, DateTime end, bool allowPending=false)
         {
             if (Value(row,"P_id")!=id || Value(row,"P_Effective")!=bits || !Object.Equals(row["End_Time"],end) ||
-                !Object.Equals(row["Sart_Time"],start) || Number(row,"Car_Zt",-1)!=0)
+                !Object.Equals(row["Sart_Time"],start) || (Number(row,"Car_Zt",-1)!=0 && !(allowPending && Number(row,"Car_Zt",-1)==1)))
                 throw new InvalidOperationException("原车辆状态、授权或有效期变化，请重新核对");
         }
 
         // No camera I/O under SQL locks. One targeted vendor requeue at most; a successful
         // SQL download alone cannot acknowledge an offline camera or an old midnight expiry.
+        private static bool OnlyInactiveRemovals(SqlConnection cn,SqlTransaction tx,string plate,string id,string bits)
+        {
+            using(var cmd=cn.CreateCommand())
+            {
+                cmd.Transaction=tx;
+                cmd.CommandText=@"SELECT CASE WHEN COUNT(*)>0 AND COUNT(*)=SUM(CASE WHEN accepted=1 THEN 1 ELSE 0 END)
+                    THEN 1 ELSE 0 END FROM (SELECT CASE WHEN "+InactiveRemoval+@" THEN 1 ELSE 0 END accepted
+                    FROM Car_Download q WHERE q.Plate=@plate AND ISNULL(q.Car_Zt,-1)<>0) pending";
+                Add(cmd,"@plate",SqlDbType.VarChar,50,plate);
+                Add(cmd,"@issue",SqlDbType.Int,0,Int32.Parse(id,CultureInfo.InvariantCulture));
+                Add(cmd,"@bits",SqlDbType.VarChar,256,bits);
+                return Convert.ToInt32(cmd.ExecuteScalar())==1;
+            }
+        }
+
         private static int[] VerifyCameras(SqlConnection cn,string db,string plate,string id,string bits,DateTime start,DateTime end,bool repair)
         {
             var snapshot = VerifyVehicle(cn,plate,"核对相机",null,end);
-            if (Value(snapshot,"issueId")!=id || Value(snapshot,"effective")!=bits || Number(snapshot,"state",-1)!=0)
+            if (Value(snapshot,"issueId")!=id || Value(snapshot,"effective")!=bits || (Number(snapshot,"state",-1)!=0 &&
+                !(db=="parking2" && Number(snapshot,"state",-1)==1 && OnlyInactiveRemovals(cn,null,plate,id,bits))))
                 throw new InvalidOperationException("车辆授权已变化，请重新核对");
             var channels = MappedCameras(cn,null,db,plate,bits,Value(snapshot,"download"));
             var waiting = new HashSet<int>(channels);
@@ -3046,27 +3106,17 @@ UPDATE Car_Issue SET P_Download=STUFF(P_Download,@machine,1,'1') WHERE P_id=@id 
             bool first=true;
             do
             {
-                foreach(var n in waiting.ToArray())
-                {
-                    if (DateTime.UtcNow >= deadline) break;
-                    try
-                    {
-                        if (CameraSdk.Matches(n,plate,start,end)) waiting.Remove(n);
-                    }
-                    catch(Exception ex)
-                    {
-                        throw new InvalidOperationException("现场相机未能读取有效期，请稍后按原单复核",ex);
-                    }
-                }
+                var probes=ProbeCameras(waiting,n=>CameraSdk.Matches(n,plate,start,end));
+                foreach(var item in probes) if(item.Value=="confirmed") waiting.Remove(item.Key);
                 if(waiting.Count>0 && (!repair || DateTime.UtcNow>=deadline)) break;
                 using(var tx=cn.BeginTransaction(IsolationLevel.Serializable))
                 {
                     var row=ReadBindingVehicle(cn,tx,plate);
-                    CheckCameraSnapshot(row,id,bits,start,end);
+                    CheckCameraSnapshot(row,id,bits,start,end,db=="parking2" && OnlyInactiveRemovals(cn,tx,plate,id,bits));
                     if (!channels.SequenceEqual(MappedCameras(cn,tx,db,plate,bits,Value(row,"P_Download"))))
                         throw new InvalidOperationException("通道放行记录已变化，未确认相机");
                     if(first && repair)
-                    foreach(var n in waiting)
+                    foreach(var n in waiting.Where(n=>probes[n]=="cameraMismatch"))
                     using(var command=cn.CreateCommand())
                     {
                         command.Transaction=tx;
@@ -3136,7 +3186,7 @@ UPDATE Car_Issue SET P_Download=STUFF(P_Download,@machine,1,'1') WHERE P_id=@id 
                         }
                 }
                 var outstanding = -1;
-                if (sent.All(confirmed.Contains))
+                if (sent.Any(confirmed.Contains))
                 {
                     using (var transaction = connection.BeginTransaction(IsolationLevel.Serializable))
                     {
@@ -3145,7 +3195,7 @@ UPDATE Car_Issue SET P_Download=STUFF(P_Download,@machine,1,'1') WHERE P_id=@id 
                         if (issue != Value(current, "issueId") || Value(vehicle, "effective") != Value(current, "effective") ||
                             (Value(payload, "endDate") != null && Value(payload, "endDate") != Value(current, "endDate")))
                             throw new InvalidOperationException("登记、期限或通道已变更，设备回执未确认");
-                        foreach (var channel in sent)
+                        foreach (var channel in sent.Where(confirmed.Contains))
                         using (var command = connection.CreateCommand())
                         {
                             command.Transaction = transaction;
@@ -3159,7 +3209,13 @@ UPDATE Car_Issue SET P_Download=STUFF(P_Download,@machine,1,'1') WHERE P_id=@id 
                         using (var aggregate = connection.CreateCommand())
                         {
                             aggregate.Transaction = transaction;
-                            aggregate.CommandText = "SELECT COUNT(*) FROM Car_Download WHERE Plate=@plate AND ISNULL(Car_Zt,-1)<>0";
+                            aggregate.CommandText = "SELECT COUNT(*) FROM Car_Download q WHERE q.Plate=@plate AND ISNULL(q.Car_Zt,-1)<>0";
+                            if (database=="parking2")
+                            {
+                                aggregate.CommandText += " AND NOT " + InactiveRemoval;
+                                Add(aggregate,"@bits",SqlDbType.VarChar,256,Value(current,"effective"));
+                                Add(aggregate,"@issue",SqlDbType.Int,0,Int32.Parse(issue,CultureInfo.InvariantCulture));
+                            }
                             Add(aggregate, "@plate", SqlDbType.VarChar, 50, plate);
                             outstanding = Convert.ToInt32(aggregate.ExecuteScalar());
                         }
@@ -3167,7 +3223,9 @@ UPDATE Car_Issue SET P_Download=STUFF(P_Download,@machine,1,'1') WHERE P_id=@id 
                     }
                 }
                 missing = MissingDownloadMachineIds(Value(vehicle, "effective"), confirmed, Value(vehicle, "download"), database);
-                if (AllDownloadsConfirmed(Number(vehicle, "state", -1), outstanding, missing.Length))
+                if (AllDownloadsConfirmed(Number(vehicle, "state", -1), outstanding, missing.Length) ||
+                    (database=="parking2" && missing.Length==0 && outstanding==0 && Number(vehicle,"state",-1)==1 &&
+                     OnlyInactiveRemovals(connection,null,plate,issue,Value(vehicle,"effective"))))
                 {
                     var cameraStart = RequiredDay(vehicle, "startDate");
                     var cameraEnd = RequiredDay(vehicle, "endDate");
