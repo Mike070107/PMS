@@ -9920,3 +9920,10 @@
   - b86229ac Explain paused parking renewals and flag same-plate same-date requests in plain language
   - 3468731b Preserve inactive parking removals across renewals and verify named camera channels independently
 
+## 2027-01-03 01:06 · api · fc5dd636
+
+- 包：`pms-api-fast-20270103-010306.tar.gz`
+- 提交：fc5dd636 Allow a single verified original renewal lease after automatic retries are exhausted
+- 自上次（91751ead）以来上线的相关提交：
+  - fc5dd636 Allow a single verified original renewal lease after automatic retries are exhausted
+
